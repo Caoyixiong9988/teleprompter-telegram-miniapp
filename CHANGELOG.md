@@ -8,6 +8,12 @@
 
 ---
 
+## 2026-11-30 · feat — Telegram 线录制导出隔离模块 spike（第五十一轮）
+
+- 本线录制为 spike、全免费、不引用 Play 例外 3。
+
+---
+
 ## 2026-11-29 · feat/docs — Telegram Mini App spike：本地可跑验证 + 跨项目复用文档（第五十轮）
 
 - **做了什么**：新增 `tools/tg-spike.mjs`（`npm run spike:tg`），真浏览器对照跑 file:// / Telegram 替身两种模式，验证 Mini App 能否打开 + 核心提词 9 步流程；生成 `output/tg-spike/report.json` 与 `DEBUG_TODO.md`。新建 `docs/Telegram_MiniApp_spike与跨项目复用.md`，并在 `docs/Playwright测试矩阵与执行手册.md` §9 加交叉引用。

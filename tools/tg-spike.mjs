@@ -30,7 +30,12 @@ import path from 'node:path';
 import fs from 'node:fs';
 
 const ROOT = path.resolve('.');
-const PAGE = pathToFileURL(path.join(ROOT, 'index.html')).href;
+// SPIKE_PAGE：允许 spike 工具临时指向一份「flag 打开」的页面副本（跑完即删），不改产品文件。
+const PAGE = process.env.SPIKE_PAGE
+  ? pathToFileURL(path.resolve(ROOT, process.env.SPIKE_PAGE)).href
+  : pathToFileURL(path.join(ROOT, 'index.html')).href;
+// SPIKE_CAPFAIL=1：注入能力缺失替身，验证录制模块自检失败时主流程零退化。
+const CAPFAIL = process.env.SPIKE_CAPFAIL === '1';
 const PAGES_URL = process.env.SPIKE_PAGES_URL || '';
 const MODE = process.env.SPIKE_MODE || 'all';
 const OUT = path.join(ROOT, 'output', 'tg-spike');
@@ -179,6 +184,22 @@ async function runMode(mode, browser) {
   const page = await ctx.newPage();
   collectDiagnostics(page, diag);
 
+  if (CAPFAIL) {
+    // 模拟录制模块能力检测失败（无 mediaDevices / 无 MediaRecorder / 非安全上下文）。
+    // 只用 addInitScript 改页面环境，不改产品代码；验证主提词 9/9 零退化。
+    await page.addInitScript(() => {
+      try {
+        Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
+      } catch (e) {}
+      try {
+        Object.defineProperty(navigator, 'mediaDevices', { value: undefined, configurable: true });
+      } catch (e) {}
+      try {
+        Object.defineProperty(window, 'MediaRecorder', { value: undefined, configurable: true });
+      } catch (e) {}
+    });
+  }
+
   // 真 SDK 在本地网络不通时会长期 pending，阻塞 HTML 解析（真机由客户端注入，不会有这问题）。
   // 用 3 秒超时主动 abort，让页面继续解析；sdk 状态由 requestfailed 记录，不掩盖问题。
   // 这样能验证「SDK 拿不到时页面是否仍可用」这一真实降级路径。
@@ -216,6 +237,9 @@ async function runMode(mode, browser) {
       telegram: !!(window.Telegram && window.Telegram.WebApp),
       initDataLen: (window.Telegram?.WebApp?.initData || '').length,
       apiBase: typeof CONFIG !== 'undefined' ? CONFIG.API_BASE : '<undefined>',
+      // 录制 spike 隔离性探针：模块 UI 是否被注入（flag 关闭/自检失败时应为 false）
+      recordingUi: !!document.getElementById('sd-recording-spike-root'),
+      recordingDiag: !!(window.__SD_RECORDING_SPIKE__),
     }));
     rec.sdk = diag.sdkResponse || (diag.failedRequests.find((r) => r.isSdk) ? { failed: true } : { notRequested: true });
     rec.core = await runCoreFlow(page);

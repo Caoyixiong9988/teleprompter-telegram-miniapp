@@ -1,0 +1,222 @@
+{
+  "generatedAt": "2026-11-29T16:10:18.388Z",
+  "questions": {
+    "Q1": {
+      "ok": true,
+      "videoTracks": 1,
+      "audioTracks": 1,
+      "settings": {
+        "aspectRatio": 1.7777777777777777,
+        "deviceId": "2768e672205c9529d1bcb676632120816802326552e836858c8149879374dc4f",
+        "exposureMode": "manual",
+        "exposureTime": 50,
+        "focusDistance": 50,
+        "focusMode": "manual",
+        "frameRate": 20,
+        "groupId": "d233679220fbbf7e19bf7c176aaae3190c03ed503b5519b5693cd392809c1a2b",
+        "height": 720,
+        "resizeMode": "none",
+        "screenPixelRatio": 1,
+        "width": 1280
+      },
+      "label": "fake_device_0"
+    },
+    "Q2": {
+      "canvasSize": {
+        "width": 1080,
+        "height": 1920,
+        "textDrawn": false
+      },
+      "textDrawnFlag": false,
+      "overlayTextPresent": true,
+      "reasoning": "MediaRecorder 录的是 canvas.captureStream()；canvas 上下文从未 fillText/strokeText，文字只在上层 DOM，故不进成片",
+      "blob": {
+        "type": "video/mp4",
+        "size": 141530
+      },
+      "recorder": {
+        "mimeType": "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+        "videoBitsPerSecond": 4000000,
+        "supportedTypes": [
+          "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+          "video/mp4",
+          "video/webm;codecs=vp9,opus",
+          "video/webm;codecs=vp8,opus",
+          "video/webm"
+        ]
+      },
+      "state": "saved",
+      "lastError": null
+    },
+    "Q3": {
+      "voiceStubBefore": {
+        "start": 1,
+        "stop": 0,
+        "constructed": 1
+      },
+      "voiceStubAfter": {
+        "start": 1,
+        "stop": 0,
+        "constructed": 1
+      },
+      "moduleDidNotStopVoice": true,
+      "voiceAvailableInDiag": null,
+      "reasoning": "录制期间语音跟随替身的 start/stop 调用次数未变 → 模块不静默关闭任一消费者；真机抢麦现象仍需真机验证"
+    },
+    "Q4": {
+      "delivery": {
+        "sdkDownloadFile": {
+          "available": true,
+          "sdkVersion": "8.0",
+          "acceptsLocalBlob": false,
+          "note": "downloadFile 只接受公网 HTTPS URL；本地 blob 必须先上传到公网，不能直接存相册"
+        },
+        "botReturn": {
+          "apiBaseConfigured": false,
+          "note": "bot 回传 MP4 需要后端接口 + Bot API sendVideo（multipart 上限 50MB，URL 方式 20MB）"
+        },
+        "voiceFollow": {
+          "webSpeechAvailable": true,
+          "note": "语音跟随保持开启；录制模块不调用 recognition.start/stop，抢麦现象只观察不静默关闭"
+        }
+      },
+      "sdkCalls": [
+        {
+          "name": "downloadFile",
+          "args": [
+            "{\"url\":\"https://example.com/clip.mp4\",\"file_name\":\"clip.mp4\"}"
+          ]
+        },
+        {
+          "name": "downloadFile",
+          "args": [
+            "{\"url\":\"blob:https://example.com/abc\",\"file_name\":\"clip.mp4\"}"
+          ]
+        }
+      ],
+      "sdkVersion": "8.0"
+    },
+    "Q5": {
+      "answer": "未知/需真机",
+      "reasoning": "本机仅有 Chromium/WebKit 桌面引擎，无 iOS 真机与 WKWebView；不能把桌面 WebKit 结果写成 iOS 支持"
+    }
+  },
+  "isolation": {
+    "moduleEnabledUiInjected": true,
+    "moduleEnabledDiag": {
+      "moduleLoaded": true,
+      "capability": {
+        "ok": true,
+        "reasons": []
+      },
+      "state": "idle",
+      "detail": null,
+      "lastError": null,
+      "tracks": null,
+      "canvas": null,
+      "recorder": null,
+      "blob": null,
+      "delivery": null,
+      "voiceFollow": null
+    },
+    "coreWithModuleEnabled": {
+      "pass": "9/9",
+      "steps": [
+        {
+          "name": "DOM 就绪",
+          "ok": true,
+          "detail": {
+            "title": true,
+            "editor": true,
+            "play": true,
+            "viewport": true
+          }
+        },
+        {
+          "name": "init 已执行(CONFIG可读)",
+          "ok": true,
+          "detail": {
+            "apiBase": ""
+          }
+        },
+        {
+          "name": "注入讲稿",
+          "ok": true,
+          "detail": {
+            "chars": 84
+          }
+        },
+        {
+          "name": "播放按钮可用",
+          "ok": true,
+          "detail": {
+            "text": "▶"
+          }
+        },
+        {
+          "name": "状态机启动(togglePlay)",
+          "ok": true,
+          "detail": {
+            "playing": true
+          }
+        },
+        {
+          "name": "阅读推进(offset/maxOffset)",
+          "ok": true,
+          "detail": {
+            "before": 0,
+            "max": 0
+          }
+        },
+        {
+          "name": "计次(onReadComplete)",
+          "ok": true,
+          "detail": {
+            "before": 0,
+            "after": 1
+          }
+        },
+        {
+          "name": "暂停/重置(resetScroll)",
+          "ok": true,
+          "detail": {
+            "playing": false
+          }
+        },
+        {
+          "name": "七语切换(en)",
+          "ok": true,
+          "detail": {
+            "lang": "en",
+            "stored": "en"
+          }
+        }
+      ]
+    },
+    "regressionModuleOff": {
+      "label": "flag 关闭（产品默认）",
+      "exitCode": 0,
+      "core9of9Runs": 2,
+      "ok": true,
+      "tail": "[spike]   file: 打开=true SDK={\"failed\":true} 核心流程=9/9 错误=0\n[spike] 跑模式 stub\n[spike]   stub: 打开=true SDK={\"failed\":true} 核心流程=9/9 错误=0\n[spike] 报告: C:\\Users\\maste\\WorkBuddy\\2026-10-31-05-47-23\\output\\tg-spike\\report.json\n[spike] 待办: C:\\Users\\maste\\WorkBuddy\\2026-10-31-05-47-23\\output\\tg-spike\\DEBUG_TODO.md\n[spike] 结论: {\"stubCorePass\":true,\"fileOpens\":true,\"fileSdkFailed\":true,\"pagesChecked\":false,\"pagesCorePass\":null,\"needRealDevice\":true}"
+    },
+    "regressionCapFail": {
+      "label": "flag 开启 + 能力检测失败",
+      "exitCode": 0,
+      "core9of9Runs": 2,
+      "ok": true,
+      "tail": "[spike]   file: 打开=true SDK={\"failed\":true} 核心流程=9/9 错误=0\n[spike] 跑模式 stub\n[spike]   stub: 打开=true SDK={\"failed\":true} 核心流程=9/9 错误=0\n[spike] 报告: C:\\Users\\maste\\WorkBuddy\\2026-10-31-05-47-23\\output\\tg-spike\\report.json\n[spike] 待办: C:\\Users\\maste\\WorkBuddy\\2026-10-31-05-47-23\\output\\tg-spike\\DEBUG_TODO.md\n[spike] 结论: {\"stubCorePass\":true,\"fileOpens\":true,\"fileSdkFailed\":true,\"pagesChecked\":false,\"pagesCorePass\":null,\"needRealDevice\":true}"
+    }
+  },
+  "verdict": {
+    "Q1_stream": true,
+    "Q2_noTextInCanvas": true,
+    "Q3_voiceNotInterfered": true,
+    "Q4_deliveryProbed": true,
+    "Q5_iosUnknown": true,
+    "isolationUiInjected": true,
+    "coreWithModuleEnabled": "9/9",
+    "regressionOff9of9": true,
+    "regressionCapFail9of9": true
+  }
+}

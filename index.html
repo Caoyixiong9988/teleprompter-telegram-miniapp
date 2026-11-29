@@ -6937,6 +6937,22 @@ init();
     vv.onresize = apply; vv.onscroll = apply;
   }
 })();
+
+/* ---------- 录制 spike 独立模块挂载点（默认关闭） ----------
+   唯一与主文件的耦合点。feature flag=false 时不注入任何脚本、不注册任何事件，
+   主页面表现与基线完全一致。打开 flag 后也仅按需加载 modules/recording/recording.js；
+   模块自身再做能力检测，失败则静默退出。卸载：删掉 modules/recording/ 并恢复本 flag 为 false，
+   主程序无需任何其他改动。本模块为全免费 spike，不含任何 Pro/收费入口。 */
+(function mountRecordingSpike(){
+  const RECORDING_ENABLED = false;
+  if (!RECORDING_ENABLED) return;
+  try {
+    const s = document.createElement('script');
+    s.src = new URL('modules/recording/recording.js', document.baseURI).href;
+    s.onerror = function(){}; // 模块不可用：零感知
+    document.head.appendChild(s);
+  } catch (e) {}
+})();
 </script>
 
 </body>
