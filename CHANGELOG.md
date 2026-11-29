@@ -8,6 +8,18 @@
 
 ---
 
+## 2026-11-29 · feat/docs — Telegram Mini App spike：本地可跑验证 + 跨项目复用文档（第五十轮）
+
+- **做了什么**：新增 `tools/tg-spike.mjs`（`npm run spike:tg`），真浏览器对照跑 file:// / Telegram 替身两种模式，验证 Mini App 能否打开 + 核心提词 9 步流程；生成 `output/tg-spike/report.json` 与 `DEBUG_TODO.md`。新建 `docs/Telegram_MiniApp_spike与跨项目复用.md`，并在 `docs/Playwright测试矩阵与执行手册.md` §9 加交叉引用。
+- **跑通结果**：两种本地模式均「打开成功 + 核心流程 9/9 + 0 页面错误」；SDK 加载失败时页面仍可用，降级路径成立。pages.dev 模式未跑（需 `SPIKE_PAGES_URL`）。**真机 Telegram 仍待验证**：`initData` 验签、完成卡长按保存、400⭐ 收银台。
+- **踩坑（值得记住）**：① `index.html` 第 12 行同步加载 `telegram.org` SDK，本地网络不通时阻塞整页解析——`waitUntil:commit` 只见 title、body 空、`#btnPlay` 不存在；解法是对该请求设 3 秒超时后 abort。E2E 一直 abort 真 SDK 所以从没暴露。② 第一版 spike 有假阳性（用错编辑器 id、`chars:0`、空稿被拦截却记 OK），已改为断言真实副作用。③ 短稿 `maxOffset()===0` 是设计（逐词高亮仍推进），非 bug。
+- **支付路线更新**：Apple 账户审核已通过（用户提供截图）→ 此前挡住「生产自购」的 App Store 付款面板可用；官方测试服免费 Stars 已被锁（issue #29956），上线清单阶段 5 的「用测试 Stars」已过时。当前唯一端到端路线：生产 bot + 真实 400⭐ 月付 → 立即 `/admin` 退款 → 验权益撤销 → 恢复生产 token。
+- **怎么验证**：`npm run spike:tg` 本地复跑稳定 9/9；`report.json` 可 diff；真机按 `output/tg-spike/DEBUG_TODO.md` 逐项打勾。
+- **涉及文件**：`tools/tg-spike.mjs`、`package.json`、`tools/` 产物、`output/tg-spike/*`、`docs/Telegram_MiniApp_spike与跨项目复用.md`、`docs/Playwright测试矩阵与执行手册.md`、`CHANGELOG.md`。
+- **口径纪律**：Stars / 400⭐ / Pro 只属 Telegram 线；本轮不改产品业务代码（`index.html` 未动），不改 Play / iOS 线。
+
+---
+
 ## 2026-11-29 · docs/copy — 宪法 v1.3 新增「已知例外 3」：Play 版本地视频录制（第四十九轮）
 
 - **做了什么**：产品宪法从 v1.2 升 v1.3，§7 追加「已知例外 3」——Google Play 版新增本地视频录制与导出；按 §3 四要素写明例外理由、新增持续人工成本、退出方案、复核日期。同步把此前未提交的 v1.2 内容（§4.1 解读硬依据红线、§5 Pro 状态预览收紧）一并落盘。

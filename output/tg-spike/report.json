@@ -1,0 +1,234 @@
+{
+  "generatedAt": "2026-11-29T08:13:35.553Z",
+  "repo": "C:\\Users\\maste\\WorkBuddy\\2026-10-31-05-47-23",
+  "modes": [
+    {
+      "mode": "file",
+      "url": "file:///C:/Users/maste/WorkBuddy/2026-10-31-05-47-23/index.html",
+      "opened": {
+        "title": "ScriptDeck · Teleprompter",
+        "hasCanvas": false,
+        "bodyText": "ScriptDeck\n提词器 · 流畅提词，解放双眼\n默认讲稿\n本篇 10 字 · 再补 30 字可计次\n👁\n强底色\nA−\nA+\nEN\nFrançais\n中文",
+        "telegram": false,
+        "initDataLen": 0,
+        "apiBase": ""
+      },
+      "sdk": {
+        "failed": true
+      },
+      "core": {
+        "steps": [
+          {
+            "name": "DOM 就绪",
+            "ok": true,
+            "detail": {
+              "title": true,
+              "editor": true,
+              "play": true,
+              "viewport": true
+            }
+          },
+          {
+            "name": "init 已执行(CONFIG可读)",
+            "ok": true,
+            "detail": {
+              "apiBase": "",
+              "lang": "zh"
+            }
+          },
+          {
+            "name": "注入讲稿",
+            "ok": true,
+            "detail": {
+              "chars": 84,
+              "ok": true
+            }
+          },
+          {
+            "name": "播放按钮可用",
+            "ok": true,
+            "detail": {
+              "text": "▶"
+            }
+          },
+          {
+            "name": "状态机启动(togglePlay)",
+            "ok": true,
+            "detail": {
+              "playing": true,
+              "appClass": "playing"
+            }
+          },
+          {
+            "name": "阅读推进(offset/maxOffset)",
+            "ok": true,
+            "detail": {
+              "before": 0,
+              "max": 0,
+              "scrollTop": 0
+            }
+          },
+          {
+            "name": "计次(onReadComplete)",
+            "ok": true,
+            "detail": {
+              "before": 0,
+              "after": 1
+            }
+          },
+          {
+            "name": "暂停/重置(resetScroll)",
+            "ok": true,
+            "detail": {
+              "playing": false,
+              "offset": 0
+            }
+          },
+          {
+            "name": "七语切换(en)",
+            "ok": true,
+            "detail": {
+              "lang": "en",
+              "stored": "en"
+            }
+          }
+        ],
+        "errors": []
+      },
+      "diag": {
+        "consoleErrors": [
+          "Failed to load resource: net::ERR_FAILED"
+        ],
+        "pageErrors": [],
+        "failedRequests": [
+          {
+            "url": "https://telegram.org/js/telegram-web-app.js",
+            "error": "net::ERR_FAILED",
+            "isSdk": true
+          }
+        ],
+        "sdkResponse": null,
+        "sdkAborted": true
+      },
+      "notes": []
+    },
+    {
+      "mode": "stub",
+      "url": "file:///C:/Users/maste/WorkBuddy/2026-10-31-05-47-23/index.html",
+      "opened": {
+        "title": "ScriptDeck · Teleprompter",
+        "hasCanvas": false,
+        "bodyText": "ScriptDeck\n提词器 · 流畅提词，解放双眼\n默认讲稿\n本篇 10 字 · 再补 30 字可计次\n👁\n强底色\nA−\nA+\nEN\nFrançais\n中文",
+        "telegram": true,
+        "initDataLen": 133,
+        "apiBase": ""
+      },
+      "sdk": {
+        "failed": true
+      },
+      "core": {
+        "steps": [
+          {
+            "name": "DOM 就绪",
+            "ok": true,
+            "detail": {
+              "title": true,
+              "editor": true,
+              "play": true,
+              "viewport": true
+            }
+          },
+          {
+            "name": "init 已执行(CONFIG可读)",
+            "ok": true,
+            "detail": {
+              "apiBase": "",
+              "lang": "zh"
+            }
+          },
+          {
+            "name": "注入讲稿",
+            "ok": true,
+            "detail": {
+              "chars": 84,
+              "ok": true
+            }
+          },
+          {
+            "name": "播放按钮可用",
+            "ok": true,
+            "detail": {
+              "text": "▶"
+            }
+          },
+          {
+            "name": "状态机启动(togglePlay)",
+            "ok": true,
+            "detail": {
+              "playing": true,
+              "appClass": "playing"
+            }
+          },
+          {
+            "name": "阅读推进(offset/maxOffset)",
+            "ok": true,
+            "detail": {
+              "before": 0,
+              "max": 0,
+              "scrollTop": 0
+            }
+          },
+          {
+            "name": "计次(onReadComplete)",
+            "ok": true,
+            "detail": {
+              "before": 0,
+              "after": 1
+            }
+          },
+          {
+            "name": "暂停/重置(resetScroll)",
+            "ok": true,
+            "detail": {
+              "playing": false,
+              "offset": 0
+            }
+          },
+          {
+            "name": "七语切换(en)",
+            "ok": true,
+            "detail": {
+              "lang": "en",
+              "stored": "en"
+            }
+          }
+        ],
+        "errors": []
+      },
+      "diag": {
+        "consoleErrors": [
+          "Failed to load resource: net::ERR_FAILED"
+        ],
+        "pageErrors": [],
+        "failedRequests": [
+          {
+            "url": "https://telegram.org/js/telegram-web-app.js",
+            "error": "net::ERR_FAILED",
+            "isSdk": true
+          }
+        ],
+        "sdkResponse": null,
+        "sdkAborted": true
+      },
+      "notes": []
+    }
+  ],
+  "verdict": {
+    "stubCorePass": true,
+    "fileOpens": true,
+    "fileSdkFailed": true,
+    "pagesChecked": false,
+    "pagesCorePass": null,
+    "needRealDevice": true
+  }
+}

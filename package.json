@@ -10,6 +10,7 @@
     "d1:local": "wrangler d1 execute teleprompter-credits --local --config wrangler.dev.toml --file=./schema.sql --persist-to .wrangler/state -y",
     "dev:worker": "wrangler dev --config wrangler.dev.toml --port 8787 --persist-to .wrangler/state",
     "smoke:worker": "node tools/smoke-worker.mjs",
+    "spike:tg": "node tools/tg-spike.mjs",
     "test:ios": "node verify-ios-editor.mjs",
     "test:e2e": "playwright test --project=chromium",
     "test:e2e:all": "playwright test",
