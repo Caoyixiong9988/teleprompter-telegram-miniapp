@@ -8,6 +8,16 @@
 
 ---
 
+## 2026-11-29 · docs/copy — 宪法 v1.3 新增「已知例外 3」：Play 版本地视频录制（第四十九轮）
+
+- **做了什么**：产品宪法从 v1.2 升 v1.3，§7 追加「已知例外 3」——Google Play 版新增本地视频录制与导出；按 §3 四要素写明例外理由、新增持续人工成本、退出方案、复核日期。同步把此前未提交的 v1.2 内容（§4.1 解读硬依据红线、§5 Pro 状态预览收紧）一并落盘。
+- **为什么**：用户 2026-11-29 授权全项复审视频录制设计稿并「修改产品宪法和文档」。录制会新增 `CAMERA` 权限、改变商店隐私定位与 Data safety 口径，突破当前「唯一权限 `RECORD_AUDIO`」基线，按宪法 §3 必须书面例外。这不是把已免费功能加锁，不违反 §2；例外只是留痕与可下线承诺。
+- **怎么验证**：宪法 diff 仅版本行 + §7 例外段 + 两处已存在的 v1.2 改动，未改 §1 五条底线 / §2 免费区 / §2.1 数据契约 / §4 排除项 / §4.1 硬依据红线 / §5 落地记录其他行。
+- **涉及文件**：`【产品宪法】所有APP共同底线.md`（v1.2→v1.3）、`CHANGELOG.md`；关联设计稿 `ScriptDeck-Play/VIDEO_RECORDING_DESIGN.md` v1.0（在 Play 仓）。
+- **口径纪律**：Stars / 400⭐ / Pro 只属 Telegram 线；本例外属 Play 线，Play / iOS 首版仍零 IAP，收银台跑通前 `Entitlements.enabled=false` 全功能免费。
+
+---
+
 ## 2026-11-20 · fix — 修复 E2E 在 CI 上因外部 Telegram SDK 覆盖替身而失败（第四十八轮）
 
 - **做了什么**：三个 spec（`a-layer`、`core-flows`、`accessibility`）在 `boot()` / `beforeEach` 里 `page.route('https://telegram.org/js/telegram-web-app.js', r => r.abort())`，测试一律用注入的 Telegram 替身，不加载外部 SDK。
