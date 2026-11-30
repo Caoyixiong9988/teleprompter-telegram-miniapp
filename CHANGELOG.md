@@ -8,6 +8,15 @@
 
 ---
 
+## 2026-11-30 · fix — 真机第七轮：语音跟随错误可见化 + 首次结果前不误暂停（第五十三轮）
+
+- **改了什么**：语音识别失败不再静默——7 类错误码（权限拒绝/服务被禁/网络失败/无语音/设备占用等）映射为七语可读提示，写入状态栏与提示区且关面板重开仍可见；致命错误立即停止、网络错误最多重试 3 次；新增 `voiceHasResult`，首次拿到识别结果前不判静音，消除"刚点就开始就被暂停"。新增独立诊断页 `output/voice-diagnose.html` 供用户在裸 Chrome 与 Telegram 网页版对照排查浏览器/网络/iframe 权限。
+- **为什么**：真机点语音跟随后朗读，光标不动页面不上移；本地 5/5 单测 + 2/2 E2E 全绿是假象——E2E 用空 `start()` 替身、手动喂假文字，真实麦克风链路从未被测。旧代码 `onerror` 静默重启 + 1.2 秒无结果自动暂停，用户零反馈。
+- **怎么验证**：`node test_i18n_real.mjs` 40/40（新增第 40 项错误可见 + 首次结果前不误暂停）、`npm test` 168/168、`npm run test:ios` 386/386、E2E Chromium+WebKit 74/74 全绿。
+- **涉及文件**：`index.html`、`test_i18n_real.mjs`、`p3-payments/test-checkout.mjs`、`p8-import/test-import.mjs`、`p9-quota/test-quota.mjs`、`verify-ios-editor.mjs`、`output/voice-diagnose.html`、`docs/Playwright测试矩阵与执行手册.md` §8.27。
+
+---
+
 ## 2026-11-30 · fix — 真机第六轮：设置页顶部完成按钮 + 文本导出兜底（第五十二轮）
 
 - **改了什么**：设置页标题下新增 sticky「完成」按钮（与底部按钮共用关闭函数）；SRT/TXT 导出改为四级交付（桌面保存对话框 → 系统分享文件 → Telegram 内展示全文可复制/分享 → 普通浏览器下载），不再静默无反应或假报「已导出」。七语各加 4 个导出兜底键。

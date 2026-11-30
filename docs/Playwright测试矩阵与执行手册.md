@@ -525,6 +525,26 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 ---
 
+### 8.27 真机第七轮：语音跟随「点了没反应」——静默错误 + 首次结果前误暂停（2026-11-30）
+
+#### 8.27.1 假绿测试：E2E 用空 start() 替身，真实麦克风链路从未被测
+- **现象**：本地 `test-speech.mjs` 5/5、E2E A7 2/2 全绿；真机（Chrome 登录 Telegram 网页版）点语音跟随后朗读，光标不动、页面不上移，两次都一样。
+- **根因（测试层）**：`e2e/a-layer.spec.mjs` 的 `SpeechRecognition` 替身 `start()` 是空函数，测试靠手动调 `window.__recog.onresult({...})` 喂假文字过关。**"识别器能否真的拿到麦克风/连上服务"这一环从未被任何测试覆盖**。
+- **通用判据**：Mock 替身让测试全绿 ≠ 真机链路可用。**凡是依赖系统权限/外部服务的能力（麦克风、相机、通知、支付、定位），必须有一条真机或独立诊断页的验证路径**，不能只靠替身断言。
+
+#### 8.27.2 产品代码两个真 bug
+1. **`onerror` 静默吞掉**：旧实现 `onError: function(){ if (...) try { voiceRecog.start(); } catch(e){} }`——权限被拒（`not-allowed`）、服务被禁（`service-not-allowed`）、网络失败（`network`）全部只悄悄重启，界面零反馈。用户看到的就是"点了完全没反应"，无法自查。
+2. **首次结果前误判静音**：`voiceSilenceCheck()` 每 250ms 检查 `now - voiceLastSpeechAt > 1200` 就暂停。但 `voiceLastSpeechAt` 在 start 时就设为当前时间——如果识别因权限/网络迟迟无结果，1.2 秒后页面自动暂停回原位，哪怕刚点开始滚了一点也立刻停。
+- **修法**：① `showVoiceError(code)` 把 7 类 Web Speech 错误码映射成七语可读提示，写入 `#voiceStatus` + `#voiceTip`，并用 `voiceStickyError` 标志保证关面板重开仍可见；② 致命错误（权限/设备）立即 stop 不再重启，网络错误最多重试 3 次；③ `voiceHasResult` 标志——**首次拿到识别结果前不判静音**，消除误暂停；④ `renderVoiceUI()` 在有 sticky error 时不用通用 idle 文案覆盖。
+- **连锁坑**：新增 7 个 i18n 键（×7 语），键数 265→272，4 处硬编码断言再次同步（同 §8.25.3 / §8.26.3 的坑，第三次踩）。
+
+#### 8.27.3 浏览器层排查结论（用户环境）
+- Chrome 桌面版 `webkitSpeechRecognition` **走 Google 服务器**，中国大陆即使代理选香港，若 Chrome 自身未走代理/Google 语音域名被阻断，识别恒失败（`network`）——这是国内真机测语音跟随的**最高频外部原因**，不是代码 bug。
+- Telegram 网页版把 Mini App 嵌在 **iframe** 里，麦克风受 `allow="microphone"` 权限策略约束；被拒时错误码 `not-allowed` 或 `service-not-allowed`。
+- 产出独立诊断页 `output/voice-diagnose.html`：用户在裸 Chrome 与 Telegram 网页版各跑一次，对比 API 支持 / 安全上下文 / iframe 状态 / 麦克风权限 / 实际 onerror 错误码，即可区分"浏览器/网络问题"与"代码问题"。**Play/iOS 线复用**：任何 Web 能力（相机/麦克风/定位）真机排障先做这种"裸浏览器 vs 宿主 WebView"对照页。
+
+---
+
 ## 9. 相关文档
 
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。

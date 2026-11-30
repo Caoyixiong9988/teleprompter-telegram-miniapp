@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ScriptDeck 语音跟随 · 环境自检</title>
+<style>
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;max-width:680px;margin:32px auto;padding:0 18px;color:#1f2430;line-height:1.6}
+  h1{font-size:21px;margin:0 0 6px}
+  .sub{color:#667085;font-size:13px;margin-bottom:22px}
+  .row{display:flex;align-items:center;gap:10px;padding:11px 14px;border:1px solid #e4e7ec;border-radius:10px;margin-bottom:9px;background:#fff}
+  .tag{font-size:12px;font-weight:700;padding:2px 8px;border-radius:6px;min-width:52px;text-align:center}
+  .ok{background:#e7f6ec;color:#067647}.bad{background:#fee4e2;color:#b42318}.warn{background:#fffaeb;color:#b54708}.info{background:#eff4ff;color:#3538cd}
+  .desc{flex:1;font-size:14px}
+  button{font-size:15px;font-weight:600;padding:11px 20px;border:none;border-radius:10px;background:#3538cd;color:#fff;cursor:pointer;margin:6px 8px 6px 0}
+  button:disabled{background:#98a2b3;cursor:not-allowed}
+  #log{margin-top:16px;background:#101828;color:#d0d5dd;font:12px/1.7 ui-monospace,monospace;padding:14px;border-radius:10px;min-height:120px;white-space:pre-wrap;word-break:break-all}
+  .hint{font-size:13px;color:#667085;margin-top:14px;border-left:3px solid #f79009;padding-left:10px}
+</style>
+</head>
+<body>
+<h1>语音跟随 · 环境自检</h1>
+<div class="sub">这个页面只检测你的浏览器和麦克风，不上传任何声音，也不需要登录。</div>
+
+<div id="rows"></div>
+
+<button id="btnMic">测试麦克风（说 5 秒）</button>
+<button id="btnClear">清空日志</button>
+
+<div id="log">事件日志会显示在这里…</div>
+
+<div class="hint">
+  <b>怎么用：</b>先在 Chrome 里直接打开本页跑一次（这是"裸浏览器"环境）；再在 Telegram 网页版的 Mini App 里跑同样的自检（嵌入式环境）。两处结果对比，就能判断是浏览器/网络问题，还是 Telegram iframe 限制。
+</div>
+
+<script>
+const logEl = document.getElementById('log');
+function log(s){
+  const t = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  logEl.textContent += '\n[' + t + '] ' + s;
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function row(tag, cls, desc){
+  const d = document.createElement('div');
+  d.className = 'row';
+  d.innerHTML = '<span class="tag ' + cls + '">' + tag + '</span><span class="desc">' + desc + '</span>';
+  document.getElementById('rows').appendChild(d);
+}
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+row(SR ? 'OK' : 'FAIL', SR ? 'ok' : 'bad',
+  '语音识别 API：' + (SR ? '可用（' + (window.webkitSpeechRecognition ? 'webkitSpeechRecognition' : 'SpeechRecognition') + '）' : '不可用 → 换 Chrome / Edge 桌面版，iOS Safari 不支持'));
+
+row(window.isSecureContext ? 'OK' : 'FAIL', window.isSecureContext ? 'ok' : 'bad',
+  '安全上下文：' + (window.isSecureContext ? '正常（HTTPS 或 localhost）' : '异常 → 语音识别要求 HTTPS'));
+
+const inIframe = window.self !== window.top;
+row(inIframe ? 'NOTE' : 'OK', inIframe ? 'warn' : 'ok',
+  '运行环境：' + (inIframe ? '嵌入式 iframe（麦克风受 allow="microphone" 策略限制，可能是失败原因）' : '独立页面（无 iframe 权限限制）'));
+
+row(navigator.onLine ? 'OK' : 'FAIL', navigator.onLine ? 'ok' : 'bad',
+  '网络连通：' + (navigator.onLine ? '在线' : '离线 → Chrome 语音识别需要联网到 Google 服务'));
+
+if (navigator.permissions && navigator.permissions.query) {
+  navigator.permissions.query({ name: 'microphone' }).then(function (p) {
+    const map = { granted: ['OK','ok','已授权'], denied: ['FAIL','bad','被拒绝 → 点地址栏左侧图标 → 网站设置 → 麦克风 → 允许'], prompt: ['NOTE','warn','尚未询问 → 点测试按钮时会弹权限框，请允许'] };
+    const m = map[p.state] || ['NOTE','info','无法查询'];
+    row(m[0], m[1], '麦克风权限：' + m[2]);
+  }).catch(function(){ row('NOTE','info','麦克风权限：浏览器不支持查询，请点测试按钮观察'); });
+} else {
+  row('NOTE','info','麦克风权限：浏览器不支持 Permissions API，请点测试按钮观察');
+}
+
+const ERR = {
+  'not-allowed': '麦克风权限被拒绝（或 iframe 未允许 microphone）',
+  'service-not-allowed': '识别服务被禁止（权限被永久拒绝，或嵌入式页面策略限制）',
+  'network': '网络失败 —— Chrome 识别需连 Google 服务器，国内常被墙（这是最常见原因）',
+  'no-speech': '没检测到语音（请靠近麦克风说话）',
+  'audio-capture': '麦克风打不开（设备被占用 / 没有输入设备）',
+  'aborted': '识别被中断',
+  'language-not-supported': '语言不支持',
+  'bad-grammar': '语法错误'
+};
+
+let recog = null;
+document.getElementById('btnMic').addEventListener('click', function () {
+  if (!SR) { log('无法测试：当前浏览器没有 SpeechRecognition API'); return; }
+  logEl.textContent = '事件日志：';
+  try {
+    recog = new SR();
+    recog.lang = 'zh-CN';
+    recog.continuous = false;
+    recog.interimResults = true;
+    log('构造识别器成功');
+    recog.onstart = function(){ log('onstart — 识别已启动，请说话'); };
+    recog.onspeechstart = function(){ log('onspeechstart — 检测到声音'); };
+    recog.onresult = function(e){
+      let txt = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) txt += e.results[i][0].transcript;
+      log('onresult — 识别到：' + JSON.stringify(txt));
+    };
+    recog.onerror = function(e){
+      log('onerror — ' + e.error + '：' + (ERR[e.error] || '未知错误'));
+    };
+    recog.onend = function(){ log('onend — 本次识别结束'); };
+    recog.start();
+    log('已调用 start()，等待浏览器权限弹窗…');
+    setTimeout(function(){ try { recog.stop(); } catch(e){} }, 5000);
+  } catch (e) {
+    log('异常：' + e.name + ' ' + e.message);
+  }
+});
+document.getElementById('btnClear').addEventListener('click', function(){ logEl.textContent = '事件日志：'; });
+</script>
+</body>
+</html>

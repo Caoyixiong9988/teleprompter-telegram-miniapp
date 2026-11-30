@@ -593,6 +593,43 @@ const textExportFallback = await (async function () {
 })();
 console.log('39) Telegram 内导出 SRT/TXT 有可见交付+复制/分享兜底(真机bug回归):', textExportFallback ? '✅' : '❌');
 
-const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32 && race && tomb && importKeep && titleEmpty && storageFull && settingsTopDone && textExportFallback;
+// ---- 真机 bug 回归 40：语音识别失败必须可见，不再静默"点了没反应" ----
+const voiceErrors = await (async function () {
+  const rd = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.com/', virtualConsole: new VirtualConsole() });
+  const w = rd.window;
+  await new Promise(r => setTimeout(r, 200));
+  try {
+    // 七语错误键齐全
+    const keys = ['voiceErrNotAllowed','voiceErrServiceNotAllowed','voiceErrNetwork','voiceErrNoSpeech','voiceErrAudioCapture','voiceErrAborted','voiceErrGeneric'];
+    const i18nOk = w.eval(`['zh','en','de','fr','ja','ko','ru'].every(l => ${JSON.stringify(keys)}.every(k => !!I18N[l][k]))`);
+    if (!i18nOk) return false;
+
+    const o = w.eval(`(function(){
+      state.isPro = true;
+      const statuses = [];
+      // 1) 权限错误：显示可读提示 + 停止 + 提示保留
+      showVoiceError('not-allowed');
+      statuses.push({ status: document.getElementById('voiceStatus').textContent,
+                      want: voiceErrorText('not-allowed'), sticky: voiceStickyError });
+      // 2) 首次结果前不判静音（权限/网络失败时页面不该 1.2 秒就停回去）
+      voiceFollowing = true; voiceHasResult = false; playing = true;
+      voiceLastSpeechAt = Date.now() - VOICE_SILENCE_MS - 100;
+      voiceSilenceCheck();
+      const noEarlyPause = playing === true;
+      // 3) 有结果后仍按静音暂停
+      voiceHasResult = true; voiceSilenceCheck();
+      const pausesAfterResult = playing === false;
+      voiceFollowing = false;
+      // 4) 未知错误码回退到通用文案且不抛
+      voiceErrorText('weird_code');
+      return { statuses, noEarlyPause, pausesAfterResult };
+    })()`);
+    return o && o.noEarlyPause && o.pausesAfterResult &&
+      o.statuses[0].status === o.statuses[0].want && o.statuses[0].sticky === true;
+  } catch (e) { return false; }
+})();
+console.log('40) 语音识别错误可见 + 首次结果前不误暂停(真机bug回归):', voiceErrors ? '✅' : '❌');
+
+const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32 && race && tomb && importKeep && titleEmpty && storageFull && settingsTopDone && textExportFallback && voiceErrors;
 console.log('总体:', allOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(allOk ? 0 : 1);

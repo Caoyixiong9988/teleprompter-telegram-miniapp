@@ -1195,6 +1195,13 @@ const I18N = {
   exportCopy:"复制全文",
   exportCopyOk:"全文已复制，可粘贴到备忘录或聊天",
   exportShare:"分享文件",
+  voiceErrNotAllowed:"麦克风权限被拒绝。请点浏览器地址栏左侧图标 → 网站设置 → 允许麦克风，然后重试。",
+  voiceErrServiceNotAllowed:"识别服务被禁止：网页版 Telegram 的嵌入式页面可能未开放麦克风。建议用手机 Chrome 直接打开本页测试。",
+  voiceErrNetwork:"识别服务连不上：Chrome 需要访问 Google 服务器，国内网络常被阻断。这不是代码问题。",
+  voiceErrNoSpeech:"没听到说话，请靠近麦克风继续朗读。",
+  voiceErrAudioCapture:"打不开麦克风，可能被其他程序占用，或系统没有输入设备。",
+  voiceErrAborted:"识别被中断，可重新点开始。",
+  voiceErrGeneric:"识别出错：{code}，可重新点开始。",
   voiceTitle:"语音跟随",
   voiceHint:"开启后用你的声音控制滚动：说话时文字随语速推进，停顿即暂停。",
   voiceNeedPro:"语音跟随为 Pro 权益，请先开通 Pro。",
@@ -1452,6 +1459,13 @@ const I18N = {
   exportCopy:"Copy all",
   exportCopyOk:"Copied - paste it into Notes or a chat",
   exportShare:"Share file",
+  voiceErrNotAllowed:"Microphone permission denied. Click the icon left of the address bar, allow microphone, then retry.",
+  voiceErrServiceNotAllowed:"Speech service blocked: Telegram Web may not grant mic access inside embedded pages. Try opening this page directly in Chrome on your phone.",
+  voiceErrNetwork:"Speech service unreachable: Chrome needs Google servers, often blocked in mainland China. This is not a code bug.",
+  voiceErrNoSpeech:"No speech detected. Move closer to the microphone and keep reading.",
+  voiceErrAudioCapture:"Cannot open microphone - it may be in use by another app, or no input device exists.",
+  voiceErrAborted:"Recognition was interrupted. Tap Start again.",
+  voiceErrGeneric:"Recognition error: {code}. Tap Start again.",
   voiceTitle:"Voice Follow",
   voiceHint:"When on, your voice controls the scroll: text advances with your speaking pace and pauses when you stop.",
   voiceNeedPro:"Voice Follow is a Pro benefit. Please unlock Pro first.",
@@ -1722,6 +1736,13 @@ const I18N = {
   exportCopy:'Alles kopieren',
   exportCopyOk:'Kopiert – in Notizen oder einen Chat einfügen',
   exportShare:'Datei teilen',
+  voiceErrNotAllowed:'Mikrofonberechtigung verweigert. Bitte in der Adressleiste das Symbol anklicken, Mikrofon erlauben und erneut versuchen.',
+  voiceErrServiceNotAllowed:'Spracherkennung blockiert: Telegram Web gibt eingebetteten Seiten evt. keinen Mikrofonzugriff. Bitte die Seite direkt in Chrome auf dem Handy öffnen.',
+  voiceErrNetwork:'Sprachdienst nicht erreichbar: Chrome benötigt Google-Server, die in Festland-China oft blockiert sind. Kein Code-Fehler.',
+  voiceErrNoSpeech:'Keine Sprache erkannt. Näher ans Mikrofon gehen und weiterlesen.',
+  voiceErrAudioCapture:'Mikrofon kann nicht geöffnet werden - vielleicht von einer anderen App belegt oder kein Eingabegerät vorhanden.',
+  voiceErrAborted:'Erkennung unterbrochen. Erneut auf Start tippen.',
+  voiceErrGeneric:'Erkennungsfehler: {code}. Erneut auf Start tippen.',
   voiceTitle:'Sprachführung',
   voiceHint:'Nach dem Einschalten steuert deine Stimme das Scrollen: Beim Sprechen läuft der Text mit, bei Pausen hält er an.',
   voiceNeedPro:'Sprachführung ist eine Pro-Funktion. Bitte zuerst Pro aktivieren.',
@@ -1992,6 +2013,13 @@ const I18N = {
   exportCopy:'Copier tout',
   exportCopyOk:'Copié — collez-le dans Notes ou un chat',
   exportShare:'Partager le fichier',
+  voiceErrNotAllowed:'Autorisation micro refusée. Cliquez sur l’icône à gauche de la barre d’adresse, autorisez le micro, puis réessayez.',
+  voiceErrServiceNotAllowed:'Service de reconnaissance bloqué : Telegram Web n’autorise peut-être pas le micro dans les pages intégrées. Essayez d’ouvrir cette page directement dans Chrome sur mobile.',
+  voiceErrNetwork:'Service de reconnaissance inaccessible : Chrome a besoin des serveurs Google, souvent bloqués en Chine continentale. Ce n’est pas un bug de code.',
+  voiceErrNoSpeech:'Aucune parole détectée. Rapprochez-vous du micro et continuez à lire.',
+  voiceErrAudioCapture:'Impossible d’ouvrir le micro - peut-être utilisé par une autre application, ou aucun périphérique d’entrée.',
+  voiceErrAborted:'Reconnaissance interrompue. Appuyez à nouveau sur Démarrer.',
+  voiceErrGeneric:'Erreur de reconnaissance : {code}. Appuyez à nouveau sur Démarrer.',
   voiceTitle:'Guidage vocal',
   voiceHint:'Une fois activé, votre voix contrôle le défilement : le texte avance quand vous parlez et s’arrête quand vous pausez.',
   voiceNeedPro:'Le guidage vocal est une fonction Pro. Activez d’abord Pro.',
@@ -2249,6 +2277,13 @@ const I18N = {
   exportCopy:"全文をコピー",
   exportCopyOk:"コピーしました。メモやチャットに貼り付けてください",
   exportShare:"ファイルを共有",
+  voiceErrNotAllowed:"マイクの権限が拒否されました。アドレスバーの左のアイコンをタップしてマイクを許可し、もう一度お試しください。",
+  voiceErrServiceNotAllowed:"音声認識サービスがブロックされています：Telegram Web は埋め込みページにマイク権限を与えない場合があります。スマホの Chrome でこのページを直接開いてお試しください。",
+  voiceErrNetwork:"音声認識サービスに接続できません：Chrome は Google サーバーが必要で、中国本土では遮断されることがよくあります。コードの問題ではありません。",
+  voiceErrNoSpeech:"音声が検出されませんでした。マイクに近づいて読み続けてください。",
+  voiceErrAudioCapture:"マイクを開けません。他のアプリが使用中か、入力デバイスがない可能性があります。",
+  voiceErrAborted:"認識が中断されました。もう一度「開始」をタップしてください。",
+  voiceErrGeneric:"認識エラー：{code}。もう一度「開始」をタップしてください。",
   voiceTitle:"音声追従",
   voiceHint:"オンにすると声でスクロールを制御します。話す速さに合わせて進み、止めれば止まります。",
   voiceNeedPro:"音声追従は Pro の機能です。先に Pro をご利用ください。",
@@ -2506,6 +2541,13 @@ const I18N = {
   exportCopy:"전체 복사",
   exportCopyOk:"복사했습니다. 메모나 채팅에 붙여넣으세요",
   exportShare:"파일 공유",
+  voiceErrNotAllowed:"마이크 권한이 거부되었습니다. 주소창 왼쪽 아이콘을 눌러 마이크를 허용한 뒤 다시 시도하세요.",
+  voiceErrServiceNotAllowed:"음성 인식 서비스가 차단되었습니다: Telegram Web이 임베디드 페이지에 마이크 권한을 주지 않을 수 있습니다. 휴대폰 Chrome에서 이 페이지를 직접 열어 보세요.",
+  voiceErrNetwork:"음성 인식 서비스에 연결할 수 없습니다: Chrome은 Google 서버가 필요하며 중국 본토에서는 자주 차단됩니다. 코드 문제가 아닙니다.",
+  voiceErrNoSpeech:"음성이 감지되지 않았습니다. 마이크에 가까이 가서 계속 읽어 주세요.",
+  voiceErrAudioCapture:"마이크를 열 수 없습니다. 다른 앱이 사용 중이거나 입력 장치가 없을 수 있습니다.",
+  voiceErrAborted:"인식이 중단되었습니다. '시작'을 다시 누르세요.",
+  voiceErrGeneric:"인식 오류: {code}. '시작'을 다시 누르세요.",
   voiceTitle:"음성 추적",
   voiceHint:"켜면 목소리로 스크롤을 제어합니다. 말하는 속도에 맞춰 진행되고 멈추면 멈춥니다.",
   voiceNeedPro:"음성 추적은 Pro 혜택입니다. 먼저 Pro를 이용해 주세요.",
@@ -2763,6 +2805,13 @@ const I18N = {
   exportCopy:"Копировать всё",
   exportCopyOk:"Скопировано — вставьте в заметки или чат",
   exportShare:"Поделиться файлом",
+  voiceErrNotAllowed:'Доступ к микрофону запрещён. Нажмите значок слева от адресной строки, разрешите микрофон и повторите попытку.',
+  voiceErrServiceNotAllowed:'Служба распознавания заблокирована: Telegram Web может не давать доступ к микрофону во встроенных страницах. Откройте эту страницу напрямую в Chrome на телефоне.',
+  voiceErrNetwork:'Служба распознавания недоступна: Chrome использует серверы Google, которые часто блокируются в материковом Китае. Это не ошибка кода.',
+  voiceErrNoSpeech:'Речь не обнаружена. Подойдите ближе к микрофону и продолжайте читать.',
+  voiceErrAudioCapture:'Не удалось открыть микрофон — возможно, он занят другим приложением или нет устройства ввода.',
+  voiceErrAborted:'Распознавание прервано. Нажмите «Начать» снова.',
+  voiceErrGeneric:'Ошибка распознавания: {code}. Нажмите «Начать» снова.',
   voiceTitle:"Прокрутка за голосом",
   voiceHint:"Когда включено, голос управляет прокруткой: текст идёт в темпе вашей речи и останавливается, когда вы молчите.",
   voiceNeedPro:"Прокрутка за голосом — функция Pro. Сначала оформите Pro.",
@@ -4267,6 +4316,9 @@ let voiceLastSpeechAt = 0;      // 最近一次识别到语音的时间戳（用
 let voiceRecog = null;          // createSpeechRecognition 返回的控制器
 let voiceSilenceTimer = null;   // 停顿检测定时器
 let voiceWindow = [];           // 滑动窗口：{ t, units } 用于估算瞬时语速
+let voiceHasResult = false;     // 本次是否收到过识别结果（未收到前不判静音）
+let voiceRetryCount = 0;        // 网络错误重试计数（有限次）
+let voiceStickyError = false;   // 是否有需要保留的错误提示（不被 renderVoiceUI 的 idle 覆盖）
 const VOICE_BASE_WPM = 150;     // 基准语速（en/ko/ru 按词计）；zh/ja 按字计，基准另算
 const VOICE_SILENCE_MS = 1200;  // 静音超过该值即暂停滚动（"停顿即暂停"）
 const VOICE_MIN_PX = 5, VOICE_MAX_PX = 400; // 与 speech-follow.js 一致的边界
@@ -5311,14 +5363,39 @@ function renderVoiceUI(){
     toggle.textContent = voiceFollowing ? t('voiceStop')
       : (unsupported ? t('voiceUnavailable') : t('voiceStart'));
   }
-  if (!voiceFollowing) setVoiceStatus(unsupported ? t('voiceStatusUnsupported') : t('voiceStatusIdle'));
+  // 出错停止后保留错误提示，不要被通用 idle 覆盖（真机 debug：错误一闪而过等于没提示）
+  if (!voiceFollowing && !voiceStickyError) setVoiceStatus(unsupported ? t('voiceStatusUnsupported') : t('voiceStatusIdle'));
   const voiceBtn = document.getElementById('btnVoice');
   if (voiceBtn) voiceBtn.title = (unsupported && ios) ? t('voiceIosHint') : t('voiceTitle');
 }
+/* Web Speech 错误码 → 用户可读提示（真机 debug：旧实现 onerror 静默 restart，
+   权限/网络失败时界面零反馈，用户只看到"点了没反应"）。 */
+const VOICE_FATAL_ERRORS = { 'not-allowed':1, 'service-not-allowed':1, 'audio-capture':1 };
+function voiceErrorText(code){
+  const key = ({
+    'not-allowed':'voiceErrNotAllowed', 'service-not-allowed':'voiceErrServiceNotAllowed',
+    'network':'voiceErrNetwork', 'no-speech':'voiceErrNoSpeech',
+    'audio-capture':'voiceErrAudioCapture', 'aborted':'voiceErrAborted'
+  })[code] || 'voiceErrGeneric';
+  return fmt(t(key), { code: code || 'unknown' });
+}
+function showVoiceError(code){
+  voiceStickyError = true;
+  setVoiceStatus(voiceErrorText(code));
+  const tip = document.getElementById('voiceTip');
+  if (tip) tip.textContent = voiceErrorText(code);
+  // 状态写在面板里，用户关掉面板再打开仍能看到，不会"消失得无影无踪"
+  console.warn('[ScriptDeck voice] recognition error:', code);
+}
+
 function voiceOnResult(res){
   const now = Date.now();
   const units = voiceCountUnits(res && res.transcript);
   if (units <= 0) return;
+  voiceHasResult = true; // 首次拿到识别结果：此前不判静音，避免启动慢/网络延迟被误暂停
+  voiceStickyError = false;
+  const tip = document.getElementById('voiceTip');
+  if (tip) tip.textContent = '';
   voiceWindow.push({ t: now, units: units });
   voiceLastSpeechAt = now;
   const cutoff = now - 3000;
@@ -5335,6 +5412,9 @@ function voiceOnResult(res){
 }
 function voiceSilenceCheck(){
   if (!voiceFollowing) return;
+  // 关键修复：还没收到过任何识别结果时不判静音。否则权限/网络失败、或用户
+  // 还没开口的 1.2 秒里就会被 pause，页面刚动一下就停回原位，表现为"完全没跟随"。
+  if (!voiceHasResult) return;
   const now = Date.now();
   if (playing && (now - voiceLastSpeechAt) > VOICE_SILENCE_MS){
     setPlaying(false, true); // 语音停顿等同手动暂停，高亮定格在当前词
@@ -5355,27 +5435,55 @@ function startVoiceFollow(){
   voiceFollowing = true;
   voiceScrollPx = null;
   voiceWindow = [];
+  voiceHasResult = false;
+  voiceRetryCount = 0;
+  voiceStickyError = false;
   voiceLastSpeechAt = Date.now();
+  const tip = document.getElementById('voiceTip');
+  if (tip) tip.textContent = '';
+  setVoiceStatus(t('voiceStatusIdle'));
   setPlaying(true);
   voiceRecog = createSpeechRecognition({
     lang: voiceLangCode(),
     onResult: voiceOnResult,
-    onError: function(){ if (voiceFollowing && voiceRecog) try { voiceRecog.start(); } catch(e){} },
-    onEnd: function(){ if (voiceFollowing && voiceRecog) try { voiceRecog.start(); } catch(e){} }
+    onError: function(e){
+      if (!voiceFollowing) return;
+      const code = (e && e.error) || 'unknown';
+      showVoiceError(code);
+      // 致命错误（权限/设备）立即停止，不再无意义重启刷屏
+      if (VOICE_FATAL_ERRORS[code]){ stopVoiceFollow(true); showVoiceError(code); return; }
+      // 网络错误重试有限次，之后停下并保留提示，避免无限循环
+      if (code === 'network'){
+        voiceRetryCount++;
+        if (voiceRetryCount >= 3){ stopVoiceFollow(true); showVoiceError(code); return; }
+      }
+      if (voiceFollowing && voiceRecog) try { voiceRecog.start(); } catch(e){}
+    },
+    onEnd: function(){
+      // 只有非致命状态才自动续跑；已停止/出错时不再重启
+      if (!voiceFollowing || !voiceRecog) return;
+      try { voiceRecog.start(); } catch(e){}
+    }
   });
-  if (voiceRecog) voiceRecog.start();
+  if (!voiceRecog){
+    stopVoiceFollow(true);
+    showVoiceError('service-not-allowed');
+    return;
+  }
+  voiceRecog.start();
   if (voiceSilenceTimer) clearInterval(voiceSilenceTimer);
   voiceSilenceTimer = setInterval(voiceSilenceCheck, 250);
   renderVoiceUI();
 }
-function stopVoiceFollow(){
+function stopVoiceFollow(keepStatus){
   if (!voiceFollowing && !voiceRecog) return;
   voiceFollowing = false;
   if (voiceSilenceTimer){ clearInterval(voiceSilenceTimer); voiceSilenceTimer = null; }
   if (voiceRecog){ try { voiceRecog.stop(); } catch(e){} voiceRecog = null; }
   voiceScrollPx = null; voiceWindow = [];
   setPlaying(false);
-  setVoiceStatus(t('voiceStatusIdle'));
+  // 致命错误停止时保留错误提示，用户关面板再打开仍看得到原因
+  if (!keepStatus) setVoiceStatus(t('voiceStatusIdle'));
   renderVoiceUI();
 }
 
