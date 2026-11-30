@@ -477,6 +477,29 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 ---
 
+### 8.25 真机第五轮 3 项：导入吃掉输入、标题删空被回填、存储写满静默失败（2026-11-30）
+
+#### 8.25.1 导入吃掉已输入内容：textarea 光标不在 DOM Selection 里
+- **现象**：设置页 textarea 写了字 → 点「从文件导入讲稿」→ 文件导入成功但已输入内容没了。
+- **根因**：`captureImportCaret()` 只用 `window.getSelection()` 抓 `scrollText`（contenteditable）的 DOM Range。textarea 的内部光标只有 `selectionStart/End`，DOM Selection API 对它无效 → 误判「无光标」→ 走 `writeImportIntoActiveScript()` 整篇覆盖。
+- **修法**：在 mousedown/touchstart 时用 `document.activeElement === setScript` 判断用户在哪个输入区，单独记 `importTextareaCaret = {start,end}`；textarea 的 input/keyup/click/select 持续刷新光标（防焦点已转移）；导入时新增 `insertImportedTextIntoTextarea()` 走字符串切片插入并保留原文。
+- **踩坑**：`commitImportedEdit()` 只更新数据模型 + textarea，**不更新提词区 DOM**（其他调用方各自更新）。新插入路径必须自己补 `scrollText.textContent = merged`，否则界面显示旧稿、state 是新稿，播放时读到不一致内容。回归测试抓到了这个次要 bug。
+- **通用判据**：contenteditable 用 DOM Range，textarea/input 用 selectionStart/End——两者光标体系不同，任何「记住光标再插回」的功能都要按元素类型分别处理。
+
+#### 8.25.2 标题删空后被回填「新讲稿」：显示函数被误用于输入框
+- **现象**：新建讲稿 → 删掉默认标题 → 输入新名字 → 变成「新讲稿XXX」。
+- **根因**：`scriptTitleOf(s)` 是**显示函数**，对空标题回退成 `t('scriptNewTitle')`。云同步 800ms 后 `syncScripts()` 调 `loadActiveIntoEditor()`，用它把回退值**写回可编辑输入框** → 用户删空的标题被重新填回，接着输入就拼在后面。切语言走 `refreshScriptTitles()` 同理。
+- **修法**：新增 `scriptTitleInputValue(s)`——`titleKind==='custom'` 且空标题时返回 `''`（保持空），只在输入框用它；列表/主标题仍用 `scriptTitleOf()` 保留占位名。两处回填点（loadActiveIntoEditor / refreshScriptTitles）都改用新函数。
+- **通用判据**：「显示用占位文案」和「可编辑输入框的值」必须分开两个函数。把显示函数的结果写回输入框，就会制造用户删不掉的内容。
+
+#### 8.25.3 localStorage 写满静默失败 + 测试键数硬编码连锁
+- **现象**：用户问「讲稿存哪、手机存储不够会不会报错」——查代码发现 `saveState()` 的 `catch(e){}` 是空的，写满（QuotaExceededError）时静默吞掉，用户以为存上了实际一直丢。
+- **修法**：catch 里加 `storageWarned` 一次性节流 + `toast(t('storageFull'))`，七语各加 1 个键；恢复正常后重置标志允许再次提示。
+- **连锁坑**：新增 i18n 键后，4 处硬编码「各 260 键」的断言全挂（p3-payments/test-checkout.mjs、p8-import/test-import.mjs、p9-quota/test-quota.mjs、verify-ios-editor.mjs）。**每加一个 i18n 键，必须全仓搜 `260`/键数断言同步更新**；`verify-ios-editor.mjs` 里还有坐标/正则的 260，别误改。
+- **讲稿存储口径**：讲稿存在浏览器 localStorage（键 `teleprompter_state_v1`），不是手机文件系统目录；开云同步后云端 D1 也有一份。免费版最多 3 篇，Pro 不限量。
+
+---
+
 ## 9. 相关文档
 
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。

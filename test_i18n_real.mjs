@@ -481,6 +481,68 @@ const tomb = await (async function () {
 })();
 console.log('34) 点×删除后云端旧快照不回拉副本(墓碑):', tomb ? '✅' : '❌');
 
-const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32 && race && tomb;
+// ---- 真机 bug 回归 35：设置页 textarea 写字后导入，内容必须保留、文件插到光标处 ----
+const importKeep = await (async function () {
+  const rd = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.com/', virtualConsole: new VirtualConsole() });
+  const w = rd.window;
+  await new Promise(r => setTimeout(r, 200));
+  try {
+    const o = await w.eval(`(function(){
+      const ta = document.getElementById('setScript');
+      // 走真实 input 事件路径：textarea 内容会同步到 state + scrollText（与真机一致）
+      ta.value = 'AAAAAA';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      ta.selectionStart = ta.selectionEnd = 3; // 光标在第 3 个 A 后
+      importTextareaCaret = { start: 3, end: 3 }; // 模拟 captureImportCaret 抓到 textarea 光标
+      const ok = insertImportedTextIntoTextarea('文件');
+      return { ok: ok, content: activeScript().content, ta: ta.value,
+               scroll: document.getElementById('scrollText').textContent };
+    })()`);
+    return o && o.ok === true && o.content === 'AAA文件AAA' && o.ta === 'AAA文件AAA' && o.scroll === 'AAA文件AAA';
+  } catch (e) { return false; }
+})();
+console.log('35) textarea 写字后导入保留原内容(真机bug回归):', importKeep ? '✅' : '❌');
+
+// ---- 真机 bug 回归 36：用户删空标题后，scriptTitleInputValue 必须保持空、不被回退成「新讲稿」----
+const titleEmpty = await (async function () {
+  const rd = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.com/', virtualConsole: new VirtualConsole() });
+  const w = rd.window;
+  await new Promise(r => setTimeout(r, 200));
+  try {
+    const o = await w.eval(`(function(){
+      state.scripts=[{id:'x',title:'',titleKind:'custom',content:'',updatedAt:1,cloudId:1}];
+      state.activeScriptId='x';
+      const st = document.getElementById('setScriptTitle');
+      loadActiveIntoEditor();          // 模拟云同步完成后的重载
+      const afterReload = st.value;
+      refreshScriptTitles();           // 模拟切语言后的刷新
+      return { input: afterReload, afterLang: st.value,
+               listLabel: scriptTitleOf(activeScript()), want: t('scriptNewTitle') };
+    })()`);
+    return o && o.input === '' && o.afterLang === '' && o.listLabel === o.want;
+  } catch (e) { return false; }
+})();
+console.log('36) 删空标题后云同步/切语言不回填新讲稿(真机bug回归):', titleEmpty ? '✅' : '❌');
+
+// ---- 回归 37：localStorage 写满时给出提示（storageFull 七语齐全由 p6 保证）----
+const storageFull = await (async function () {
+  const rd = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.com/', virtualConsole: new VirtualConsole() });
+  const w = rd.window;
+  await new Promise(r => setTimeout(r, 200));
+  try {
+    const o = await w.eval(`(function(){
+      storageWarned = false;
+      const orig = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(){ throw new DOMException('quota','QuotaExceededError'); };
+      try { saveState(); } finally { Storage.prototype.setItem = orig; }
+      return { warned: storageWarned, toast: document.getElementById('toast').textContent,
+               want: t('storageFull') };
+    })()`);
+    return o && o.warned === true && o.toast === o.want;
+  } catch (e) { return false; }
+})();
+console.log('37) 存储写满时提示用户(容量失败回归):', storageFull ? '✅' : '❌');
+
+const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32 && race && tomb && importKeep && titleEmpty && storageFull;
 console.log('总体:', allOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(allOk ? 0 : 1);

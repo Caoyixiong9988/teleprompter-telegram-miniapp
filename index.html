@@ -949,6 +949,7 @@ const I18N = {
   importFailType:"不支持的文件类型，请用 TXT / DOC / DOCX 等文本格式",
   importFailSize:"文件过大（上限 2 MB），请拆分后再导入",
   importFailParse:"文件解析失败，请另存为 .txt 或 .docx 后重试",
+  storageFull:"设备存储空间不足，讲稿无法保存。请删除部分讲稿，或关闭云同步后重试；重要讲稿请先导出备份。",
   importFailLocked:"这个文档设了打开密码，请先取消密码保护再导入",
   importFailBig:"内容过长，请拆分后再导入",
   importFailUnsupported:"当前设备无法解析该格式，请另存为 .txt 后导入",
@@ -1201,6 +1202,7 @@ const I18N = {
   importFailType:"Unsupported file type. Use TXT, DOC or DOCX.",
   importFailSize:"File too large (2 MB limit). Split it and try again.",
   importFailParse:"Could not read this file. Save as .txt or .docx and retry.",
+  storageFull:"Device storage is full; scripts cannot be saved. Delete some scripts or turn off Cloud Sync and retry. Export a backup of important scripts first.",
   importFailLocked:"This document is password-protected. Remove the password, then import it.",
   importFailBig:"Text too long. Split it and try again.",
   importFailUnsupported:"This device cannot read that format. Save as .txt and import again.",
@@ -1466,6 +1468,7 @@ const I18N = {
   importFailType:'Dateityp nicht unterstützt. Bitte TXT, DOC oder DOCX verwenden.',
   importFailSize:'Datei zu groß (max. 2 MB). Bitte aufteilen und erneut importieren.',
   importFailParse:'Datei konnte nicht gelesen werden. Bitte als .txt oder .docx speichern und erneut versuchen.',
+  storageFull:'Gerätespeicher ist voll; Skripte können nicht gespeichert werden. Löschen Sie einige Skripte oder deaktivieren Sie die Cloud-Synchronisierung und versuchen Sie es erneut. Exportieren Sie vorher wichtige Skripte als Sicherung.',
   importFailLocked:'Dieses Dokument ist passwortgeschützt. Bitte den Schutz entfernen und erneut importieren.',
   importFailBig:'Inhalt zu lang. Bitte aufteilen und erneut importieren.',
   importFailUnsupported:'Dieses Gerät kann das Format nicht verarbeiten. Bitte als .txt speichern und importieren.',
@@ -1731,6 +1734,7 @@ const I18N = {
   importFailType:'Type de fichier non pris en charge. Utilisez TXT, DOC ou DOCX.',
   importFailSize:'Fichier trop volumineux (2 Mo max). Divisez-le puis réessayez.',
   importFailParse:'Impossible de lire le fichier. Enregistrez-le en .txt ou .docx puis réessayez.',
+  storageFull:'Espace de stockage insuffisant ; les scripts ne peuvent pas être enregistrés. Supprimez des scripts ou désactivez la synchronisation cloud, puis réessayez. Exportez d’abord une sauvegarde des scripts importants.',
   importFailLocked:'Ce document est protégé par mot de passe. Retirez la protection, puis réimportez-le.',
   importFailBig:'Contenu trop long. Divisez-le puis réessayez.',
   importFailUnsupported:'Cet appareil ne peut pas traiter ce format. Enregistrez le fichier en .txt puis importez-le.',
@@ -1983,6 +1987,7 @@ const I18N = {
   importFailType:"対応していないファイル形式です。TXT / DOC / DOCX をご利用ください",
   importFailSize:"ファイルが大きすぎます（上限 2 MB）。分割して再度お試しください",
   importFailParse:"ファイルを読み込めませんでした。.txt または .docx で保存し直してください",
+  storageFull:"端末のストレージ容量が不足しており、原稿を保存できません。原稿を削除するか、クラウド同期をオフにしてからお試しください。重要な原稿は先に書き出してバックアップしてください。",
   importFailLocked:"この文書はパスワードで保護されています。保護を解除してから読み込んでください",
   importFailBig:"文字数が多すぎます。分割して再度お試しください",
   importFailUnsupported:"この端末ではその形式を読み込めません。.txt で保存し直してください",
@@ -2235,6 +2240,7 @@ const I18N = {
   importFailType:"지원하지 않는 파일 형식입니다. TXT / DOC / DOCX를 사용해 주세요",
   importFailSize:"파일이 너무 큽니다(최대 2 MB). 나누어 다시 시도해 주세요",
   importFailParse:"파일을 읽을 수 없습니다. .txt 또는 .docx로 다시 저장해 주세요",
+  storageFull:"기기 저장 공간이 부족해 대본을 저장할 수 없습니다. 대본을 삭제하거나 클라우드 동기화를 끈 후 다시 시도해 주세요. 중요한 대본은 먼저 내보내 백업해 주세요.",
   importFailLocked:"이 문서는 비밀번호로 보호되어 있습니다. 보호를 해제한 뒤 다시 가져와 주세요",
   importFailBig:"내용이 너무 깁니다. 나누어 다시 시도해 주세요",
   importFailUnsupported:"이 기기에서는 해당 형식을 읽을 수 없습니다. .txt로 저장해 주세요",
@@ -2487,6 +2493,7 @@ const I18N = {
   importFailType:"Неподдерживаемый формат. Используйте TXT, DOC или DOCX",
   importFailSize:"Файл слишком большой (лимит 2 МБ). Разделите его",
   importFailParse:"Не удалось прочитать файл. Сохраните как .txt или .docx",
+  storageFull:"На устройстве не хватает места: сценарии не сохраняются. Удалите часть сценариев или отключите облачную синхронизацию и повторите. Важные сценарии сначала экспортируйте в резервную копию.",
   importFailLocked:"Документ защищён паролем. Снимите защиту и импортируйте снова",
   importFailBig:"Текст слишком длинный. Разделите его",
   importFailUnsupported:"Это устройство не может прочитать формат. Сохраните как .txt",
@@ -2783,7 +2790,7 @@ function refreshScriptTitles(){
   renderScriptList();
   const active = activeScript();
   const st = document.getElementById('setScriptTitle');
-  if (st && active) st.value = active.title || t('scriptNewTitle');
+  if (st && active) st.value = scriptTitleInputValue(active);
   if (changed) saveState();
 }
 function setLang(l) {
@@ -3610,13 +3617,27 @@ function caretToEditorStart(){
  * 点按钮会让 contenteditable 失焦，所以选区必须在 mousedown / touchstart
  * 阶段先抓下来（和粘贴按钮同一套做法）。 */
 let importCaretRange = null;
+// 真机 bug：用户在「设置页讲稿内容 textarea」里写了字再点导入，DOM Selection API
+// 抓不到 textarea 内部光标（selectionStart/End 才是），旧逻辑误判为「无光标」→ 整篇覆盖，
+// 用户已输入的内容被吃掉。这里单独记 textarea 光标，导入时按它插入并保留原内容。
+let importTextareaCaret = null;
 function captureImportCaret(){
+  importCaretRange = null;      // 每次抓光标先清空，避免上一次的残留误导插入位置
+  importTextareaCaret = null;
+  // mousedown/touchstart 阶段焦点还没转移，activeElement 就是用户刚在写的输入区，
+  // 比 selection 更可靠（Telegram WebView 里 contenteditable 的 selection 常抓不到）。
+  const focused = document.activeElement;
+  if (focused === setScript) {
+    try { importTextareaCaret = { start: setScript.selectionStart, end: setScript.selectionEnd }; } catch (e) {}
+    return;
+  }
   try {
     const sel = window.getSelection && window.getSelection();
-    if (!sel || !sel.rangeCount || !scrollText) return; // 抓不到就保留上一次的
-    const r = sel.getRangeAt(0);
-    if (scrollText === r.commonAncestorContainer || scrollText.contains(r.commonAncestorContainer)) {
-      importCaretRange = r.cloneRange();
+    if (sel && sel.rangeCount && scrollText) {
+      const r = sel.getRangeAt(0);
+      if (scrollText === r.commonAncestorContainer || scrollText.contains(r.commonAncestorContainer)) {
+        importCaretRange = r.cloneRange();
+      }
     }
   } catch (e) {}
 }
@@ -3670,6 +3691,20 @@ function insertImportedTextAtCaret(text){
   commitImportedEdit(mainEditorTextDOM());
   return true;
 }
+/* textarea 光标处插入：用户在设置页输入框写字后导入，保留原内容并把文件内容插到光标处。
+   textarea 的选区用 selectionStart/End（DOM Range 对 textarea 无效）。 */
+function insertImportedTextIntoTextarea(text){
+  if (!importTextareaCaret || !setScript) return false;
+  const v = String(setScript.value || '');
+  const a = Math.max(0, Math.min(v.length, importTextareaCaret.start));
+  const b = Math.max(a, Math.min(v.length, importTextareaCaret.end));
+  const merged = v.slice(0, a) + text + v.slice(b);
+  // commitImportedEdit 只更新数据模型/textarea，不碰提词区 DOM（其他调用方自行更新），
+  // 这里必须同步 scrollText，否则提词区显示旧内容、state 是新内容，播放时读到不一致的稿子。
+  if (scrollText) { scrollText.textContent = merged; readTokensDirty = true; }
+  commitImportedEdit(merged);
+  return true;
+}
 
 async function handleImportFile(file){
   if (!file) return;
@@ -3680,6 +3715,7 @@ async function handleImportFile(file){
     // - 没有光标（如从讲稿库/设置面板导入）→ 整篇写入当前选中讲稿（提示 importIntoActive）
     // 想导入成新讲稿：点「打开文件」（另存为新稿并自动载入），不用先新建。
     if (insertImportedTextAtCaret(r.text)) toast(t('importInserted'));
+    else if (insertImportedTextIntoTextarea(r.text)) toast(t('importInserted'));
     else if (writeImportIntoActiveScript(r.text)) toast(t('importIntoActive'));
   } catch (err) {
     // 失败原因要留够时间看清：文案本身长，2 秒容易被忽略成「点了没反应」
@@ -3729,6 +3765,16 @@ function refreshCurrentScriptTitle(){
   const s = activeScript();
   el.textContent = s ? scriptTitleOf(s) : '';
 }
+/* 标题输入框专用取值：用户把标题删空后必须保持空，绝不能回退成「新讲稿」。
+   真机 bug：删空标题 → 云同步 800ms 后 syncScripts 调 loadActiveIntoEditor →
+   旧代码用 scriptTitleOf(s) 把空标题回退成「新讲稿」写回输入框 →
+   用户接着输入就变成「新讲稿XXX」。列表显示仍用 scriptTitleOf（需要占位名），
+   只有可编辑输入框用本函数。 */
+function scriptTitleInputValue(s){
+  if (!s) return '';
+  if (s.titleKind === 'custom') return s.title || '';  // 用户删空 = 保持空
+  return scriptTitleOf(s);                              // 系统标题（default/new）随语言显示
+}
 // 把当前讲稿载入编辑器（textarea + 标题 + 提词区 + 默认稿标记）
 function loadActiveIntoEditor(){
   const s = activeScript();
@@ -3739,7 +3785,7 @@ function loadActiveIntoEditor(){
   readTokensDirty = true; // 文本节点被整体替换，逐词高亮必须重建缓存
   if (typeof resetReadHighlight === 'function') resetReadHighlight(); // 切换讲稿：清掉旧稿高亮定格
   const st = document.getElementById('setScriptTitle');
-  if (st) st.value = s ? scriptTitleOf(s) : '';
+  if (st) st.value = scriptTitleInputValue(s);
   if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
   if (typeof renderReadCharsBadge === 'function') renderReadCharsBadge();
   const isDefault = Object.values(I18N).some(function (d) { return d.defaultScript === content; });
@@ -3931,8 +3977,19 @@ const btnCloseCard = document.getElementById('btnCloseCard');
 const toastEl = document.getElementById('toast');
 
 /* ---------- 持久化 ---------- */
+let storageWarned = false; // 写满只提示一次，避免每次 saveState 都弹 toast 刷屏
 function saveState(){
-  try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch(e){}
+  try {
+    localStorage.setItem(LS_KEY, JSON.stringify(state));
+    storageWarned = false; // 恢复正常后允许下次再提示
+  } catch(e){
+    // 真机：手机 WebView 存储写满（QuotaExceededError）时旧代码静默吞掉，
+    // 用户以为保存成功、实际一直在丢数据。这里必须显式告知，并给可行动建议。
+    if (!storageWarned) {
+      storageWarned = true;
+      try { toast(t('storageFull'), 6000); } catch (_) {}
+    }
+  }
 }
 function loadState(){
   try {
@@ -6159,6 +6216,14 @@ btnSpeedUnit.addEventListener('click', function(){
   renderSpeedUI(); saveState();
 });
 
+/* 持续记录 textarea 光标：用户写字时焦点在 textarea，点导入按钮后焦点会转移，
+   到 mousedown 阶段可能已抓不到 activeElement。input/keyup/click/select 都刷一次，
+   保证导入时 insertImportedTextIntoTextarea 拿到的是最后编辑位置。 */
+['input', 'keyup', 'click', 'select'].forEach(function (ev) {
+  setScript.addEventListener(ev, function () {
+    try { importTextareaCaret = { start: setScript.selectionStart, end: setScript.selectionEnd }; } catch (e) {}
+  });
+});
 setScript.addEventListener('input', function(e){
   setActiveContent(e.target.value);
   scrollText.textContent = getActiveContent();
