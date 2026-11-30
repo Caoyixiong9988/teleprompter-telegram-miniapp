@@ -45,8 +45,9 @@ export const STARS_PRODUCTS = {
     description: '6500 credits — heavy creator usage',
   },
   // Pro 订阅（与前端 CONFIG.PRO_PRICE_*_STARS 对齐）：购买后写 users_pro，到期前解锁 Pro 权益（如去水印高清导出）。不发放积分。
+  // 2026-11-30 真机实测临时价：月付 1⭐；实测结束恢复 400，并与前端 CONFIG 对齐。
   pro_month: {
-    stars: 400,
+    stars: 1,
     credits: 0,
     kind: 'pro',
     title: 'Pro Monthly',

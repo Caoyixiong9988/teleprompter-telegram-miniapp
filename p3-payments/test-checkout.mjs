@@ -54,7 +54,7 @@ function mockFetch() {
   w.fetch = async (url, opts) => {
     calls.push({ url: String(url), opts });
     if (String(url).includes('/payments/invoice')) {
-      return { ok: true, json: async () => ({ invoiceLink: 'https://t.me/invoice/TEST_LINK', productId: 'pro_month', stars: 400 }) };
+      return { ok: true, json: async () => ({ invoiceLink: 'https://t.me/invoice/TEST_LINK', productId: 'pro_month', stars: 1 }) };
     }
     if (String(url).includes('/payments/pro-status')) {
       return { ok: true, json: async () => ({ pro: proStatusValue }) };
