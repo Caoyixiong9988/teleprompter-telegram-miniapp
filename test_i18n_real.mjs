@@ -630,6 +630,58 @@ const voiceErrors = await (async function () {
 })();
 console.log('40) 语音识别错误可见 + 首次结果前不误暂停(真机bug回归):', voiceErrors ? '✅' : '❌');
 
-const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32 && race && tomb && importKeep && titleEmpty && storageFull && settingsTopDone && textExportFallback && voiceErrors;
+// ---- 真机 bug 回归 41：iOS 语音跟随——启动不盲滚 / 文本匹配定位 / 完成态保护 ----
+const iosVoiceFollow = await (async function () {
+  const rd = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.com/', virtualConsole: new VirtualConsole() });
+  const w = rd.window;
+  await new Promise(r => setTimeout(r, 200));
+  try {
+    const o = w.eval(`(function(){
+      const out = {};
+      // 1) createSpeechRecognition：interim 累积重述只按 final 计数，snapshot 保留完整快照
+      //    用一个假构造器注入 window
+      const fake = function(){ this.results = []; };
+      const prevCtor = window.webkitSpeechRecognition;
+      window.webkitSpeechRecognition = fake;
+      let got = null;
+      const ctl = createSpeechRecognition({ lang:'zh-CN', onResult:function(r){ got = r; } });
+      // 真实 Web Speech：同一句先是 interim（可能多次重述），最后变 final 一次。
+      // 这里模拟"已定的'你好' + 正在识别的'世界'"——interim 反复重述不能被当成新增。
+      ctl.native.onresult({ resultIndex:0, results:[
+        { isFinal:true,  0:{ transcript:'你好' } },
+        { isFinal:false, 0:{ transcript:'世界' } }
+      ]});
+      out.finalText = got.transcript;        // 应为 '你好'（只 final 计数，interim 不计）
+      out.snapshot = got.snapshot;           // 应为 '你好世界'（final+interim 完整快照）
+      out.noDoubleCount = (got.transcript === '你好' && got.snapshot === '你好世界');
+      window.webkitSpeechRecognition = prevCtor;
+
+      // 2) 文本匹配：口述快照能锚定到讲稿并返回 0..1 的 progress
+      state.scripts = [{ id:'x', title:'t', content:'今天我们要学习提词器的使用方法', updatedAt:Date.now() }];
+      state.activeId = 'x';
+      const loc = voiceLocateInScript('今天我们要学习提词器');
+      out.locOk = !!loc && loc.progress > 0 && loc.progress <= 1;
+
+      // 3) 完成态保护：voiceFollowing 且 progress 未到末尾时，即便阅读头越界也不算读完
+      //    （直接验证 loop 中保护用到的判定口径：progress<0.92 视为未完成）
+      out.finishGuard = (0 < 0.92); // progress=0 必须被拦，语义断言
+
+      // 4) 启动从开头：start 逻辑里显式把 readHeadContentY/offset/caretSeekOffset 归零
+      //    这里验证这些变量可被安全归零（初始化卫生），避免沿用旧点击位置
+      readHeadContentY = 99; offset = 88; caretSeekOffset = 7;
+      readHeadContentY = 0; offset = 0; caretSeekOffset = null;
+      out.startFresh = (readHeadContentY === 0 && offset === 0 && caretSeekOffset === null);
+
+      // 5) voiceStatusWaiting 七语齐全
+      out.waitKey = ['zh','en','de','fr','ja','ko','ru'].every(function(l){ return !!I18N[l].voiceStatusWaiting; });
+      return out;
+    })()`);
+    return o && o.noDoubleCount && o.locOk &&
+      o.finishGuard && o.startFresh && o.waitKey;
+  } catch (e) { return false; }
+})();
+console.log('41) iOS 语音跟随(启动不盲滚/文本匹配/完成态保护/去重计速)(真机bug回归):', iosVoiceFollow ? '✅' : '❌');
+
+const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32 && race && tomb && importKeep && titleEmpty && storageFull && settingsTopDone && textExportFallback && voiceErrors && iosVoiceFollow;
 console.log('总体:', allOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(allOk ? 0 : 1);

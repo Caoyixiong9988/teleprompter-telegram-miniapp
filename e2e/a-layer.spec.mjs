@@ -562,28 +562,39 @@ test('A7 语音跟随：识别结果驱动滚动、静音自动暂停、停止�
   await page.evaluate(() => { state.isPro = true; });
   await page.click('#btnVoice');
   await page.click('#btnVoiceToggle');
+  // iOS 真机修复：启动后停在讲稿开头"等待开口"，不自动播放、不沿用旧光标位置
   expect(await page.evaluate(() => ({
     following: voiceFollowing,
     playing: playing,
     starts: window.__recog.calls.start,
-  }))).toEqual({ following: true, playing: true, starts: 1 });
+    head: readHeadContentY,
+    statusOk: document.getElementById('voiceStatus').textContent === t('voiceStatusWaiting'),
+  }))).toEqual({ following: true, playing: false, starts: 1, head: 0, statusOk: true });
 
-  const sample = '测试语音跟随滚动效果'.repeat(3);
+  // 先注入讲稿，让识别快照能锚定到内容（文本匹配定位的前提）
+  const sample = '今天我们要学习提词器的使用方法'.repeat(3);
   await page.evaluate((s) => {
-    window.__recog.onresult({ resultIndex: 0, results: [[{ transcript: s }]] });
+    state.scripts = [{ id:'e2e', title:'稿', content:s, updatedAt:Date.now() }];
+    state.activeId = 'e2e';
   }, sample);
+  const fire = (s, isFinal) => page.evaluate(({ s, isFinal }) => {
+    window.__recog.onresult({ resultIndex:0, results:[ Object.assign([{ transcript:s }], { isFinal: isFinal }) ] });
+  }, { s, isFinal });
+  await fire(sample, false);
   await page.waitForTimeout(360);
-  await page.evaluate((s) => {
-    window.__recog.onresult({ resultIndex: 0, results: [[{ transcript: s }]] });
-  }, sample);
+  await fire(sample, true);
 
   const listening = await page.evaluate(() => ({
     px: voiceScrollPx,
     status: document.getElementById('voiceStatus').textContent,
     want: t('voiceStatusListening'),
+    progress: voiceProgressRatio,
+    playing: playing,
   }));
   expect(listening.px).toBeGreaterThan(0);
   expect(listening.status).toBe(listening.want);
+  expect(listening.progress).toBeGreaterThan(0); // 文本匹配确实定位到了讲稿中的位置
+  expect(listening.playing).toBe(true);         // 收到识别结果后才开始播放
 
   // 静音超过阈值 → 暂停（保留高亮）
   await page.evaluate(() => {

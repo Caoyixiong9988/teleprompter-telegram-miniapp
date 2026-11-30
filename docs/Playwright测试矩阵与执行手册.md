@@ -543,6 +543,26 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 - Telegram 网页版把 Mini App 嵌在 **iframe** 里，麦克风受 `allow="microphone"` 权限策略约束；被拒时错误码 `not-allowed` 或 `service-not-allowed`。
 - 产出独立诊断页 `output/voice-diagnose.html`：用户在裸 Chrome 与 Telegram 网页版各跑一次，对比 API 支持 / 安全上下文 / iframe 状态 / 麦克风权限 / 实际 onerror 错误码，即可区分"浏览器/网络问题"与"代码问题"。**Play/iOS 线复用**：任何 Web 能力（相机/麦克风/定位）真机排障先做这种"裸浏览器 vs 宿主 WebView"对照页。
 
+### 8.28 真机第八轮：iOS 语音跟随——光标跳到中间、不跟文字、几句就弹完成卡（2026-11-30）
+
+- **现象**：iPhone 真机（两个权限弹窗都允许、识别确实启动）开启语音跟随后：① 开口前光标突然跳到文字中间"等待输入"；② 朗读几句后光标不按语速移动、也不跟随读到的文字，而是快速跳到文末，立即弹出完成卡。
+- **根因（三个独立 bug 叠加）**：
+  1. **启动即盲滚 + 沿用旧位置**：`startVoiceFollow()` 一上来就 `setPlaying(true)`，并沿用上次手动播放/点击留下的 `readHeadContentY`/`caretSeekOffset`；同时 `scrollText` 是 `contenteditable`，权限弹窗关闭后焦点回到它，出现与提词高亮无关的原生插入符闪光——这就是"光标跳到文字中间等待输入"。
+  2. **interim 累积重述被当成新增 → 语速爆表**：Web Speech 的 `interimResults` 在 iOS WebKit 里是"从 resultIndex=0 不断累积重述整句"。旧 `createSpeechRecognition` 用 `for(i=resultIndex...)` 把每次重述都当作新文字喂进语速窗口，`ratePerMin` 被放大几十上百倍 → `voiceScrollPx` 顶到上限 400px/s → `loop` 每帧按此推进，几帧就撞到 `endY`。
+  3. **位置从不与讲稿文本对齐**：旧实现只有"语速→滚动速度"，**从不做识别文字与讲稿的文本匹配**，所以光标永远对不上"用户读到哪个字"；完成态仅凭 `readHeadContentY >= endY`，一旦被 bug 2 推到末尾就误判读完、弹完成卡。
+- **修法（四层）**：
+  1. **初始化卫生**：`startVoiceFollow()` 先把 `readHeadContentY=0 / offset=0 / caretSeekOffset=null / reachedEnd=false / readCounted=false / viewport.scrollTop=0`；`blurEditorForVoice()` 移除 contenteditable 焦点；**启动时不 `setPlaying(true)`**，状态改为 `voiceStatusWaiting`，直到第一句识别结果才播放。
+  2. **去重计速**：`createSpeechRecognition` 的 `onresult` 改为遍历全部 results，只把 `isFinal` 的拼进 `transcript`（计速用），另出 `snapshot`（final+interim 完整快照，定位用）。`voiceOnResult` 兼容旧测试只传 `transcript` 的情形。
+  3. **文本匹配定位（核心）**：`voiceNorm()` 归一化去标点/大小写；`voiceLocateInScript(snapshot)` 取口述快照尾部逐字缩短做锚点，在讲稿里 `indexOf` 命中 → 得 `progress∈(0,1)`；单调保护忽略小幅倒退；把 `readHeadContentY=progress×endY` 直接定位、`applyVoiceTransform()/updateReadMark(true)`。新增 `voiceFollowing` 辅助函数族。**`loop` 在语音模式下 step=0，不再自动步进**——位置完全由文本匹配驱动，不说话就定格。
+  4. **完成态保护**：`loop` 的 `finished` 在语音模式下额外要求 `voiceProgressRatio>=0.92`，防止锚点误命中末尾就误弹完成卡。
+- **通用判据**：
+  - **Web Speech 的 interim 是"累积快照"不是"增量流"**——任何基于字数/时间估语速的逻辑，必须先按 `isFinal` 去重，否则语速必爆表。这是所有语音驱动动画的通病。
+  - **"跟随用户读到哪"必须做文本匹配**（识别串锚定到源文本求 progress），纯靠"语速×时间"积分无法对齐位置，误差随时间累积。
+  - **依赖 contenteditable 的提词区，在非编辑态要主动 blur 并清 caret 意图**，否则原生插入符会和自定义高亮"两个光标"打架；点击定位的 `caretSeekOffset` 必须在模式切换时清零。
+  - **模式切换（手动↔语音）必须显式重置阅读头状态**，不能假设上一次的位置可复用。
+- **Play/iOS 线复用点**：iOS App Store 线计划用原生 `SFSpeechRecognizer`（不支持 Web Speech），同样会遇到"部分结果(interim)累积 vs 最终结果(final)"问题，必须按 `isFinal` 去重；且原生识别返回的 `segment.substring` 定位到 `NSAttributedString`  ranges 就是这里的"文本匹配"，思路一致。录制 spike 与语音跟随互不干扰（模块默认关闭）。
+- **连锁坑（第四次）**：新增 `voiceStatusWaiting` 键（×7 语），键数 272→273，4 处硬编码断言同步。E2E `A7` 旧断言锁死"启动即播放"，改为"启动等待→首句结果后才播放 + 文本匹配 progress>0"。门禁：i18n 41/41、单测 168/168、iOS 386/386、E2E 74/74 全绿。
+
 ---
 
 ## 9. 相关文档

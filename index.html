@@ -1208,6 +1208,7 @@ const I18N = {
   voiceStart:"开始语音跟随",
   voiceStop:"停止语音跟随",
   voiceStatusIdle:"未开始",
+  voiceStatusWaiting:"已开启，等待你开口朗读…",
   voiceStatusListening:"监听中 · 正在跟随你的语速",
   voiceStatusPaused:"已暂停（检测到停顿）",
   voiceStatusUnsupported:"当前环境不支持语音识别",
@@ -1472,6 +1473,7 @@ const I18N = {
   voiceStart:"Start Voice Follow",
   voiceStop:"Stop Voice Follow",
   voiceStatusIdle:"Not started",
+  voiceStatusWaiting:"Started — waiting for you to read aloud…",
   voiceStatusListening:"Listening · following your pace",
   voiceStatusPaused:"Paused (silence detected)",
   voiceStatusUnsupported:"Speech recognition not supported here",
@@ -1749,6 +1751,7 @@ const I18N = {
   voiceStart:'Sprachführung starten',
   voiceStop:'Sprachführung beenden',
   voiceStatusIdle:'Nicht gestartet',
+  voiceStatusWaiting:'Aktiviert — warte auf dein Vorlesen…',
   voiceStatusListening:'Hört zu · folgt deinem Tempo',
   voiceStatusPaused:'Pausiert (Sprechpause erkannt)',
   voiceStatusUnsupported:'Spracherkennung wird in dieser Umgebung nicht unterstützt',
@@ -2026,6 +2029,7 @@ const I18N = {
   voiceStart:'Démarrer le guidage vocal',
   voiceStop:'Arrêter le guidage vocal',
   voiceStatusIdle:'Non démarré',
+  voiceStatusWaiting:'Activé — en attente de votre lecture…',
   voiceStatusListening:'À l’écoute · suit votre rythme',
   voiceStatusPaused:'En pause (silence détecté)',
   voiceStatusUnsupported:'La reconnaissance vocale n’est pas prise en charge dans cet environnement',
@@ -2290,6 +2294,7 @@ const I18N = {
   voiceStart:"音声追従を開始",
   voiceStop:"音声追従を停止",
   voiceStatusIdle:"未開始",
+  voiceStatusWaiting:"開始しました。読み上げをお待ちください…",
   voiceStatusListening:"認識中 · あなたのペースに合わせています",
   voiceStatusPaused:"一時停止（無音を検出）",
   voiceStatusUnsupported:"この環境では音声認識に対応していません",
@@ -2554,6 +2559,7 @@ const I18N = {
   voiceStart:"음성 추적 시작",
   voiceStop:"음성 추적 정지",
   voiceStatusIdle:"시작 안 됨",
+  voiceStatusWaiting:"시작됨 · 읽기를 기다리는 중…",
   voiceStatusListening:"듣는 중 · 당신의 속도에 맞추는 중",
   voiceStatusPaused:"일시정지(침묵 감지)",
   voiceStatusUnsupported:"현재 환경에서 음성 인식을 지원하지 않습니다",
@@ -2818,6 +2824,7 @@ const I18N = {
   voiceStart:"Запустить прокрутку за голосом",
   voiceStop:"Остановить прокрутку за голосом",
   voiceStatusIdle:"Не запущено",
+  voiceStatusWaiting:"Включено — жду, пока вы начнёте читать…",
   voiceStatusListening:"Слушаю · подстраиваюсь под ваш темп",
   voiceStatusPaused:"Пауза (обнаружена тишина)",
   voiceStatusUnsupported:"Распознавание речи здесь не поддерживается",
@@ -4319,6 +4326,12 @@ let voiceWindow = [];           // 滑动窗口：{ t, units } 用于估算瞬�
 let voiceHasResult = false;     // 本次是否收到过识别结果（未收到前不判静音）
 let voiceRetryCount = 0;        // 网络错误重试计数（有限次）
 let voiceStickyError = false;   // 是否有需要保留的错误提示（不被 renderVoiceUI 的 idle 覆盖）
+/* iOS 真机修复（2026-11-30）：识别文字 → 讲稿位置的进度匹配。
+   旧实现只按"字数/时间"估算语速再匀速推进，iOS Safari 的 interim 结果高频重复整句，
+   导致语速顶格 400px/s、几秒冲到末尾弹完成卡，且完全不跟随用户实际读到的文字。 */
+let voiceSaidText = '';         // 累计识别文字（完整 session，非增量）
+let voiceProgressRatio = 0;     // 已朗读进度 0..1（识别文字在讲稿中的锚点位置）
+let voiceTargetHeadY = 0;       // 识别进度对应的阅读头目标位置（内容坐标）
 const VOICE_BASE_WPM = 150;     // 基准语速（en/ko/ru 按词计）；zh/ja 按字计，基准另算
 const VOICE_SILENCE_MS = 1200;  // 静音超过该值即暂停滚动（"停顿即暂停"）
 const VOICE_MIN_PX = 5, VOICE_MAX_PX = 400; // 与 speech-follow.js 一致的边界
@@ -5110,15 +5123,28 @@ function loop(ts){
   const dt = (ts - lastTs) / 1000;
   lastTs = ts;
   if (playing){
-    // 按字符匀速：步速随当前行权重缩放；空白带再按像素一步跨完（不被缩放）
-    let step = pxPerSec() * dt * paceScaleForHead(readHeadContentY);
-    const bg = blankGapAhead(readHeadContentY);
-    if (bg) step = Math.max(step, bg.nextTop - readHeadContentY); // 一步跨完空白带
+    // ★ iOS 真机修复：语音跟随模式下，阅读头位置【只】由 voiceOnResult 的文本匹配驱动，
+    //   loop 绝不自动步进。旧版这里用 voiceScrollPx 每帧推进，一旦 iOS interim 累积文本
+    //   把语速估成几百倍，几帧就把阅读头推到 endY → 立即弹完成卡（用户实测现象）。
+    //   现在：不说话 → 位置定格（等同停顿暂停）；读到哪 → 文本匹配把位置挪到哪。
+    let step = 0;
+    if (!voiceFollowing){
+      // 手动播放：按字符匀速，步速随当前行权重缩放；空白带再按像素一步跨完
+      step = pxPerSec() * dt * paceScaleForHead(readHeadContentY);
+      const bg = blankGapAhead(readHeadContentY);
+      if (bg) step = Math.max(step, bg.nextTop - readHeadContentY); // 一步跨完空白带
+    }
     readHeadContentY += step;                    // 阅读点先在内容坐标里前进（可越过 max）
     offset = offsetForHead(readHeadContentY);    // 文稿位移由阅读点反推：高亮恒在视口 20% 处
     const endY = readEndContentY();
     // 读完条件：锚点扫过最后一个词（有词缓存）；无缓存则退回文稿到底
-    const finished = endY > 0 ? (readHeadContentY >= endY) : (offset >= maxOffset());
+    let finished = endY > 0 ? (readHeadContentY >= endY) : (offset >= maxOffset());
+    // ★ 语音模式完成态保护：必须是文本匹配确实读到讲稿末尾（progress 接近 1）才算读完。
+    //   防止识别偶发把开头几个字误锚到文末 → 光标瞬移末尾 → 误弹完成卡。
+    if (finished && voiceFollowing && voiceProgressRatio < 0.92){
+      finished = false;
+      if (endY > 0){ readHeadContentY = Math.min(readHeadContentY, endY - 1); offset = offsetForHead(readHeadContentY); }
+    }
     if (finished){
       if (endY > 0) readHeadContentY = endY; // 阅读头钉在末行末尾（仅用于下次重播起点计算）
       reachedEnd = true;   // 真正读完（含末行），供下次 ▶ 决定重头播放
@@ -5321,10 +5347,20 @@ function createSpeechRecognition(opts){
   if (typeof (opts && opts.onResult) === 'function'){
     recognition.onresult = function(event){
       let transcript = '';
-      for (let i = event.resultIndex; i < event.results.length; i++){
-        transcript += event.results[i][0].transcript;
+      // ★ iOS 真机修复：WebKit 的 interim results 是「从 resultIndex=0 不断累积重述」的，
+      // 旧代码用 resultIndex 起累加，interim 翻倍重述被当成"又说了一大段"→ 语速爆表 →
+      // 光标瞬间冲到文末弹完成卡。这里改成：
+      //   final  只取最终结果（每个只计一次，真正的进度）
+      //   interim 取整段最终+临时的"最新快照"，用于即时定位，但绝不重复计数
+      let finalText = '', interimText = '';
+      for (let i = 0; i < event.results.length; i++){
+        const alt = event.results[i] && event.results[i][0];
+        if (!alt) continue;
+        if (event.results[i].isFinal) finalText += alt.transcript || '';
+        else interimText += alt.transcript || '';
       }
-      opts.onResult({ transcript: transcript, event: event });
+      const snapshot = finalText + interimText; // 当前这一刻"从头到尾"的完整口述快照
+      opts.onResult({ transcript: finalText, snapshot: snapshot, event: event });
     };
   }
   if (typeof (opts && opts.onError) === 'function') recognition.onerror = opts.onError;
@@ -5388,25 +5424,91 @@ function showVoiceError(code){
   console.warn('[ScriptDeck voice] recognition error:', code);
 }
 
+/* ---- iOS 真机修复（2026-11-30）辅助函数 ---- */
+// 语音模式移除 contenteditable 的原生闪烁光标（用户描述的"光标跳到文字中间等待输入"）。
+// 权限弹窗关闭后焦点会回到可编辑区，显示一个和提词高亮无关的插入符，造成误会。
+function blurEditorForVoice(){
+  try {
+    if (document.activeElement && document.activeElement === scrollText && scrollText.blur) scrollText.blur();
+    caretSeekIgnoreUntil = Date.now() + 600; // 别把 blur/selectionchange 误当成"从这里播放"的用户意图
+  } catch (e) {}
+}
+// 归一化：只保留字母/数字/汉字，忽略标点空白大小写，便于语音文本与讲稿锚定匹配
+function voiceNorm(s){
+  try { return String(s == null ? '' : s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''); }
+  catch (e){ return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, ''); }
+}
+/* 把口述快照锚定到讲稿，返回 { progress:0..1 }。
+   取快照尾部逐字缩短做锚点（容忍识别错字/口语），在讲稿里找第一次出现的位置。
+   找不到（如snapshot全是错字）返回 null，调用方退回不定位、仅靠语速，绝不误跳末尾。 */
+function voiceLocateInScript(snapshot){
+  try {
+    const src = voiceNorm(getActiveContent());
+    const said = voiceNorm(snapshot);
+    if (!src || !said) return null;
+    const anchor = said.slice(-Math.min(16, said.length));
+    let idx = -1, used = anchor;
+    for (let len = anchor.length; len >= 2; len--){
+      used = anchor.slice(-len);
+      idx = src.indexOf(used);
+      if (idx >= 0) break;
+    }
+    if (idx < 0) return null;
+    const progress = Math.max(0, Math.min(1, (idx + used.length) / src.length));
+    return { progress: progress, srcLen: src.length };
+  } catch (e){ return null; }
+}
+function applyVoiceTransform(){
+  if (!scrollText) return;
+  const scale = state.mirror ? -1 : 1;
+  scrollText.style.transform = 'translateY(' + (-offset) + 'px) scaleX(' + scale + ')';
+}
+
 function voiceOnResult(res){
   const now = Date.now();
-  const units = voiceCountUnits(res && res.transcript);
-  if (units <= 0) return;
+  // 兼容纯逻辑测试只传 transcript：snapshot 缺失时退回 transcript
+  const snapshot = String(res && res.snapshot != null ? res.snapshot : ((res && res.transcript) || ''));
+  const finalText = String((res && res.transcript) || '');
+  if (!snapshot.trim()) return;
+
   voiceHasResult = true; // 首次拿到识别结果：此前不判静音，避免启动慢/网络延迟被误暂停
   voiceStickyError = false;
   const tip = document.getElementById('voiceTip');
   if (tip) tip.textContent = '';
-  voiceWindow.push({ t: now, units: units });
   voiceLastSpeechAt = now;
+
+  // ★ 进度匹配：把口述快照锚定到讲稿 → 直接把阅读头定位到"读到的位置"。
+  //   这是"跟随读到的文字"的核心；旧版只靠语速盲滚，永远对不上位置。
+  const loc = voiceLocateInScript(snapshot);
+  if (loc && loc.progress > 0){
+    // 单调保护：识别偶有重述回退，忽略小幅倒退，避免光标来回乱跳
+    if (loc.progress >= voiceProgressRatio - 0.05){
+      voiceProgressRatio = Math.max(voiceProgressRatio, loc.progress);
+      const endY = readEndContentY();
+      const targetY = voiceProgressRatio * Math.max(0, endY);
+      if (targetY > readHeadContentY + 0.5){
+        readHeadContentY = targetY;
+        offset = offsetForHead(readHeadContentY);
+        if (playing){ applyVoiceTransform(); updateReadMark(true); updatePlayProgress(); }
+      }
+    }
+  }
+
+  // 语速估算仍保留（状态/兜底），但基于 final 去重文本 + 严格限幅，绝不爆表。
+  // 注意：语音模式下 loop 不再用速度自动步进（见 loop），位置完全由上面的文本匹配驱动，
+  //       所以这里的 voiceScrollPx 仅作记录/兼容，不再有"冲到末尾"的副作用。
+  const units = voiceCountUnits(finalText || snapshot);
+  voiceWindow.push({ t: now, units: units });
   const cutoff = now - 3000;
   voiceWindow = voiceWindow.filter(function(w){ return w.t >= cutoff; });
   const span = (now - voiceWindow[0].t) / 1000;
-  if (span <= 0.3) return; // 窗口太短，等待更多样本
-  const totalUnits = voiceWindow.reduce(function(a, w){ return a + w.units; }, 0);
-  const ratePerMin = (totalUnits / span) * 60; // 瞬时语速（字/分 或 词/分）
-  const manualPx = state.speedUnit === 'px' ? state.speedPx
-    : (state.speedCpm / 60) * measureCharWidth(state.fontSize);
-  voiceScrollPx = voiceMapSpeed(ratePerMin, voiceBaseRate(), manualPx);
+  if (span > 0.3){
+    const totalUnits = voiceWindow.reduce(function(a, w){ return a + w.units; }, 0);
+    const ratePerMin = (totalUnits / span) * 60;
+    const manualPx = state.speedUnit === 'px' ? state.speedPx
+      : (state.speedCpm / 60) * measureCharWidth(state.fontSize);
+    voiceScrollPx = voiceMapSpeed(ratePerMin, voiceBaseRate(), manualPx);
+  }
   if (!playing) setPlaying(true);
   setVoiceStatus(t('voiceStatusListening'));
 }
@@ -5438,11 +5540,27 @@ function startVoiceFollow(){
   voiceHasResult = false;
   voiceRetryCount = 0;
   voiceStickyError = false;
+  voiceSaidText = '';
+  voiceProgressRatio = 0;
+  voiceTargetHeadY = 0;
   voiceLastSpeechAt = Date.now();
   const tip = document.getElementById('voiceTip');
   if (tip) tip.textContent = '';
-  setVoiceStatus(t('voiceStatusIdle'));
-  setPlaying(true);
+
+  // ★ iOS 真机修复：语音跟随必须从讲稿开头起步，绝不沿用上一次手动播放/点击定位留下的
+  //   阅读头和 caret 意图（后者会让光标在开口前就"跳到文字中间"）。
+  readHeadContentY = 0;
+  offset = 0;
+  caretSeekOffset = null;
+  reachedEnd = false;
+  readCounted = false;
+  if (viewport) viewport.scrollTop = 0;
+  blurEditorForVoice(); // 移除 contenteditable 的原生插入符闪光
+
+  // ★ 关键：启动时不自动播放。旧版一开就 setPlaying(true)，在用户开口前按手动速度盲滚，
+  //   叠加 1.2s 静音逻辑造成"光标乱跳"。现在停在开头等待第一句识别结果再驱动。
+  setPlaying(false);
+  setVoiceStatus(t('voiceStatusWaiting'));
   voiceRecog = createSpeechRecognition({
     lang: voiceLangCode(),
     onResult: voiceOnResult,
