@@ -178,7 +178,7 @@ test('6) 无后端 / 不在 Telegram / 无 initData / 旧版客户端：均不�
 });
 
 // ── 4. 成功链路 ──────────────────────────────────────────────────────
-test('7) 成功：下单 → openInvoice → 服务端确认 → 关闭面板并恢复按钮', async () => {
+test('7) 成功：下单 → openInvoice → 服务端确认 → 关闭面板并禁用按钮（已解锁态）', async () => {
   reset();
   let opened = null;
   invoiceHandler = (link, cb) => { opened = link; cb('paid'); };
@@ -196,8 +196,9 @@ test('7) 成功：下单 → openInvoice → 服务端确认 → 关闭面板并
   assert.equal(ev('isPro()'), true);
   assert.equal(toastText(), ev('t("paySuccess")'));
   assert.equal(doc.getElementById('proSheet').classList.contains('hidden'), true);
-  assert.equal(btn.disabled, false);
-  assert.equal(btn.textContent, ev('t("proCta")'));
+  // 已解锁后按钮必须禁用（防重复购买），文案显示「已解锁 Pro 会员」——真机实测发现的 bug 修复
+  assert.equal(btn.disabled, true);
+  assert.equal(btn.textContent, ev('t("proStatusOn")'));
 });
 
 test('8) 选中年付时下单商品为 pro_year', async () => {

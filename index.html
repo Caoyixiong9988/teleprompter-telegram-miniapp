@@ -5786,6 +5786,18 @@ function renderProState(){
     devBtn.hidden = !devPreviewAllowed(CONFIG.API_BASE, location.search, isTelegramWebApp());
     devBtn.textContent = isPro() ? t('proDevOff') : t('proDevOn');
   }
+  // Pro 已解锁：底部按钮禁用并显示「已解锁 Pro 会员」，避免重复购买/误导；
+  // 支付进行中（payInFlight）不覆盖「打开收银台中…」文案。
+  const cta = document.getElementById('btnProCta');
+  if (cta && !payInFlight) {
+    if (isPro()) {
+      cta.disabled = true;
+      cta.textContent = t('proStatusOn');
+    } else {
+      cta.disabled = false;
+      cta.textContent = t('proCta');
+    }
+  }
 }
 // 生产环境：用 Telegram initData 向后端查询真实 Pro 状态（以服务端为准）。
 async function checkProStatus(){
@@ -5856,6 +5868,7 @@ async function confirmProAfterPay(){
 
 async function openProCheckout(){
   if (payInFlight) return;
+  if (isPro()){ toast(t('proStatusOn')); return; } // 已是 Pro：不再调收银台，杜绝重复购买
   const btn = document.getElementById('btnProCta');
   const tg = tgWebApp();
   if (!CONFIG.API_BASE){ toast(t('payNoBackend')); return; }
