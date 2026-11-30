@@ -543,6 +543,56 @@ const storageFull = await (async function () {
 })();
 console.log('37) 存储写满时提示用户(容量失败回归):', storageFull ? '✅' : '❌');
 
-const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32 && race && tomb && importKeep && titleEmpty && storageFull;
+// ---- 真机 bug 回归 38：设置页顶部也有"完成"，且与底部按钮走同一关闭路径 ----
+const settingsTopDone = await (async function () {
+  const rd = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.com/', virtualConsole: new VirtualConsole() });
+  const w = rd.window;
+  await new Promise(r => setTimeout(r, 200));
+  try {
+    const doc2 = w.document;
+    const sheet = doc2.getElementById('settingsSheet');
+    const top = doc2.getElementById('btnCloseSettingsTop');
+    const bottom = doc2.getElementById('btnCloseSettings');
+    if (!sheet || !top || !bottom) return false;
+    sheet.classList.remove('hidden'); top.click();
+    const byTop = sheet.classList.contains('hidden');
+    sheet.classList.remove('hidden'); bottom.click();
+    const byBottom = sheet.classList.contains('hidden');
+    return byTop && byBottom && !!doc2.getElementById('settingsTopActions');
+  } catch (e) { return false; }
+})();
+console.log('38) 设置页顶部完成按钮可随时关闭设置(真机bug回归):', settingsTopDone ? '✅' : '❌');
+
+// ---- 真机 bug 回归 39：Telegram WebView 点导出 SRT/TXT 必须有可见交付，不再静默失败 ----
+const textExportFallback = await (async function () {
+  const rd = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.com/', virtualConsole: new VirtualConsole() });
+  const w = rd.window;
+  await new Promise(r => setTimeout(r, 200));
+  try {
+    w.Telegram = { WebApp: { initData: 'fake' } };
+    w.eval(`state.isPro=true;
+            state.scripts=[{id:'x',title:'导出稿',titleKind:'custom',content:'第一行\\n第二行',updatedAt:1,cloudId:null}];
+            state.activeScriptId='x';
+            window.__exportResult=null;
+            exportScript('txt').then(function(r){ window.__exportResult=r; });`);
+    await new Promise(r => setTimeout(r, 80));
+    const o = w.eval(`({ result: window.__exportResult,
+      visible: !document.getElementById('textExportSheet').classList.contains('hidden'),
+      value: document.getElementById('textExportContent').value,
+      hasCopy: !!document.getElementById('btnTextExportCopy'),
+      hasShare: !!document.getElementById('btnTextExportShare'),
+      falseDone: document.getElementById('toast').textContent === t('exportDoneTxt') })`);
+    if (!o || o.result !== false || !o.visible || o.value !== '第一行\n第二行' || !o.hasCopy || !o.hasShare || o.falseDone) return false;
+    w.document.getElementById('btnTextExportCopy').click();
+    await new Promise(r => setTimeout(r, 20));
+    const copyOk = w.eval(`document.getElementById('toast').textContent === t('exportCopyOk')`);
+    w.document.getElementById('btnTextExportClose').click();
+    const closed = w.eval(`document.getElementById('textExportSheet').classList.contains('hidden')`);
+    return copyOk && closed;
+  } catch (e) { return false; }
+})();
+console.log('39) Telegram 内导出 SRT/TXT 有可见交付+复制/分享兜底(真机bug回归):', textExportFallback ? '✅' : '❌');
+
+const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32 && race && tomb && importKeep && titleEmpty && storageFull && settingsTopDone && textExportFallback;
 console.log('总体:', allOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(allOk ? 0 : 1);

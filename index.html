@@ -483,6 +483,11 @@
     <div class="sheet-inner">
       <h3 data-i18n="settings">设置</h3>
 
+      <!-- 真机第六轮：讲稿多时底部「完成」要滚很远。顶部再放一个，sticky 跟随滚动，随时回到提词区。 -->
+      <div class="sheet-actions" id="settingsTopActions" style="position:sticky; top:-18px; z-index:3; margin:0 0 14px; padding:6px 0; background:var(--panel); box-shadow:0 6px 10px -10px rgba(0,0,0,.5);">
+        <button class="btn primary" type="button" id="btnCloseSettingsTop" data-i18n="done">完成</button>
+      </div>
+
       <div class="field">
         <label data-i18n="scriptLibTitle">讲稿库（多讲稿管理）</label>
         <div id="scriptList" class="script-list"></div>
@@ -706,6 +711,21 @@
       </div>
       <div class="sheet-actions" style="margin-top:10px;">
         <button class="btn" id="btnFinishClose" data-i18n="finishContinue">继续提词</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 文本导出兜底：Telegram 内 WebView 会静默忽略 a[download]，不给"选择存储位置"窗口。
+       这里把生成好的 SRT/TXT 原文摆出来，让用户可以复制或分享，避免"点了没反应"。 -->
+  <div class="sheet hidden" id="textExportSheet">
+    <div class="sheet-inner">
+      <h3 data-i18n="exportTitle">字幕 / 文本导出</h3>
+      <div class="hint" data-i18n="exportManualHint" style="margin-bottom:8px;"></div>
+      <textarea id="textExportContent" readonly spellcheck="false" style="width:100%; min-height:180px; padding:10px; border:1px solid var(--line); border-radius:10px; font-size:13px; font-family:ui-monospace,monospace;"></textarea>
+      <div class="sheet-actions" style="margin-top:10px;">
+        <button class="btn" type="button" id="btnTextExportCopy" data-i18n="exportCopy">复制全文</button>
+        <button class="btn" type="button" id="btnTextExportShare" data-i18n="exportShare">分享文件</button>
+        <button class="btn primary" type="button" id="btnTextExportClose" data-i18n="close">关闭</button>
       </div>
     </div>
   </div>
@@ -1171,6 +1191,10 @@ const I18N = {
   exportEmpty:"讲稿为空，先写点内容再导出",
   exportDoneSrt:"SRT 已导出",
   exportDoneTxt:"TXT 已导出",
+  exportManualHint:"Telegram 内置浏览器不提供「选择存储位置」窗口。请点「复制全文」粘贴到备忘录或聊天，或点「分享文件」存到网盘；桌面浏览器可直接选择保存位置。",
+  exportCopy:"复制全文",
+  exportCopyOk:"全文已复制，可粘贴到备忘录或聊天",
+  exportShare:"分享文件",
   voiceTitle:"语音跟随",
   voiceHint:"开启后用你的声音控制滚动：说话时文字随语速推进，停顿即暂停。",
   voiceNeedPro:"语音跟随为 Pro 权益，请先开通 Pro。",
@@ -1424,6 +1448,10 @@ const I18N = {
   exportEmpty:"Script is empty — write something before exporting",
   exportDoneSrt:"SRT exported",
   exportDoneTxt:"TXT exported",
+  exportManualHint:"Telegram's in-app browser has no file-save dialog. Tap Copy all to paste into Notes or a chat, or Share file to save it elsewhere. Desktop browsers can choose a save location directly.",
+  exportCopy:"Copy all",
+  exportCopyOk:"Copied - paste it into Notes or a chat",
+  exportShare:"Share file",
   voiceTitle:"Voice Follow",
   voiceHint:"When on, your voice controls the scroll: text advances with your speaking pace and pauses when you stop.",
   voiceNeedPro:"Voice Follow is a Pro benefit. Please unlock Pro first.",
@@ -1690,6 +1718,10 @@ const I18N = {
   exportEmpty:'Skript ist leer – zuerst Inhalt eingeben, dann exportieren',
   exportDoneSrt:'SRT exportiert',
   exportDoneTxt:'TXT exportiert',
+  exportManualHint:'Der Telegram-Browser bietet keinen Dialog zum Speichern von Dateien. Tippe auf „Alles kopieren“, um den Text in Notizen oder einen Chat einzufügen, oder auf „Datei teilen“. Desktop-Browser können den Speicherort direkt wählen.',
+  exportCopy:'Alles kopieren',
+  exportCopyOk:'Kopiert – in Notizen oder einen Chat einfügen',
+  exportShare:'Datei teilen',
   voiceTitle:'Sprachführung',
   voiceHint:'Nach dem Einschalten steuert deine Stimme das Scrollen: Beim Sprechen läuft der Text mit, bei Pausen hält er an.',
   voiceNeedPro:'Sprachführung ist eine Pro-Funktion. Bitte zuerst Pro aktivieren.',
@@ -1956,6 +1988,10 @@ const I18N = {
   exportEmpty:'Le script est vide, écrivez d’abord du contenu',
   exportDoneSrt:'SRT exporté',
   exportDoneTxt:'TXT exporté',
+  exportManualHint:'Le navigateur intégré de Telegram n’affiche pas de fenêtre d’enregistrement. Touchez « Copier tout » pour coller le texte dans Notes ou un chat, ou « Partager le fichier ». Sur ordinateur, vous pouvez choisir le dossier directement.',
+  exportCopy:'Copier tout',
+  exportCopyOk:'Copié — collez-le dans Notes ou un chat',
+  exportShare:'Partager le fichier',
   voiceTitle:'Guidage vocal',
   voiceHint:'Une fois activé, votre voix contrôle le défilement : le texte avance quand vous parlez et s’arrête quand vous pausez.',
   voiceNeedPro:'Le guidage vocal est une fonction Pro. Activez d’abord Pro.',
@@ -2209,6 +2245,10 @@ const I18N = {
   exportEmpty:"原稿が空です。書き出前に入力してください",
   exportDoneSrt:"SRT を書き出しました",
   exportDoneTxt:"TXT を書き出しました",
+  exportManualHint:"Telegram 内蔵ブラウザには保存先を選ぶダイアログがありません。「全文をコピー」でメモやチャットに貼り付けるか、「ファイルを共有」で保存先を選んでください。PC ブラウザでは保存先を直接指定できます。",
+  exportCopy:"全文をコピー",
+  exportCopyOk:"コピーしました。メモやチャットに貼り付けてください",
+  exportShare:"ファイルを共有",
   voiceTitle:"音声追従",
   voiceHint:"オンにすると声でスクロールを制御します。話す速さに合わせて進み、止めれば止まります。",
   voiceNeedPro:"音声追従は Pro の機能です。先に Pro をご利用ください。",
@@ -2462,6 +2502,10 @@ const I18N = {
   exportEmpty:"원고가 비어 있습니다. 내용을 입력한 뒤 내보내세요",
   exportDoneSrt:"SRT 내보내기 완료",
   exportDoneTxt:"TXT 내보내기 완료",
+  exportManualHint:"Telegram 내장 브라우저에는 저장 위치 선택 창이 없습니다. ‘전체 복사’로 메모나 채팅에 붙여넣거나 ‘파일 공유’로 다른 곳에 저장하세요. 데스크톱 브라우저에서는 저장 위치를 직접 선택할 수 있습니다.",
+  exportCopy:"전체 복사",
+  exportCopyOk:"복사했습니다. 메모나 채팅에 붙여넣으세요",
+  exportShare:"파일 공유",
   voiceTitle:"음성 추적",
   voiceHint:"켜면 목소리로 스크롤을 제어합니다. 말하는 속도에 맞춰 진행되고 멈추면 멈춥니다.",
   voiceNeedPro:"음성 추적은 Pro 혜택입니다. 먼저 Pro를 이용해 주세요.",
@@ -2715,6 +2759,10 @@ const I18N = {
   exportEmpty:"Сценарий пуст — напишите текст перед экспортом",
   exportDoneSrt:"SRT экспортирован",
   exportDoneTxt:"TXT экспортирован",
+  exportManualHint:"Встроенный браузер Telegram не показывает окно выбора папки. Нажмите «Копировать всё» и вставьте текст в заметки или чат либо «Поделиться файлом». В браузере на компьютере можно выбрать папку напрямую.",
+  exportCopy:"Копировать всё",
+  exportCopyOk:"Скопировано — вставьте в заметки или чат",
+  exportShare:"Поделиться файлом",
   voiceTitle:"Прокрутка за голосом",
   voiceHint:"Когда включено, голос управляет прокруткой: текст идёт в темпе вашей речи и останавливается, когда вы молчите.",
   voiceNeedPro:"Прокрутка за голосом — функция Pro. Сначала оформите Pro.",
@@ -5552,8 +5600,64 @@ function doDownload(filename, content, mime){
   setTimeout(function () { try { URL.revokeObjectURL(url); } catch(e){} try { a.remove(); } catch(e){} }, 1000);
 }
 
+/* 真机第六轮：Telegram WebView 会静默忽略 <a download>，点"SRT/TXT 导出"后
+   既没有"选择存储位置"对话框，也没有任何反馈。这里改为四级交付：
+   ① 桌面 showSaveFilePicker（真正的保存对话框）→ ② 系统分享面板（手机可存网盘/聊天）
+   → ③ Telegram WebView 展示全文供复制/分享 → ④ 普通浏览器 a.download 兜底。
+   任何一级都不再静默失败，也不再谎报"已导出"。 */
+let textExportPayload = null;
+
+async function shareTextFile(filename, content, mime){
+  if (!navigator.share || typeof File !== 'function') return false;
+  try {
+    const file = new File([content], filename, { type: (mime || 'text/plain') + ';charset=utf-8' });
+    if (navigator.canShare && !navigator.canShare({ files: [file] })) return false;
+    await navigator.share({ files: [file] });
+    return true;
+  } catch (e){
+    if (e && e.name === 'AbortError') return true; // 用户主动取消，视为分享面板已弹出
+    return false;
+  }
+}
+
+function showTextExportSheet(filename, content){
+  const sheet = document.getElementById('textExportSheet');
+  const ta = document.getElementById('textExportContent');
+  if (!sheet || !ta) return false;
+  textExportPayload = { filename: filename, content: content };
+  ta.value = content;
+  try { ta.scrollTop = 0; } catch (e) {}
+  sheet.classList.remove('hidden');
+  return true;
+}
+
+async function deliverTextFile(filename, content, mime, doneKey){
+  if (window.showSaveFilePicker){
+    try {
+      const h = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: [{ description: 'Text file', accept: { 'text/plain': ['.txt', '.srt', '.vtt'] } }]
+      });
+      const writable = await h.createWritable();
+      await writable.write(content); await writable.close();
+      if (doneKey) toast(t(doneKey));
+      return true;
+    } catch (e){
+      if (e && e.name === 'AbortError') return true; // 用户取消保存对话框
+    }
+  }
+  if (await shareTextFile(filename, content, mime)){
+    if (doneKey) toast(t(doneKey));
+    return true;
+  }
+  if (isTelegramWebApp() && showTextExportSheet(filename, content)) return false;
+  doDownload(filename, content, mime);
+  if (doneKey) toast(t(doneKey));
+  return true;
+}
+
 // kind: 'srt' | 'txt'
-function exportScript(kind){
+async function exportScript(kind){
   if (!isPro()){
     toast(t('exportNeedPro'));
     const ps = document.getElementById('proSheet');
@@ -5565,13 +5669,9 @@ function exportScript(kind){
   const s = activeScript();
   const base = safeFileName(s && s.title ? s.title : t('scriptDefaultTitle'));
   if (kind === 'srt'){
-    doDownload(base + '.srt', buildSrt(content, readingCharsPerSec(), 42), 'text/plain');
-    toast(t('exportDoneSrt'));
-  } else {
-    doDownload(base + '.txt', buildTxt(content), 'text/plain');
-    toast(t('exportDoneTxt'));
+    return deliverTextFile(base + '.srt', buildSrt(content, readingCharsPerSec(), 42), 'text/plain', 'exportDoneSrt');
   }
-  return true;
+  return deliverTextFile(base + '.txt', buildTxt(content), 'text/plain', 'exportDoneTxt');
 }
 
 function generateCard(){
@@ -6180,7 +6280,11 @@ scrollText.addEventListener('click', function(e){
 btnPlay.addEventListener('click', togglePlay);
 btnReset.addEventListener('click', resetScroll);
 btnSettings.addEventListener('click', function(){ settingsSheet.classList.remove('hidden'); });
-btnCloseSettings.addEventListener('click', function(){ settingsSheet.classList.add('hidden'); });
+/* 顶部/底部两个"完成"共用同一关闭路径，避免以后只改一处。 */
+function closeSettingsSheet(){ settingsSheet.classList.add('hidden'); }
+btnCloseSettings.addEventListener('click', closeSettingsSheet);
+const btnCloseSettingsTop = document.getElementById('btnCloseSettingsTop');
+if (btnCloseSettingsTop) btnCloseSettingsTop.addEventListener('click', closeSettingsSheet);
 btnCard.addEventListener('click', function(){ generateCard(); cardOverlay.classList.remove('hidden'); });
 btnCloseCard.addEventListener('click', function(){ cardOverlay.classList.add('hidden'); });
 
@@ -6431,6 +6535,38 @@ const btnExportSrt = document.getElementById('btnExportSrt');
 const btnExportTxt = document.getElementById('btnExportTxt');
 if (btnExportSrt) btnExportSrt.addEventListener('click', function(){ exportScript('srt'); });
 if (btnExportTxt) btnExportTxt.addEventListener('click', function(){ exportScript('txt'); });
+
+// Telegram 内文本导出兜底面板：复制 / 分享 / 关闭
+const textExportSheet = document.getElementById('textExportSheet');
+const btnTextExportCopy = document.getElementById('btnTextExportCopy');
+const btnTextExportShare = document.getElementById('btnTextExportShare');
+const btnTextExportClose = document.getElementById('btnTextExportClose');
+if (btnTextExportCopy) btnTextExportCopy.addEventListener('click', async function(){
+  const ta = document.getElementById('textExportContent');
+  if (!ta) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(ta.value);
+    else { ta.focus(); ta.select(); document.execCommand('copy'); }
+  } catch (e){
+    try { ta.focus(); ta.select(); document.execCommand('copy'); } catch (e2) {}
+  }
+  toast(t('exportCopyOk'));
+});
+if (btnTextExportShare) btnTextExportShare.addEventListener('click', async function(){
+  if (!textExportPayload) return;
+  const sent = await shareTextFile(textExportPayload.filename, textExportPayload.content, 'text/plain');
+  if (!sent) toast(t('exportManualHint'));
+});
+if (btnTextExportClose) btnTextExportClose.addEventListener('click', function(){
+  if (textExportSheet) textExportSheet.classList.add('hidden');
+  textExportPayload = null;
+});
+if (textExportSheet) textExportSheet.addEventListener('click', function(e){
+  if (e.target === textExportSheet){
+    textExportSheet.classList.add('hidden');
+    textExportPayload = null;
+  }
+});
 
 /* ---------- 举报 / 反馈（P7） ---------- */
 async function submitReport() {

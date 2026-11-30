@@ -8,6 +8,16 @@
 
 ---
 
+## 2026-11-30 · fix — 真机第六轮：设置页顶部完成按钮 + 文本导出兜底（第五十二轮）
+
+- **改了什么**：设置页标题下新增 sticky「完成」按钮（与底部按钮共用关闭函数）；SRT/TXT 导出改为四级交付（桌面保存对话框 → 系统分享文件 → Telegram 内展示全文可复制/分享 → 普通浏览器下载），不再静默无反应或假报「已导出」。七语各加 4 个导出兜底键。
+- **为什么**：几十篇讲稿时设置页太长只能滚到底退出；Telegram WebView 忽略 `<a download>`，点导出没有任何存储位置对话框。
+- **怎么验证**：`node test_i18n_real.mjs` 39/39、`npm test` 168/168、`npm run test:ios` 386/386、E2E Chromium+WebKit 74/74 全绿。
+- **口径澄清**：讲稿上限从未是 50 篇——本地免费 3 篇 / Pro 不限量（宪法 §2），云同步每用户 200 篇；真机建 60 篇属预期行为。
+- **涉及文件**：`index.html`、`test_i18n_real.mjs`、`p3-payments/test-checkout.mjs`、`p8-import/test-import.mjs`、`p9-quota/test-quota.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.26。
+
+---
+
 ## 2026-11-30 · feat — Telegram 线录制导出隔离模块 spike（第五十一轮）
 
 - 本线录制为 spike、全免费、不引用 Play 例外 3。

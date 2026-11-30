@@ -500,6 +500,31 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 ---
 
+### 8.26 真机第六轮：讲稿额度口径、设置页退出路径、文本导出无响应（2026-11-30）
+
+#### 8.26.1 「Pro 只能建 50 篇」是口径误记，不是代码 bug
+- **现象**：用户真机建了 60 篇仍成功，问「不是原来说 50 篇吗」。
+- **核查结论**：全仓（宪法、README、CHANGELOG、index.html、worker.js）**没有 50 篇这个数字**。真实口径是：①本地讲稿——免费 3 篇、Pro **不限量**（宪法 §2「容量是墙不放次数」，line 59 / 147）；②云同步——每用户 **200 篇**（worker.js `SCRIPT_LIMITS.MAX_PER_USER=200`，七语 `proB5` 写的是 200）。60 篇在两条规则下都合法。
+- **通用判据**：用户报「上限不对」时先把「本地额度 / 云端额度 / 早期讨论稿」三个口径分开查，别先改代码。真要改成 50 会与宪法 §2 冲突，须走 §3 书面例外；自动化无人值守时只报告不改口径。
+
+#### 8.26.2 设置页只有底部「完成」：长列表退出路径缺失
+- **现象**：几十篇讲稿时设置页很长，必须滚到最底才能关掉回到提词区。
+- **修法**：标题下新增 `btnCloseSettingsTop`，用 `position:sticky; top:-18px` 悬停在滚动容器顶部；与底部按钮共用 `closeSettingsSheet()` 单一关闭路径。回归测试同时点顶部/底部验证。
+- **通用判据**：任何长滚动抽屉/弹窗，主操作（关闭/确认/提交）至少首尾各一个，且共用同一个处理函数——否则以后改一处会漏另一处。
+
+#### 8.26.3 Telegram WebView 点 SRT/TXT 导出「没反应」：a[download] 静默忽略
+- **现象**：完成卡里点「导出 SRT 字幕 / 导出 TXT 文本」，不弹存储位置对话框、也无任何提示（成片卡图片保存早有同样的坑，见 §8.21）。
+- **根因**：`doDownload()` 只建 Blob + `<a download>` 再 `a.click()`；Telegram Android/iOS WebView 静默忽略，且旧代码无论如何都 toast「已导出」，属于静默失败 + 假成功。
+- **修法**：`deliverTextFile()` 四级交付——① `showSaveFilePicker`（桌面真保存对话框）→ ② `navigator.share({files:[File]})`（手机存网盘/聊天）→ ③ Telegram 内弹 `textExportSheet` 展示全文 + 复制/分享/关闭 → ④ 普通浏览器 `a.download` 兜底。AbortError 视为用户主动取消，不再误报失败；只有真正交付才 toast「已导出」。
+- **连锁坑**：新增 `exportManualHint / exportCopy / exportCopyOk / exportShare` 四键×七语，键数 261→265，4 处硬编码断言再次同步更新（同 §8.25.3 的坑）。
+- **Play/iOS 复用点**：`a[download]` 在 WebView 里不可靠是通用规律。所有「导出文件」入口都要先判断宿主环境，提供复制/系统分享这样的可见交付，并禁止在未确认交付时提示成功。iOS WKWebView 的 `navigator.share` 支持度要真机验证。
+
+#### 8.26.4 「iOS 1 个失败」指的是什么：静态兼容检查，不是真机
+- 用户看到的「单测 3 个失败、iOS 1 个失败」= `npm test` 里 3 个测试文件（test-checkout / test-import / test-quota）+ `npm run test:ios`（`verify-ios-editor.mjs`）各 1 处**硬编码 i18n 键数 260** 的断言，在新增 `storageFull` 键变 261 后同时失败（见 §8.25.3），已全部修复。
+- `test:ios` 只是用 jsdom 对单文件 H5 做 iOS/WKWebView **静态兼容检查**（布局网格、七语键集、粘贴事件、无障碍等 386 项），**不启动 iOS 模拟器、不是真机测试**；真正的 iOS 真机需 Mac/Xcode 或 TestFlight。
+
+---
+
 ## 9. 相关文档
 
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
