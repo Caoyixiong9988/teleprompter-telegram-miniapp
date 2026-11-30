@@ -444,6 +444,37 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
   - 实测结束后立即删 `BOT_API_TEST`、从 `bot-token.txt` 恢复生产 `BOT_TOKEN`，密钥列表回到 3 个；`/api/health` 200。**生产 bot 不能长时间停在测试 token 上**，否则真实用户验签全挂。
 - **Google Play 复用点**：Play 的"测试轨道 + 测试购买"目前仍可比 Telegram 测试服更完整地跑通零成本支付验证，别假设两个平台的沙盒等价；任何支付沙盒都要在真机上**亲眼看到余额/支付面板**才算可用，官方文档和"有 /test/ 端点"都不足以证明免费。
 
+### 8.24 真机第四轮 3 项：Pro 按钮态不同步、云同步并发复制、部署验证绕缓存（2026-11-30）
+
+- **背景**：1⭐ 临时价真机自购成功后，用户连报两个 UI 异常 + 一个讲稿数据异常。三个 commit：`2c1bc36`（临时改价）、`7686b36`（Pro 按钮）、`05cb3c0`（讲稿竞态）。
+
+#### 8.24.1 Pro 已解锁但底部按钮仍可点（UI 状态漏同步）
+- **现象**：截图里「云同步 · Pro」徽章已变成「云同步已开启」，说明 Pro 已解锁；但设置页底部按钮仍显示可点的「升级 Pro」，还能再次进收银台重复购买。
+- **根因**：`renderProState()` 只更新了"已解锁 Pro 会员"徽章，**没同步 CTA 按钮**；`openProCheckout()` 也没有已购拦截。两个状态渲染点漏了一个。
+- **修法**：① `renderProState()` 同步按钮（Pro→disabled + `proStatusOn` 七语文案，非 Pro→恢复可点）；② `openProCheckout()` 加 `isPro()` 早退防重复购买；③ **测试里那条"支付成功后按钮恢复可点"的旧断言本身在断言 bug 行为**，必须同步改成"禁用 + 已解锁文案"——否则修对了测试反而红。
+- **通用判据**：一个权益有"徽章/按钮/入口"多个渲染点时，改状态必须**逐点核对**；写测试时若新行为让旧断言失败，先判断是代码错还是断言在锁死 bug，别急着回滚。
+
+#### 8.24.2 讲稿自动复制：云同步并发竞态（三个现象同一病根）
+- **现象**：①新建讲稿后从手机存储导入、再点新建 → 列表自动多一份原稿；②点讲稿后的 × → 经常自动复制当前讲稿；③点已有讲稿 → 复制该稿并以新建形式加到下方。
+- **误判排除**：`addScript` / `deleteScript` / `selectScript` 三个函数代码本身干净（新建只 push 空稿、删除只 filter 对应 id、切稿只改 activeScriptId），**不是增删改逻辑的 bug**。
+- **根因**：全在同步层 `syncScripts()`。`addScript/deleteScript/selectScript` 都调 `maybeSync()` 立即同步（无锁、无去重），并发时 A 次拿旧 cloud 快照、B 次上传中途改写 cloudId，A 次完成时把"自己认为仅云端存在"的条目当新稿 push 回本地 → 凭空多一篇，内容正是原稿/当前稿。
+- **三层修复**：
+  1. **并发锁**：`syncInFlight` + `syncRerunQueued`，同时只有一个同步在途，期间的操作只打"需重跑"标记，结束后串行跑一次最终态（不叠加中间态）。
+  2. **内容幂等**：`cloudOnly` 回拉前用 `cloudOnlyKey = title + '\u0000' + content` 找本地 twin；有同标题+同正文的稿就不 push，只回填 cloudId。治"导入后 cloud 列表未刷新"的副本。
+  3. **删除墓碑**（独立解释"点×复制"）：`deleteScript` 里 `cloudDelete()` 是异步未等待，紧接 `maybeSync()` 立即拉云端——云端还没删掉，旧快照把已删稿当 `cloudOnly` 又 push 回来。加 `pendingCloudDeletes` Set，删除在途期间屏蔽该 id，`finally` 里移除。
+- **Play/iOS 复用点**：任何"本地列表 + 云端列表双向合并"的功能（Play 云同步、iOS 同款），**并发锁 + 幂等键 + 删除墓碑三件套缺一不可**；删除类操作尤其要小心"fire-and-forget 删除 + 立即重拉列表"的组合。
+
+#### 8.24.3 测试基础设施：jsdom 里测前端异步函数的两个坑
+- 新增回归测试（`test_i18n_real.mjs` 第 33/34 项，用独立 jsdom + 假 fetch 让两次同步交错）。
+- **坑一**：`w.eval(code)` 在 **window 上下文**执行，访问不到 Node 侧的 `w` 变量——假 fetch 必须在 Node 侧先挂到 `w.fetch`，eval 字符串里只管调用。
+- **坑二**：`w.eval(...)` 里若 `return new Promise(...)`，外层拿到的是 Promise，**必须 `await w.eval(...)`** 才能读到结果；漏 await 时对象字段全是 undefined，被 `catch` 吞掉后表现为"测试莫名 false"，极难定位。
+- **通用判据**：jsdom 测异步，先单独打印一次返回值再写断言，别一上来就包在 `try/catch + return false` 里。
+
+#### 8.24.4 Cloudflare 部署验证：CLI 登录与浏览器登录是两回事 + WebFetch 缓存
+- **CLI 登录 ≠ 浏览器登录**：浏览器登录 Cloudflare 账户页后，`wrangler whoami` 仍报未认证，CLI 要单独 OAuth。Windows PowerShell 执行策略禁 `npx.ps1` 会报 `SecurityError: UnauthorizedAccess`——用 `.\node_modules\.bin\wrangler.cmd login` 绕过。
+- **部署成功 ≠ 线上生效**：`pages deploy` 成功后立刻查主域名仍显示旧价格，是 **WebFetch 15 分钟缓存**，不是部署失败。验证手法：查本次部署的专属 URL（如 `https://<hash>.<project>.pages.dev/`），或给主域名加 query 参数绕缓存；`wrangler pages deployment list` 确认 Production 行的 commit 是最新的。
+- **通用判据**：线上验证永远绕缓存（专属 URL / query 参数 / curl 带随机参数），别用裸主域名的单次抓取下结论。
+
 ---
 
 ## 9. 相关文档
