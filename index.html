@@ -5960,8 +5960,13 @@ async function cloudSave(script){
   const j = await r.json();
   return j.script ? j.script.id : null; // 云端返回的 id（新增时）
 }
+// 删除墓碑：cloudDelete 发出后到云端确认前，cloudList 仍可能返回该 id。
+// 若不加屏蔽，reconcileScripts 会把它判为 cloudOnly 并重新 push 回本地 →
+// 真机「点×后当前讲稿被自动复制一份」。墓碑只在删除在途期间存在，确认后移除。
+const pendingCloudDeletes = new Set();
 async function cloudDelete(cloudId){
   if (cloudId == null) return;
+  pendingCloudDeletes.add(cloudId);
   try {
     await fetch(apiUrl('/scripts'), {
       method: 'DELETE',
@@ -5969,18 +5974,38 @@ async function cloudDelete(cloudId){
       body: JSON.stringify({ initData: initDataStr(), id: cloudId })
     });
   } catch(e){ /* 删除失败不影响本地 */ }
+  finally { pendingCloudDeletes.delete(cloudId); }
 }
 
 let syncPhase = '';      // '' 空闲 | 'pending' 同步中 | 'done' 已完成 | 'err' 失败
 let syncErrDetail = '';
+// P0 真机修复：syncScripts 并发锁。连续操作（新建→导入→再新建、点×、点已有稿）
+// 会在 800ms 防抖窗口外直接触发多次同步；旧实现无锁，A 次拿旧 cloud 快照、
+// B 次上传中途改写 cloudId，A 次完成时把「自己认为仅云端存在」的条目当新稿 push
+// → 列表凭空多出原稿副本。这里保证同时只有一个同步在途，期间的请求标记为「需重跑」，
+// 结束后再合并跑一次（只跑最终态，不叠加中间态）。
+let syncInFlight = false;
+let syncRerunQueued = false;
+function cloudOnlyKey(c){ return String(c.title || '') + '\u0000' + String(c.content || ''); }
 async function syncScripts(){
   if (!canCloudSync()) { syncPhase = ''; renderSyncStatus(); return; }
+  if (syncInFlight) { syncRerunQueued = true; return; } // 有在途同步：排队，不并发
+  syncInFlight = true;
   renderSyncStatus('pending');
   try {
     const cloud = await cloudList();
     const { merged, cloudOnly } = reconcileScripts(state.scripts, cloud);
     // 仅云端条目 → 作为本地新讲稿加入（带 cloudId）
+    // P0 幂等：若本地已存在同标题+同正文的稿（可能正是不久前上传、云端列表尚未刷新），
+    // 不再 push 副本，而是把 cloudId 回填给已有稿，避免「点×/切稿后自动复制」。
     cloudOnly.forEach(function (c) {
+      if (pendingCloudDeletes.has(c.id)) return; // 墓碑：正在删除的云端稿，绝不回拉成副本
+      const key = cloudOnlyKey(c);
+      const twin = merged.find(function (s) { return cloudOnlyKey(s) === key; });
+      if (twin) {
+        if (twin.cloudId == null) twin.cloudId = c.id;
+        return;
+      }
       merged.push({ id: uid(), title: c.title, content: c.content, updatedAt: c.updated_at, cloudId: c.id });
     });
     state.scripts = merged;
@@ -6000,6 +6025,11 @@ async function syncScripts(){
     if (syncError) throw syncError;
     renderSyncStatus('done');
   } catch(e){ renderSyncStatus('err', e && e.message ? e.message : ''); }
+  finally {
+    syncInFlight = false;
+    // 期间有新操作：串行重跑一次，拿最新 state + 最新 cloud，消除旧快照造成的副本。
+    if (syncRerunQueued) { syncRerunQueued = false; syncScripts(); }
+  }
 }
 
 function renderSyncStatus(stateOpt, detailOpt){

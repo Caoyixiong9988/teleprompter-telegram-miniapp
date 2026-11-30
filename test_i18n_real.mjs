@@ -389,6 +389,98 @@ console.log('29) voiceMapSpeed 映射(匀速/翻倍/减半/钳制):', p29 ? '✅
 console.log('30) pxPerSec 语音分支使用 voiceScrollPx:', p30 ? '✅' : '❌ ' + pxv);
 console.log('31) 语音跟随 Pro 门禁(canVoiceFollow=isPro):', p31 ? '✅' : '❌');
 console.log('32) 不支持环境提示(speechSupported=false→面板提示):', p32 ? '✅' : '❌');
-const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32;
+// ---- P0 竞态回归：连续触发 syncScripts 不得凭空复制讲稿（真机实测 bug）----
+const race = await (async function () {
+  // 用独立的 jsdom 实例，避免污染主测试的 window/fetch
+  const rd = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.com/', virtualConsole: new VirtualConsole() });
+  const w = rd.window;
+  await new Promise(r => setTimeout(r, 200));
+  try {
+    // 假后端必须在 Node 侧挂到 w.fetch（eval 在 window 上下文执行，访问不到 Node 的 w）
+    let seq = 10;
+    w.fetch = async function (url, opts) {
+      const u = String(url);
+      if (u.indexOf('/scripts') >= 0 && (!opts || !opts.method || opts.method === 'GET')) {
+        return { ok: true, json: async () => ({ scripts: [{ id: 9, title: '原稿', content: '内容X', updated_at: 100 }] }) };
+      }
+      if (u.indexOf('/scripts') >= 0 && opts && opts.method === 'POST') {
+        await new Promise(r => setTimeout(r, 5));
+        return { ok: true, json: async () => ({ script: { id: seq++ } }) };
+      }
+      return { ok: false, json: async () => ({}) };
+    };
+    const out = await w.eval(`(function(){
+      CONFIG.API_BASE='https://x.test';
+      window.Telegram={WebApp:{initData:'x'}};
+      state.isPro=true;
+      // 本地初始：一篇已上传的稿 + 一篇新建未上传的稿
+      state.scripts=[{id:'a',title:'原稿',content:'内容X',updatedAt:100,cloudId:9},
+                     {id:'b',title:'新稿',content:'',updatedAt:200,cloudId:null}];
+      state.activeScriptId='b';
+      // 连续触发 5 次（模拟新建→导入→再新建→点×→点稿的连锁操作）
+      syncScripts(); syncScripts(); syncScripts(); syncScripts(); syncScripts();
+      return new Promise(function(res){
+        setTimeout(function(){
+          res({count:state.scripts.length, ids:state.scripts.map(function(s){return s.id;}),
+               inflight:syncInFlight, queued:syncRerunQueued});
+        },120);
+      });
+    })()`);
+    // 期望：仍是 2 篇（原稿+新稿），没有副本
+    return out && out.count === 2 && !out.inflight && !out.queued;
+  } catch (e) { return false; }
+})();
+console.log('33) 云同步并发不复制讲稿(真机bug回归):', race ? '✅' : '❌');
+
+// ---- P0 删除墓碑回归：点×后云端旧快照不得把已删稿回拉成副本 ----
+const tomb = await (async function () {
+  const rd = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.com/', virtualConsole: new VirtualConsole() });
+  const w = rd.window;
+  await new Promise(r => setTimeout(r, 200));
+  try {
+    w.fetch = async function (url, opts) {
+      const u = String(url), m = opts && opts.method;
+      if (u.indexOf('/scripts') >= 0 && (!m || m === 'GET')) {
+        // 云端旧快照：仍含已删的 id=9（模拟 DELETE 尚未生效）
+        return { ok: true, json: async () => ({ scripts: [
+          { id: 9, title: '原稿', content: '内容X', updated_at: 100 },
+          { id: 10, title: '稿B', content: 'B', updated_at: 100 },
+          { id: 11, title: '稿C', content: 'C', updated_at: 100 }
+        ] }) };
+      }
+      if (u.indexOf('/scripts') >= 0 && m === 'DELETE') {
+        await new Promise(r => setTimeout(r, 60)); // 删除在途
+        return { ok: true, json: async () => ({}) };
+      }
+      if (u.indexOf('/scripts') >= 0 && m === 'POST') {
+        return { ok: true, json: async () => ({ script: { id: 99 } }) };
+      }
+      return { ok: false, json: async () => ({}) };
+    };
+    const out = await w.eval(`(function(){
+      CONFIG.API_BASE='https://x.test';
+      window.Telegram={WebApp:{initData:'x'}};
+      state.isPro=true;
+      state.scripts=[
+        {id:'a',title:'原稿',content:'内容X',updatedAt:100,cloudId:9},
+        {id:'b',title:'稿B',content:'B',updatedAt:100,cloudId:10},
+        {id:'c',title:'稿C',content:'C',updatedAt:100,cloudId:11}
+      ];
+      state.activeScriptId='a';
+      deleteScript('a'); // 触发 cloudDelete(9) 墓碑 + maybeSync 立即拉旧快照
+      return new Promise(function(res){
+        setTimeout(function(){
+          res({count:state.scripts.length, titles:state.scripts.map(function(s){return s.title;}),
+               tombstones:pendingCloudDeletes.size, inflight:syncInFlight, queued:syncRerunQueued});
+        },300);
+      });
+    })()`);
+    // 期望：删掉 a 后剩 2 篇，旧快照里的 id=9 不被回拉；墓碑清空
+    return out && out.count === 2 && out.tombstones === 0;
+  } catch (e) { return false; }
+})();
+console.log('34) 点×删除后云端旧快照不回拉副本(墓碑):', tomb ? '✅' : '❌');
+
+const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32 && race && tomb;
 console.log('总体:', allOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(allOk ? 0 : 1);
