@@ -76,11 +76,16 @@ async function boot(page, opts = {}) {
     });
     window.open = function (u) { window.__opened.push(String(u)); return null; };
 
-    // 语音识别替身：iOS 用例传 speech:false 模拟无 Web Speech API
+    // 语音识别替身：iOS 用例传 speech:false 模拟无 Web Speech API；
+    // __startFail>0 时前 N 次 start() 抛 InvalidStateError（模拟真机双实例冲突）
     if (o.speech !== false) {
+      window.__startFail = 0;
       window.SpeechRecognition = class {
         constructor() { this.calls = { start: 0, stop: 0 }; window.__recog = this; }
-        start() { this.calls.start += 1; }
+        start() {
+          if (window.__startFail > 0) { window.__startFail -= 1; throw new Error('InvalidStateError'); }
+          this.calls.start += 1;
+        }
         stop() { this.calls.stop += 1; }
       };
     } else {
@@ -635,8 +640,9 @@ test('A7 语音跟随：识别结果驱动滚动、静音自动暂停、停止�
   // 静音超过阈值 → 暂停（保留高亮）
   await page.evaluate(() => {
     // 真实语速追赶未完成时不能判停顿；先把光标对齐到已识别目标，再模拟静音
+    // （语音模式停顿阈值已从 1200ms 提到 2000ms，识别批处理间隙不再误判）
     readHeadContentY = voiceTargetProgress * readEndContentY();
-    voiceLastSpeechAt = Date.now() - VOICE_SILENCE_MS - 100;
+    voiceLastSpeechAt = Date.now() - VOICE_SILENCE_VOICE_MS - 100;
     voiceSilenceCheck();
   });
   const paused = await page.evaluate(() => ({
@@ -847,6 +853,51 @@ test('A7 语音跟随：首启即见高亮、按真实语速推进；「完成�
     window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: s } }] });
   }, VOICE_SCRIPT);
   await expect.poll(() => page.evaluate(() => state.reads)).toBe(2);
+  await expect.poll(() => page.evaluate(() => document.getElementById('finishOverlay').classList.contains('hidden'))).toBe(false);
+});
+
+test('A7 语音跟随：启动失败自动重试 / no-speech 不误停 / 看门狗重启死实例（2026-12-01 真机第十二轮追修）', async ({ page }) => {
+  await boot(page, { speech: true });
+  await page.evaluate((s) => {
+    state.isPro = true; state.finishCard = true; state.reads = 0;
+    state.displayName = '诊断用户';
+    state.scripts = [{ id: 'v13', title: '稿', content: s, updatedAt: Date.now() }];
+    state.activeId = 'v13';
+    window.__startFail = 3; // 前三次 start() 抛 InvalidStateError（双实例冲突）
+  }, VOICE_SCRIPT);
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  // 3 次失败后重试窗口内第 4 次成功：当前实例 start 被真正调用
+  await expect.poll(() => page.evaluate(() => window.__recog.calls.start), { timeout: 5000 }).toBe(1);
+  expect(await page.evaluate(() => voiceFollowing)).toBe(true);
+
+  // no-speech 连发 5 次：安静重启，不算失败、不弹错误、会话仍在
+  for (let i = 0; i < 5; i++) {
+    await page.evaluate(() => window.__recog.onerror({ error: 'no-speech' }));
+  }
+  await page.waitForTimeout(450);
+  expect(await page.evaluate(() => voiceFollowing)).toBe(true);
+  expect(await page.evaluate(() => voiceStickyError)).toBe(false);
+
+  // 看门狗：实例 8 秒无任何事件（start 成功但死了）→ 重新武装新实例
+  const dead = await page.evaluate(() => {
+    const old = window.__recog;
+    voiceLastEventAt = Date.now() - 9000;
+    voiceSilenceCheck();
+    return old;
+  });
+  await page.waitForTimeout(120);
+  const afterWatch = await page.evaluate((old) => ({
+    isNew: window.__recog !== old, starts: window.__recog.calls.start,
+  }), dead);
+  expect(afterWatch.isNew).toBe(true);
+  expect(afterWatch.starts).toBe(1);
+
+  // 死而复生后：读到末尾仍计次并弹完成卡
+  await page.evaluate((s) => {
+    window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: s } }] });
+  }, VOICE_SCRIPT);
+  await expect.poll(() => page.evaluate(() => state.reads), { timeout: 8000 }).toBe(1);
   await expect.poll(() => page.evaluate(() => document.getElementById('finishOverlay').classList.contains('hidden'))).toBe(false);
 });
 
