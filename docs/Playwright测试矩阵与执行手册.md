@@ -595,6 +595,47 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 - **门禁**：i18n 43/43（新增回归43）、单测 168/168、iOS 386/386、E2E 82/82（新增 4 条：读完收尾+二次计次、首句平滑定位、PNG 分享优先、无 Web Share 退回）；键数 273→274（新增 `shareImageFallback`）。
 - **Play / iOS 线复用点**：①「完成态」必须同时重置**业务运行状态**（识别器/定时器/标志位）和 **UI 层级**，只弹卡不收尾必然导致二次启动失灵；② 同 z-index 的模态面板按 DOM 顺序叠，嵌套面板必须显式提层级；③ 传感器/识别驱动的滚动不要在回调里直接赋值位置，用「目标值 + 每帧逼近」，且注意排版首帧测量为 0；④ 要让用户「点开看大图」，分享的必须是文件本体，不是链接。
 
+### 8.31 上架前调试预案：把 12-01 十轮真机 bug 转成 Play / iOS 检查表（2026-12-01）
+
+> 本节不是新 bug，是把 §8.29 / §8.30 的症状抽象成**跨线通用故障模式**，供 Google Play Android 线（Kotlin WebView 壳）与 iOS 线（WKWebView + 原生桥）上架前真机调试照着测。避免两线重踩同一类坑再从头排查。
+
+**A. 完成卡 / 分享 / 保存类（§8.29①② + §8.30①）**
+
+| 通用故障模式 | Telegram 线症状 | Play 线真机怎么测 | iOS 线真机怎么测 | 通过判据 |
+|---|---|---|---|---|
+| 分享的是链接不是图片本体 | 聊天里点开是预览卡不是大图 | Android 分享到 Gmail/相册，收端应是 PNG 可点开放大 | 分享到信息/相册，收端应见到 PNG 本体 | `navigator.share({files:[pngFile]})` 有 `files` 且**不传 `url`**（部分 WebView 有 url 会丢 files）；无 Web Share 才退深链 |
+| 保存静默失败 | 移动端只判 SDK，`initData` 未就绪→走 `a.download` 被吞 | 无 Google Play 服务/未登录态点保存 | WKWebView 里 `showSaveFilePicker` 不存在 | 判据必须含 UA 移动端特征（`Android|iPhone|iPad`），不单依赖桥注入；任何环境至少一条可见反馈（系统面板 / 原图长按 / toast） |
+| 保存面板被上层盖住 | 完成卡 z50 = 语音面板 z50，DOM 靠后盖卡 | 完成卡→保存全流程点击一次过 | 同左 | 模态层级显式分层，嵌套面板 z-index 必须高于父面板（本线 finish=70 / save=80）；E2E 要真点嵌套面板按钮，不能只测可见 |
+
+**B. 语音跟随类（§8.27 / §8.28 / §8.30②④）**
+
+| 通用故障模式 | 根因 | Play / iOS 测法 | 通过判据 |
+|---|---|---|---|
+| 点了没反应、错误静默 | 能力失败无提示 | 关麦克风权限 / 飞行模式 / 无识别引擎的模拟器各测一次 | 7 类错误码都要变成可见文案，不能只 console |
+| 光标先静止后突进 | 回调里直接赋值 `readHeadContentY`，首帧 `endY=0` 丢目标 | 慢速朗读 + 长稿，逐帧录屏看 read head | 只记 `voiceTargetProgress`，`loop` 每帧重算 `endY` 平滑逼近；首帧 `endY=0` 不丢目标；追赶中不做静音暂停 |
+| 几句就弹完成卡 | interim 结果按句重述被重复计次 | 读同一句 3 遍 | 按 `isFinal` 去重，读取计次只在 final 且跨阈值时 +1 |
+| 二次朗读不启动/不计次 | 完成态只弹卡没结束识别器，`voiceFollowing` 仍 true，再点走的是 stop | 「语音→完成卡→再语音」连点两轮 | 完成态同时重置业务状态（识别器/定时器/标志位）**与** UI 层级；second start 的 `starts` 计数真 +1 |
+| 「iOS 不支持语音」文案误导 | 旧结论写死 | iPhone 真机开权限后测 | 文案改为「当前浏览器无识别能力，请检查系统权限」；两线都要按平台分档写功能清单，不写全平台一致承诺 |
+
+> **Play / iOS 实现差异提醒**：iOS 原生壳计划用 `SFSpeechRecognizer`（WKWebView 无 Web Speech API），但**上述状态机判据同样适用**——原生识别的 `segment.substring` 定位到 `NSAttributedString` range 就是这里的"文本匹配"，`isFinal` 去重、目标值+逐帧逼近、完成态收尾三条照搬。Play 线若继续用 WebView + `webkitSpeechRecognition`，先确认 Android WebView 是否暴露该 API，不暴露就走原生 `SpeechRecognizer` 并复用同一套状态机。
+
+**C. 深链 / 动作按钮 vs 导航链接（§8.29③）**
+
+- 症状：长得像 URL 的 `<a>` 点了弹分享页。根因：邀请 CTA 与 URL 链接共用同一 handler。
+- 两线通用判据：**动作按钮（分享/保存）与导航链接（打开目标）职责分开**；链接显示成 URL 就必须真导航到该 URL。Play 线对应 `Intent`/深链，iOS 线对应 Universal Link / `openURL`，别在原生桥里把两者又合并成一个 `share()`。
+- 真机测法：完成卡里 `finishUrlLink`/`saveSheetLink` 逐个点，断言打开 Mini App/目标页而不是分享面板。
+
+**D. 上架前真机调试顺序（两线共用，本地诊断脚本先跑一遍）**
+
+1. 先跑本地近似复现：`output/diag-card-4issues.mjs` / `output/diag-voice-state.mjs`（真 Chromium + SDK 替身，记录所有 `openTelegramLink`/`share`/下载调用与语音状态机计数）。两线可把里面的 SDK 替身换成 Play / iOS 桥的替身。
+2. 完成卡：分享→收端看是否 PNG 大图；保存→断点/无权限态是否有反馈；嵌套面板是否点得到。
+3. 语音：权限拒绝 / 静音 / 慢读 / 同句重复 / 二次启动五连测，录屏对 read head 位置。
+4. 支付/权益（两线各自结算）：已购后按钮必须禁用、再次购买入口早退；Play Billing / StoreKit 2 沙盒退款后 Pro 态撤销。
+5. 任一失败先判"平台行为 vs 代码 bug"——用对照诊断脚本取证，别把平台限制当 bug 硬改（§8.29① 的教训）。
+6. 门禁：改任一公共函数（分享/保存/深链）先跑全量 E2E A 层契约，防"修 A 坏 B"；i18n 键数硬编码处同步（本线现 274 键）。
+
+> **口径红线（写给两线）**：Stars / 400⭐ / Pro 只属 Telegram 线；Play 走 Play Billing、iOS 走 StoreKit 2。本节只复用**状态机与交付判据**，不复用价格、账号、支付账本。1⭐ 月付是本线真机实测临时价，实测结束必须恢复 400⭐ 并重部署。
+
 ---
 
 ## 9. 相关文档
