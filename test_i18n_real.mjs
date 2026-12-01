@@ -718,8 +718,14 @@ const voiceCardState = await (async function () {
     const shareFnBody = (src.match(/async function shareCompletion[\s\S]{0,800}?function showSaveSheet/) || [''])[0];
     const imageOnlyShare = /await navigator\.share\(\{ files: \[file\] \}\)/.test(shareFnBody) &&
       !/navigator\.share\(\{ files: \[file\], text:/.test(shareFnBody);
+    // 2026-12-01 真机第十三轮：两卡统一为一套模板，邀请只从共用页脚画一次。
     const inviteDrawn = /function drawCardInvite\(ctx, inviteY\)/.test(src) &&
-      /drawCardInvite\(ctx, 1190\)/.test(src) && /drawCardInvite\(ctx, 1170\)/.test(src);
+      /function renderCardBase\(ctx, subtitle\)/.test(src) &&
+      /function renderCardFooter\(ctx, opt\)/.test(src) &&
+      /renderCardBase\(ctx, t\('cardTagline'\)\)/.test(src) &&
+      /renderCardBase\(ctx, t\('finishBadge'\)\)/.test(src) &&
+      /CARD_INVITE_Y = 1170/.test(src) &&
+      (src.match(/renderCardFooter\(ctx, opt\)/g) || []).length >= 3;
     const previewZoom = /finishPreview\.addEventListener\('click'[\s\S]{0,120}openImageViewer\(finishCardDataUrl\)/.test(src);
     // 完成卡层级高于语音面板（同为 .sheet 时 DOM 靠后的语音面板会盖住卡）
     const zIndexFixed = /#finishOverlay\{z-index:70;\}/.test(src) && /#saveSheet\{z-index:80;\}/.test(src);

@@ -6090,9 +6090,49 @@ async function exportScript(kind){
   return deliverTextFile(base + '.txt', buildTxt(content), 'text/plain', 'exportDoneTxt');
 }
 
+/* ---------- 一套卡片模板，两种内容（2026-12-01 真机第十三轮）----------
+ * 成片卡与完成卡此前是两套完全独立的 canvas 绘制：冷/暖背景、左/中对齐、
+ * 有无光晕、徽章位置、水印处理全不同，用户看到「完成卡和分享出去的卡完全不一样」。
+ * 现在抽出唯一底座：背景 / 品牌头 / 等级徽章 / 分隔线 / 邀请信息 / 水印全部共用；
+ * 两张卡只在【中间内容区】分叉——成片卡画讲稿片段，完成卡画阅读成就数据。
+ * 尺寸、Pro 2× 高清、去水印权益也完全一致（水印门禁仍由 cardExportOptions 决定）。 */
+const CARD_BASE_W = 1080, CARD_BASE_H = 1350, CARD_INVITE_Y = 1170;
+
+function createCardCanvas(opt){
+  const c = document.createElement('canvas');
+  c.width = CARD_BASE_W * opt.scale;
+  c.height = CARD_BASE_H * opt.scale;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null; // jsdom / 无 canvas 环境安全降级
+  ctx.scale(opt.scale, opt.scale); // 之后按 1080×1350 逻辑坐标绘制
+  return { c: c, ctx: ctx };
+}
+
+// 共用底座：唯一品牌底（暖色渐变 + 顶部光晕）、居中品牌头、右上等级徽章、分隔线。
+// subtitle 由调用方给：成片卡 = cardTagline，完成卡 = finishBadge。
+function renderCardBase(ctx, subtitle){
+  const g = ctx.createLinearGradient(0, 0, 0, CARD_BASE_H);
+  g.addColorStop(0, '#fff7e8'); g.addColorStop(0.45, '#fffdf8'); g.addColorStop(1, '#f3f7ff');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, CARD_BASE_W, CARD_BASE_H);
+  const glow = ctx.createRadialGradient(540, 250, 40, 540, 250, 520);
+  glow.addColorStop(0, 'rgba(245,166,35,.20)'); glow.addColorStop(1, 'rgba(245,166,35,0)');
+  ctx.fillStyle = glow; ctx.fillRect(0, 0, CARD_BASE_W, 620);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#b4690e'; ctx.font = 'bold 34px sans-serif';
+  ctx.fillText(t('cardBrand'), 540, 96);
+  ctx.fillStyle = '#a9a29a'; ctx.font = '26px sans-serif';
+  ctx.fillText(subtitle, 540, 142);
+  const rk = RANKS[rankIndexOf(state.reads || 0)];
+  ctx.textAlign = 'right'; ctx.fillStyle = '#b4690e'; ctx.font = 'bold 30px sans-serif';
+  ctx.fillText(rk.icon + ' ' + rankNameOf(rk), 1000, 104);
+  ctx.strokeStyle = '#e3e6ec'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(80, 178); ctx.lineTo(1000, 178); ctx.stroke();
+  ctx.textAlign = 'left';
+}
+
 /* 2026-12-01 真机第十一轮：分享出去的是 PNG 本体（不传 text/url），
    邀请信息必须画进图里——否则别人收到图不知道去哪找 bot。
-   成片卡与完成卡共用此函数，七语复用已有的 finishCtaTitle，不新增 i18n 键。 */
+   两张卡共用此函数，七语复用已有的 finishCtaTitle，不新增 i18n 键。 */
 function drawCardInvite(ctx, inviteY){
   const bot = state.botUser || CONFIG.BOT_USERNAME || 'Dfb9988bot';
   ctx.textAlign = 'center';
@@ -6102,57 +6142,37 @@ function drawCardInvite(ctx, inviteY){
   ctx.fillText('@' + String(bot).replace(/^@/, ''), 540, inviteY + 48);
   ctx.textAlign = 'left';
 }
-function generateCard(){
-  const opt = cardExportOptions();
-  const BASE_W = 1080, BASE_H = 1350;
-  const c = document.createElement('canvas');
-  c.width = BASE_W * opt.scale;
-  c.height = BASE_H * opt.scale;
-  const ctx = c.getContext('2d');
-  ctx.scale(opt.scale, opt.scale); // 之后按 1080×1350 逻辑坐标绘制；scale 仅放大像素密度（Pro 高清导出）
-  // 背景
-  const g = ctx.createLinearGradient(0, 0, 0, 1350);
-  g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#eef2fb');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, 1080, 1350);
-  // 标题
-  ctx.fillStyle = '#2f6fed'; ctx.font = 'bold 64px sans-serif'; ctx.textAlign = 'left';
-  ctx.fillText(t('cardBrand'), 80, 120);
-  ctx.fillStyle = '#79808c'; ctx.font = '32px sans-serif';
-  ctx.fillText(t('cardTagline'), 80, 175);
-  // 分隔线
-  ctx.strokeStyle = '#e3e6ec'; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(80, 210); ctx.lineTo(1000, 210); ctx.stroke();
-  // 阅读等级徽章（免费头衔）：右上角，随当前界面语言
-  const rkBadge = RANKS[rankIndexOf(state.reads || 0)];
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#2f6fed';
-  ctx.font = 'bold 36px sans-serif';
-  ctx.fillText(rkBadge.icon + ' ' + rankNameOf(rkBadge), 1000, 120);
-  ctx.textAlign = 'left';
-  // 讲稿片段
-  const raw = String(getActiveContent() || '').replace(/\s+$/,'');
-  const snippet = raw.slice(0, 240);
-  ctx.fillStyle = '#1f2430'; ctx.font = '40px sans-serif'; ctx.textAlign = 'left';
-  const lines = wrapText(ctx, snippet, 920);
-  const maxLines = 14;
-  let y = 295;
-  for (let i = 0; i < Math.min(lines.length, maxLines); i++){ ctx.fillText(lines[i], 80, y); y += 62; }
-  if (lines.length > maxLines){ ctx.fillStyle = '#79808c'; ctx.fillText(t('cardMore'), 80, y); }
-  // 邀请信息画进图本体（分享只发 PNG、不带 text/url），放在正文下方 ~1190。
-  drawCardInvite(ctx, 1190);
-  if (opt.noWatermark) {
-    // Pro：去水印，干净成片卡；右下角仅留极淡 "Pro" 标识，不破坏版面。
-    ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(47,111,237,0.32)';
-    ctx.font = 'bold 28px sans-serif';
-    ctx.fillText('Pro', 1000, 1300);
+
+// 共用页脚：邀请信息 + 水印。必须在中间内容之后调用，避免被正文覆盖。
+// 免费版画 cardGeneratedBy 水印；Pro 版去水印、仅留极淡 Pro 标识——与成片卡权益完全一致。
+function renderCardFooter(ctx, opt){
+  drawCardInvite(ctx, CARD_INVITE_Y);
+  if (opt.noWatermark){
+    ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(47,111,237,0.32)';
+    ctx.font = 'bold 28px sans-serif'; ctx.fillText('Pro', 1000, 1300);
     ctx.textAlign = 'left';
   } else {
-    // 免费版：保留品牌水印。2026-11-25 BUG4 移除的是画布里的深链 URL（不可点误导）；
-    // 2026-12-01 邀请信息改为画 @bot 名（非 URL），与水印共存。
     ctx.fillStyle = '#2f6fed'; ctx.font = 'bold 34px sans-serif';
     ctx.fillText(t('cardGeneratedBy'), 80, 1310);
   }
+}
+
+function generateCard(){
+  const opt = cardExportOptions();
+  const cc = createCardCanvas(opt);
+  if (!cc) return;
+  const c = cc.c, ctx = cc.ctx;
+  renderCardBase(ctx, t('cardTagline'));
+  // 中间内容（成片卡）：讲稿片段，居中排版；与完成卡共用同一底座/页脚。
+  const raw = String(getActiveContent() || '').replace(/\s+$/,'');
+  const snippet = raw.slice(0, 240);
+  ctx.textAlign = 'center'; ctx.fillStyle = '#1f2430'; ctx.font = '40px sans-serif';
+  const lines = wrapText(ctx, snippet, 920);
+  const maxLines = 12;
+  let y = 260;
+  for (let i = 0; i < Math.min(lines.length, maxLines); i++){ ctx.fillText(lines[i], 540, y); y += 62; }
+  if (lines.length > maxLines){ ctx.fillStyle = '#79808c'; ctx.fillText(t('cardMore'), 540, y); }
+  renderCardFooter(ctx, opt);
   cardDataUrl = c.toDataURL('image/png');
   cardPreview.src = cardDataUrl;
   // 同步卡片页底部说明：是否高清无水印
@@ -6210,79 +6230,48 @@ function generateFinishCard(){
   try {
   const reads = state.reads || 0;
   const opt = cardExportOptions();
-  const BASE_W = 1080, BASE_H = 1350;
-  const c = document.createElement('canvas');
-  c.width = BASE_W * opt.scale; c.height = BASE_H * opt.scale;
-  const ctx = c.getContext('2d');
-  if (!ctx) return finishCardDataUrl; // 无 canvas 环境（如测试）安全跳过
-  ctx.scale(opt.scale, opt.scale);
-  // 暖色庆祝渐变背景
-  const g = ctx.createLinearGradient(0, 0, 0, BASE_H);
-  g.addColorStop(0, '#fff7e8'); g.addColorStop(0.45, '#fffdf8'); g.addColorStop(1, '#f3f7ff');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, BASE_W, BASE_H);
-  // 顶部装饰光晕
-  const glow = ctx.createRadialGradient(540, 250, 40, 540, 250, 520);
-  glow.addColorStop(0, 'rgba(245,166,35,.20)'); glow.addColorStop(1, 'rgba(245,166,35,0)');
-  ctx.fillStyle = glow; ctx.fillRect(0, 0, BASE_W, 620);
+  const cc = createCardCanvas(opt);
+  if (!cc) return finishCardDataUrl;
+  const c = cc.c, ctx = cc.ctx;
+  renderCardBase(ctx, t('finishBadge'));
+  // 中间内容（完成卡）：阅读成就数据，居中排版；底座与页脚和成片卡完全一致。
   ctx.textAlign = 'center';
-  // 品牌
-  ctx.fillStyle = '#b4690e'; ctx.font = 'bold 34px sans-serif';
-  ctx.fillText(t('cardBrand'), 540, 96);
-  ctx.fillStyle = '#a9a29a'; ctx.font = '26px sans-serif';
-  ctx.fillText(t('finishBadge'), 540, 142);
-  // 大emoji 庆祝
-  ctx.font = '120px sans-serif'; ctx.fillText('🏆', 540, 320);
-  // 用户名
-  ctx.fillStyle = '#6b7280'; ctx.font = '32px sans-serif';
-  ctx.fillText(t('finishFor'), 540, 400);
+  ctx.font = '96px sans-serif'; ctx.fillText('🏆', 540, 258);
+  ctx.fillStyle = '#6b7280'; ctx.font = '30px sans-serif'; ctx.fillText(t('finishFor'), 540, 320);
   const name = finishDisplayName();
-  ctx.fillStyle = '#1f2430'; ctx.font = 'bold 58px sans-serif';
+  ctx.fillStyle = '#1f2430'; ctx.font = 'bold 52px sans-serif';
   const nameLines = wrapText(ctx, name, 900);
-  ctx.fillText(nameLines[0] || name, 540, 466);
-  // 本机专属 ID（名字正下方， monospace 小字，像"号码牌"）
+  ctx.fillText(nameLines[0] || name, 540, 380);
+  // 本机专属 ID（名字正下方，monospace 小字，像"号码牌"）
   if (ensureLocalId()){
-    ctx.fillStyle = '#a9a29a'; ctx.font = '24px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    ctx.fillText('ID  ' + state.localId, 540, 506);
+    ctx.fillStyle = '#a9a29a'; ctx.font = '22px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillText('ID  ' + state.localId, 540, 420);
   }
-  // 核心数字：完成篇数
-  ctx.fillStyle = '#b4690e'; ctx.font = 'bold 180px sans-serif';
-  ctx.fillText(String(reads), 540, 690);
-  ctx.fillStyle = '#8a6a2f'; ctx.font = 'bold 40px sans-serif';
-  ctx.fillText(t('finishScriptsDone'), 540, 748);
-  // 称号牌：等级徽章 + 「称号」+ 荣耀宣言，做成"勋章卡"增强成就感
-  const rk = RANKS[rankIndexOf(reads)];
-  ctx.font = '40px sans-serif';
-  ctx.fillText(rk.icon + ' ' + rankNameOf(rk), 540, 830);
+  // 核心数字：完成篇数（等级徽章已由共用底座画在右上角，这里不再重复）
+  ctx.fillStyle = '#b4690e'; ctx.font = 'bold 150px sans-serif'; ctx.fillText(String(reads), 540, 566);
+  ctx.fillStyle = '#8a6a2f'; ctx.font = 'bold 36px sans-serif'; ctx.fillText(t('finishScriptsDone'), 540, 618);
   const pp = finishPersonaParts(reads);
   if (pp.title){
-    ctx.fillStyle = '#fffdf6';
+    ctx.font = 'bold 36px sans-serif';
     const tw = Math.min(900, ctx.measureText(pp.title).width + 96);
-    const tx = 540 - tw / 2, ty = 856, th = 66;
+    const tx = 540 - tw / 2, ty = 662, th = 60;
     ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(tx, ty, tw, th, 33);
-    else { ctx.rect(tx, ty, tw, th); }
+    if (ctx.roundRect) ctx.roundRect(tx, ty, tw, th, 30); else ctx.rect(tx, ty, tw, th);
     ctx.fillStyle = '#b4690e'; ctx.fill();
-    ctx.fillStyle = '#fff'; ctx.font = 'bold 40px sans-serif';
-    ctx.fillText(pp.title, 540, ty + 44);
-    ctx.fillStyle = '#4b5563'; ctx.font = '30px sans-serif';
+    ctx.fillStyle = '#fff'; ctx.fillText(pp.title, 540, ty + 41);
+    ctx.fillStyle = '#4b5563'; ctx.font = '28px sans-serif';
     const cl = wrapText(ctx, pp.claim, 920);
-    for (let i = 0; i < Math.min(2, cl.length); i++) ctx.fillText(cl[i], 540, 962 + i * 40);
+    for (let i = 0; i < Math.min(2, cl.length); i++) ctx.fillText(cl[i], 540, 760 + i * 36);
   } else {
-    ctx.fillStyle = '#2f6fed'; ctx.font = 'bold 44px sans-serif';
+    ctx.fillStyle = '#2f6fed'; ctx.font = 'bold 40px sans-serif';
     const pLines = wrapText(ctx, pp.claim, 900);
-    for (let i = 0; i < Math.min(2, pLines.length); i++) ctx.fillText(pLines[i], 540, 900 + i * 54);
+    for (let i = 0; i < Math.min(2, pLines.length); i++) ctx.fillText(pLines[i], 540, 706 + i * 48);
   }
-  // 可晒文案
-  ctx.fillStyle = '#4b5563'; ctx.font = '30px sans-serif';
+  ctx.fillStyle = '#4b5563'; ctx.font = '28px sans-serif';
   const shareLine = fmt(t('finishBragLine'), { n: reads });
   const sLines = wrapText(ctx, shareLine, 920);
-  const sy = 1048; // 称号牌宣言最多画到 ~1002，固定从这里起避免重叠
-  for (let i = 0; i < Math.min(2, sLines.length); i++) ctx.fillText(sLines[i], 540, sy + i * 44);
-  // 2026-12-01 真机第十一轮：分享只发 PNG 本体、不传 text/url（否则 Telegram 出
-  // 链接预览卡=两张图、微信因屏蔽 t.me 打不开）。邀请信息改为画进图里：
-  // 「你也来试试 ScriptDeck」+ @bot 名（非 URL，不会误导可点）。finishCtaSub 的
-  // {name} 占位键保留给其他语言包键数一致性测试，不画进卡面。
-  drawCardInvite(ctx, 1170);
+  for (let i = 0; i < Math.min(2, sLines.length); i++) ctx.fillText(sLines[i], 540, 880 + i * 40);
+  renderCardFooter(ctx, opt);
   const dl = deepLink();
   const ctaLink = document.getElementById('finishCtaLink');
   if (ctaLink) ctaLink.href = dl;

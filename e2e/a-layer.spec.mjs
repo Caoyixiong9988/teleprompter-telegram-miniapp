@@ -155,6 +155,54 @@ test('A1 成片卡：Pro 档 2× 高清、去水印、导出说明切换', async
   expect(r.tag).toBe(r.proTag);
 });
 
+test('A1 一套模板两种内容：两卡共用底/头/徽章/邀请/水印，中间内容不同（2026-12-01 真机第十三轮）', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    state.displayName = '测试用户'; state.reads = 3;
+    try { const s = activeScript(); if (s) s.content = '测试讲稿内容ABC'; } catch (e) {}
+  });
+  await page.click('#btnCard');
+  const meta = await page.evaluate(() => {
+    const c = window.__canvases.find(x => x.width === 1080 && x.height === 1350);
+    return {
+      brand: t('cardBrand'), tagline: t('cardTagline'), badge: t('finishBadge'),
+      watermark: t('cardGeneratedBy'), invite: t('finishCtaTitle'),
+      scriptsDone: t('finishScriptsDone'),
+      rank: rankNameOf(RANKS[rankIndexOf(3)]),
+      scriptTexts: window.__drawTexts.slice(),
+      scriptBg: c ? [...c.getContext('2d').getImageData(4, 4, 1, 1).data] : null,
+    };
+  });
+  await page.evaluate(() => { window.__drawTexts.length = 0; });
+  await page.click('#btnCloseCard');
+  await page.click('#btnSettings');
+  await page.click('#btnPreviewFinish');
+  const finish = await page.evaluate(() => {
+    const c = window.__canvases.filter(x => x.width === 1080 && x.height === 1350).pop();
+    return {
+      texts: window.__drawTexts.slice(),
+      finishBg: c ? [...c.getContext('2d').getImageData(4, 4, 1, 1).data] : null,
+    };
+  });
+  // 共用部分：品牌 / 邀请 / @bot / 水印 / 等级徽章，两卡一个不少
+  for (const texts of [meta.scriptTexts, finish.texts]){
+    expect(texts).toContain(meta.brand);
+    expect(texts).toContain(meta.invite);
+    expect(texts.some(s => /@Dfb9988bot/.test(s))).toBeTruthy();
+    expect(texts).toContain(meta.watermark);
+    expect(texts.some(s => s.includes(meta.rank))).toBeTruthy();
+  }
+  // 同底：两卡左上角背景像素完全一致（唯一模板实证，不只看源码）
+  expect(meta.scriptBg).not.toBeNull();
+  expect(finish.finishBg).toEqual(meta.scriptBg);
+  // 不同内容：成片卡是讲稿副标题，完成卡是成就副标题 + 完成篇数
+  expect(meta.scriptTexts).toContain(meta.tagline);
+  expect(meta.scriptTexts).not.toContain(meta.scriptsDone);
+  expect(finish.texts).toContain(meta.badge);
+  expect(finish.texts).toContain(meta.scriptsDone);
+  expect(finish.texts).not.toContain(meta.tagline);
+});
+
 /* ================= A2. 保存 / 分享全链路 ================= */
 
 test('A2 成片卡保存：Telegram 内有系统分享时直接带 PNG 走系统面板（2026-12-01）', async ({ page }) => {

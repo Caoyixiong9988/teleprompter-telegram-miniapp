@@ -748,7 +748,8 @@ ev('setPlaying(false);');
   ev(`curLang='zh';`);
   check('成就称号文案升级为「勋章式」五档（含称号符号）', ev(`['finishPersona1','finishPersona2','finishPersona3','finishPersona4','finishPersona5'].every(k=>/[「"«]/.test(I18N.zh[k]))`));
   check('完成卡在名字下绘制本机 ID 行', /'ID  ' \+ state\.localId/.test(html));
-  check('完成卡绘制称号牌（圆角勋章 + 宣言）', /finishPersonaParts\(reads\)/.test(html) && /ctx\.roundRect\(tx, ty, tw, th, 33\)/.test(html));
+  // 真机第十三轮：两卡统一模板后勋章牌随内容区上移，圆角半径改为 30；只锁结构不锁像素。
+  check('完成卡绘制称号牌（圆角勋章 + 宣言）', /finishPersonaParts\(reads\)/.test(html) && /ctx\.roundRect\(tx, ty, tw, th, \d+\)/.test(html));
   // canvas 生成：jsdom 无 canvas 实现，stub getContext→null 验证安全降级路径
   const proto = window.HTMLCanvasElement && window.HTMLCanvasElement.prototype;
   const origGetCtx = proto && proto.getContext;
@@ -1520,10 +1521,13 @@ check('openInviteLink 走 telegramShare，openMiniAppLink 走 openTelegramLink�
   /function openInviteLink\(\)\{[\s\S]{0,200}telegramShare\(text, url\)/.test(html) &&
   /function openMiniAppLink\(\)\{[\s\S]{0,300}openTelegramLink\(url\)/.test(html));
 // 2026-12-01 真机第十一轮：分享只发 PNG 本体，邀请信息改画进图里
-check('邀请信息画进卡片图（drawCardInvite 画 finishCtaTitle + @bot，不画 URL）',
+check('邀请信息画进统一卡片模板（两卡共用底座/页脚，drawCardInvite 画 finishCtaTitle + @bot，不画 URL）',
   /function drawCardInvite\(ctx, inviteY\)/.test(html) &&
-  /drawCardInvite\(ctx, 1190\)/.test(html) &&
-  /drawCardInvite\(ctx, 1170\)/.test(html) &&
+  /function renderCardBase\(ctx, subtitle\)/.test(html) &&
+  /function renderCardFooter\(ctx, opt\)/.test(html) &&
+  /CARD_INVITE_Y = 1170/.test(html) &&
+  /renderCardBase\(ctx, t\('cardTagline'\)\)/.test(html) &&
+  /renderCardBase\(ctx, t\('finishBadge'\)\)/.test(html) &&
   /fillText\(t\('finishCtaTitle'\)/.test(html) &&
   /fillText\('@' \+ String\(bot\)/.test(html) &&
   !/fillText\(dl\.length/.test(html) &&
