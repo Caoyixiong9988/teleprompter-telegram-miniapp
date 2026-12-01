@@ -636,6 +636,27 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 > **口径红线（写给两线）**：Stars / 400⭐ / Pro 只属 Telegram 线；Play 走 Play Billing、iOS 走 StoreKit 2。本节只复用**状态机与交付判据**，不复用价格、账号、支付账本。1⭐ 月付是本线真机实测临时价，实测结束必须恢复 400⭐ 并重部署。
 
+### 8.32 真机第十一轮：分享发出两张图 + 微信打不开 t.me（2026-12-01）
+
+- **现象（iPhone 真机）**：点「分享到聊天」→ 选 Telegram 发给自己，收到**两张图**——一张完成卡 PNG 本体 + 一张带缩略图和「Open ScriptDeck」按钮的链接预览卡；同样内容发到微信，微信能收到但点链接显示「已停止访问该网页／网页包含违法或违规内容」。
+- **先取证后动手**：三张真机截图逐张判读，把两个现象拆成不同性质——一个是代码 bug，一个是平台行为，不能一起改。
+- **根因**：
+  - ① **两张图 = 真 bug**：§8.30 把分享改成「PNG 本体优先」时，`navigator.share({ files:[file], text: text + ' ' + url })` 里 **text 仍带着 t.me 深链**。Telegram 收到带 URL 的文本会额外渲染一张链接预览卡，于是 PNG + 预览卡 = 两张。
+  - ② **微信打不开 = 平台行为，非 bug**：微信内置浏览器一贯屏蔽 t.me 域名，任何 t.me 链接都显示「已停止访问」。改代码无解；唯一解法是不在分享载荷里带 t.me 链接。
+- **修法（用户拍板：把邀请信息画进图里）**：
+  - `shareCompletion()` 改为 `navigator.share({ files: [file] })`——**text / url 一律不传**；只有 Web Share 不可用时才退回 `telegramShare(text, url)`（老 WebView 兜底，已 toast 说明）。
+  - 新增 `drawCardInvite(ctx, inviteY)`：把 `finishCtaTitle`（"你也来试试 ScriptDeck"）+ `@Dfb9988bot` 画进成片卡（y=1190）与完成卡（y=1170）本体。画的是 **@bot 名而非 URL**（不可点、不误导），复用已有 i18n 键，**不新增键**（仍 274）。
+  - 成片卡免费水印从 y=1230 下移到 y=1310，避开邀请文字。
+  - 用户选项权衡：A 只发裸图（无引导）/ B 图+纯文字 / C 图里画邀请信息——选 C，兼顾「一张图」和「别人收到图知道去哪找 bot」；代价是图上文字不可点，需手动搜 bot。
+- **通用判据**：
+  - **Web Share 的 `text` 里带 URL 就会被 Telegram 二次渲染成链接预览卡**——想只发图，`text`/`url` 字段必须一起去掉，不是只去掉 `url`。
+  - **邀请/引导信息属于图片本体还是分享载荷，要显式决定**：载荷会被平台改写成预览卡或被屏蔽，图片本体最稳。
+  - 画进图的引导写 **@句柄**而不是 URL：可识别、不可点、不被任何平台屏蔽。
+  - 收到「打不开」先判平台：微信屏蔽 t.me / Telegram 卡片渲染都是平台行为，别当代码 bug 硬改（延续 §8.29①）。
+- **连锁坑（第七次）**：改公共分享函数后 2 条旧断言变红——① E2E `A2 完成卡分享` 锁死「text 含深链」，改为断言 text/url 均 undefined；② E2E `A2 邀请入口唯一` 锁死「画布不画 CTA」，现按新契约断言画布**要**画邀请文案+@bot、但 HTML 可点链接仍唯一且无 usemap/area（画的文字不可点，与"入口唯一"不冲突）。③ i18n 回归 43 的负向正则起初误匹配到 `shareImageFile`（保存图片）里另一条带 text 的分享——负向断言必须限定在目标函数体内（截取 `shareCompletion` 到 `function showSaveSheet`），别用全局正则。
+- **门禁**：单测 168/168、iOS 387/387（新增 2 条：邀请画进图、shareCompletion 只发 files）、i18n 43/43（回归 43 加 imageOnlyShare + inviteDrawn）、E2E 全量 41/41；键数仍 274。
+- **Play / iOS 线复用点**：① Android `ACTION_SEND` / iOS `UIActivityViewController` 分享 PNG 时，若要「只发一张图」就只 putExtra `EXTRA_STREAM` / 只传 `activityItems:[image]`，别再塞 URL 字符串，否则同样会出预览卡或被平台拦截；② 引导信息画进图本体（@账号名）对两线通用，尤其 iOS 分享到微信/国内 IM 的场景；③ 收到「打不开」先分平台黑名单（微信屏蔽外链）与代码 bug；④ 改公共分享函数必须跑全量 A 层契约，本线已连续两轮（§8.30、§8.32）踩到旧断言锁死旧行为。
+
 ---
 
 ## 9. 相关文档

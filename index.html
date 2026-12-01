@@ -4230,8 +4230,10 @@ async function shareCompletion(text, url, dataUrl, filename){
       const file = new File([blob], filename, { type: 'image/png' });
       const canShareFiles = navigator.canShare ? navigator.canShare({ files: [file] }) : true;
       if (canShareFiles){
-        // 不传 url 字段：部分 WebView 有 url 时会丢掉 files；深链写进 text 一起发出。
-        await navigator.share({ files: [file], text: text + ' ' + url });
+        // 2026-12-01 真机第十一轮：只发 PNG 本体，text/url 一律不传。
+        // 旧版把深链塞进 text → Telegram 又渲染出一张「链接预览卡」，用户收到两张图；
+        // 微信还会因屏蔽 t.me 而显示「已停止访问」。邀请信息已画进卡片图里，无需外带链接。
+        await navigator.share({ files: [file] });
         return;
       }
     } catch (e){
@@ -5975,6 +5977,18 @@ async function exportScript(kind){
   return deliverTextFile(base + '.txt', buildTxt(content), 'text/plain', 'exportDoneTxt');
 }
 
+/* 2026-12-01 真机第十一轮：分享出去的是 PNG 本体（不传 text/url），
+   邀请信息必须画进图里——否则别人收到图不知道去哪找 bot。
+   成片卡与完成卡共用此函数，七语复用已有的 finishCtaTitle，不新增 i18n 键。 */
+function drawCardInvite(ctx, inviteY){
+  const bot = state.botUser || CONFIG.BOT_USERNAME || 'Dfb9988bot';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#b4690e'; ctx.font = 'bold 32px sans-serif';
+  ctx.fillText(t('finishCtaTitle'), 540, inviteY);
+  ctx.fillStyle = '#79808c'; ctx.font = '30px sans-serif';
+  ctx.fillText('@' + String(bot).replace(/^@/, ''), 540, inviteY + 48);
+  ctx.textAlign = 'left';
+}
 function generateCard(){
   const opt = cardExportOptions();
   const BASE_W = 1080, BASE_H = 1350;
@@ -6011,6 +6025,8 @@ function generateCard(){
   let y = 295;
   for (let i = 0; i < Math.min(lines.length, maxLines); i++){ ctx.fillText(lines[i], 80, y); y += 62; }
   if (lines.length > maxLines){ ctx.fillStyle = '#79808c'; ctx.fillText(t('cardMore'), 80, y); }
+  // 邀请信息画进图本体（分享只发 PNG、不带 text/url），放在正文下方 ~1190。
+  drawCardInvite(ctx, 1190);
   if (opt.noWatermark) {
     // Pro：去水印，干净成片卡；右下角仅留极淡 "Pro" 标识，不破坏版面。
     ctx.textAlign = 'right';
@@ -6019,10 +6035,10 @@ function generateCard(){
     ctx.fillText('Pro', 1000, 1300);
     ctx.textAlign = 'left';
   } else {
-    // 免费版：只保留品牌水印。2026-11-25 BUG4：原先还在画布里画深链 URL，
-    // 用户以为可点却永远没反应；现在卡面干净，真实链接由保存弹窗的 #saveSheetLink 承担。
+    // 免费版：保留品牌水印。2026-11-25 BUG4 移除的是画布里的深链 URL（不可点误导）；
+    // 2026-12-01 邀请信息改为画 @bot 名（非 URL），与水印共存。
     ctx.fillStyle = '#2f6fed'; ctx.font = 'bold 34px sans-serif';
-    ctx.fillText(t('cardGeneratedBy'), 80, 1230);
+    ctx.fillText(t('cardGeneratedBy'), 80, 1310);
   }
   cardDataUrl = c.toDataURL('image/png');
   cardPreview.src = cardDataUrl;
@@ -6149,11 +6165,11 @@ function generateFinishCard(){
   const sLines = wrapText(ctx, shareLine, 920);
   const sy = 1048; // 称号牌宣言最多画到 ~1002，固定从这里起避免重叠
   for (let i = 0; i < Math.min(2, sLines.length); i++) ctx.fillText(sLines[i], 540, sy + i * 44);
-  // 2026-11-25 BUG3：画布内原本也画了一份「你也来试试 + URL」，与图片下方的
-  // 真实可点链接重复（用户截图里看到两处）。画布只保留成就信息，邀请入口统一
-  // 由下方 HTML 的一处链接承担；这样保存的图片是干净的成就卡，界面也只有一处 CTA。
-  // 注意 finishCtaTitle/finishCtaSub 的 i18n 键保留（其他语言包键数一致性测试依赖），
-  // 只是不再画进这张成就卡。
+  // 2026-12-01 真机第十一轮：分享只发 PNG 本体、不传 text/url（否则 Telegram 出
+  // 链接预览卡=两张图、微信因屏蔽 t.me 打不开）。邀请信息改为画进图里：
+  // 「你也来试试 ScriptDeck」+ @bot 名（非 URL，不会误导可点）。finishCtaSub 的
+  // {name} 占位键保留给其他语言包键数一致性测试，不画进卡面。
+  drawCardInvite(ctx, 1170);
   const dl = deepLink();
   const ctaLink = document.getElementById('finishCtaLink');
   if (ctaLink) ctaLink.href = dl;

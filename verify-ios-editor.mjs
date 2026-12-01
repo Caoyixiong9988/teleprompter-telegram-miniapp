@@ -1482,8 +1482,10 @@ const shareProbe = await ev(`(async () => {
   Object.defineProperty(navigator, 'share', { configurable: true, value: async d => { sys++; sysData = d; } });
   Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
   await shareCompletion('文案', 'https://t.me/x?startapp=y', 'data:image/png;base64,AAAA', 'card.png');
+  // 2026-12-01 真机第十一轮：只发 PNG 本体，text/url 都不传（旧版 text 带深链
+  // 导致 Telegram 出第二张链接预览卡、微信打不开 t.me）。
   const imageFirst = sys === 1 && !!sysData && (sysData.files || []).length === 1 &&
-    sysData.url === undefined && tg === null;
+    sysData.url === undefined && sysData.text === undefined && tg === null;
   // 老 WebView 没有 Web Share → 退回 Telegram 内置链接分享
   Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
   await shareCompletion('文案', 'https://t.me/x?startapp=y', 'data:image/png;base64,AAAA', 'card.png');
@@ -1517,11 +1519,19 @@ check('preciseWordSpanRect 有 token 几何兜底与左右钳制（不再少首�
 check('openInviteLink 走 telegramShare，openMiniAppLink 走 openTelegramLink（职责分开）',
   /function openInviteLink\(\)\{[\s\S]{0,200}telegramShare\(text, url\)/.test(html) &&
   /function openMiniAppLink\(\)\{[\s\S]{0,300}openTelegramLink\(url\)/.test(html));
-// BUG3：完成卡只有一处 CTA（画布不再绘制 CTA/URL）
-check('完成卡画布不再绘制重复的 CTA/URL（finishCtaTitle 键保留但不 fillText）',
-  !/fillText\(t\('finishCtaTitle'\)/.test(html) &&
+// 2026-12-01 真机第十一轮：分享只发 PNG 本体，邀请信息改画进图里
+check('邀请信息画进卡片图（drawCardInvite 画 finishCtaTitle + @bot，不画 URL）',
+  /function drawCardInvite\(ctx, inviteY\)/.test(html) &&
+  /drawCardInvite\(ctx, 1190\)/.test(html) &&
+  /drawCardInvite\(ctx, 1170\)/.test(html) &&
+  /fillText\(t\('finishCtaTitle'\)/.test(html) &&
+  /fillText\('@' \+ String\(bot\)/.test(html) &&
   !/fillText\(dl\.length/.test(html) &&
   /finishCtaTitle:"你也来试试 ScriptDeck"/.test(html));
+// 分享只发 PNG：navigator.share 不传 text/url（防 Telegram 双图 + 微信 t.me 屏蔽）
+check('shareCompletion 只发 files，不传 text/url',
+  /await navigator\.share\(\{ files: \[file\] \}\)/.test(html) &&
+  !/navigator\.share\(\{ files: \[file\], text: text \+ ' ' \+ url \}\)/.test(html));
 // BUG4/5：点完成/刷新后重画起点黄块
 check('存在 showCaretStartMark 且 leaveEditMode 调用它（删行/刷新后光标不消失）',
   /function showCaretStartMark\(\)/.test(html) &&

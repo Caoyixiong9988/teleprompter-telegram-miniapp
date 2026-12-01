@@ -713,6 +713,13 @@ const voiceCardState = await (async function () {
     // 分享优先带图（PNG 本体），失败才退回深链 + 明确提示
     const imageFirst = /async function shareCompletion[\s\S]{0,900}navigator\.share\(\{ files: \[file\]/.test(src);
     const fallbackToast = /telegramShare\(text, url\);\s*toast\(t\('shareImageFallback'\)\)/.test(src);
+    // 2026-12-01 真机第十一轮：只发 PNG，text/url 都不传（防 Telegram 双图 + 微信屏蔽 t.me）；
+    // 邀请信息画进图里（drawCardInvite 画 finishCtaTitle + @bot）。
+    const shareFnBody = (src.match(/async function shareCompletion[\s\S]{0,800}?function showSaveSheet/) || [''])[0];
+    const imageOnlyShare = /await navigator\.share\(\{ files: \[file\] \}\)/.test(shareFnBody) &&
+      !/navigator\.share\(\{ files: \[file\], text:/.test(shareFnBody);
+    const inviteDrawn = /function drawCardInvite\(ctx, inviteY\)/.test(src) &&
+      /drawCardInvite\(ctx, 1190\)/.test(src) && /drawCardInvite\(ctx, 1170\)/.test(src);
     const previewZoom = /finishPreview\.addEventListener\('click'[\s\S]{0,120}openImageViewer\(finishCardDataUrl\)/.test(src);
     // 完成卡层级高于语音面板（同为 .sheet 时 DOM 靠后的语音面板会盖住卡）
     const zIndexFixed = /#finishOverlay\{z-index:70;\}/.test(src) && /#saveSheet\{z-index:80;\}/.test(src);
@@ -724,7 +731,8 @@ const voiceCardState = await (async function () {
     const smoothInLoop = /if \(voiceFollowing\)\{[\s\S]{0,420}voiceTargetProgress \* vEnd - readHeadContentY/.test(src);
     const noInstantJump = !/targetY > readHeadContentY \+ 0\.5/.test(src);
     const targetReset = /voiceTargetProgress = 0;/.test(src);
-    return previewExists && imageFirst && fallbackToast && previewZoom && zIndexFixed &&
+    return previewExists && imageFirst && fallbackToast && imageOnlyShare && inviteDrawn &&
+      previewZoom && zIndexFixed &&
       finishStopsVoice && finishHidesVoice && voiceBtnClosesCard && smoothInLoop &&
       noInstantJump && targetReset;
   } catch (e) { return false; }

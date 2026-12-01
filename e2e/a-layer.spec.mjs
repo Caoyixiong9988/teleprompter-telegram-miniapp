@@ -228,7 +228,7 @@ test('A2 成片卡分享：普通浏览器用 Web Share 带 PNG，成功时不�
   await expect.poll(() => page.evaluate(() => window.__shareCalls.length)).toBe(1);
   const r = await shareSummary(page);
   expect(r.calls[0].names).toEqual(['scriptdeck-card.png']);
-  expect(r.calls[0].url).toBeUndefined(); // 深链放在 text 里，避免 WebView 有 url 时丢文件
+  expect(r.calls[0].url).toBeUndefined(); // 2026-12-01 起 text 也不传，只发 PNG 本体
   expect(r.tgLinks).toBe(0);
   expect(r.opened).toBe(0);
 });
@@ -319,22 +319,25 @@ test('A2 完成卡 URL 链接：点开直达 Mini App 深链，不是分享面�
   expect(await page.evaluate(() => window.__shareCalls.length)).toBe(0);
 });
 
-test('A2 完成卡邀请入口唯一且点击弹分享面板（2026-11-25 BUG2/3）', async ({ page }) => {
+test('A2 完成卡邀请入口唯一且点击弹分享面板（2026-11-25 BUG2/3 + 12-01 邀请画进图）', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => { state.displayName = '测试用户'; state.reads = 3; });
   await page.click('#btnSettings');
   await page.click('#btnPreviewFinish');
-  // 只有图片下方一对链接，画布内不再绘制重复 CTA（无 usemap/area）
+  // 2026-12-01：邀请信息画进 PNG（不可点的图片文字），HTML 里可点链接仍只有一个；
+  // 无 usemap/area 保证图上文字不会被误当可点热点。
   const dom = await page.evaluate(() => ({
     usemap: document.getElementById('finishPreview').getAttribute('usemap'),
     areas: document.querySelectorAll('#finishCardMap area').length,
     ctaLinks: [...document.querySelectorAll('#finishOverlay a')].filter(a => /你也来试试|Try ScriptDeck/.test(a.textContent)).length,
     ctaDrawn: window.__drawTexts.some(s => /你也来试试|Try ScriptDeck too/.test(s)),
+    botDrawn: window.__drawTexts.some(s => /@Dfb9988bot/.test(s)),
   }));
   expect(dom.usemap).toBeNull();
   expect(dom.areas).toBe(0);
   expect(dom.ctaLinks).toBe(1);
-  expect(dom.ctaDrawn).toBe(false);
+  expect(dom.ctaDrawn).toBe(true);   // 12-01 起邀请文案画进图本体
+  expect(dom.botDrawn).toBe(true);   // @bot 名画进图本体（非 URL，不可点）
   // 点击走 t.me/share/url（选择聊天），不再是打开自己 startapp 的 no-op
   await page.click('#finishCtaLink');
   await expect.poll(() => page.evaluate(() => window.__tgLinks.length)).toBe(1);
@@ -363,17 +366,17 @@ test('A2 完成卡分享：优先发 PNG 本体（聊天里可点开大图），
   await page.evaluate(() => { state.displayName = '测试用户'; state.reads = 6; });
   await page.click('#btnSettings');
   await page.click('#btnPreviewFinish');
-  const expected = await page.evaluate(() => fmt(t('finishShareText'), { n: 6, name: '测试用户' }));
 
   // 2026-12-01：Telegram 内也优先把完成卡 PNG 交给系统分享面板，
-  // 这样发到聊天里是照片，点开就是大图；不再是只有链接预览卡。
+  // 这样发到聊天里是照片，点开就是大图；邀请信息已画进图里，不再外带链接。
   await page.click('#btnFinishShare');
   await expect.poll(() => page.evaluate(() => window.__shareCalls.length)).toBe(1);
   const tg = await shareSummary(page);
   expect(tg.calls[0].names).toEqual(['scriptdeck-finish.png']);
-  expect(tg.calls[0].text).toContain(expected);
-  expect(tg.calls[0].text).toContain('https://t.me/Dfb9988bot?startapp=');
-  expect(tg.calls[0].url).toBeUndefined(); // 有 url 字段时部分 WebView 会丢掉 files
+  // 2026-12-01 真机第十一轮：只发 PNG 本体，text/url 一律不传——
+  // 旧版 text 带深链被 Telegram 渲染成第二张链接预览卡、微信因屏蔽 t.me 打不开。
+  expect(tg.calls[0].text).toBeUndefined();
+  expect(tg.calls[0].url).toBeUndefined();
   expect(await page.evaluate(() => window.__tgLinks.length)).toBe(0);
   expect(await page.evaluate(() => document.getElementById('toast').textContent)).not.toBe(await txt(page, 'shareImageFallback'));
 
