@@ -4396,6 +4396,17 @@ let voiceStickyError = false;   // 是否有需要保留的错误提示（不被
 let voiceSaidText = '';         // 累计识别文字（完整 session，非增量）
 let voiceProgressRatio = 0;     // 已朗读进度 0..1（识别文字在讲稿中的锚点位置）
 let voiceTargetProgress = 0;    // 识别进度目标（0..1）。阅读头在 loop 里平滑追这个目标，避免"先静止后突进"
+/* 2026-12-01 真机第十二轮：
+   - voiceSessionId：每次 start/stop 递增。WebKit 的 recognition.onend 是异步的，
+     上一会话的 onend/onerror 若在下一次 start 之后才到达，旧代码会用全局 voiceRecog
+     去 start() 新实例 → 双实例冲突 / start 抛错被吞 → 「二次语音无响应」。回调必须绑会话。
+   - voiceRatePx：由识别文字增量估算的真实语速（内容 px/s）。旧 loop 用固定 320px/s
+     下限逼近目标，首批结果一到光标就冲刺到位然后永久静止，与朗读速度完全脱节。 */
+let voiceSessionId = 0;
+let voiceRatePx = 0;
+let voiceLastUnits = 0;
+let voiceLastResultAt = 0;
+let voiceStartAt = 0;
 const VOICE_BASE_WPM = 150;     // 基准语速（en/ko/ru 按词计）；zh/ja 按字计，基准另算
 const VOICE_SILENCE_MS = 1200;  // 静音超过该值即暂停滚动（"停顿即暂停"）
 const VOICE_MIN_PX = 5, VOICE_MAX_PX = 400; // 与 speech-follow.js 一致的边界
@@ -5201,8 +5212,13 @@ function loop(ts){
       if (vEnd > 0 && voiceTargetProgress > 0){
         const delta = voiceTargetProgress * vEnd - readHeadContentY;
         if (delta > 0.5){
-          const ease = Math.min(0.28, dt * 7);
-          step = Math.min(delta, Math.max(delta * ease, 320 * dt));
+          // ★ 2026-12-01 真机第十二轮：按【识别文字增量估算的真实语速】推进，
+          //   旧版固定 320px/s 下限让首批结果一到就冲刺到位、随后永久静止（用户实测
+          //   "光标读完好几个字才出现、出现后和朗读不同步"）。1.8 倍仅用于温和追赶，
+          //   绝不越过目标；目标由文本匹配给出，完成态另有 0.92 进度保护。
+          const safeDt = Math.min(0.1, Math.max(0, dt));
+          const rate = voiceRatePx > 0 ? voiceRatePx : 12; // 未估算出语速时用保守兜底
+          step = Math.min(delta, rate * 1.8 * safeDt);
         }
       }
     } else {
@@ -5443,8 +5459,17 @@ function createSpeechRecognition(opts){
   if (typeof (opts && opts.onError) === 'function') recognition.onerror = opts.onError;
   if (typeof (opts && opts.onEnd) === 'function') recognition.onend = opts.onEnd;
   return {
-    start(){ try { recognition.start(); } catch(e){} },
-    stop(){ try { recognition.stop(); } catch(e){} },
+    // 返回是否真的启动成功。真机 WebKit 在上一实例尚未 onend 时会抛 InvalidStateError，
+    // 旧版 catch 后静默失败 → 用户点「开始」毫无反应。现在由调用方限时重试。
+    start(){ try { recognition.start(); return true; } catch(e){ return false; } },
+    stop(){ try { recognition.stop(); return true; } catch(e){ return false; } },
+    abort(){
+      try {
+        if (typeof recognition.abort === 'function') recognition.abort();
+        else recognition.stop();
+        return true;
+      } catch(e){ return false; }
+    },
     native: recognition
   };
 }
@@ -5566,6 +5591,26 @@ function voiceOnResult(res){
     voiceProgressRatio = voiceTargetProgress; // 完成态保护仍以确认进度为准
   }
 
+  // ★ 2026-12-01 真机第十二轮：从「识别文字增量 / 真实间隔」估算语速（内容 px/s）。
+  //   snapshot 是当前完整口述快照（非增量），所以必须取两次快照的差值，不能用 snapshot
+  //   本身除时间——那是 11-30 旧版语速爆表的根因。限幅 0.5~12 字/词每秒，覆盖正常语速。
+  // 用归一化字符数（不是 voiceCountUnits——后者按 curLang 计词，中文无空格会被算成 1）。
+  const snapshotUnits = voiceNorm(snapshot).length;
+  const firstResult = voiceLastResultAt === 0;
+  const gapSec = Math.max(0.08, (now - (firstResult ? voiceStartAt : voiceLastResultAt)) / 1000);
+  if (snapshotUnits > voiceLastUnits){
+    // 首句也估一次（真机首个识别结果常晚 1~2 秒）；只有一次结果时也能按语速走完。
+    const cps = Math.max(0.5, Math.min(30, (snapshotUnits - voiceLastUnits) / Math.max(firstResult ? 0.3 : 0.08, gapSec)));
+    const vEnd = readEndContentY();
+    const srcLen = voiceNorm(getActiveContent()).length;
+    if (vEnd > 0 && srcLen > 0){
+      const inst = Math.max(2, Math.min(400, cps * (vEnd / srcLen)));
+      voiceRatePx = voiceRatePx > 0 ? voiceRatePx * 0.6 + inst * 0.4 : inst;
+    }
+  }
+  voiceLastUnits = Math.max(voiceLastUnits, snapshotUnits);
+  voiceLastResultAt = now;
+
   // 语速估算仍保留（状态/兜底），但基于 final 去重文本 + 严格限幅，绝不爆表。
   // 注意：语音模式下 loop 不再用速度自动步进（见 loop），位置完全由上面的文本匹配驱动，
   //       所以这里的 voiceScrollPx 仅作记录/兼容，不再有"冲到末尾"的副作用。
@@ -5610,6 +5655,11 @@ function startVoiceFollow(){
     return;
   }
   if (!isPro()){ renderVoiceUI(); openProSheetSafe(); return; }
+  // ★ 2026-12-01 真机第十二轮：会话令牌 + 立即中止上一实例。
+  //   WebKit 的 onend 异步到达；若上一会话的 onend 在新 start 之后才来，旧代码会
+  //   start() 全局 voiceRecog（已是新实例）→ 双实例冲突 / 抛错被吞 → 二次「无响应」。
+  const session = ++voiceSessionId;
+  if (voiceRecog){ try { voiceRecog.abort(); } catch(e){} voiceRecog = null; }
   voiceFollowing = true;
   voiceScrollPx = null;
   voiceWindow = [];
@@ -5619,7 +5669,11 @@ function startVoiceFollow(){
   voiceSaidText = '';
   voiceProgressRatio = 0;
   voiceTargetProgress = 0;
-  voiceLastSpeechAt = Date.now();
+  voiceRatePx = 0;
+  voiceLastUnits = 0;
+  voiceLastResultAt = 0;
+  voiceStartAt = Date.now();
+  voiceLastSpeechAt = voiceStartAt;
   const tip = document.getElementById('voiceTip');
   if (tip) tip.textContent = '';
 
@@ -5633,49 +5687,63 @@ function startVoiceFollow(){
   if (viewport) viewport.scrollTop = 0;
   blurEditorForVoice(); // 移除 contenteditable 的原生插入符闪光
 
-  // ★ 关键：启动时不自动播放。旧版一开就 setPlaying(true)，在用户开口前按手动速度盲滚，
-  //   叠加 1.2s 静音逻辑造成"光标乱跳"。现在停在开头等待第一句识别结果再驱动。
-  setPlaying(false);
+  // ★ 2026-12-01 真机第十二轮：启动即进入播放态，开头第一个词立刻高亮。
+  //   语音模式下 loop 在 voiceTargetProgress=0 时 step 恒为 0，不会盲滚；
+  //   旧版 setPlaying(false) 要等首个识别结果（真机常晚 1~2 秒）才显示光标，
+  //   用户看到的就是"已经读出好几个字才出现光标"。
+  setPlaying(true);
   setVoiceStatus(t('voiceStatusWaiting'));
-  voiceRecog = createSpeechRecognition({
-    lang: voiceLangCode(),
-    onResult: voiceOnResult,
-    onError: function(e){
-      if (!voiceFollowing) return;
-      const code = (e && e.error) || 'unknown';
-      showVoiceError(code);
-      // 致命错误（权限/设备）立即停止，不再无意义重启刷屏
-      if (VOICE_FATAL_ERRORS[code]){ stopVoiceFollow(true); showVoiceError(code); return; }
-      // 网络错误重试有限次，之后停下并保留提示，避免无限循环
-      if (code === 'network'){
-        voiceRetryCount++;
-        if (voiceRetryCount >= 3){ stopVoiceFollow(true); showVoiceError(code); return; }
-      }
-      if (voiceFollowing && voiceRecog) try { voiceRecog.start(); } catch(e){}
-    },
-    onEnd: function(){
-      // 只有非致命状态才自动续跑；已停止/出错时不再重启
-      if (!voiceFollowing || !voiceRecog) return;
-      try { voiceRecog.start(); } catch(e){}
-    }
-  });
-  if (!voiceRecog){
-    stopVoiceFollow(true);
-    showVoiceError('service-not-allowed');
-    return;
-  }
-  voiceRecog.start();
   if (voiceSilenceTimer) clearInterval(voiceSilenceTimer);
   voiceSilenceTimer = setInterval(voiceSilenceCheck, 250);
+
+  let ctrl = null;
+  const armStart = function(attempt){
+    if (session !== voiceSessionId || !voiceFollowing) return;
+    if (!ctrl){
+      ctrl = createSpeechRecognition({
+        lang: voiceLangCode(),
+        // 所有回调都绑会话 + 实例身份：旧实例迟到的结果/错误/结束绝不污染新会话
+        onResult: function(e){
+          if (session !== voiceSessionId || voiceRecog !== ctrl || !voiceFollowing) return;
+          voiceOnResult(e);
+        },
+        onError: function(e){
+          if (session !== voiceSessionId || voiceRecog !== ctrl || !voiceFollowing) return;
+          const code = (e && e.error) || 'unknown';
+          if (code === 'aborted') return; // 主动停止的回声，不提示
+          showVoiceError(code);
+          if (VOICE_FATAL_ERRORS[code]){ stopVoiceFollow(true); showVoiceError(code); return; }
+          voiceRetryCount++;
+          if (voiceRetryCount >= 3){ stopVoiceFollow(true); showVoiceError(code); return; }
+          setTimeout(function(){ armStart(0); }, 200);
+        },
+        onEnd: function(){
+          if (session !== voiceSessionId || voiceRecog !== ctrl || !voiceFollowing) return;
+          // 意外结束（如系统语音超时）才续跑；stopVoiceFollow 已递增会话令牌，不会误触
+          setTimeout(function(){ armStart(0); }, 120);
+        }
+      });
+      voiceRecog = ctrl;
+    }
+    if (!ctrl){ stopVoiceFollow(true); showVoiceError('service-not-allowed'); return; }
+    // start() 在 WebKit 双实例冲突时会返回 false；限时重试而非静默失败
+    if (!ctrl.start()){
+      if (attempt < 10) setTimeout(function(){ armStart(attempt + 1); }, 150);
+      else { stopVoiceFollow(true); showVoiceError('service-not-allowed'); }
+    }
+  };
+  armStart(0);
   renderVoiceUI();
 }
 function stopVoiceFollow(keepStatus){
   if (!voiceFollowing && !voiceRecog) return;
+  voiceSessionId++; // 让上一实例迟到的 onend/onerror/onresult 全部失效（真机第十二轮）
   voiceFollowing = false;
   if (voiceSilenceTimer){ clearInterval(voiceSilenceTimer); voiceSilenceTimer = null; }
-  if (voiceRecog){ try { voiceRecog.stop(); } catch(e){} voiceRecog = null; }
+  if (voiceRecog){ try { voiceRecog.abort(); } catch(e){} voiceRecog = null; }
   voiceScrollPx = null; voiceWindow = [];
   voiceTargetProgress = 0;
+  voiceRatePx = 0; voiceLastUnits = 0; voiceLastResultAt = 0; voiceStartAt = 0;
   setPlaying(false);
   // 致命错误停止时保留错误提示，用户关面板再打开仍看得到原因
   if (!keepStatus) setVoiceStatus(t('voiceStatusIdle'));

@@ -597,14 +597,15 @@ test('A7 语音跟随：识别结果驱动滚动、静音自动暂停、停止�
   await page.evaluate(() => { state.isPro = true; });
   await page.click('#btnVoice');
   await page.click('#btnVoiceToggle');
-  // iOS 真机修复：启动后停在讲稿开头"等待开口"，不自动播放、不沿用旧光标位置
+  // 真机第十二轮：启动即显示开头高亮（playing=true），但 loop 在目标进度为 0 时不步进；
+  // 不沿用旧光标位置，状态仍是「等待开口」。
   expect(await page.evaluate(() => ({
     following: voiceFollowing,
     playing: playing,
     starts: window.__recog.calls.start,
     head: readHeadContentY,
     statusOk: document.getElementById('voiceStatus').textContent === t('voiceStatusWaiting'),
-  }))).toEqual({ following: true, playing: false, starts: 1, head: 0, statusOk: true });
+  }))).toEqual({ following: true, playing: true, starts: 1, head: 0, statusOk: true });
 
   // 先注入讲稿，让识别快照能锚定到内容（文本匹配定位的前提）
   const sample = '今天我们要学习提词器的使用方法'.repeat(3);
@@ -633,6 +634,8 @@ test('A7 语音跟随：识别结果驱动滚动、静音自动暂停、停止�
 
   // 静音超过阈值 → 暂停（保留高亮）
   await page.evaluate(() => {
+    // 真实语速追赶未完成时不能判停顿；先把光标对齐到已识别目标，再模拟静音
+    readHeadContentY = voiceTargetProgress * readEndContentY();
     voiceLastSpeechAt = Date.now() - VOICE_SILENCE_MS - 100;
     voiceSilenceCheck();
   });
@@ -763,6 +766,88 @@ test('A7 语音跟随：iOS / 无 Web Speech 只提示不可用，不引导升�
   await page.evaluate(() => document.getElementById('btnVoiceToggle').click());
   expect(await page.evaluate(() => document.getElementById('proSheet').classList.contains('hidden'))).toBe(true);
   await context.close();
+});
+
+test('A7 语音跟随：首启即见高亮、按真实语速推进；「完成卡→保存→关→再跟随」仍可启动并弹卡（2026-12-01 真机第十二轮）', async ({ page }) => {
+  await boot(page, { speech: true });
+  await page.evaluate((s) => {
+    state.isPro = true; state.finishCard = true; state.reads = 0;
+    state.displayName = '诊断用户';
+    state.scripts = [{ id: 'v12', title: '稿', content: s, updatedAt: Date.now() }];
+    state.activeId = 'v12';
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1',
+    });
+  }, VOICE_SCRIPT);
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+
+  // ① 启动即高亮（不等首个识别结果），但位置仍在开头、不盲滚
+  const atStart = await page.evaluate(() => ({
+    playing: playing, head: readHeadContentY,
+    mark: document.getElementById('readMark').style.display,
+  }));
+  expect(atStart.playing).toBe(true);
+  expect(atStart.head).toBe(0);
+  expect(atStart.mark).toBe('block');
+  await page.evaluate(() => { window.__oldRecog = window.__recog; });
+
+  // ② 首批短识别：光标开始走但不能一步冲到目标；第二批后估算出真实语速
+  await page.evaluate((s) => {
+    window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: false, 0: { transcript: s.slice(0, 8) } }] });
+  }, VOICE_SCRIPT);
+  await page.waitForTimeout(120);
+  const partial = await page.evaluate(() => ({
+    head: readHeadContentY, target: voiceTargetProgress * readEndContentY(),
+  }));
+  expect(partial.head).toBeGreaterThan(0);
+  expect(partial.head).toBeLessThan(partial.target); // 不是瞬移
+  await page.waitForTimeout(220);
+  await page.evaluate((s) => {
+    window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: false, 0: { transcript: s.slice(0, 24) } }] });
+  }, VOICE_SCRIPT);
+  expect(await page.evaluate(() => voiceRatePx)).toBeGreaterThan(0);
+
+  // ③ 读完 → 完成卡自动收尾
+  await page.evaluate((s) => {
+    window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: s } }] });
+  }, VOICE_SCRIPT);
+  await expect.poll(() => page.evaluate(() => document.getElementById('finishOverlay').classList.contains('hidden'))).toBe(false);
+  expect(await page.evaluate(() => state.reads)).toBe(1);
+
+  // ④ 完整复现用户流程：保存卡片 → 保存图像 → 关闭 → 再次语音跟随
+  await page.click('#btnFinishSave');
+  await expect.poll(() => page.evaluate(() => (window.__shareCalls || []).length)).toBe(1);
+  await page.evaluate(() => { showSaveSheet(finishCardDataUrl); });
+  await page.click('#btnSaveSheetZoom');
+  await page.click('#btnImageViewerClose');
+  await page.click('#btnSaveSheetClose');
+  await page.click('#btnFinishClose');
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await page.waitForTimeout(150);
+  const second = await page.evaluate(() => ({
+    following: voiceFollowing, head: readHeadContentY, readCounted: readCounted,
+    starts: window.__recog.calls.start, isNew: window.__recog !== window.__oldRecog,
+  }));
+  expect(second.following).toBe(true);
+  expect(second.head).toBe(0);
+  expect(second.readCounted).toBe(false);
+  expect(second.isNew).toBe(true);
+  expect(second.starts).toBe(1);
+
+  // ⑤ 旧实例迟到的 onend 不得重启新实例（真机 WebKit 竞态）
+  await page.evaluate(() => { if (window.__oldRecog.onend) window.__oldRecog.onend({}); });
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.__recog.calls.start)).toBe(1);
+
+  // ⑥ 第二次读完仍计次并弹卡
+  await page.evaluate((s) => {
+    window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: s } }] });
+  }, VOICE_SCRIPT);
+  await expect.poll(() => page.evaluate(() => state.reads)).toBe(2);
+  await expect.poll(() => page.evaluate(() => document.getElementById('finishOverlay').classList.contains('hidden'))).toBe(false);
 });
 
 /* ================= A8. 遥控前端网络闭环 ================= */

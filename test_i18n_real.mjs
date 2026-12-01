@@ -731,10 +731,16 @@ const voiceCardState = await (async function () {
     const smoothInLoop = /if \(voiceFollowing\)\{[\s\S]{0,420}voiceTargetProgress \* vEnd - readHeadContentY/.test(src);
     const noInstantJump = !/targetY > readHeadContentY \+ 0\.5/.test(src);
     const targetReset = /voiceTargetProgress = 0;/.test(src);
+    // 2026-12-01 真机第十二轮：首启即高亮、按真实语速推进、会话令牌隔离旧识别回调
+    const immediateMark = /setPlaying\(true\);\s*setVoiceStatus\(t\('voiceStatusWaiting'\)\)/.test(src);
+    const pacedByRate = /rate \* 1\.8 \* safeDt/.test(src) && /voiceRatePx > 0 \? voiceRatePx : 12/.test(src);
+    const sessionGuarded = /const session = \+\+voiceSessionId/.test(src) &&
+      /session !== voiceSessionId \|\| voiceRecog !== ctrl/.test(src) &&
+      /voiceSessionId\+\+/.test(src) && /voiceRecog\.abort\(\)/.test(src);
     return previewExists && imageFirst && fallbackToast && imageOnlyShare && inviteDrawn &&
       previewZoom && zIndexFixed &&
       finishStopsVoice && finishHidesVoice && voiceBtnClosesCard && smoothInLoop &&
-      noInstantJump && targetReset;
+      noInstantJump && targetReset && immediateMark && pacedByRate && sessionGuarded;
   } catch (e) { return false; }
 })();
 console.log('43) 完成卡大图/语音收尾/平滑定位(二轮真机bug回归):', voiceCardState ? '✅' : '❌');

@@ -657,6 +657,29 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 - **门禁**：单测 168/168、iOS 387/387（新增 2 条：邀请画进图、shareCompletion 只发 files）、i18n 43/43（回归 43 加 imageOnlyShare + inviteDrawn）、E2E 全量 41/41；键数仍 274。
 - **Play / iOS 线复用点**：① Android `ACTION_SEND` / iOS `UIActivityViewController` 分享 PNG 时，若要「只发一张图」就只 putExtra `EXTRA_STREAM` / 只传 `activityItems:[image]`，别再塞 URL 字符串，否则同样会出预览卡或被平台拦截；② 引导信息画进图本体（@账号名）对两线通用，尤其 iOS 分享到微信/国内 IM 的场景；③ 收到「打不开」先分平台黑名单（微信屏蔽外链）与代码 bug；④ 改公共分享函数必须跑全量 A 层契约，本线已连续两轮（§8.30、§8.32）踩到旧断言锁死旧行为。
 
+### 8.33 真机第十二轮：首启光标滞后/语速不同步 + 保存完成卡后二次语音失灵（2026-12-01）
+
+- **现象（iPhone 真机）**：① 点「语音跟随」后已读出好几个字才出现高亮光标；② 光标出现后与朗读速度不同步——首批结果一到就冲到位置，然后长时间不动；③ 严格按「语音跟随→完成卡→保存卡片→保存图像→关闭→再次语音跟随」操作后，第二次语音无响应，读完也不弹完成卡。
+- **取证方法**：写 `output/diag-voice-flow2.mjs`，Chromium + Web Speech 替身严格按用户流程逐步打印 `voiceFollowing / playing / voiceTargetProgress / readHeadContentY / endY / voiceRatePx / 面板 hidden / reads / 各识别实例 start-stop`。关键改造：让替身的 `stop()` **异步**触发 `onend`（1100ms 后），模拟真机 WebKit 的迟到回调。诊断精确复现：首启 `playing=false` 直到首个识别结果；首批结果 60ms 内 head 冲到 22px 后永久停住；把 `onend` 延迟到二次 start 之后，旧实例会去 start 新实例。
+- **根因**：
+  - ① 上一轮为修「开口前盲滚」把启动改成 `setPlaying(false)`，真机首个识别结果常晚 1~2 秒，期间高亮完全不显示；用户主观就是「读出好几个字才出现光标」。
+  - ② loop 用**固定 320px/s 下限**逼近识别目标（约 40 倍正常语速），首批结果到达即冲刺到位，之后没有新结果就永久静止——既不同步也不连续。
+  - ③ `voiceOnResult` 估算语速用 `voiceCountUnits()`，该函数按 `curLang` 分中文按字/英文按词；中文无空格时整句被算成 **1 个单位**，永远算不出语速。
+  - ④ `startVoiceFollow()` 每次新建识别实例，但 `onEnd/onError` 里用**全局 `voiceRecog`** 续跑；WebKit 的 `onend` 异步到达，上一实例迟到的 onend 会 start() 新实例 → `InvalidStateError` 被 `catch(e){}` 吞掉 → 二次「无响应」、不识别、不弹卡；`start()` 返回 false 也没有重试。
+- **修法**：
+  - 启动即 `setPlaying(true)`：高亮立刻出现在开头第一个词；语音模式 loop 在 `voiceTargetProgress=0` 时 step 恒为 0，不会盲滚（上一轮担心的乱跳由目标值保护，不靠禁用播放）。
+  - 语速驱动：`voiceRatePx` 由**归一化字符数增量 / 真实间隔**估算（`voiceNorm(snapshot).length`，不用 `voiceCountUnits`），限幅 0.5~30 字/秒；首句也用 `voiceStartAt` 估一次。loop 改为 `step = min(delta, rate * 1.8 * safeDt)`，温和追赶、绝不越过目标；完成态仍有 0.92 进度保护。
+  - 会话令牌 `voiceSessionId`：每次 start/stop 递增；所有 `onResult/onError/onEnd` 回调同时校验 `session === voiceSessionId && voiceRecog === ctrl`，旧实例迟到事件一律丢弃。停止用 `abort()` 立即结束旧实例。
+  - `createSpeechRecognition` 的 `start/stop/abort` 返回布尔值；`start()` 失败限时重试 10 次（150ms 间隔），错误计数达 3 次才停并保留提示，不再静默失败。
+- **通用判据**：
+  - 「先静止后突进」要同时检查**起点显示时机**和**追赶速度上限**：只改其中一边，用户仍会觉得不同步。固定像素/秒下限在文本滚动场景几乎必然过快，速度必须从真实输入速率推导。
+  - 估算语速必须用**增量的、语言无关的单位**（归一化字符数）；按界面语言选「字/词」的计数函数在中文无空格输入上会退化成 1。
+  - 任何可重复启动的原生能力（语音识别 / 录音 / 定位 / 蓝牙）都要有**会话令牌**：异步 `onend/onerror` 迟到时会误操作新实例；回调用实例身份 + 会话号双重校验，`start()` 失败要重试而不是吞异常。
+  - 用户报「第二次没反应」且复现流程含系统分享面板时，优先怀疑**上一实例的异步收尾竞态**，而不是按钮绑定。
+- **连锁坑（第八次）**：E2E 旧断言锁死「启动后 `playing=false`」和「静音立刻暂停」——前者改为断言启动即高亮但 head=0；后者因新增「追赶中不算停顿」保护，测试必须先把 head 对齐到目标再注入静音，否则假失败。
+- **门禁**：单测 168/168、iOS 387/387、i18n 43/43（回归 43 加 `immediateMark / pacedByRate / sessionGuarded`）、E2E 全量 42/42（新增 1 条完整复现流程），键数仍 274。
+- **Play / iOS 线复用点**：① 两线语音跟随若走原生 `android.speech.SpeechRecognizer` / `SFSpeechRecognizer`，同样要会话令牌 —— iOS 的 `SFSpeechAudioBufferRecognitionRequest` 在 share sheet 弹出后 `finish()` 回调常迟到；② 速度必须由 recognized-text 增量推导，Android 的 `onPartialResults` 也会整句重述，绝不能用累计文本除时间；③ 「开始即显示光标、位置由目标约束、不盲滚」是三平台通用的状态机契约；④ 复现脚本必须包含系统分享面板这一步，否则旧实例 onend 竞态测不出来（§8.30 的简化脚本就没覆盖到）。
+
 ---
 
 ## 9. 相关文档
