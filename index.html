@@ -4189,6 +4189,23 @@ function openInviteLink(){
   const text = t('shareText');
   telegramShare(text, url);
 }
+/* 2026-12-01 BUG3：卡片/保存面板里那行 t.me/Dfb9988bot?startapp=invite 链接，
+   用户点它期望「打开提词器 Mini App」，但旧实现统一走 openInviteLink → telegramShare，
+   弹出的是「选择聊天分享」面板，跳转目标与链接文字完全不符。
+   正解：这类展示为深链的 <a> 点开就是打开 Mini App 本身，用 openTelegramLink(深链)；
+   「分享给好友」由明确的「分享到聊天」按钮承担，二者职责分开。 */
+function openMiniAppLink(){
+  const url = deepLink();
+  try {
+    if (window.Telegram && Telegram.WebApp && Telegram.WebApp.openTelegramLink){
+      Telegram.WebApp.openTelegramLink(url);
+      return;
+    }
+  } catch(e){}
+  // 普通浏览器：真跳到该深链，让用户看到 Telegram 的打开页
+  try { window.open(url, '_blank'); }
+  catch(e){ toast(t('shareToast')); }
+}
 /* 分享顺序（2026-11-24 真机验证修正）：Telegram WebView 里 navigator.share 调起的是
    Android 系统分享面板 / iOS 系统面板，不是 Telegram 内置「选择聊天」；必须优先
    openTelegramLink(t.me/share/url)。只有普通浏览器才用 Web Share API 带图分享。 */
@@ -4266,11 +4283,33 @@ async function shareImageFile(dataUrl, filename){
   return false;
 }
 /* 保存卡片：Android/iOS 的 Telegram WebView 会静默忽略 <a download>，
-   用户看到的就是"点保存卡片没反应"。这里在 Telegram 内弹原图 + 长按指引；
-   桌面浏览器优先用 showSaveFilePicker（真正的选择目录对话框），最后才退回 a.download。 */
+   用户看到的就是"点保存卡片没反应"（2026-12-01 真机实测）。
+   2026-12-01 修复：移动端 WebView 不再静默走 a.download，改为
+   ① 优先系统分享面板把 PNG 作为文件交给用户（iOS 选「存储到图像」可真正存相册）；
+   ② 取消/不支持时退回「长按原图」面板并 toast 明确提示；
+   ③ 只有桌面 Chrome/Edge（有 showSaveFilePicker）才走真正的选择目录对话框。
+   判据不再只依赖 isTelegramWebApp()——SDK 未就绪时 initData 为空会误判，
+   用 !window.showSaveFilePicker 兜住所有移动端 WebView。 */
 async function saveCardImage(dataUrl, filename){
   if (!dataUrl){ toast(t('importFailEmpty')); return; }
-  if (isTelegramWebApp()){ if (showSaveSheet(dataUrl)) return; }
+  // 移动端 WebView 判据：Telegram SDK 在（含 initData/platform），或 UA 是移动设备。
+  // 普通桌面浏览器即使没有 showSaveFilePicker（如 Firefox）仍走 a.download，保持原契约。
+  const mobileWebView = isTelegramWebApp() || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  if (mobileWebView){
+    if (navigator.share && window.File && typeof fetch === 'function'){
+      try {
+        const blob = await (await fetch(dataUrl)).blob();
+        const file = new File([blob], filename, { type: 'image/png' });
+        if (!navigator.canShare || navigator.canShare({ files: [file] })){
+          await navigator.share({ files: [file] });
+          return; // 用户已通过系统面板选择「存储图像」或分享，任务完成
+        }
+      } catch (e){
+        if (e && e.name === 'AbortError') return; // 主动取消，不再弹面板打扰
+      }
+    }
+    if (showSaveSheet(dataUrl)){ toast(t('saveImageHint')); return; }
+  }
   if (window.showSaveFilePicker){
     try {
       const h = await window.showSaveFilePicker({
@@ -4284,12 +4323,17 @@ async function saveCardImage(dataUrl, filename){
       return;
     } catch (e){ if (e && e.name === 'AbortError') return; }
   }
+  // 普通浏览器（桌面 Firefox 等）没有 showSaveFilePicker：走原生 a.download
   try {
     const a = document.createElement('a');
     a.href = dataUrl; a.download = filename;
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     toast(t('saveAlbum'));
-  } catch (e){ showSaveSheet(dataUrl); }
+    return;
+  } catch (e){}
+  // 最后兜底：任何环境都不要让「保存」静默无反馈
+  if (showSaveSheet(dataUrl)){ toast(t('saveImageHint')); return; }
+  toast(t('saveAlbum'));
 }
 
 /* ---------- 滚动引擎 ---------- */
@@ -6718,12 +6762,15 @@ if (btnFinishClose) btnFinishClose.addEventListener('click', closeFinishCard);
 // 完成卡唯一的邀请入口：图片下方「你也来试试 ScriptDeck」+ 一行 miniApp 链接。
 // 两条链接都走 openInviteLink → telegramShare，Telegram 内弹「选择聊天」分享面板，
 // 用户能明确看到动作；不再静默打开自己的 startapp 深链（那是 no-op）。
-['finishCtaLink','finishUrlLink'].forEach(function (id){
-  const el = document.getElementById(id);
-  if (el) el.addEventListener('click', function (e){
-    e.preventDefault(); e.stopPropagation();
-    openInviteLink();
-  });
+const finishCtaLink = document.getElementById('finishCtaLink');
+if (finishCtaLink) finishCtaLink.addEventListener('click', function (e){
+  e.preventDefault(); e.stopPropagation();
+  openInviteLink(); // 邀请文案按钮 = 分享给好友
+});
+const finishUrlLink = document.getElementById('finishUrlLink');
+if (finishUrlLink) finishUrlLink.addEventListener('click', function (e){
+  e.preventDefault(); e.stopPropagation();
+  openMiniAppLink(); // 展示为 URL 的链接 = 打开 Mini App（2026-12-01 BUG3）
 });
 const btnSaveSheetClose = document.getElementById('btnSaveSheetClose');
 const saveSheet = document.getElementById('saveSheet');
@@ -6735,7 +6782,7 @@ if (btnSaveSheetClose && saveSheet){
 const saveSheetLink = document.getElementById('saveSheetLink');
 if (saveSheetLink) saveSheetLink.addEventListener('click', function (e){
   e.preventDefault(); e.stopPropagation();
-  openInviteLink();
+  openMiniAppLink(); // 展示为 URL 的链接 = 打开 Mini App（2026-12-01 BUG3）
 });
 // BUG1：长按无菜单时的三条兜底路径。
 const savePreview = document.getElementById('saveSheetPreview');

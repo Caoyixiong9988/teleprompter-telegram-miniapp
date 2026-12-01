@@ -152,19 +152,34 @@ test('A1 成片卡：Pro 档 2× 高清、去水印、导出说明切换', async
 
 /* ================= A2. 保存 / 分享全链路 ================= */
 
-test('A2 成片卡保存：Telegram 内弹原图长按面板（a.download 会被 WebView 忽略）', async ({ page }) => {
+test('A2 成片卡保存：Telegram 内有系统分享时直接带 PNG 走系统面板（2026-12-01）', async ({ page }) => {
   await boot(page);
+  await page.click('#btnCard');
+  await page.click('#btnDownloadCard');
+  await expect.poll(() => page.evaluate(() => window.__shareCalls.length)).toBe(1);
+  const r = await shareSummary(page);
+  expect(r.calls[0].names).toContain('scriptdeck-card.png');
+  await expect(page.locator('#saveSheet')).toHaveClass(/hidden/);
+});
+
+test('A2 成片卡保存：Telegram 内无系统分享时弹原图长按面板 + toast 反馈', async ({ page }) => {
+  await boot(page);
+  // 2026-12-01：无 navigator.share 的 WebView 必须弹面板 + toast，不再静默无响应
+  await page.evaluate(() => { Object.defineProperty(navigator, 'share', { configurable: true, value: undefined }); });
   await page.click('#btnCard');
   await page.click('#btnDownloadCard');
   await expect(page.locator('#saveSheet')).not.toHaveClass(/hidden/);
   expect(await page.evaluate(() => document.getElementById('saveSheetPreview').src.startsWith('data:image/png'))).toBeTruthy();
   expect(await page.evaluate(() => window.__downloads)).toEqual([]);
-  // 2026-11-25 BUG4：卡面不再画假链接，邀请入口是真实 <a>，点它走 Telegram 分享面板
+  expect(await page.locator('#toast').textContent()).toBe(await txt(page, 'saveImageHint'));
+  // 2026-11-25 BUG4：卡面不再画假链接，邀请入口是真实 <a>
   expect(await page.evaluate(() => window.__drawTexts.some(s => String(s).includes('t.me/')))).toBeFalsy();
   const link = page.locator('#saveSheetLink');
   await expect(link).toHaveAttribute('href', 'https://t.me/Dfb9988bot?startapp=invite');
   await link.click();
-  expect((await page.evaluate(() => window.__tgLinks))[0]).toContain('t.me/share/url');
+  // 2026-12-01 BUG3：展示为深链的 <a> 点开应打开 Mini App，不是弹分享面板
+  expect(decodeURIComponent((await page.evaluate(() => window.__tgLinks))[0])).toContain('t.me/Dfb9988bot?startapp=invite');
+  expect((await page.evaluate(() => window.__tgLinks))[0]).not.toContain('t.me/share/url');
   // 2026-11-25 BUG1：长按无菜单时还有放大看图 / 复制 / 分享三条兜底
   await expect(page.locator('#btnSaveSheetZoom')).toBeVisible();
   await expect(page.locator('#btnSaveSheetCopy')).toBeVisible();
@@ -252,6 +267,7 @@ test('A2 成片卡分享：其他失败降级到 Telegram 深链', async ({ page
 
 test('A2 完成卡：Telegram 内保存弹原图，未填名字被拦截并跳设置', async ({ page }) => {
   await boot(page);
+  await page.evaluate(() => { Object.defineProperty(navigator, 'share', { configurable: true, value: undefined }); });
   await page.evaluate(() => { state.displayName = '测试用户'; state.reads = 3; });
   await page.click('#btnSettings'); // 预览按钮在设置面板内
   await page.click('#btnPreviewFinish');
@@ -291,6 +307,18 @@ test('A2 完成卡 CTA / 深链：默认指向 @Dfb9988bot，不再落到 your_b
   await expect.poll(() => page.evaluate(() => window.__tgLinks.length)).toBe(1);
   expect(decodeURIComponent(await page.evaluate(() => window.__tgLinks[0]))).toContain('t.me/Dfb9988bot?startapp=');
   expect(await page.evaluate(() => window.__opened.length)).toBe(0);
+});
+
+test('A2 完成卡 URL 链接：点开直达 Mini App 深链，不是分享面板（2026-12-01 BUG3）', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => { state.displayName = '测试用户'; state.reads = 3; });
+  await page.click('#btnSettings');
+  await page.click('#btnPreviewFinish');
+  await page.click('#finishUrlLink');
+  const link = (await page.evaluate(() => window.__tgLinks))[0];
+  expect(link).toBe('https://t.me/Dfb9988bot?startapp=invite');
+  expect(link).not.toContain('t.me/share/url');
+  expect(await page.evaluate(() => window.__shareCalls.length)).toBe(0);
 });
 
 test('A2 完成卡邀请入口唯一且点击弹分享面板（2026-11-25 BUG2/3）', async ({ page }) => {

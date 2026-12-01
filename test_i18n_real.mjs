@@ -682,6 +682,26 @@ const iosVoiceFollow = await (async function () {
 })();
 console.log('41) iOS 语音跟随(启动不盲滚/文本匹配/完成态保护/去重计速)(真机bug回归):', iosVoiceFollow ? '✅' : '❌');
 
-const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32 && race && tomb && importKeep && titleEmpty && storageFull && settingsTopDone && textExportFallback && voiceErrors && iosVoiceFollow;
+// 42) 完成卡/保存面板三项真机 bug（2026-12-01）：URL 链接直达 Mini App、保存有可见反馈、免费水印在 Pro 权益内
+const cardShareSave = await (async function () {
+  try {
+    const src = html;
+    const rd = new JSDOM(src, { url: 'https://example.com/' });
+    const d = rd.window.document;
+    // 静态 DOM 的 href 是占位值，深链由 generateFinishCard() 运行时写入
+    const linksExist = !!(d.getElementById('finishUrlLink') && d.getElementById('saveSheetLink'));
+    // 源码级契约
+    const deepLinkOk = /return 'https:\/\/t\.me\/' \+ bot \+ '\?startapp=' \+ code;/.test(src);
+    const hrefWritten = /urlLink\.href = dl; urlLink\.textContent = dl;/.test(src);
+    const urlBound = /finishUrlLink[^\}]{0,160}openMiniAppLink\(\)/s.test(src);
+    const saveBound = /saveSheetLink[^\}]{0,160}openMiniAppLink\(\)/s.test(src);
+    const saveNoSilent = /if \(showSaveSheet\(dataUrl\)\)\{ toast\(t\('saveImageHint'\)\); return; \}/.test(src);
+    const watermarkGate = /noWatermark:\s*pro/.test(src) && /scale:\s*pro\s*\?\s*2\s*:\s*1/.test(src);
+    return linksExist && deepLinkOk && hrefWritten && urlBound && saveBound && saveNoSilent && watermarkGate;
+  } catch (e) { return false; }
+})();
+console.log('42) 完成卡三项真机bug(URL链接直达/保存有反馈/水印门禁)(真机bug回归):', cardShareSave ? '✅' : '❌');
+
+const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32 && race && tomb && importKeep && titleEmpty && storageFull && settingsTopDone && textExportFallback && voiceErrors && iosVoiceFollow && cardShareSave;
 console.log('总体:', allOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(allOk ? 0 : 1);

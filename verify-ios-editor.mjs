@@ -1504,10 +1504,10 @@ check('点保存卡片弹出原图 + 长按指引（不再毫无反应）',
 check('preciseWordSpanRect 有 token 几何兜底与左右钳制（不再少首字母）',
   /hasAnchor/.test(html) && /left > anchorLeft\)   left = anchorLeft/.test(html) &&
   /anchorLeft - emPx/.test(html) && /right < anchorRight\) right = Math\.max/.test(html));
-// BUG2：邀请链接走分享面板，不再静默 no-op
-check('openInviteLink 统一走 telegramShare（不再 openTelegramLink 自己的 startapp）',
+// BUG2 + 2026-12-01 BUG3：邀请按钮走分享面板；展示为 URL 的链接走 openMiniAppLink 直达 Mini App，职责分开
+check('openInviteLink 走 telegramShare，openMiniAppLink 走 openTelegramLink（职责分开）',
   /function openInviteLink\(\)\{[\s\S]{0,200}telegramShare\(text, url\)/.test(html) &&
-  !/openTelegramLink\(url\)/.test(html));
+  /function openMiniAppLink\(\)\{[\s\S]{0,300}openTelegramLink\(url\)/.test(html));
 // BUG3：完成卡只有一处 CTA（画布不再绘制 CTA/URL）
 check('完成卡画布不再绘制重复的 CTA/URL（finishCtaTitle 键保留但不 fillText）',
   !/fillText\(t\('finishCtaTitle'\)/.test(html) &&
@@ -1551,9 +1551,9 @@ check('BUG1 长按无菜单时有放大/复制/分享三条兜底且图片开启
   /function openImageViewer\(/.test(html) && /function copyImageToClipboard\(/.test(html) &&
   /function shareImageFile\(/.test(html) &&
   /#saveSheetPreview\{[\s\S]{0,220}-webkit-touch-callout:default/.test(html));
-check('BUG4 保存弹窗链接是真实 <a> 且卡面不再画假 URL',
+check('BUG4 保存弹窗链接是真实 <a>、点开直达 Mini App、卡面不再画假 URL',
   !!doc.getElementById('saveSheetLink') &&
-  /getElementById\('saveSheetLink'\)[\s\S]{0,220}openInviteLink\(\)/.test(html) &&
+  /getElementById\('saveSheetLink'\)[\s\S]{0,220}openMiniAppLink\(\)/.test(html) &&
   !/fillText\(dl, 80, ly\)/.test(html) &&
   /#saveSheet \.save-link/.test(html));
 check('七语补齐保存/图片兜底新键（imageOpen/imageCopy/imageShare/imageCopyOk/imageCopyFail）',

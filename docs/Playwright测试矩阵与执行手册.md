@@ -563,6 +563,19 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 - **Play/iOS 线复用点**：iOS App Store 线计划用原生 `SFSpeechRecognizer`（不支持 Web Speech），同样会遇到"部分结果(interim)累积 vs 最终结果(final)"问题，必须按 `isFinal` 去重；且原生识别返回的 `segment.substring` 定位到 `NSAttributedString`  ranges 就是这里的"文本匹配"，思路一致。录制 spike 与语音跟随互不干扰（模块默认关闭）。
 - **连锁坑（第四次）**：新增 `voiceStatusWaiting` 键（×7 语），键数 272→273，4 处硬编码断言同步。E2E `A7` 旧断言锁死"启动即播放"，改为"启动等待→首句结果后才播放 + 文本匹配 progress>0"。门禁：i18n 41/41、单测 168/168、iOS 386/386、E2E 74/74 全绿。
 
+### 8.29 真机第九轮：完成卡分享/保存/深链/水印四问（2026-12-01）
+
+- **现象（iPhone 真机 + Telegram WebView）**：① 完成卡分享到自己的对话框后，点聊天里的卡片预览无响应、打不开；② 卡片页点「保存到相册」没反应；③ 点保存面板里那行 `https://t.me/Dfb9988bot?startapp=invite` 链接，弹出的是「选择聊天」分享页而不是打开 Mini App；④ 用户未在免费态实测，质疑"未付费是否真带水印、与 Pro 权益是否一致"。
+- **排查方法（先证据后动手，可复用）**：写独立诊断脚本 `output/diag-card-4issues.mjs`，用真实 Chromium + Telegram SDK 替身(`openTelegramLink`/`openLink`/`navigator.share` 全部记录调用)，runScripts 后直接在页面上下文点四个入口、dump 内部状态。四问逐一跑出结论，避免凭推理误判——这一步直接区分了"真 bug"与"平台行为"与"设计如此"。
+- **结论逐项**：
+  - ① **非代码 bug（平台行为）**：分享出去的是 `t.me/Dfb9988bot?startapp=invite` 深链，Telegram 自己渲染成带 "Open ScriptDeck" 按钮的链接预览卡；点卡片图片区域无响应是 Telegram 客户端行为，H5 侧控制不到。要打开发生在**聊天里**，只能由 Telegram 处理。可选改进（未做，待用户拍板）：分享时把完成卡 PNG 本身作为文件发出，聊天里就是真图片可点开看图。
+  - ② **真 bug**：`saveCardImage()` 在移动端只判断 `isTelegramWebApp()`，SDK 未就绪时 `initData` 为空→误判为桌面→走 `a.download`→WebView 静默忽略→零反馈。修法判据改为 `isTelegramWebApp() || /Android|iPhone|iPad/i.test(UA)`；移动端优先 `navigator.share({files:[png]})`（iOS 选「存储图像」真存相册），取消/不支持退回长按原图面板 **并 toast 明确提示**；桌面无 `showSaveFilePicker` 仍走 `a.download` 保持原契约。**通用判据：移动端"保存/下载"类操作绝不能只有一条静默路径，至少要有一条用户看得见的反馈（系统面板 / 原图面板 / toast）。**
+  - ③ **真 bug**：`openInviteLink()` 被复用在两类 UI 上——「你也来试试」按钮（语义=分享给好友）和展示为 URL 的 `<a>`（用户预期=打开这个链接）。11-25 为修 no-op 把两者都改成 `telegramShare`，导致 URL 链接点击弹分享页、跳转目标与显示文字不符。修法新增 `openMiniAppLink()` 走 `openTelegramLink(deepLink())` 直达 Mini App，`finishUrlLink`/`saveSheetLink` 改绑它，CTA 邀请按钮仍走分享——**职责分开，链接长得像 URL 就该真的导航到那个 URL**。
+  - ④ **非 bug（设计正确）**：实测免费态 `cardExportOptions()` 返回 `{scale:1,noWatermark:false}` 且画布 `fillText(cardGeneratedBy)` 被调用；Pro 态 `{scale:2,noWatermark:true}` 不画水印。与宪法 §2 + 功能清单「免费带水印、Pro 去水印高清」一致。用户当前是 Pro（临时 1⭐ 实测态），所以看不到水印属预期。
+- **连锁坑（第五次）**：改保存判据时误删了普通浏览器 `a.download` 兜底分支，两条"桌面浏览器下载"E2E 立刻变红——**改公共函数先跑全量 A2 契约测试，能抓住"修 A 坏 B"的回归**。另：E2E 测试默认 mock 了 `navigator.share`，测"No-share 兜底"必须显式 `Object.defineProperty(navigator,'share',{value:undefined})`，否则永远走分享面板测不到面板分支。iOS 静态检查里两条 11-25 旧断言锁死"链接必走分享面板"，按新契约（邀请按钮=分享 / URL 链接=直达）分别改写。
+- **门禁**：i18n 42/42（新增回归42：URL 链接直达+保存有反馈+水印门禁）、单测 168/168、iOS 386/386、E2E 78/78（新增 4 条：有/无系统分享两条保存路径、URL 链接直达、无分享时面板+toast）；无新 i18n 键，键数仍 273。
+- **Play/iOS 线复用点**：任何"点击 X 做 Y"的 UI，先分清 X 是**动作按钮**（分享/保存）还是**导航链接**（打开目标）——二者混用同一 handler 是反复出 bug 的根源。真机平台行为（Telegram 聊天卡片的点击）与代码行为必须靠对照诊断脚本分开，别把平台限制当 bug 硬改。移动端文件交付一律"系统分享 → 原图长按 → toast"三层兜底，绝不静默。
+
 ---
 
 ## 9. 相关文档

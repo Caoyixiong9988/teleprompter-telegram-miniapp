@@ -8,6 +8,20 @@
 
 ---
 
+## 2026-12-01 · fix — 真机第九轮：完成卡保存/深链跳转两处修复 + 水印口径核查（第五十五轮）
+
+- **类型**：`fix`（2 项真 bug）+ `docs`（1 项核查结论）
+- **改了什么**：
+  1. **「保存到相册」无响应**：`saveCardImage()` 移动端判据从只看 `isTelegramWebApp()` 改为「Telegram SDK 在 或 UA 是移动设备」；移动端优先 `navigator.share({files:[png]})` 真存相册，无系统分享/取消则退回「长按原图」面板 **并 toast 明确提示**；桌面无 `showSaveFilePicker` 仍走 `a.download`。任何环境都不再静默无反馈。
+  2. **点 URL 链接弹分享页**：新增 `openMiniAppLink()` 走 `openTelegramLink(深链)` 直达 Mini App；`finishUrlLink`/`saveSheetLink`（展示为 URL 的链接）改绑它，「你也来试试」邀请按钮仍走分享面板——链接导航与动作分享职责分开。
+  3. **水印核查（非 bug）**：实测免费态带水印/1×、Pro 态去水印/2×，与宪法 §2 和功能清单一致；用户当前是 Pro 实测态故看不到水印属预期。
+  4. **聊天卡片点击无响应（非 bug）**：分享链接是正确深链、Telegram 自带 "Open ScriptDeck" 按钮；点聊天卡片图片区域属 Telegram 客户端渲染行为，H5 控制不到，未改代码。
+- **为什么**：iPhone 真机四项反馈，先用诊断脚本 `output/diag-card-4issues.mjs` 逐一取证，区分真 bug / 平台行为 / 设计如此，只对确认为 bug 的两项动手，避免把平台限制硬改成代码。
+- **怎么验证**：i18n 42/42（新增回归42）、单测 168/168、iOS 静态检查 386/386、双浏览器 E2E 78/78（新增 4 条覆盖有/无系统分享两条保存路径、URL 链接直达、无分享时面板+toast）；无新 i18n 键，键数仍 273。
+- **涉及文件**：`index.html`（保存函数 + 链接绑定 + `openMiniAppLink`）、`e2e/a-layer.spec.mjs`、`verify-ios-editor.mjs`、`test_i18n_real.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.29、`output/diag-card-4issues.mjs`。
+
+---
+
 ## 2026-11-30 · fix — 真机第八轮：iOS 语音跟随光标错位与误弹完成卡（第五十四轮）
 
 - **改了什么**：修复 iPhone 真机语音跟随三异常——① 开口前光标跳到文字中间"等待输入"；② 朗读后光标不跟随文字、快速跳到文末；③ 几句就弹完成卡。
