@@ -576,6 +576,25 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 - **门禁**：i18n 42/42（新增回归42：URL 链接直达+保存有反馈+水印门禁）、单测 168/168、iOS 386/386、E2E 78/78（新增 4 条：有/无系统分享两条保存路径、URL 链接直达、无分享时面板+toast）；无新 i18n 键，键数仍 273。
 - **Play/iOS 线复用点**：任何"点击 X 做 Y"的 UI，先分清 X 是**动作按钮**（分享/保存）还是**导航链接**（打开目标）——二者混用同一 handler 是反复出 bug 的根源。真机平台行为（Telegram 聊天卡片的点击）与代码行为必须靠对照诊断脚本分开，别把平台限制当 bug 硬改。移动端文件交付一律"系统分享 → 原图长按 → toast"三层兜底，绝不静默。
 
+### 8.30 真机第十轮：完成卡大图、语音静止后突进、面板盖卡与二次朗读不记录（2026-12-01）
+
+- **现象（iPhone 真机）**：① 分享到聊天的完成卡点开不是大图；② 首次开启语音跟随后光标先静止、随后突然快速移动；③ 读完弹完成卡但被语音面板盖住，必须先关语音才关得掉卡；④ 关卡后按「语音→完成卡→语音」再操作，语音不启动、读完无光标、点关闭也不弹卡，本次朗读未记录。
+- **取证方法**：写 `output/diag-voice-state.mjs`，用真实 Chromium + Web Speech 替身按时间打印 `voiceFollowing / playing / voiceProgressRatio / readHeadContentY / readEndContentY / 两面板 hidden / z-index / reads / 识别 start-stop` 计数。诊断精确复现四步：首批短识别后 `head=0, progress=0.103, endY=0`（目标丢失）；整段识别后 `head` 瞬间到末尾；读完时 `voiceFollowing=true`、面板仍开、按钮文字是「停止」；再点按钮 → `recogStops+1 / recogStarts` 不变、`reads` 不变。
+- **根因**：
+  - ① `shareCompletion()` 在 Telegram 内无条件走 `openTelegramLink(t.me/share/url)`，发出去的是**链接预览卡**而非完成卡 PNG，聊天里点开自然不是大图。
+  - ② 语音结果回调里直接 `readHeadContentY = progress × readEndContentY()`；首批结果到达时排版未就绪、`endY=0`，目标被算成 0 丢失；后续结果整段到达又瞬间赋值，加上 Web Speech interim 按句成批重述，视觉上就是「先静止、再突然冲」。
+  - ③ `#finishOverlay` 与 `#voiceSheet` 同为 `z-index:50`，语音面板 DOM 更靠后 → 盖住完成卡；`showFinishCard()` 又没结束语音会话，`voiceFollowing` 一直为 true。
+  - ④ 因为 ③，用户再点「开始语音跟随」实际触发 `stopVoiceFollow()`：识别停止、进度归零但状态不对，loop 永远到不了 finished → 不计次、不弹卡。
+- **修法**：
+  - 分享改为 **PNG 本体优先**：`shareCompletion()` 先走 `navigator.share({files:[PNG], text})`，`text` 里带深链而**不传 `url` 字段**（部分 WebView 有 url 会丢 files）；无 Web Share 才退回深链并 toast `shareImageFallback`。完成卡预览图点击 `openImageViewer()` 直接看大图。
+  - 层级：完成卡 `z-index:70` 盖语音面板；从完成卡打开保存面板时，`#saveSheet` 提到 `z-index:80`，否则完成卡按钮会拦截保存面板的点击（E2E 实测踩到）。
+  - 完成态：`showFinishCard()` 自动 `stopVoiceFollow(false)` 并收起语音面板；点 🎤 时若完成卡开着先关卡。二次启动走的是真正的 start。
+  - 定位：结果回调只记 `voiceTargetProgress`，`loop` 每帧重算 `endY` 并**平滑逼近**目标；追赶未完成时静音检测不暂停，避免又被冻住。
+  - 文案：七语 `voiceIosHint` 从「iOS 不支持语音识别」改为「当前浏览器无识别能力，请检查系统权限」，与真机实测一致。
+- **连锁坑（第六次）**：改完分享逻辑后 3 条旧 A2 断言锁死「Telegram 内必走 t.me/share/url」而变红——公共函数改动必须跑全量 A2 契约。另：Playwright 的 `--output` 默认目录被安全删除 shim 超时打断时，用 `npx playwright test --output=/tmp/pw-<随机>` 绕开，别误判为测试失败。
+- **门禁**：i18n 43/43（新增回归43）、单测 168/168、iOS 386/386、E2E 82/82（新增 4 条：读完收尾+二次计次、首句平滑定位、PNG 分享优先、无 Web Share 退回）；键数 273→274（新增 `shareImageFallback`）。
+- **Play / iOS 线复用点**：①「完成态」必须同时重置**业务运行状态**（识别器/定时器/标志位）和 **UI 层级**，只弹卡不收尾必然导致二次启动失灵；② 同 z-index 的模态面板按 DOM 顺序叠，嵌套面板必须显式提层级；③ 传感器/识别驱动的滚动不要在回调里直接赋值位置，用「目标值 + 每帧逼近」，且注意排版首帧测量为 0；④ 要让用户「点开看大图」，分享的必须是文件本体，不是链接。
+
 ---
 
 ## 9. 相关文档

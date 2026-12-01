@@ -30,7 +30,7 @@ check('眼睛开关已移出底部控制条', ![...doc.getElementById('controlBa
 // --- 2. 七语新键（含新增 de / fr）---
 const LANGS = ['zh','en','de','fr','ja','ko','ru'];
 const sizes = LANGS.map(l => ev(`Object.keys(I18N.${l}).length`));
-check('七语各 273 键且一致', sizes.every(n => n === 273), JSON.stringify(sizes));
+check('七语各 274 键且一致', sizes.every(n => n === 274), JSON.stringify(sizes));
 check('编辑/播放/语音/兜底/定位新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['editPasteOk','editNoScroll','resetDone','voiceUnavailable','pasteFallbackHint','pasteFallbackPh','pasteFallbackInsert','pasteFallbackCancel','playPaused','playResumed','seekDone','seekPlaying'].every(k=>!!I18N[l][k]))`));
 check('SUPPORTED_LANGS 为 zh,en,de,fr,ja,ko,ru', ev(`SUPPORTED_LANGS.join(',')==='zh,en,de,fr,ja,ko,ru'`));
 const langSel = doc.getElementById('langSelect');
@@ -115,7 +115,9 @@ ev('state.isPro=false; renderVoiceUI();');
 const iosBox = doc.getElementById('voiceIosBox');
 check('iOS 免费用户不再看到「请先开通 Pro」', doc.getElementById('voiceNeed').textContent !== ev('t("voiceNeedPro")'), doc.getElementById('voiceNeed').textContent);
 check('iOS 面板显示「当前环境不支持」', doc.getElementById('voiceNeed').textContent === ev('t("voiceStatusUnsupported")'));
-check('iOS 说明块可见且写明 iPhone 不可用 / Android 可用', iosBox.hidden === false && /iPhone/.test(iosBox.textContent) && /Android/.test(iosBox.textContent), iosBox.textContent.slice(0, 60));
+check('iOS 说明块可见且写明 iPhone 需授权麦克风/语音识别（实测推翻旧「不支持」口径）',
+  iosBox.hidden === false && /iPhone/.test(iosBox.textContent) && /(麦克风|Microphone|マイク|마이크|микрофон)/.test(iosBox.textContent),
+  iosBox.textContent.slice(0, 60));
 check('不支持时「开始语音跟随」按钮禁用', doc.getElementById('btnVoiceToggle').disabled === true);
 check('🎤 图标 title 带 iOS 说明', /iPhone/.test(doc.getElementById('btnVoice').title || ''));
 doc.getElementById('proSheet').classList.add('hidden');
@@ -1474,16 +1476,23 @@ check('默认邀请深链内置 @Dfb9988bot，绝不落到 your_bot 测试机器
   !/your_bot/.test(JSON.stringify(botDefault)), JSON.stringify(botDefault));
 // BUG5：Telegram 内分享必须走 openTelegramLink，不能弹系统分享面板
 const shareProbe = await ev(`(async () => {
-  let tg = null, sys = 0;
+  let tg = null, sys = 0, sysData = null;
+  window.fetch = async () => ({ blob: async () => new Blob(['A'], { type: 'image/png' }) });
   window.Telegram = { WebApp: { initData: 'test', openTelegramLink: u => { tg = u; } } };
-  Object.defineProperty(navigator, 'share', { value: () => { sys++; return Promise.resolve(); }, configurable: true });
+  Object.defineProperty(navigator, 'share', { configurable: true, value: async d => { sys++; sysData = d; } });
+  Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+  await shareCompletion('文案', 'https://t.me/x?startapp=y', 'data:image/png;base64,AAAA', 'card.png');
+  const imageFirst = sys === 1 && !!sysData && (sysData.files || []).length === 1 &&
+    sysData.url === undefined && tg === null;
+  // 老 WebView 没有 Web Share → 退回 Telegram 内置链接分享
+  Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
   await shareCompletion('文案', 'https://t.me/x?startapp=y', 'data:image/png;base64,AAAA', 'card.png');
   window.Telegram = undefined;
-  return { tg: tg, sys: sys };
+  return { tg: tg, sys: sys, imageFirst: imageFirst,
+    fallback: typeof tg === 'string' && tg.includes('t.me/share/url') };
 })()`);
-check('Telegram 内分享走内置 t.me/share/url，不再调 navigator.share',
-  typeof shareProbe.tg === 'string' && shareProbe.tg.includes('t.me/share/url') && shareProbe.sys === 0,
-  JSON.stringify(shareProbe));
+check('完成卡分享优先 PNG 本体，无 Web Share 才退回 t.me/share/url',
+  shareProbe.imageFirst && shareProbe.fallback, JSON.stringify(shareProbe));
 // BUG6：保存卡片在 Telegram WebView 弹原图长按面板（a.download 会被静默忽略）
 const saveProbe = await ev(`(async () => {
   window.Telegram = { WebApp: { initData: 'test' } };

@@ -703,5 +703,34 @@ const cardShareSave = await (async function () {
 console.log('42) 完成卡三项真机bug(URL链接直达/保存有反馈/水印门禁)(真机bug回归):', cardShareSave ? '✅' : '❌');
 
 const allOk = p0 && p1 && p2 && p3 && p4 && p5 && p6 && p7 && p8 && p9 && p10 && p11 && p12 && p13 && p14 && p15 && p16 && p17 && p18 && p19 && p20 && p21 && p22 && p23 && p24 && p25 && p26 && p27 && p28 && p29 && p30 && p31 && p32 && race && tomb && importKeep && titleEmpty && storageFull && settingsTopDone && textExportFallback && voiceErrors && iosVoiceFollow && cardShareSave;
-console.log('总体:', allOk ? '✅ 全部通过' : '❌ 存在失败项');
-process.exit(allOk ? 0 : 1);
+// 43) 2026-12-01 二轮真机：分享 PNG 本体、完成卡盖过语音面板、语音读完自动收尾与平滑定位
+const voiceCardState = await (async function () {
+  try {
+    const src = html;
+    const rd = new JSDOM(src, { url: 'https://example.com/' });
+    const d = rd.window.document;
+    const previewExists = !!d.getElementById('finishPreview') && !!d.getElementById('voiceSheet');
+    // 分享优先带图（PNG 本体），失败才退回深链 + 明确提示
+    const imageFirst = /async function shareCompletion[\s\S]{0,900}navigator\.share\(\{ files: \[file\]/.test(src);
+    const fallbackToast = /telegramShare\(text, url\);\s*toast\(t\('shareImageFallback'\)\)/.test(src);
+    const previewZoom = /finishPreview\.addEventListener\('click'[\s\S]{0,120}openImageViewer\(finishCardDataUrl\)/.test(src);
+    // 完成卡层级高于语音面板（同为 .sheet 时 DOM 靠后的语音面板会盖住卡）
+    const zIndexFixed = /#finishOverlay\{z-index:70;\}/.test(src) && /#saveSheet\{z-index:80;\}/.test(src);
+    // 读完自动停语音 + 收面板；再按语音按钮先关完成卡
+    const finishStopsVoice = /function showFinishCard\(\)[\s\S]{0,360}if \(voiceFollowing\) stopVoiceFollow\(false\)/.test(src);
+    const finishHidesVoice = /function showFinishCard\(\)[\s\S]{0,420}getElementById\('voiceSheet'\)[\s\S]{0,80}classList\.add\('hidden'\)/.test(src);
+    const voiceBtnClosesCard = /btnVoice'\)\.addEventListener\('click'[\s\S]{0,240}closeFinishCard\(\)/.test(src);
+    // 语音位置由 loop 平滑逼近目标，result 回调不再直接瞬移阅读头
+    const smoothInLoop = /if \(voiceFollowing\)\{[\s\S]{0,420}voiceTargetProgress \* vEnd - readHeadContentY/.test(src);
+    const noInstantJump = !/targetY > readHeadContentY \+ 0\.5/.test(src);
+    const targetReset = /voiceTargetProgress = 0;/.test(src);
+    return previewExists && imageFirst && fallbackToast && previewZoom && zIndexFixed &&
+      finishStopsVoice && finishHidesVoice && voiceBtnClosesCard && smoothInLoop &&
+      noInstantJump && targetReset;
+  } catch (e) { return false; }
+})();
+console.log('43) 完成卡大图/语音收尾/平滑定位(二轮真机bug回归):', voiceCardState ? '✅' : '❌');
+
+const finalOk = allOk && voiceCardState;
+console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
+process.exit(finalOk ? 0 : 1);

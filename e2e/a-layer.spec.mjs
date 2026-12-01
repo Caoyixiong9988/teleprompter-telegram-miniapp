@@ -209,17 +209,15 @@ test('A2 成片卡保存：普通浏览器仍触发 scriptdeck-card.png 下载',
   ]);
 });
 
-test('A2 成片卡分享：Telegram 内走内置 openTelegramLink（不弹系统分享面板）', async ({ page }) => {
+test('A2 成片卡分享：Telegram 内也优先发 PNG 本体（聊天里可点开大图）', async ({ page }) => {
   await boot(page);
   await page.click('#btnCard');
   await page.click('#btnShareCard');
-  await expect.poll(() => page.evaluate(() => window.__tgLinks.length)).toBe(1);
+  await expect.poll(() => page.evaluate(() => window.__shareCalls.length)).toBe(1);
   const r = await shareSummary(page);
-  expect(r.tgLinks).toBe(1);
-  // 真机验证：navigator.share 在 Telegram WebView 里弹的是系统面板，不能再优先调用
-  expect(r.calls.length).toBe(0);
+  expect(r.calls[0].names).toEqual(['scriptdeck-card.png']);
+  expect(r.tgLinks).toBe(0);
   expect(r.opened).toBe(0);
-  expect(decodeURIComponent(await page.evaluate(() => window.__tgLinks[0]))).toContain('t.me/share/url');
 });
 
 test('A2 成片卡分享：普通浏览器用 Web Share 带 PNG，成功时不降级到 Telegram', async ({ page }) => {
@@ -230,7 +228,7 @@ test('A2 成片卡分享：普通浏览器用 Web Share 带 PNG，成功时不�
   await expect.poll(() => page.evaluate(() => window.__shareCalls.length)).toBe(1);
   const r = await shareSummary(page);
   expect(r.calls[0].names).toEqual(['scriptdeck-card.png']);
-  expect(r.calls[0].url).toMatch(/^https:\/\/t\.me\//);
+  expect(r.calls[0].url).toBeUndefined(); // 深链放在 text 里，避免 WebView 有 url 时丢文件
   expect(r.tgLinks).toBe(0);
   expect(r.opened).toBe(0);
 });
@@ -360,27 +358,33 @@ test('A2 完成卡：普通浏览器可下载 scriptdeck-finish.png', async ({ p
   ]);
 });
 
-test('A2 完成卡分享：Telegram 内走内置分享；普通浏览器带 PNG Web Share', async ({ page }) => {
+test('A2 完成卡分享：优先发 PNG 本体（聊天里可点开大图），无 Web Share 才退回链接', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => { state.displayName = '测试用户'; state.reads = 6; });
   await page.click('#btnSettings');
   await page.click('#btnPreviewFinish');
-  await page.click('#btnFinishShare');
-  await expect.poll(() => page.evaluate(() => window.__tgLinks.length)).toBe(1);
-  const tg = await shareSummary(page);
-  expect(tg.calls.length).toBe(0);
-  expect(decodeURIComponent(await page.evaluate(() => window.__tgLinks[0]))).toContain('t.me/share/url');
-  // 文案模板由 i18n 决定（英文模板不含名字），与页面 fmt 结果严格比对
   const expected = await page.evaluate(() => fmt(t('finishShareText'), { n: 6, name: '测试用户' }));
-  expect(decodeURIComponent(await page.evaluate(() => window.__tgLinks[0]))).toContain(expected);
 
-  // 同一按钮在普通浏览器里仍走 Web Share 带图分享
-  await page.evaluate(() => { window.Telegram = undefined; });
+  // 2026-12-01：Telegram 内也优先把完成卡 PNG 交给系统分享面板，
+  // 这样发到聊天里是照片，点开就是大图；不再是只有链接预览卡。
   await page.click('#btnFinishShare');
   await expect.poll(() => page.evaluate(() => window.__shareCalls.length)).toBe(1);
-  const r = await shareSummary(page);
-  expect(r.calls[0].names).toEqual(['scriptdeck-finish.png']);
-  expect(r.calls[0].text).toBe(expected);
+  const tg = await shareSummary(page);
+  expect(tg.calls[0].names).toEqual(['scriptdeck-finish.png']);
+  expect(tg.calls[0].text).toContain(expected);
+  expect(tg.calls[0].text).toContain('https://t.me/Dfb9988bot?startapp=');
+  expect(tg.calls[0].url).toBeUndefined(); // 有 url 字段时部分 WebView 会丢掉 files
+  expect(await page.evaluate(() => window.__tgLinks.length)).toBe(0);
+  expect(await page.evaluate(() => document.getElementById('toast').textContent)).not.toBe(await txt(page, 'shareImageFallback'));
+
+  // 无 Web Share API（老 WebView）→ 退回深链分享，并 toast 明确说明
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+  });
+  await page.click('#btnFinishShare');
+  await expect.poll(() => page.evaluate(() => window.__tgLinks.length)).toBe(1);
+  expect(decodeURIComponent(await page.evaluate(() => window.__tgLinks[0]))).toContain('t.me/share/url');
+  expect(await page.evaluate(() => document.getElementById('toast').textContent)).toBe(await txt(page, 'shareImageFallback'));
 });
 
 /* ================= A3. 镜像 / 对齐 / 速度单位 ================= */
@@ -647,6 +651,83 @@ test('A7 语音跟随：识别结果驱动滚动、静音自动暂停、停止�
   expect(stopped.following).toBe(false);
   expect(stopped.stops).toBe(1);
   expect(stopped.status).toBe(stopped.want);
+});
+
+/* 2026-12-01 二轮真机：读完自动收尾 / 二次启动 / 平滑定位 */
+const VOICE_SCRIPT = '今天我们要学习提词器的使用方法，先把稿子读熟，再配合语速慢慢练习。读到最后一句的时候，提词器会弹出完成卡，记录你这次完整的朗读。';
+
+test('A7 语音跟随：读完自动弹卡并收起语音面板，二次启动可再次计次（2026-12-01）', async ({ page }) => {
+  await boot(page, { speech: true });
+  await page.evaluate((s) => {
+    state.isPro = true; state.finishCard = true; state.reads = 0;
+    state.scripts = [{ id: 'v2', title: '稿', content: s, updatedAt: Date.now() }];
+    state.activeId = 'v2';
+  }, VOICE_SCRIPT);
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+
+  const readToEnd = () => page.evaluate((s) => {
+    window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: s } }] });
+  }, VOICE_SCRIPT);
+
+  await readToEnd();
+  await expect.poll(() => page.evaluate(() => document.getElementById('finishOverlay').classList.contains('hidden'))).toBe(false);
+  const first = await page.evaluate(() => ({
+    following: voiceFollowing, playing: playing, reads: state.reads,
+    sheetHidden: document.getElementById('voiceSheet').classList.contains('hidden'),
+    toggle: document.getElementById('btnVoiceToggle').textContent,
+    zFinish: +getComputedStyle(document.getElementById('finishOverlay')).zIndex,
+    zVoice: +getComputedStyle(document.getElementById('voiceSheet')).zIndex,
+  }));
+  expect(first.following).toBe(false);      // 识别已收尾，否则再点按钮是「停止」
+  expect(first.playing).toBe(false);
+  expect(first.reads).toBe(1);              // 本次朗读被记录
+  expect(first.sheetHidden).toBe(true);     // 面板不再盖住完成卡
+  expect(first.zFinish).toBeGreaterThan(first.zVoice);
+  expect(first.toggle).toBe(await txt(page, 'voiceStart'));
+
+  // 关完成卡 → 再开语音：必须是启动（新识别实例 start 被调用）
+  await page.click('#btnFinishClose');
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  const restarted = await page.evaluate(() => ({
+    following: voiceFollowing, progress: voiceProgressRatio, head: readHeadContentY,
+    starts: window.__recog.calls.start,
+  }));
+  expect(restarted.following).toBe(true);
+  expect(restarted.progress).toBe(0);
+  expect(restarted.head).toBe(0);
+  expect(restarted.starts).toBe(1);
+
+  // 第二次读到末尾：仍要计次并弹卡
+  await readToEnd();
+  await expect.poll(() => page.evaluate(() => state.reads)).toBe(2);
+  await expect.poll(() => page.evaluate(() => document.getElementById('finishOverlay').classList.contains('hidden'))).toBe(false);
+});
+
+test('A7 语音跟随：首句平滑推进，不再静止后突进（2026-12-01）', async ({ page }) => {
+  await boot(page, { speech: true });
+  await page.evaluate((s) => {
+    state.isPro = true;
+    state.scripts = [{ id: 'v3', title: '长稿', content: s, updatedAt: Date.now() }];
+    state.activeId = 'v3';
+  }, VOICE_SCRIPT.repeat(4));
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await page.evaluate((s) => {
+    window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: false, 0: { transcript: s.slice(0, 60) } }] });
+  }, VOICE_SCRIPT.repeat(4));
+  await page.waitForTimeout(90);
+  const early = await page.evaluate(() => ({
+    head: readHeadContentY, target: voiceTargetProgress * readEndContentY(), playing: playing,
+  }));
+  expect(early.playing).toBe(true);
+  expect(early.target).toBeGreaterThan(10);
+  expect(early.head).toBeGreaterThan(0);      // 首句立刻开始动（旧版为 0：静止）
+  expect(early.head).toBeLessThan(early.target * 0.9); // 且不是一步跳到目标
+  await expect.poll(() => page.evaluate(() => ({
+    d: voiceTargetProgress * readEndContentY() - readHeadContentY,
+  })).then(r => r.d < 2), { timeout: 3000 }).toBe(true);
 });
 
 test('A7 语音跟随：iOS / 无 Web Speech 只提示不可用，不引导升级', async ({ browser }) => {

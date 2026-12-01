@@ -231,6 +231,11 @@
     display:flex; align-items:flex-end; justify-content:center; z-index:50;
   }
   .sheet.hidden{display:none;}
+  /* 2026-12-01：完成卡必须盖过语音面板。旧版两者同为 z-index:50，
+     voiceSheet 在 DOM 里更靠后 → 语音面板压在完成卡上，用户必须先关语音才关得掉卡。 */
+  #finishOverlay{z-index:70;}
+  /* 从完成卡里点「保存到相册」时，保存面板必须压在完成卡上，否则卡上的按钮会拦截点击 */
+  #saveSheet{z-index:80;}
   .sheet-inner{
     background:var(--panel); width:100%; max-width:520px; max-height:86dvh; overflow:auto;
     border-radius:18px 18px 0 0; padding:18px 18px calc(18px + env(safe-area-inset-bottom));
@@ -289,7 +294,7 @@
   #finishOverlay .finish-inner{background:linear-gradient(180deg,#fffaf2 0%,#ffffff 34%);}
   .finish-burst{font-size:40px; line-height:1; margin:2px 0 6px; animation:finishPop .5s cubic-bezier(.2,1.4,.5,1);}
   #finishOverlay h3{font-size:20px; color:#b4690e;}
-  #finishPreview{width:100%; max-width:320px; border-radius:16px; box-shadow:0 10px 30px rgba(180,105,14,.22); margin:6px auto 4px; display:block;}
+  #finishPreview{width:100%; max-width:320px; border-radius:16px; box-shadow:0 10px 30px rgba(180,105,14,.22); margin:6px auto 4px; display:block; cursor:zoom-in; -webkit-touch-callout:default;}
   /* 完成卡是 canvas 图片，图片内部文字天生不可点。用 image map 把卡片底部的
      「你也来试试 ScriptDeck」和深链 URL 两个区域映射成真正的链接热区；
      同时在图片下方放同文案的可点链接，保证任何 WebView 都能点到。 */
@@ -959,6 +964,7 @@ const I18N = {
   imageOpen:"点图放大",
   imageCopy:"复制图片",
   imageShare:"分享图片",
+  shareImageFallback:"当前环境不支持直接分享图片，已改为分享链接；想要大图请先保存到相册。",
   imageCopyOk:"图片已复制，可直接粘贴发送",
   imageCopyFail:"复制失败，请点图放大后长按保存",
   importHint:"讲稿已经写在 Word 或记事本里？点这里直接导入，不用复制粘贴。",
@@ -1212,7 +1218,7 @@ const I18N = {
   voiceStatusListening:"监听中 · 正在跟随你的语速",
   voiceStatusPaused:"已暂停（检测到停顿）",
   voiceStatusUnsupported:"当前环境不支持语音识别",
-  voiceIosHint:"提示：iOS（iPhone / iPad）的 Telegram 内置浏览器不支持语音识别，语音跟随暂不可用。请改用 Android 手机或桌面 Chrome 体验；其余功能不受影响。",
+  voiceIosHint:"当前浏览器没有语音识别能力。iPhone / iPad 请先在系统设置里允许麦克风与语音识别，再重新进入 Mini App 尝试；若仍提示不可用，可换桌面 Chrome。其余功能不受影响。",
   voiceUnsupportedHint:"你的浏览器不支持语音识别（Web Speech API）。请改用 Android Chrome 或桌面 Chrome；其余功能不受影响。",
   voiceStatusLabel:"状态"
  },
@@ -1224,6 +1230,7 @@ const I18N = {
   imageOpen:"Tap to zoom",
   imageCopy:"Copy image",
   imageShare:"Share image",
+  shareImageFallback:"Direct image sharing is unavailable here, so a link was shared instead. Save the image to your album if you want the full-size card.",
   imageCopyOk:"Image copied - paste it to send",
   imageCopyFail:"Copy failed - tap to zoom, then long-press to save",
   importHint:"Already wrote your script in Word or Notepad? Import it here instead of copy-pasting.",
@@ -1477,7 +1484,7 @@ const I18N = {
   voiceStatusListening:"Listening · following your pace",
   voiceStatusPaused:"Paused (silence detected)",
   voiceStatusUnsupported:"Speech recognition not supported here",
-  voiceIosHint:"Note: iOS (iPhone / iPad) Telegram's built-in browser does not support speech recognition, so Voice Follow is unavailable here. Use an Android phone or desktop Chrome instead; all other features are unaffected.",
+  voiceIosHint:"Speech recognition is unavailable in this browser. On iPhone / iPad, allow Microphone and Speech Recognition in system settings, then reopen the Mini App; if it still fails, try desktop Chrome. Other features are unaffected.",
   voiceUnsupportedHint:"Your browser does not support speech recognition (Web Speech API). Use Android Chrome or desktop Chrome instead; all other features are unaffected.",
   voiceStatusLabel:"Status"
  },
@@ -1502,6 +1509,7 @@ const I18N = {
   imageOpen:'Bild vergrößern',
   imageCopy:'Bild kopieren',
   imageShare:'Bild teilen',
+  shareImageFallback:'Direktes Teilen des Bildes ist hier nicht möglich, daher wurde ein Link geteilt. Speichere das Bild für die volle Auflösung.',
   imageCopyOk:'Bild kopiert - zum Senden einfügen',
   imageCopyFail:'Kopieren fehlgeschlagen - Bild vergrößern und lange drücken',
   importHint:'Dein Skript liegt schon in Word oder im Editor? Hier direkt importieren – kein Kopieren und Einfügen nötig.',
@@ -1755,7 +1763,7 @@ const I18N = {
   voiceStatusListening:'Hört zu · folgt deinem Tempo',
   voiceStatusPaused:'Pausiert (Sprechpause erkannt)',
   voiceStatusUnsupported:'Spracherkennung wird in dieser Umgebung nicht unterstützt',
-  voiceIosHint:'Hinweis: Der Telegram-Browser unter iOS (iPhone / iPad) unterstützt keine Spracherkennung, die Sprachführung ist dort nicht verfügbar. Nutze ein Android-Gerät oder Chrome am Desktop; alle anderen Funktionen sind nicht betroffen.',
+  voiceIosHint:'Spracherkennung ist in diesem Browser nicht verfügbar. Erlaube auf iPhone / iPad Mikrofon und Spracherkennung in den Systemeinstellungen und öffne die Mini App erneut; falls es weiterhin scheitert, nutze Chrome am Desktop. Alle anderen Funktionen sind nicht betroffen.',
   voiceUnsupportedHint:'Dein Browser unterstützt keine Spracherkennung (Web Speech API). Nutze Chrome unter Android oder am Desktop; alle anderen Funktionen sind nicht betroffen.',
   voiceStatusLabel:'Status',
  },
@@ -1780,6 +1788,7 @@ const I18N = {
   imageOpen:'Agrandir l’image',
   imageCopy:'Copier l’image',
   imageShare:'Partager l’image',
+  shareImageFallback:'Le partage direct de l’image n’est pas disponible ici : un lien a été partagé. Enregistrez l’image pour l’afficher en grand.',
   imageCopyOk:'Image copiée - collez-la pour l’envoyer',
   imageCopyFail:'Copie impossible - agrandissez puis maintenez appuyé',
   importHint:'Votre script est déjà dans Word ou dans un éditeur ? Importez-le directement ici, sans copier-coller.',
@@ -2033,7 +2042,7 @@ const I18N = {
   voiceStatusListening:'À l’écoute · suit votre rythme',
   voiceStatusPaused:'En pause (silence détecté)',
   voiceStatusUnsupported:'La reconnaissance vocale n’est pas prise en charge dans cet environnement',
-  voiceIosHint:'Remarque : le navigateur intégré de Telegram sous iOS (iPhone / iPad) ne prend pas en charge la reconnaissance vocale ; le guidage vocal y est indisponible. Utilisez un appareil Android ou Chrome sur ordinateur ; les autres fonctions ne sont pas affectées.',
+  voiceIosHint:'La reconnaissance vocale n’est pas disponible dans ce navigateur. Sur iPhone / iPad, autorisez le micro et la reconnaissance vocale dans les réglages système, puis rouvrez la Mini App ; si cela échoue encore, essayez Chrome sur ordinateur. Les autres fonctions ne sont pas affectées.',
   voiceUnsupportedHint:'Votre navigateur ne prend pas en charge la reconnaissance vocale (Web Speech API). Utilisez Chrome sur Android ou sur ordinateur ; les autres fonctions ne sont pas affectées.',
   voiceStatusLabel:'Statut',
  },
@@ -2045,6 +2054,7 @@ const I18N = {
   imageOpen:"画像を拡大",
   imageCopy:"画像をコピー",
   imageShare:"画像を共有",
+  shareImageFallback:"この環境では画像を直接共有できないため、リンクを共有しました。大きい画像を見たい場合は保存してください。",
   imageCopyOk:"画像をコピーしました。貼り付けて送信できます",
   imageCopyFail:"コピーできません。画像を拡大して長押ししてください",
   importHint:"Word やメモ帳で原稿を書いてありますか？コピペせずにここから直接読み込めます。",
@@ -2298,7 +2308,7 @@ const I18N = {
   voiceStatusListening:"認識中 · あなたのペースに合わせています",
   voiceStatusPaused:"一時停止（無音を検出）",
   voiceStatusUnsupported:"この環境では音声認識に対応していません",
-  voiceIosHint:"注意：iOS（iPhone / iPad）の Telegram 内蔵ブラウザは音声認識に対応していないため、音声追従は使えません。代わりに Android スマホかデスクトップ Chrome をお使いください。他の機能はそのまま使えます。",
+  voiceIosHint:"このブラウザでは音声認識が利用できません。iPhone / iPad ではシステム設定でマイクと音声認識を許可してから Mini App を開き直してください。それでも使えない場合はデスクトップ Chrome をお試しください。他の機能には影響しません。",
   voiceUnsupportedHint:"お使いのブラウザは音声認識（Web Speech API）に対応していません。Android Chrome かデスクトップ Chrome をお使いください。他の機能は影響を受けません。",
   voiceStatusLabel:"状態"
  },
@@ -2310,6 +2320,7 @@ const I18N = {
   imageOpen:"이미지 확대",
   imageCopy:"이미지 복사",
   imageShare:"이미지 공유",
+  shareImageFallback:"현재 환경에서는 이미지를 직접 공유할 수 없어 링크를 공유했습니다. 큰 이미지가 필요하면 저장하세요.",
   imageCopyOk:"이미지가 복사되었습니다. 붙여 넣어 보낼 수 있습니다",
   imageCopyFail:"복사 실패 - 이미지를 확대한 뒤 길게 눌러 저장하세요",
   importHint:"Word나 메모장에 이미 대본을 써 두셨나요? 복사·붙여넣기 없이 여기서 바로 가져오세요.",
@@ -2563,7 +2574,7 @@ const I18N = {
   voiceStatusListening:"듣는 중 · 당신의 속도에 맞추는 중",
   voiceStatusPaused:"일시정지(침묵 감지)",
   voiceStatusUnsupported:"현재 환경에서 음성 인식을 지원하지 않습니다",
-  voiceIosHint:"참고: iOS(iPhone / iPad)의 Telegram 내장 브라우저는 음성 인식을 지원하지 않아 음성 추적을 사용할 수 없습니다. 대신 Android 폰이나 데스크톱 Chrome을 사용해 주세요. 다른 기능은 영향을 받지 않습니다.",
+  voiceIosHint:"이 브라우저에서는 음성 인식을 사용할 수 없습니다. iPhone / iPad라면 시스템 설정에서 마이크와 음성 인식을 허용한 뒤 Mini App을 다시 열어 주세요. 그래도 안 되면 데스크톱 Chrome을 사용해 주세요. 다른 기능은 영향을 받지 않습니다.",
   voiceUnsupportedHint:"브라우저가 음성 인식(Web Speech API)을 지원하지 않습니다. Android Chrome이나 데스크톱 Chrome을 사용해 주세요. 다른 기능은 영향을 받지 않습니다.",
   voiceStatusLabel:"상태"
  },
@@ -2575,6 +2586,7 @@ const I18N = {
   imageOpen:"Увеличить изображение",
   imageCopy:"Копировать изображение",
   imageShare:"Поделиться изображением",
+  shareImageFallback:"Прямой отправки изображения здесь нет, поэтому отправлена ссылка. Сохраните изображение, чтобы открыть его в полном размере.",
   imageCopyOk:"Изображение скопировано - вставьте его для отправки",
   imageCopyFail:"Не удалось скопировать - увеличьте и удерживайте для сохранения",
   importHint:"Текст уже написан в Word или Блокноте? Загрузите его здесь без копирования.",
@@ -2828,7 +2840,7 @@ const I18N = {
   voiceStatusListening:"Слушаю · подстраиваюсь под ваш темп",
   voiceStatusPaused:"Пауза (обнаружена тишина)",
   voiceStatusUnsupported:"Распознавание речи здесь не поддерживается",
-  voiceIosHint:"Внимание: встроенный браузер Telegram в iOS (iPhone / iPad) не поддерживает распознавание речи, поэтому прокрутка за голосом здесь недоступна. Используйте Android-телефон или Chrome на компьютере; остальные функции работают.",
+  voiceIosHint:"В этом браузере распознавание речи недоступно. На iPhone / iPad разрешите доступ к микрофону и распознаванию речи в системных настройках и снова откройте Mini App. Если не поможет, попробуйте Chrome на компьютере. Остальные функции работают.",
   voiceUnsupportedHint:"Ваш браузер не поддерживает распознавание речи (Web Speech API). Используйте Android Chrome или Chrome на компьютере; остальные функции работают.",
   voiceStatusLabel:"Статус"
  },
@@ -4206,22 +4218,28 @@ function openMiniAppLink(){
   try { window.open(url, '_blank'); }
   catch(e){ toast(t('shareToast')); }
 }
-/* 分享顺序（2026-11-24 真机验证修正）：Telegram WebView 里 navigator.share 调起的是
-   Android 系统分享面板 / iOS 系统面板，不是 Telegram 内置「选择聊天」；必须优先
-   openTelegramLink(t.me/share/url)。只有普通浏览器才用 Web Share API 带图分享。 */
+/* 分享顺序（2026-12-01 真机反馈修正）：
+   旧版 Telegram 内一律 openTelegramLink(t.me/share/url)，发出去的只是链接预览卡——
+   用户点卡片打不开大图。现在优先把【完成卡 PNG 本体】交给系统分享面板（iOS 选
+   Telegram 即作为照片发送，点开就是大图）；只有在 Web Share 不可用时才退回去
+   分享深链，并 toast 告知原因。普通浏览器同样优先带图分享。 */
 async function shareCompletion(text, url, dataUrl, filename){
-  if (isTelegramWebApp()){ telegramShare(text, url); return; }
-  if (dataUrl && navigator.share && window.File){
+  if (dataUrl && navigator.share && window.File && typeof fetch === 'function'){
     try {
       const blob = await (await fetch(dataUrl)).blob();
       const file = new File([blob], filename, { type: 'image/png' });
       const canShareFiles = navigator.canShare ? navigator.canShare({ files: [file] }) : true;
-      if (canShareFiles){ await navigator.share({ files: [file], text: text, url: url }); return; }
+      if (canShareFiles){
+        // 不传 url 字段：部分 WebView 有 url 时会丢掉 files；深链写进 text 一起发出。
+        await navigator.share({ files: [file], text: text + ' ' + url });
+        return;
+      }
     } catch (e){
       if (e && e.name === 'AbortError') return; // 用户主动取消，不再二次弹窗
     }
   }
   telegramShare(text, url);
+  toast(t('shareImageFallback'));
 }
 function showSaveSheet(dataUrl){
   const sheet = document.getElementById('saveSheet');
@@ -4375,7 +4393,7 @@ let voiceStickyError = false;   // 是否有需要保留的错误提示（不被
    导致语速顶格 400px/s、几秒冲到末尾弹完成卡，且完全不跟随用户实际读到的文字。 */
 let voiceSaidText = '';         // 累计识别文字（完整 session，非增量）
 let voiceProgressRatio = 0;     // 已朗读进度 0..1（识别文字在讲稿中的锚点位置）
-let voiceTargetHeadY = 0;       // 识别进度对应的阅读头目标位置（内容坐标）
+let voiceTargetProgress = 0;    // 识别进度目标（0..1）。阅读头在 loop 里平滑追这个目标，避免"先静止后突进"
 const VOICE_BASE_WPM = 150;     // 基准语速（en/ko/ru 按词计）；zh/ja 按字计，基准另算
 const VOICE_SILENCE_MS = 1200;  // 静音超过该值即暂停滚动（"停顿即暂停"）
 const VOICE_MIN_PX = 5, VOICE_MAX_PX = 400; // 与 speech-follow.js 一致的边界
@@ -5172,7 +5190,20 @@ function loop(ts){
     //   把语速估成几百倍，几帧就把阅读头推到 endY → 立即弹完成卡（用户实测现象）。
     //   现在：不说话 → 位置定格（等同停顿暂停）；读到哪 → 文本匹配把位置挪到哪。
     let step = 0;
-    if (!voiceFollowing){
+    if (voiceFollowing){
+      // ★ 2026-12-01：语音模式下阅读头【平滑逼近】识别目标，而不是逐帧匀速盲滚，
+      //   也不是在 result 回调里瞬间赋值。
+      //   - 识别结果按句成批到达：平滑逼近消除"先静止几秒 → 突然冲到末尾"；
+      //   - endY 首帧可能因排版未就绪为 0：这里每帧重算目标，早到的结果不会丢（旧版丢失）。
+      const vEnd = readEndContentY();
+      if (vEnd > 0 && voiceTargetProgress > 0){
+        const delta = voiceTargetProgress * vEnd - readHeadContentY;
+        if (delta > 0.5){
+          const ease = Math.min(0.28, dt * 7);
+          step = Math.min(delta, Math.max(delta * ease, 320 * dt));
+        }
+      }
+    } else {
       // 手动播放：按字符匀速，步速随当前行权重缩放；空白带再按像素一步跨完
       step = pxPerSec() * dt * paceScaleForHead(readHeadContentY);
       const bg = blankGapAhead(readHeadContentY);
@@ -5524,18 +5555,13 @@ function voiceOnResult(res){
   // ★ 进度匹配：把口述快照锚定到讲稿 → 直接把阅读头定位到"读到的位置"。
   //   这是"跟随读到的文字"的核心；旧版只靠语速盲滚，永远对不上位置。
   const loc = voiceLocateInScript(snapshot);
-  if (loc && loc.progress > 0){
-    // 单调保护：识别偶有重述回退，忽略小幅倒退，避免光标来回乱跳
-    if (loc.progress >= voiceProgressRatio - 0.05){
-      voiceProgressRatio = Math.max(voiceProgressRatio, loc.progress);
-      const endY = readEndContentY();
-      const targetY = voiceProgressRatio * Math.max(0, endY);
-      if (targetY > readHeadContentY + 0.5){
-        readHeadContentY = targetY;
-        offset = offsetForHead(readHeadContentY);
-        if (playing){ applyVoiceTransform(); updateReadMark(true); updatePlayProgress(); }
-      }
-    }
+  if (loc && loc.progress > 0 && loc.progress >= voiceTargetProgress - 0.05){
+    // 单调保护：识别偶有重述回退，忽略小幅倒退。
+    // ★ 2026-12-01 真机修复：这里只记【目标进度】，不再直接把阅读头瞬移到目标。
+    //   iOS 的识别结果按句成批到达，第一批又短又晚，直接赋值就是"先静止、再突然快速冲"；
+    //   现在由 loop 每帧平滑逼近目标，视觉上连续跟随。
+    voiceTargetProgress = Math.max(voiceTargetProgress, Math.min(1, loc.progress));
+    voiceProgressRatio = voiceTargetProgress; // 完成态保护仍以确认进度为准
   }
 
   // 语速估算仍保留（状态/兜底），但基于 final 去重文本 + 严格限幅，绝不爆表。
@@ -5563,6 +5589,10 @@ function voiceSilenceCheck(){
   if (!voiceHasResult) return;
   const now = Date.now();
   if (playing && (now - voiceLastSpeechAt) > VOICE_SILENCE_MS){
+    // 还在平滑追赶"已经识别到的位置"时不能判停顿，否则光标会被冻在半路，
+    // 用户看到的又是"静止不动"（2026-12-01 真机反馈）。
+    const endY = readEndContentY();
+    if (voiceTargetProgress > 0 && endY > 0 && readHeadContentY < voiceTargetProgress * endY - 2) return;
     setPlaying(false, true); // 语音停顿等同手动暂停，高亮定格在当前词
     setVoiceStatus(t('voiceStatusPaused'));
   }
@@ -5586,7 +5616,7 @@ function startVoiceFollow(){
   voiceStickyError = false;
   voiceSaidText = '';
   voiceProgressRatio = 0;
-  voiceTargetHeadY = 0;
+  voiceTargetProgress = 0;
   voiceLastSpeechAt = Date.now();
   const tip = document.getElementById('voiceTip');
   if (tip) tip.textContent = '';
@@ -5643,6 +5673,7 @@ function stopVoiceFollow(keepStatus){
   if (voiceSilenceTimer){ clearInterval(voiceSilenceTimer); voiceSilenceTimer = null; }
   if (voiceRecog){ try { voiceRecog.stop(); } catch(e){} voiceRecog = null; }
   voiceScrollPx = null; voiceWindow = [];
+  voiceTargetProgress = 0;
   setPlaying(false);
   // 致命错误停止时保留错误提示，用户关面板再打开仍看得到原因
   if (!keepStatus) setVoiceStatus(t('voiceStatusIdle'));
@@ -6138,6 +6169,12 @@ function generateFinishCard(){
 function showFinishCard(){
   if (!state.finishCard) return;
   try {
+    // ★ 2026-12-01 真机修复：读完时语音跟随必须收尾。
+    //   旧版 voiceFollowing 一直是 true：面板压卡、按钮变成"停止"，
+    //   用户再点一次其实是 stop → 第二次朗读没有识别、不计次、不弹完成卡。
+    if (voiceFollowing) stopVoiceFollow(false);
+    const vs = document.getElementById('voiceSheet');
+    if (vs) vs.classList.add('hidden');
     generateFinishCard();
     const ov = document.getElementById('finishOverlay');
     if (ov) ov.classList.remove('hidden');
@@ -6759,6 +6796,9 @@ if (btnFinishShare) btnFinishShare.addEventListener('click', function(){
   shareCompletion(text, deepLink(), finishCardDataUrl, 'scriptdeck-finish.png');
 });
 if (btnFinishClose) btnFinishClose.addEventListener('click', closeFinishCard);
+// 2026-12-01：点完成卡本体直接看大图（聊天里分享出去的也应是 PNG 本体，见 shareCompletion）
+const finishPreview = document.getElementById('finishPreview');
+if (finishPreview) finishPreview.addEventListener('click', function(){ openImageViewer(finishCardDataUrl); });
 // 完成卡唯一的邀请入口：图片下方「你也来试试 ScriptDeck」+ 一行 miniApp 链接。
 // 两条链接都走 openInviteLink → telegramShare，Telegram 内弹「选择聊天」分享面板，
 // 用户能明确看到动作；不再静默打开自己的 startapp 深链（那是 no-op）。
@@ -7412,7 +7452,11 @@ function init(){
 
   // 语音跟随（Pro）：打开/关闭面板 + 开始/停止
   const voiceSheet = document.getElementById('voiceSheet');
-  document.getElementById('btnVoice').addEventListener('click', function(){ voiceSheet.classList.remove('hidden'); renderVoiceUI(); });
+  document.getElementById('btnVoice').addEventListener('click', function(){
+    // 完成卡还开着时先收起它，避免两个 z-index 面板叠在一起互相挡关闭按钮
+    if (finishOverlay && !finishOverlay.classList.contains('hidden')) closeFinishCard();
+    voiceSheet.classList.remove('hidden'); renderVoiceUI();
+  });
   document.getElementById('btnCloseVoice').addEventListener('click', function(){ voiceSheet.classList.add('hidden'); });
   document.getElementById('btnVoiceToggle').addEventListener('click', function(){ if (voiceFollowing) stopVoiceFollow(); else startVoiceFollow(); });
   renderVoiceUI();
