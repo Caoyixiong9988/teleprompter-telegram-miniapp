@@ -4598,6 +4598,14 @@ const VOICE_SENTENCE_GAP_SEC = 1.1; // 句间换气豁免：有 speechend 的实
 let voiceMissCount = 0;          // 连续「识别文字无法锚定讲稿」次数（Android 错字/漏字高发）
 let voiceNoResultShown = false;  // 「开启后长时间零结果」的诊断提示是否已提示过（只提示一次）
 const VOICE_LEAD_SEC = 0.45;
+/* ★ 2026-12-02 真机第十九轮：云端 ASR 的「固有滞后补偿」。
+   用户实测光标全程比朗读慢 2~3 秒 —— Whisper large-v3-turbo 在 Workers AI 上是
+   「整片离线转写 + 网络往返」，每批文字对应的是 Δ 秒前读到的内容，不是当前这一句。
+   十七轮为修「停读位置错」把云端前瞻归零、光标严格锚在滞后锚点 → 全程慢半拍。
+   这里恢复「基准补偿 Δ + 距上批时间」的前瞻：capY 每帧按语速增长，既保证连续移动，
+   又恰好抵消固有滞后；停读时前瞻归零（见 loop ③）。
+   ★ 唯一可调旋钮：真机若仍偏慢/偏快，只调这一个数（单位秒），不要动其它运动参数。 */
+const VOICE_CLOUD_LAG_SEC = 2.4;
 const VOICE_PREROLL_SEC = 1.2;
 const VOICE_PREROLL_MULT = 1.35; // 预滚按 1.35× 默认语速起跑：宁可略快被识别校正，也不要慢半拍
 const VOICE_BASE_WPM = 150;     // 基准语速（en/ko/ru 按词计）；zh/ja 按字计，基准另算
@@ -5421,13 +5429,17 @@ function loop(ts){
           //      mic 启动时刻；速率 1.35× 默认语速（旧版慢半拍 = 真机「读了一行才启动」）。
           const preBase = voiceSpeakActive ? voiceSpeakStartAt : voiceMicStartAt;
           if (preBase > 0){
-            /* ★ 十七轮：云端模式没有 speechstart 事件，旧版 capSec 只有 0.5s，
-               而首片转写要 2~3s 才回来 → 用户读完一段光标才动（"启动慢"）。
-               云端预滚放宽到【首片时长】、按 1.0× 默认语速走：既立刻起跑，
-               又不会像 1.35× 那样冲过首个锚点导致回跳。 */
+            /* ★ 十九轮：旧版云端预滚只跑 1.2s（首片时长）就封顶，而首批文字要
+               「1.2s 采集 + 2~3s Whisper 转写/往返」才回来 —— 中间 2~3 秒光标静止，
+               就是用户说的「开始读反应太慢」；更致命的是这段【相位欠账】在跟随段
+               永远补不回来（光标与 capY 同速增长，欠多少就一直落后多少）。
+               现在预滚按【实时时间 × 语速】持续巡航到首批文字到达（上限兜底），
+               与跟随段 capY = targetY + rate×(Δ+sinceNew) 在首批到达时刻恰好接续：
+               首批锚点滞后 Δ，加上基准补偿 Δ 正好等于预滚已走到的实时位置。
+               速率保持 1.0×（与跟随段 rate0 一致），不用 1.35× 以免冲过锚点回跳。 */
             const cloud = voiceIsCloud();
             const capSec = voiceSpeakActive ? VOICE_PREROLL_SEC
-              : (cloud ? VOICE_CLOUD_FIRST_SLICE_MS / 1000 : 0.5);
+              : (cloud ? (VOICE_CLOUD_LAG_SEC + VOICE_CLOUD_FIRST_SLICE_MS / 1000 + 2) : 0.5);
             const originY = voiceSpeakActive ? voiceSpeakBaseY : 0;
             const preRate = rate0 * (cloud ? 1 : VOICE_PREROLL_MULT);
             const elapsed = Math.min(capSec, Math.max(0, (nowMs - preBase) / 1000));
@@ -5452,18 +5464,31 @@ function loop(ts){
              听起来就是「一顿一顿」。凡是实现真的派发过 speechstart（voiceSpeakSeen），
              就给句间换气留 VOICE_SENTENCE_GAP_SEC 的豁免，只放宽不收紧。 */
           const gapGrace = voiceSpeakSeen ? VOICE_SENTENCE_GAP_SEC : 0;
-          const speaking = voiceSpeakActive || sinceNew < Math.max(liveWin, gapGrace);
+          const isCloudFollow = voiceIsCloud();
+          /* ★ 十九轮：云端没有 Web Speech 的 speechstart 事件，voiceSpeakActive 恒 false，
+             旧版 speaking 只看「距上批文字 < liveWin≈1s」——而云端每 4s 才出一批文字，
+             两批之间 3 秒 speaking=false → capY 退化成 targetY（前瞻被关掉）→ 走走停停。
+             改用上一轮已真机验证的【麦克风实时音量】判定：有人声就持续前瞻；
+             读不到能量（meterReady=false）时降级为「整个批间隔都算在读」，绝不劣化。 */
+          const meterLive = isCloudFollow && voiceAudioMeterReady &&
+            (nowMs - voiceAudioLoudAt) < VOICE_AUDIO_QUIET_MS;
+          const speaking = isCloudFollow
+            ? (meterLive || (!voiceAudioMeterReady && sinceNew < VOICE_CLOUD_SLICE_MS / 1000 + 1))
+            : (voiceSpeakActive || sinceNew < Math.max(liveWin, gapGrace));
           /* ★ 十五轮关键修正：停读冻结只冻结【前瞻】，不能冻结【追赶】。
              capY 在冻结时退化为「已确认位置 targetY」——识别已经确认到的位置必须追到，
              否则光标永远停在途中：loop 因 sinceNew≥liveWin 不再步进，而 voiceSilenceCheck
              又因为「还没追到目标」拒绝暂停 → 永久卡在播放态、读完了也不弹完成卡
              （真机「第二次朗读完没有任何卡片」的另一半根因）。 */
-          /* ★ 十七轮：云端每 4 秒才出一批文字，旧前瞻按「距上次新文字时间」累积到
-             2.45 秒语速行程 —— 用户停读时光标停在最后一句之后两个多字的位置，
-             正是"停读位置错误"。云端 ASR 本身就滞后 2~4 秒，再叠加任何前瞻都
-             只会让光标停在读到的位置之前；这里前瞻直接取 0，光标严格锚在
-             "最后确认读到的词"。本地 Web Speech 保持原逻辑不变。 */
-          const leadSec = voiceIsCloud() ? 0 : (VOICE_LEAD_SEC + Math.min(2.0, sinceNew));
+          /* ★ 十九轮：云端恢复「基准滞后补偿 Δ + 距上批时间」的前瞻。
+             十七轮把它归零以修「停读位置错」，代价是光标严格锚在滞后 2~3 秒的文字上
+             —— 用户实测「比朗读慢 2~3 秒」。现在 capY 每帧按 rate0 增长，光标连续匀速；
+             基准 Δ 恰好抵消 Whisper 推理+往返的固有滞后。停读时 speaking=false →
+             前瞻归零、capY=targetY，而光标已领先锚点，只前进不回退的硬约束让它
+             停在【实时停读位置】，位置反而更准。本地 Web Speech 完全不变。 */
+          const leadSec = isCloudFollow
+            ? (VOICE_CLOUD_LAG_SEC + Math.min(VOICE_CLOUD_SLICE_MS / 1000, sinceNew))
+            : (VOICE_LEAD_SEC + Math.min(2.0, sinceNew));
           const capY = speaking ? Math.min(vEnd, targetY + rate0 * leadSec) : targetY;
           if (capY > readHeadContentY + 0.05){
             /* ★ 2026-12-02 真机第十八轮（忽快忽慢 / 停几秒跳一段）：
@@ -6163,8 +6188,10 @@ function voiceSilenceCheck(){
     // 用户看到的又是"静止不动"（2026-12-01 真机反馈）。
     const endY = readEndContentY();
     if (voiceTargetProgress > 0 && endY > 0 && readHeadContentY < voiceTargetProgress * endY - 2) return;
-    /* ★ 十七轮：停读时把云端的小前瞻收回，光标停在【最后确认读到的那个词】。
-       只在已经追上目标的情况下做 ≤6px 的收尾（视觉无感），不引入回跳。 */
+    /* ★ 十九轮：云端已带 VOICE_CLOUD_LAG_SEC 前瞻补偿，停读时光标【领先】确认锚点
+       （领先量 ≈ Δ 秒语速行程），这个 ≤6px 收尾自然不再触发 —— 也不该触发：
+       把光标拉回滞后的锚点等于倒退 2~3 秒，正是本轮要修的「落后」。
+       保留此段：仅当光标恰好贴着锚点（如 meterReady=false 的降级路径）时做无感收尾。 */
     if (voiceIsCloud() && voiceTargetProgress > 0 && endY > 0){
       const wantY = Math.min(endY, voiceTargetProgress * endY);
       if (Math.abs(wantY - readHeadContentY) <= 6){

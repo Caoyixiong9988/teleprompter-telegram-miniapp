@@ -1335,6 +1335,8 @@ async function bootCloud(browser, opts = {}) {
       if (String(url).indexOf('/api/asr') >= 0) {
         const body = JSON.parse(opts.body || '{}');
         window.__asrUploads.push({ audioLen: (body.audio || '').length, lang: body.lang, initData: body.initData });
+        // 十九轮：模拟 Whisper 推理 + 网络往返延迟，验证「首批文字到达前光标不静止」
+        if (o.asrDelay) await new Promise(function(r){ setTimeout(r, o.asrDelay); });
         const text = (o.asrTexts || [])[window.__asrUploads.length - 1];
         if (o.asrFail) return new Response(JSON.stringify({ ok: false, reason: 'asr_failed' }), { status: 502, headers: { 'content-type': 'application/json' } });
         return new Response(JSON.stringify({ ok: true, text: text || '', lang: 'zh' }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -1489,28 +1491,32 @@ test('A12 云端 ASR：首片 1.2 秒即上传，不再等满 4 秒（启动慢�
   await context.close();
 });
 
-test('A12 云端 ASR：停读光标钉在最后确认位置，不留 2 秒前瞻（停读位置错误回归）', async ({ browser }) => {
+test('A12 云端 ASR：停读即时冻结、光标不回退且领先滞后锚点（停读位置回归·十九轮新语义）', async ({ browser }) => {
   const text = '天哪我们居然建立了六十个讲稿';
   const { context, page } = await bootCloudScript(browser, { asrTexts: [text] });
   await page.click('#btnVoiceToggle');
   await expect.poll(() => page.evaluate(() => voiceTargetProgress), { timeout: 8000 }).toBeGreaterThan(0);
-  await expect.poll(() => page.evaluate(() => readHeadContentY), { timeout: 8000 }).toBeGreaterThan(0);
-  // 等光标追上确认位置（旧版会停在目标之前或冲过目标）
-  await expect.poll(() => page.evaluate(() => {
-    const y = readHeadContentY, endY = readEndContentY();
-    return Math.abs(y - voiceTargetProgress * endY);
-  }), { timeout: 8000 }).toBeLessThanOrEqual(8);
-  // 人为触发静音检查：光标必须回到确认位置 ±6px，且不再前进
-  const before = await page.evaluate(() => {
+  /* ★ 十九轮契约变更：十七轮断言「钉在最后确认位置 ±8px」—— 那等于把光标锚在
+     Whisper 滞后 2~3 秒的文字上，正是本轮要修的「全程落后」。新语义：显示位置带
+     VOICE_CLOUD_LAG_SEC 前瞻补偿，光标应【领先】确认锚点（停在实时停读位置）。 */
+  await expect.poll(() => page.evaluate(() =>
+    readHeadContentY - voiceTargetProgress * readEndContentY()), { timeout: 6000 }).toBeGreaterThan(20);
+  const before = await page.evaluate(() => ({
+    head: readHeadContentY, want: voiceTargetProgress * readEndContentY(),
+  }));
+  expect(before.head).toBeGreaterThan(before.want); // 不落后于确认锚点
+  // 人为触发静音检查：必须立刻判停，且绝不把光标拉回滞后锚点
+  const stopped = await page.evaluate(() => {
     voiceLastSpeechAt = Date.now() - 9000;
     voiceSilenceCheck();
-    return { head: readHeadContentY, want: voiceTargetProgress * readEndContentY(), playing: playing };
+    return { head: readHeadContentY, playing: playing };
   });
-  expect(Math.abs(before.head - before.want)).toBeLessThanOrEqual(6.5);
+  expect(stopped.playing).toBe(false);
+  expect(stopped.head).toBeGreaterThanOrEqual(before.head - 0.5); // 只前进不回退
   await page.waitForTimeout(400);
   const after = await page.evaluate(() => ({ head: readHeadContentY, playing: playing }));
   expect(after.playing).toBe(false);
-  expect(after.head).toBeLessThanOrEqual(before.head + 0.5); // 停读后不再移动
+  expect(after.head).toBeLessThanOrEqual(stopped.head + 0.5); // 停读后不再移动
   await context.close();
 });
 
@@ -1812,5 +1818,65 @@ test('A13 十八轮：音频能量静音 900ms 即时停读，早于 ASR 的 7 �
   });
   expect(r.audioReady).toBe(true);
   expect(r.playing).toBe(false);
+  await context.close();
+});
+
+/* ================= A14. 云端 ASR 真机第十九轮（2026-12-02） =================
+   ① 启动相位巡航：首批文字未回时预滚不再 1.2s 封顶，光标按实时时间持续前进
+   ② 稳态前瞻补偿：两批文字之间（sinceNew > liveWin）仍保持前瞻、光标不冻结；
+      静音后仍即时判停、不回退；完成卡链路未动 */
+
+test('A14 十九轮：首批转写延迟 2.5s 时，预滚仍持续巡航（启动慢回归）', async ({ browser }) => {
+  const { context, page } = await bootCloudScript(browser,
+    { asrTexts: ['天哪我们居然建立了六十个讲稿'], asrDelay: 2500 });
+  await page.click('#btnVoiceToggle');
+  // 1.2s 首片已上传，但转写还在「云端」；此刻仍在预滚段（targetProgress=0）
+  await expect.poll(() => page.evaluate(() => window.__asrUploads.length), { timeout: 4000 }).toBeGreaterThanOrEqual(1);
+  const t1 = await page.evaluate(() => ({ head: readHeadContentY, target: voiceTargetProgress }));
+  expect(t1.target).toBe(0);
+  // 再等 1.2s，文字仍未回（1.2 + 2.5 = 3.7s）；旧版预滚 1.2s 封顶 → head 不再增长
+  await page.waitForTimeout(1200);
+  const t2 = await page.evaluate(() => ({
+    head: readHeadContentY, target: voiceTargetProgress,
+    rate: voiceRatePx > 0 ? voiceRatePx : voiceDefaultRatePx(readEndContentY()),
+  }));
+  expect(t2.target).toBe(0); // 仍在预滚段，排除「跟随段前瞻」造成的增长
+  expect(t2.head - t1.head, '预滚应越过旧的 1.2s 封顶继续按语速巡航').toBeGreaterThan(t2.rate * 0.6);
+  // 文字最终到达，相位无缝接续：光标不回跳
+  await expect.poll(() => page.evaluate(() => voiceTargetProgress), { timeout: 8000 }).toBeGreaterThan(0);
+  const t3 = await page.evaluate(() => readHeadContentY);
+  expect(t3).toBeGreaterThanOrEqual(t2.head - 0.5);
+  await context.close();
+});
+
+test('A14 十九轮：批间隔中音频能量维持前瞻，静音后即时停读且不回退', async ({ browser }) => {
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: ['天哪我们居然建立了六十个讲稿'] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a14', title: '十九轮', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a14'; loadActiveIntoEditor();
+  }, A12_SCRIPT); // 长稿：首批只锚到约 1/3，避免光标撞到末尾触发完成态
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing && voiceTargetProgress > 0), { timeout: 9000 }).toBe(true);
+  // 等光标按 Δ 补偿领先确认锚点
+  await expect.poll(() => page.evaluate(() =>
+    readHeadContentY - voiceTargetProgress * readEndContentY()), { timeout: 6000 }).toBeGreaterThan(20);
+  // sinceNew 已远超旧版 liveWin(≈1s)：有音频能量时应继续前瞻、光标不得冻结
+  const h1 = await page.evaluate(() => ({ head: readHeadContentY, meter: voiceAudioMeterReady }));
+  expect(h1.meter).toBe(true);
+  await page.waitForTimeout(1300);
+  const h2 = await page.evaluate(() => ({ head: readHeadContentY, playing: playing,
+    since: Date.now() - voiceLastSpeechAt }));
+  expect(h2.since).toBeGreaterThan(1300); // 确认处在两批文字之间、没有新文字刷新计时
+  expect(h2.playing).toBe(true);
+  expect(h2.head, '批间隔中不得因 sinceNew>liveWin 冻结前瞻').toBeGreaterThan(h1.head + 5);
+  // 静音后即时判停、光标不回退、不再前进
+  await page.evaluate(() => { window.__audioRms = 0; });
+  await expect.poll(() => page.evaluate(() => playing), { timeout: 4000 }).toBe(false);
+  const h3 = await page.evaluate(() => readHeadContentY);
+  expect(h3).toBeGreaterThanOrEqual(h2.head - 0.5);
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => readHeadContentY)).toBeLessThanOrEqual(h3 + 0.5);
   await context.close();
 });
