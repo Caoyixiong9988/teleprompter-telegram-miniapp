@@ -913,6 +913,43 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 ---
 
+### 8.41 Telegram iOS 云端 ASR 真机复盘：启动慢 / 停读位置错 / 逐字不同步 / 首次无授权框（2026-12-02）
+
+**现象（用户真机反馈，Telegram iPhone 内打开 Mini App）**：① 点了语音跟随，已经朗读一段光标才开始动；② 停止朗读后光标停在错误位置，不是最后读到的那个词；③ 逐字跟随明显对不上；④ 首次使用没有弹出麦克风授权界面。同一轮连续测试里**第二次、第三次完成卡弹出正常**，说明卡片状态机本身没坏，问题集中在云端 ASR 这一条链路。
+
+**排查过程**：
+1. 逐项读代码定位到云端链路（§8.40 实现）：首片与常规片同为 4 秒，静音阈值 7 秒；`voiceOnResult` 用 `src.indexOf` 从全文开头找尾部 16 字锚点；loop 的前瞻按「距上次新文字时间」最多累积 2.45 秒；`getUserMedia` 被埋在 `startCloudVoice` 的 async 链里且与 `MediaRecorder` 绑定判定；分片 busy 时直接 `return` 丢片。
+2. 写 `output/diag-a12-stop.mjs`（iPhone UA + Telegram 替身 + 麦克风/MediaRecorder/fetch 替身）逐秒打印状态。**关键数据**：首片转写回来时 `voiceTargetProgress=0.2917`（目标 185.8px），但 `readHeadContentY=215.7px` —— 光标被 0.25 秒前瞻顶到确认位置**之前 30px**；此后 4 秒不再前进也不回退，正好复现「停读停在错误位置」。
+3. 第一轮修复把前瞻从 2.45 秒收到 0.25 秒后，E2E A12-2 仍挂：abs 差 29.85px。诊断确认是**新加的 0.25 秒前瞻自己造成的**。
+4. 同类陷阱：Whisper 在静音片上会重复输出上一句；旧版无脑累加导致 `snapshot` 一直「变化」，停读计时被反复刷新，字数比例兜底还会把光标越推越远。
+
+**根因（四条独立）**：
+- **启动慢**：首片 4 秒 + 上传/Whisper 1~3 秒 = 光标 5~7 秒才动；云端模式没有 `speechstart` 事件，预滚窗口被压到 0.5 秒，剩余时间静止。
+- **停读位置错**：前瞻按批间隔累积到 2.45 秒语速行程，停读时光标停在最后确认位置之后两个多字；且「只许前进」的硬规则让偏差无法回正。
+- **逐字不同步**：`voiceLocateInScript` 用 `src.indexOf` 从全文头找尾部 16 字，云端转写重复短语时永远锚到**第一次**出现的位置；中文漏字时尾锚缩短到 2 字，误差进一步放大。
+- **首次无授权框**：`voiceCloudAvailable()` 把 getUserMedia 和 MediaRecorder 捆在一起判，缺 MediaRecorder 时权限请求根本不发；且请求埋在异步链深处，不在用户手势的同步调用栈里，WKWebView 不会弹系统权限框。
+
+**修复方案**：
+1. **首片短切 + 云端预滚**：`VOICE_CLOUD_FIRST_SLICE_MS=1200`，首片 1.2 秒、后续 4 秒，首片定时器触发后重置常规 interval；云端预滚上限从 0.5 秒放宽到 1.2 秒、按 1.0× 默认语速（不是 1.35×，避免冲过首个锚点）。状态先显示「正在连接云端识别…」，不再显示「等待开口」。
+2. **停读钉位**：云端前瞻直接取 **0**（云端 ASR 本身滞后 2~4 秒，任何前瞻都只会让光标提前）；停读时若已追上目标，做 ≤6px 的收尾钉到 `voiceTargetProgress * endY`，视觉无感。本地 Web Speech 路径完全不变。
+3. **局部模糊锚定**：新增 `voiceCloudAnchorIdx`，云端只从**上次确认的下标**向后找；尾部 16 字允许 25% 不一致（`Math.ceil(win*0.75)`）以容忍 Whisper 漏字；精确尾锚兜底也改成 `src.indexOf(used, from)`。完全重复的转写文本不再累加进 `voiceCloudText`，避免停读计时被假刷新。分片 busy 时改为排队等待（≤5 秒），不再丢弃最后一段。
+4. **显式权限流程**：能力判定拆成 `voiceMicCapable()` / `voiceRecorderCapable()`；面板新增 `voiceMicBox` + `#btnMicPermit`，首次点「开始语音跟随」（或授权按钮）时**在用户手势里直接调用 `getUserMedia`**，成功后 stream 暂存 `voiceCloudWarmStream` 供录音复用，不二次弹窗；拒绝后显示带 Telegram 设置路径的文案并可重试。MediaRecorder 不可用时用 `AudioContext` ScriptProcessor 采 PCM、重采样 16kHz 封装 WAV 上传。免费用户先走 Pro 门禁，不会为用不了的功能申请权限。i18n 新增 4 键 × 7 语（279 → 283）。
+
+**验证结果**：
+- 诊断脚本 `output/diag-a12-stop.mjs` 修复后：第 6 秒起 `head=185.8`、`want=185.8`（完全重合），第 10 秒新片到达后同步跳到 473.9，无回跳。
+- 单测 **177/177**；iOS 静态 **387/387**；i18n **46/46**（新增第 46 项静态契约：首片时长、前瞻为 0、局部锚定、分片排队、授权入口、PCM 兜底；并同步修正第 43 项锁死旧前瞻的正则）；E2E a-layer 全量 **44/44**（新增 A12 四条：1.2 秒即上传、停读钉位 ±6px、重复短语只锚第二处且 progress>0.8、首次授权卡片与拒绝指引）。
+- 完成卡回归：A2/A10 卡片用例重复执行 3 轮，`#finishOverlay` 第二、三次均正常弹出；本轮只改云端 ASR 的启动/锚定/权限，**未触碰 loop 的完成判定与 `onReadComplete()`**。
+
+**后续注意事项**：
+- 真机仍是最终判据：替身能验逻辑分支，验不了 Telegram WKWebView 的真实权限弹窗与 Whisper 的实际延迟。真机若首片仍慢，优先看 `/api/asr` 响应耗时而不是改预滚。
+- `getUserMedia` 成功后 stream 必须在 `stopVoiceFollow` 里停止，否则 iOS 录音指示灯不灭（E2E 已断言 `micStops ≥ 1`、`voiceCloudStream === null`）。
+- 静态断言锁实现细节是双刃剑：本轮第 43 项就因锁死 `0.25` 前瞻而失败。改实现后必须先跑 `node test_i18n_real.mjs`，逐条确认是**契约变更**还是**回归**。
+- E2E 用 `VOICE_SCRIPT.repeat(n)` 造长稿会让尾部锚点匹配到第一处重复，`progress` 永远到不了 1、完成卡不弹；测完成态必须用内容唯一的单份稿（§8.38 已记）。
+
+**Play / iOS 线复用点**：① 「首结果延迟」在原生线同样存在（`SFSpeechRecognizer` 冷启动 + 麦克风授权），首包超时前必须给用户可见状态，否则体感就是「读了一段才动」。② **局部单调锚定**（从上一次确认位置向后做模糊匹配）是跨平台的：Android `onResults` 与 iOS `SFSpeechTranscription.segment` 都可能重复输出同一句，`indexOf` 从头找必错。③ 原生线有词级时间戳时不需要预滚/前瞻，但**停读必须钉到最后确认的词**这条规则不变。④ 麦克风权限一定要在用户手势的同步调用栈里请求，且要与「设备是否支持编码」解耦；原生线同理（先 `requestRecordPermission`，再判断编码器）。⑤ 队列而非丢弃：任何「上传忙碌就 return 掉当前分片」的写法都会丢掉用户最后一句话。
+
+---
+
 ## 9. 相关文档
 
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。

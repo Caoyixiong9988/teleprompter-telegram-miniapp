@@ -1452,6 +1452,137 @@ test('A11 云端 ASR 失败降级：权限拒绝 / 转写失败都明确停止�
   }
 });
 
+/* ================= A12. 云端 ASR 真机第十七轮四项修复（2026-12-02） =================
+   ① 首片 1.2s 短切（旧版 4s → 用户读一段光标才动）
+   ② 停读钉位（旧版前瞻累积 2.45 秒 → 停在错误位置）
+   ③ 局部模糊锚定（旧版 indexOf 从头找 → 重复短语锚错）
+   ④ 显式麦克风授权（旧版把 getUserMedia 埋深 → 首次不弹权限框） */
+
+const A12_SCRIPT = '天哪我们居然建立了六十个讲稿。今天的语音跟随终于可以在苹果手机上使用了。反复朗读时也要稳稳跟住每一句。';
+
+async function bootCloudScript(browser, opts = {}, script = A12_SCRIPT) {
+  const { context, page } = await bootCloud(browser, opts);
+  await page.evaluate((s) => {
+    curLang = 'zh';
+    state.isPro = true;
+    state.finishCard = false;
+    state.scripts = [{ id: 'a12', title: '第十七轮', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a12';
+    loadActiveIntoEditor();
+  }, script);
+  await page.click('#btnVoice');
+  return { context, page };
+}
+
+test('A12 云端 ASR：首片 1.2 秒即上传，不再等满 4 秒（启动慢回归）', async ({ browser }) => {
+  const { context, page } = await bootCloudScript(browser, { asrTexts: ['天哪我们居然建立了六十个讲稿'] });
+  await page.click('#btnVoiceToggle');
+  // 首片 1.2s + 上传/响应 < 2.5s；旧版首片 4s，这里必然超时
+  await expect.poll(() => page.evaluate(() => window.__asrUploads.length), { timeout: 2500 }).toBeGreaterThanOrEqual(1);
+  const r = await page.evaluate(() => ({
+    uploads: window.__asrUploads.length,
+    text: voiceCloudText,
+    status: document.getElementById('voiceStatus').textContent,
+  }));
+  expect(r.text).toContain('六十个讲稿');
+  expect(r.status).not.toContain('等待');
+  await context.close();
+});
+
+test('A12 云端 ASR：停读光标钉在最后确认位置，不留 2 秒前瞻（停读位置错误回归）', async ({ browser }) => {
+  const text = '天哪我们居然建立了六十个讲稿';
+  const { context, page } = await bootCloudScript(browser, { asrTexts: [text] });
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceTargetProgress), { timeout: 8000 }).toBeGreaterThan(0);
+  await expect.poll(() => page.evaluate(() => readHeadContentY), { timeout: 8000 }).toBeGreaterThan(0);
+  // 等光标追上确认位置（旧版会停在目标之前或冲过目标）
+  await expect.poll(() => page.evaluate(() => {
+    const y = readHeadContentY, endY = readEndContentY();
+    return Math.abs(y - voiceTargetProgress * endY);
+  }), { timeout: 8000 }).toBeLessThanOrEqual(8);
+  // 人为触发静音检查：光标必须回到确认位置 ±6px，且不再前进
+  const before = await page.evaluate(() => {
+    voiceLastSpeechAt = Date.now() - 9000;
+    voiceSilenceCheck();
+    return { head: readHeadContentY, want: voiceTargetProgress * readEndContentY(), playing: playing };
+  });
+  expect(Math.abs(before.head - before.want)).toBeLessThanOrEqual(6.5);
+  await page.waitForTimeout(400);
+  const after = await page.evaluate(() => ({ head: readHeadContentY, playing: playing }));
+  expect(after.playing).toBe(false);
+  expect(after.head).toBeLessThanOrEqual(before.head + 0.5); // 停读后不再移动
+  await context.close();
+});
+
+test('A12 云端 ASR：重复短语只从上次确认处锚定，逐字同步不回跳（逐字不准回归）', async ({ browser }) => {
+  const rep = '天哪我们居然建立了六十个讲稿';
+  const tail = '今天的语音跟随终于可以在苹果手机上使用了反复朗读时也要稳稳跟住每一句';
+  const script = rep + '。' + rep + '。' + tail + '。';
+  const { context, page } = await bootCloudScript(browser, { asrTexts: [rep, rep + tail] }, script);
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => window.__asrUploads.length), { timeout: 8000 }).toBeGreaterThanOrEqual(2);
+  const r = await page.evaluate(() => ({
+    progress: voiceTargetProgress,
+    anchor: voiceCloudAnchorIdx,
+    head: readHeadContentY,
+    firstOccurrence: voiceNorm(getActiveContent()).indexOf(voiceNorm('天哪我们居然建立了六十个讲稿')),
+  }));
+  // 旧版 indexOf 从头找：第一片锚到 0%，第二片仍锚到第一处 → progress ≈ 0.4
+  // 新版从上次下标向后找：第二片锚到第二处之后 → progress 接近 1
+  expect(r.progress).toBeGreaterThan(0.8);
+  expect(r.anchor).toBeGreaterThan(r.firstOccurrence + rep.length - 2);
+  // 阅读头只前进，不回跳
+  const h1 = await page.evaluate(() => readHeadContentY);
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => readHeadContentY)).toBeGreaterThanOrEqual(h1 - 0.01);
+  await context.close();
+});
+
+test('A12 云端 ASR：首次显式授权入口；拒绝后给出可执行指引（权限流程回归）', async ({ browser }) => {
+  // 1) 首次进入显示授权卡片，点它才申请麦克风，并自动开始
+  {
+    const { context, page } = await bootCloudScript(browser);
+    const gate = await page.evaluate(() => ({
+      visible: !document.getElementById('voiceMicBox').hidden,
+      text: document.getElementById('voiceMicHintText').textContent,
+      want: t('voiceMicHint'),
+      permitText: document.getElementById('btnMicPermit').textContent,
+      starts: window.__recStarts,
+    }));
+    expect(gate.visible).toBe(true);
+    expect(gate.text).toBe(gate.want);
+    expect(gate.starts).toBe(0);
+    await page.click('#btnMicPermit');
+    await expect.poll(() => page.evaluate(() => window.__recStarts), { timeout: 5000 }).toBeGreaterThanOrEqual(1);
+    const after = await page.evaluate(() => ({
+      following: voiceFollowing, perm: voiceCloudPerm,
+      hidden: document.getElementById('voiceMicBox').hidden,
+    }));
+    expect(after.following).toBe(true);
+    expect(after.perm).toBe('granted');
+    expect(after.hidden).toBe(true);
+    await context.close();
+  }
+  // 2) 拒绝：不给「监听中」假活，提示带 Telegram 设置路径，可重试
+  {
+    const { context, page } = await bootCloudScript(browser, { denyMic: true });
+    await page.click('#btnVoiceToggle');
+    await expect.poll(() => page.evaluate(() => voiceCloudPerm), { timeout: 5000 }).toBe('denied');
+    const r = await page.evaluate(() => ({
+      following: voiceFollowing,
+      visible: !document.getElementById('voiceMicBox').hidden,
+      text: document.getElementById('voiceMicHintText').textContent,
+      want: t('voiceMicDenied'),
+      status: document.getElementById('voiceStatus').textContent,
+    }));
+    expect(r.following).toBe(false);
+    expect(r.visible).toBe(true);
+    expect(r.text).toBe(r.want);
+    expect(r.status).toMatch(/麦克风|Microphone/);
+    await context.close();
+  }
+});
+
 /* ================= A8. 遥控前端网络闭环 ================= */
 
 test('A8 遥控：建会话 → 轮询应用指令 → 控制端发指令 → 断开/停止', async ({ page }) => {

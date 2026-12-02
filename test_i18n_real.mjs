@@ -742,7 +742,7 @@ const voiceCardState = await (async function () {
     // 2026-12-02 真机第十四轮：预滚起跑 / 语速前瞻 / 停读冻结 / 重复结果不刷新不唤醒
     const pacedByRate = /voiceStepToward\(capY, rate0, safeDt, 0\.35, 1\.5\)/.test(src) &&
       /function voiceStepToward\(targetY, rate0, dt, sec, mul\)/.test(src) &&
-      /VOICE_LEAD_SEC \+ Math\.min\(2\.0, sinceNew\)/.test(src) &&
+      /const leadSec = voiceIsCloud\(\) \? 0 : \(VOICE_LEAD_SEC \+ Math\.min\(2\.0, sinceNew\)\)/.test(src) &&
       // 2026-12-02 Android 覆盖：句间豁免把冻结窗口抬到 max(liveWin, gapGrace)
       /const gapGrace = voiceSpeakSeen \? VOICE_SENTENCE_GAP_SEC : 0;/.test(src) &&
       /const speaking = voiceSpeakActive \|\| sinceNew < Math\.max\(liveWin, gapGrace\);/.test(src) &&
@@ -751,7 +751,7 @@ const voiceCardState = await (async function () {
     // 2026-12-02 真机第十五轮：预滚从 speechstart 起算（1.35× 默认语速）+ 阅读头只前进
     const prerollArmed = /VOICE_PREROLL_SEC = 1\.2/.test(src) &&
       /const originY = voiceSpeakActive \? voiceSpeakBaseY : 0;/.test(src) &&
-      /const preRate = rate0 \* VOICE_PREROLL_MULT;/.test(src) &&
+      /const preRate = rate0 \* \(cloud \? 1 : VOICE_PREROLL_MULT\);/.test(src) &&
       /if \(step < 0\) step = 0;/.test(src) &&
       /if \(firstResult\) voiceSnapToProg = voiceTargetProgress;/.test(src) &&
       /const changed = normNow !== voiceLastNorm;/.test(src) &&
@@ -880,6 +880,49 @@ const cloudVoice = (function () {
 console.log('45) Telegram iOS 云端 ASR(C方案:录音/分片/上传/Whisper/验签/限流/失败降级):', cloudVoice ? '✅' : '❌');
 
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice;
+
+/* 46) 2026-12-02 真机第十七轮：云端 ASR 的启动慢 / 停读位置错 / 逐字不同步 / 首次无权限框。
+   四条都是「逻辑测试全绿但真机体感全错」的形态，这里把实现契约钉成静态断言，
+   防止后续重构把首片时长、锚定起点、前瞻上限、授权入口又改回去。 */
+const cloudTiming = (function () {
+  try {
+    const src = html;
+    // ① 启动慢：首片 1.2s + 独立首片定时器 + 云端预滚按默认语速起跑（不是 1.35× 空跑）
+    const fastStart = /const VOICE_CLOUD_FIRST_SLICE_MS = 1200;/.test(src) &&
+      /voiceCloudFirstTimer = setTimeout\(function\(\)/.test(src) &&
+      /\(cloud \? VOICE_CLOUD_FIRST_SLICE_MS \/ 1000 : 0\.5\)/.test(src) &&
+      /const preRate = rate0 \* \(cloud \? 1 : VOICE_PREROLL_MULT\);/.test(src) &&
+      /setVoiceStatus\(t\('voiceCloudConnecting'\)\)/.test(src);
+    // ② 停读位置错：云端前瞻固定 0.25s，不再随批间隔累积到 2.45s；停读收回 ≤6px
+    const stopPosition = /const leadSec = voiceIsCloud\(\) \? 0 : \(VOICE_LEAD_SEC \+ Math\.min\(2\.0, sinceNew\)\);/.test(src) &&
+      /Math\.abs\(wantY - readHeadContentY\) <= 6/.test(src) &&
+      /voicePlanTargetY = null;/.test(src);
+    // ③ 逐字不同步：局部模糊锚定 + 单调锚点下标；重复短语不再锚到全文第一次出现
+    const fuzzyAnchor = /const from = cloud \? Math\.max\(0, Math\.min\(src\.length - 1, Math\.floor\(voiceCloudAnchorIdx\)\)\) : 0;/.test(src) &&
+      /Math\.ceil\(win \* 0\.75\)/.test(src) &&
+      /voiceCloudAnchorIdx = Math\.max\(voiceCloudAnchorIdx, loc\.idx \+ \(loc\.usedLen \|\| 0\)\);/.test(src) &&
+      /src\.indexOf\(used, from\)/.test(src);
+    // 分片 busy 时排队而不是丢弃（最后一句正好在被丢的片里 → 光标停在错位置）
+    const noChunkDrop = /while \(voiceCloudBusy && session === voiceSessionId && voiceFollowing && waited < 5000\)/.test(src) &&
+      !/if \(voiceCloudBusy\) return;/.test(src);
+    // ④ 权限：显式按钮 + 拆分能力判定 + MediaRecorder 缺失时 PCM/WAV 兜底
+    const permission = /async function voiceCloudEnsureMic\(\)/.test(src) &&
+      /function voiceMicCapable\(\)/.test(src) && /function voiceRecorderCapable\(\)/.test(src) &&
+      /getElementById\('btnMicPermit'\)/.test(src) &&
+      /getElementById\('voiceMicBox'\)/.test(src) &&
+      /function voicePcmRecorder\(stream\)/.test(src) &&
+      /voiceResample16k/.test(src) &&
+      /voiceCloudWarmStream = s;/.test(src) &&
+      /if \(voiceIsCloud\(\) && isPro\(\) && voiceCloudPerm !== 'granted'\)/.test(src);
+    const i18n = langList.every(l =>
+      keySets[l].has('voiceMicPermit') && keySets[l].has('voiceMicHint') &&
+      keySets[l].has('voiceMicDenied') && keySets[l].has('voiceCloudConnecting'));
+    return fastStart && stopPosition && fuzzyAnchor && noChunkDrop && permission && i18n;
+  } catch (e) { return false; }
+})();
+console.log('46) 云端ASR真机第十七轮(首片提速/停读钉位/局部锚定/授权入口/PCM兜底):', cloudTiming ? '✅' : '❌');
+
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

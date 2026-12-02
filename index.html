@@ -906,6 +906,14 @@
         <div class="status-line" id="voiceStatus">—</div>
       </div>
 
+      <!-- ★ 2026-12-02 真机第十七轮：云端 ASR 需要显式的麦克风授权入口。
+           Telegram iOS 的 WKWebView 不一定自动弹授权框；把 getUserMedia 放在用户
+           直接点击的按钮里，才有机会触发系统权限提示。 -->
+      <div class="hint" id="voiceMicBox" hidden style="color:#8a6100;background:#fff6e0;border:1px solid #f0d49a;border-radius:10px;padding:10px 12px;line-height:1.65;margin-top:8px;">
+        <div id="voiceMicHintText"></div>
+        <button class="btn primary" id="btnMicPermit" style="margin-top:10px;width:100%;">允许麦克风并开始</button>
+      </div>
+
       <button class="btn primary" id="btnVoiceToggle" data-i18n="voiceStart" style="width:100%;">开始语音跟随</button>
       <div class="hint" id="voiceTip" style="margin-top:8px;"></div>
       <button class="btn primary" id="btnCloseVoice" data-i18n="close" style="width:100%;margin-top:14px;">关闭</button>
@@ -1224,6 +1232,11 @@ const I18N = {
   voiceStatusNoResult:"已开启，但没有收到任何语音。请确认已允许麦克风权限；若在 Telegram 内置浏览器中，语音跟随不可用，请改用桌面 Chrome 或 ▶ 手动播放。",
   voiceCloudHint:"语音跟随通过云端识别工作：请允许麦克风权限，朗读时文字会自动跟随。语音仅用于本次转写，不会保存。",
   voiceCloudErr:"云端语音连接失败：请检查网络后重试，或改用 ▶ 手动播放。",
+  voiceMicPermit:"允许麦克风并开始",
+  voiceMicHint:"首次使用需要允许麦克风。点下方按钮授权后会自动开始跟随。",
+  voiceMicDenied:"麦克风未授权。请在 Telegram 设置 → 隐私与安全 → 麦克风 中允许后重试，或改用桌面 Chrome。",
+  voiceCloudConnecting:"正在连接云端识别…",
+
   voiceErrNetworkAndroid:"语音识别服务连接失败。Android 的语音识别依赖 Google 语音服务，部分机型（如无 Google 服务的国行手机）不提供该能力；可改用桌面 Chrome，或用 ▶ 手动播放。",
   voiceStatusLabel:"状态"
  },
@@ -1495,6 +1508,10 @@ const I18N = {
   voiceStatusNoResult:"Voice follow is on but no speech has been detected. Make sure microphone access is allowed; in Telegram’s in-app browser voice follow cannot work — use desktop Chrome or ▶ manual playback.",
   voiceCloudHint:"Voice follow uses cloud recognition: allow microphone access and the text follows as you read. Audio is used for this transcription only and is not stored.",
   voiceCloudErr:"Cloud voice connection failed: check your connection and retry, or use ▶ manual playback.",
+  voiceMicPermit:"Allow microphone and start",
+  voiceMicHint:"Microphone access is needed on first use. Tap the button below to allow it; following starts automatically.",
+  voiceMicDenied:"Microphone access was denied. Allow it in Telegram Settings → Privacy & Security → Microphone, then retry, or use desktop Chrome.",
+  voiceCloudConnecting:"Connecting to cloud recognition…",
   voiceErrNetworkAndroid:"Could not reach the speech recognition service. On Android it relies on Google speech services, which some devices do not provide; try desktop Chrome, or use ▶ manual playback.",
   voiceStatusLabel:"Status"
  },
@@ -1779,6 +1796,11 @@ const I18N = {
   voiceStatusNoResult:"Sprachführung ist aktiv, aber es wurde keine Sprache erkannt. Prüfe die Mikrofonfreigabe; im integrierten Browser von Telegram funktioniert sie nicht – nutze Chrome am Computer oder ▶.",
   voiceCloudHint:"Sprachführung nutzt Cloud-Erkennung: erlaube den Mikrofonzugriff, dann folgt der Text deinem Lesen. Die Audio wird nur für diese Transkription verwendet und nicht gespeichert.",
   voiceCloudErr:"Cloud-Sprachverbindung fehlgeschlagen: prüfe die Verbindung und versuche es erneut oder nutze ▶ zur manuellen Wiedergabe.",
+  voiceMicPermit:"Mikrofon erlauben und starten",
+  voiceMicHint:"Beim ersten Mal muss der Mikrofonzugriff erlaubt werden. Tippe unten auf den Button; danach startet die Sprachführung automatisch.",
+  voiceMicDenied:"Mikrofonzugriff verweigert. Erlaube ihn unter Telegram-Einstellungen → Datenschutz & Sicherheit → Mikrofon, oder nutze Chrome am Desktop.",
+  voiceCloudConnecting:"Verbindung zur Cloud-Erkennung wird hergestellt…",
+
   voiceErrNetworkAndroid:'Der Spracherkennungsdienst ist nicht erreichbar. Unter Android hängt er an den Google-Sprachdiensten, die manche Geräte nicht anbieten; nutze Chrome am Desktop oder ▶ zur manuellen Wiedergabe.',
   voiceStatusLabel:'Status',
  },
@@ -2063,6 +2085,10 @@ const I18N = {
   voiceStatusNoResult:"Le suivi vocal est actif mais aucune parole n’a été détectée. Vérifiez l’autorisation du micro ; dans le navigateur intégré de Telegram, il ne fonctionne pas — utilisez Chrome sur ordinateur ou ▶.",
   voiceCloudHint:"Le suivi vocal utilise la reconnaissance cloud : autorisez le micro et le texte suivra votre lecture. L’audio sert uniquement à cette transcription et n’est pas conservé.",
   voiceCloudErr:"Connexion vocale cloud échouée : vérifiez la connexion et réessayez, ou utilisez ▶ pour la lecture manuelle.",
+  voiceMicPermit:"Autoriser le micro et démarrer",
+  voiceMicHint:"L'accès au micro est nécessaire la première fois. Appuyez sur le bouton ci-dessous ; le suivi démarrera automatiquement.",
+  voiceMicDenied:"Accès au micro refusé. Autorisez-le dans Réglages Telegram → Confidentialité et sécurité → Microphone, puis réessayez, ou utilisez Chrome sur ordinateur.",
+  voiceCloudConnecting:"Connexion à la reconnaissance cloud…",
   voiceErrNetworkAndroid:'Impossible de joindre le service de reconnaissance vocale. Sous Android, il dépend des services vocaux Google, que certains appareils ne proposent pas ; essayez Chrome sur ordinateur ou ▶ pour la lecture manuelle.',
   voiceStatusLabel:'Statut',
  },
@@ -2334,6 +2360,11 @@ const I18N = {
   voiceStatusNoResult:"音声追従はオンですが、音声を検出できません。マイクの許可を確認してください。Telegram のアプリ内ブラウザでは動作しないため、パソコンの Chrome か ▶ をお使いください。",
   voiceCloudHint:"音声追従はクラウド認識で動作します。マイクを許可すると、読み上げに合わせて文字が追従します。音声は今回の文字起こしのみに使用し、保存しません。",
   voiceCloudErr:"クラウド音声接続に失敗しました。接続を確認して再試行するか、▶ の手動再生をご利用ください。",
+  voiceMicPermit:"マイクを許可して開始",
+  voiceMicHint:"初回はマイクの許可が必要です。下のボタンを押して許可すると、自動的に追従を開始します。",
+  voiceMicDenied:"マイクが許可されていません。Telegram の設定 → プライバシーとセキュリティ → マイク で許可して再試行するか、パソコンの Chrome をご利用ください。",
+  voiceCloudConnecting:"クラウド認識に接続中…",
+
   voiceErrNetworkAndroid:"音声認識サービスに接続できませんでした。Android では Google の音声サービスに依存しており、一部の端末では提供されていません。デスクトップ Chrome か ▶ の手動再生をお使いください。",
   voiceStatusLabel:"状態"
  },
@@ -2605,6 +2636,11 @@ const I18N = {
   voiceStatusNoResult:"음성 추적이 켜져 있지만 음성이 감지되지 않습니다. 마이크 권한을 확인해 주세요. Telegram 인앱 브라우저에서는 동작하지 않으므로 컴퓨터의 Chrome이나 ▶을 사용해 주세요.",
   voiceCloudHint:"음성 추적은 클라우드 인식을 사용합니다. 마이크를 허용하면 읽는 대로 텍스트가 따라갑니다. 음성은 이번 변환에만 쓰이며 저장되지 않습니다.",
   voiceCloudErr:"클라우드 음성 연결에 실패했습니다. 연결을 확인하고 다시 시도하거나 ▶ 수동 재생을 사용해 주세요.",
+  voiceMicPermit:"마이크 허용하고 시작",
+  voiceMicHint:"처음 사용할 때는 마이크 권한이 필요합니다. 아래 버튼을 눌러 허용하면 추적이 자동으로 시작됩니다.",
+  voiceMicDenied:"마이크 권한이 거부되었습니다. Telegram 설정 → 개인정보 및 보안 → 마이크에서 허용한 뒤 다시 시도하거나 데스크톱 Chrome을 사용해 주세요.",
+  voiceCloudConnecting:"클라우드 인식에 연결 중…",
+
   voiceErrNetworkAndroid:"음성 인식 서비스에 연결하지 못했습니다. Android에서는 Google 음성 서비스에 의존하며 일부 기기에서는 제공되지 않습니다. 데스크톱 Chrome이나 ▶ 수동 재생을 사용해 주세요.",
   voiceStatusLabel:"상태"
  },
@@ -2876,6 +2912,11 @@ const I18N = {
   voiceStatusNoResult:"Голосовое сопровождение включено, но речь не распознаётся. Проверьте доступ к микрофону; во встроенном браузере Telegram оно не работает — используйте Chrome на компьютере или ▶.",
   voiceCloudHint:"Слежение за голосом работает через облачное распознавание: разрешите доступ к микрофону, и текст будет следовать за вашим чтением. Аудио используется только для этой расшифровки и не сохраняется.",
   voiceCloudErr:"Не удалось подключиться к облачному распознаванию: проверьте соединение и повторите попытку или используйте ▶ ручное воспроизведение.",
+  voiceMicPermit:"Разрешить микрофон и начать",
+  voiceMicHint:"При первом использовании нужен доступ к микрофону. Нажмите кнопку ниже — слежение запустится автоматически.",
+  voiceMicDenied:"Доступ к микрофону запрещён. Разрешите его в Настройках Telegram → Конфиденциальность и безопасность → Микрофон, или используйте Chrome на компьютере.",
+  voiceCloudConnecting:"Подключение к облачному распознаванию…",
+
   voiceErrNetworkAndroid:"Не удалось связаться со службой распознавания речи. В Android она зависит от служб Google, которые есть не на всех устройствах; используйте Chrome на компьютере или ▶ для ручного воспроизведения.",
   voiceStatusLabel:"Статус"
  },
@@ -4463,7 +4504,16 @@ let voiceCloudChunkTimer = null;  // 定时切片
 let voiceCloudText = '';          // 累计转写文本（作为 snapshot 喂给锚定）
 let voiceCloudBusy = false;       // 当前分片上传中，避免并发打乱时序
 let voiceCloudSession = 0;        // 云端会话令牌（与 voiceSessionId 同步，防迟到结果）
-const VOICE_CLOUD_SLICE_MS = 4000; // 每片 4 秒：兼顾延迟(<5s)与 Whisper 上下文
+const VOICE_CLOUD_SLICE_MS = 4000; // 常规切片：兼顾延迟(<5s)与 Whisper 上下文
+/* ★ 2026-12-02 真机第十七轮（启动慢）：首片固定用 1.2 秒，不再等满 4 秒。
+   旧版首片 4s + 上传/Whisper 1~3s = 用户读完 5~7 秒光标才动。首片短切把首个锚点
+   提前到 ~3 秒；后续仍用 4 秒，避免请求过密、成本失控。 */
+const VOICE_CLOUD_FIRST_SLICE_MS = 1200;
+let voiceCloudFirstTimer = null;  // 首片短切定时器（与常规 chunkTimer 分开，便于清理）
+let voiceCloudWarmStream = null;  // 权限预授权拿到的麦克风流：复用它，避免二次弹窗
+let voiceCloudPerm = 'unknown';   // 'unknown' | 'granted' | 'denied'（仅本页有效）
+let voiceCloudPermPending = false;
+let voiceCloudAnchorIdx = 0;      // 上次确认的归一化讲稿下标：后续锚定只从这里向后找
 const VOICE_CLOUD_MAX_SEC = 180;   // 单次跟随上限 3 分钟（成本/额度保护）
 /* ★ 2026-12-02 真机第十四轮（启动慢 / 自走 / 停不下来）：
    - voiceMicStartAt：识别器 start() 成功的时刻。首个识别结果前按默认语速「预滚」，
@@ -5326,10 +5376,15 @@ function loop(ts){
           //      mic 启动时刻；速率 1.35× 默认语速（旧版慢半拍 = 真机「读了一行才启动」）。
           const preBase = voiceSpeakActive ? voiceSpeakStartAt : voiceMicStartAt;
           if (preBase > 0){
-            // 没检测到人声时只允许很短的预滚（防止用户点完按钮迟迟不开口、光标先空跑）
-            const capSec = voiceSpeakActive ? VOICE_PREROLL_SEC : 0.5;
+            /* ★ 十七轮：云端模式没有 speechstart 事件，旧版 capSec 只有 0.5s，
+               而首片转写要 2~3s 才回来 → 用户读完一段光标才动（"启动慢"）。
+               云端预滚放宽到【首片时长】、按 1.0× 默认语速走：既立刻起跑，
+               又不会像 1.35× 那样冲过首个锚点导致回跳。 */
+            const cloud = voiceIsCloud();
+            const capSec = voiceSpeakActive ? VOICE_PREROLL_SEC
+              : (cloud ? VOICE_CLOUD_FIRST_SLICE_MS / 1000 : 0.5);
             const originY = voiceSpeakActive ? voiceSpeakBaseY : 0;
-            const preRate = rate0 * VOICE_PREROLL_MULT;
+            const preRate = rate0 * (cloud ? 1 : VOICE_PREROLL_MULT);
             const elapsed = Math.min(capSec, Math.max(0, (nowMs - preBase) / 1000));
             const want = Math.min(vEnd, originY + preRate * elapsed);
             const d0 = want - readHeadContentY;
@@ -5358,9 +5413,13 @@ function loop(ts){
              否则光标永远停在途中：loop 因 sinceNew≥liveWin 不再步进，而 voiceSilenceCheck
              又因为「还没追到目标」拒绝暂停 → 永久卡在播放态、读完了也不弹完成卡
              （真机「第二次朗读完没有任何卡片」的另一半根因）。 */
-          const capY = speaking
-            ? Math.min(vEnd, targetY + rate0 * (VOICE_LEAD_SEC + Math.min(2.0, sinceNew)))
-            : targetY;
+          /* ★ 十七轮：云端每 4 秒才出一批文字，旧前瞻按「距上次新文字时间」累积到
+             2.45 秒语速行程 —— 用户停读时光标停在最后一句之后两个多字的位置，
+             正是"停读位置错误"。云端 ASR 本身就滞后 2~4 秒，再叠加任何前瞻都
+             只会让光标停在读到的位置之前；这里前瞻直接取 0，光标严格锚在
+             "最后确认读到的词"。本地 Web Speech 保持原逻辑不变。 */
+          const leadSec = voiceIsCloud() ? 0 : (VOICE_LEAD_SEC + Math.min(2.0, sinceNew));
+          const capY = speaking ? Math.min(vEnd, targetY + rate0 * leadSec) : targetY;
           if (capY > readHeadContentY + 0.05) step = voiceStepToward(capY, rate0, safeDt, 0.35, 1.5);
           else voicePlanTargetY = null; // 已在目标之前：清掉定速计划，下次重新起速
         }
@@ -5758,6 +5817,19 @@ function renderVoiceUI(){
     toggle.textContent = voiceFollowing ? t('voiceStop')
       : (unsupported ? t('voiceUnavailable') : t('voiceStart'));
   }
+  /* ★ 十七轮：云端首次使用显式展示授权入口。用户点「开始语音跟随」或这个按钮，
+     都会把 getUserMedia 放在用户手势里直接调用 —— WKWebView 才有机会弹权限框。 */
+  const micBox = document.getElementById('voiceMicBox');
+  if (micBox){
+    const showMic = cloud && !voiceFollowing && voiceCloudPerm !== 'granted';
+    micBox.hidden = !showMic;
+    if (showMic){
+      const h = document.getElementById('voiceMicHintText');
+      if (h) h.textContent = t(voiceCloudPerm === 'denied' ? 'voiceMicDenied' : 'voiceMicHint');
+      const mb = document.getElementById('btnMicPermit');
+      if (mb) mb.textContent = t('voiceMicPermit');
+    }
+  }
   // 出错停止后保留错误提示，不要被通用 idle 覆盖（真机 debug：错误一闪而过等于没提示）
   if (!voiceFollowing && !voiceStickyError) setVoiceStatus(unsupported ? t('voiceStatusUnsupported') : t('voiceStatusIdle'));
   const voiceBtn = document.getElementById('btnVoice');
@@ -5812,16 +5884,38 @@ function voiceLocateInScript(snapshot){
     const src = voiceNorm(getActiveContent());
     const said = voiceNorm(snapshot);
     if (!src || !said) return null;
+    /* ★ 2026-12-02 真机第十七轮（逐字跟随不准 / 停读位置错误）：
+       旧版 src.indexOf 从全文开头找尾部 16 字锚点。云端 Whisper 的转写会把同一句
+       重复输出，讲稿里也可能有重复短语 —— indexOf 永远返回【第一次】出现的位置，
+       于是光标锚在错误位置，用户越读偏得越多，停读时自然停在错的那个词。
+       云端模式改为「从上一次确认的下标向后找」，并对漏字/错字做模糊匹配。 */
+    const cloud = voiceIsCloud();
+    const from = cloud ? Math.max(0, Math.min(src.length - 1, Math.floor(voiceCloudAnchorIdx))) : 0;
     const anchor = said.slice(-Math.min(16, said.length));
     let idx = -1, used = anchor;
-    for (let len = anchor.length; len >= 2; len--){
-      used = anchor.slice(-len);
-      idx = src.indexOf(used);
-      if (idx >= 0) break;
+    // ① 模糊锚定：尾部 16 字里允许 25% 不一致（Whisper 中文常漏一个字）
+    if (anchor.length >= 4){
+      let best = -1, bestScore = -1;
+      const win = anchor.length;
+      const need = Math.ceil(win * 0.75);
+      for (let i = from; i <= src.length - win; i++){
+        let same = 0;
+        for (let j = 0; j < win; j++) if (src.charCodeAt(i + j) === anchor.charCodeAt(j)) same++;
+        if (same >= need && same > bestScore){ bestScore = same; best = i; }
+      }
+      if (best >= 0){ idx = best; used = anchor; }
+    }
+    // ② 精确尾锚兜底：逐字缩短到 2 字；本地模式行为与旧版一致（from=0）
+    if (idx < 0){
+      for (let len = anchor.length; len >= 2; len--){
+        used = anchor.slice(-len);
+        const found = src.indexOf(used, from);
+        if (found >= 0){ idx = found; break; }
+      }
     }
     if (idx < 0) return null;
     const progress = Math.max(0, Math.min(1, (idx + used.length) / src.length));
-    return { progress: progress, srcLen: src.length };
+    return { progress: progress, srcLen: src.length, idx: idx, usedLen: used.length };
   } catch (e){ return null; }
 }
 function applyVoiceTransform(){
@@ -5855,6 +5949,10 @@ function voiceOnResult(res){
   const loc = voiceLocateInScript(snapshot);
   if (loc && loc.progress > 0 && loc.progress >= voiceTargetProgress - 0.05){
     voiceMissCount = 0; // 锚定成功：清掉连续失败计数
+    // 云端：记录本次确认到的讲稿下标，下一次只从这里向后找（避免重复短语误锚）
+    if (voiceIsCloud() && loc.idx != null){
+      voiceCloudAnchorIdx = Math.max(voiceCloudAnchorIdx, loc.idx + (loc.usedLen || 0));
+    }
     // 单调保护：识别偶有重述回退，忽略小幅倒退。
     // ★ 2026-12-01 真机修复：这里只记【目标进度】，不再直接把阅读头瞬移到目标。
     //   iOS 的识别结果按句成批到达，第一批又短又晚，直接赋值就是"先静止、再突然快速冲"；
@@ -5978,6 +6076,16 @@ function voiceSilenceCheck(){
     // 用户看到的又是"静止不动"（2026-12-01 真机反馈）。
     const endY = readEndContentY();
     if (voiceTargetProgress > 0 && endY > 0 && readHeadContentY < voiceTargetProgress * endY - 2) return;
+    /* ★ 十七轮：停读时把云端的小前瞻收回，光标停在【最后确认读到的那个词】。
+       只在已经追上目标的情况下做 ≤6px 的收尾（视觉无感），不引入回跳。 */
+    if (voiceIsCloud() && voiceTargetProgress > 0 && endY > 0){
+      const wantY = Math.min(endY, voiceTargetProgress * endY);
+      if (Math.abs(wantY - readHeadContentY) <= 6){
+        readHeadContentY = wantY;
+        voicePlanTargetY = null;
+        offset = offsetForHead(readHeadContentY);
+      }
+    }
     /* ★ 2026-12-02 真机第十六轮追修（偶发「读完不弹卡」的第二个根因）：
        最后一句识别确认到末尾后，光标还要按语速追 1~3 秒；而静音阈值是 2 秒。
        两者赛跑时，静音检查会先把手播放关掉（setPlaying(false)），
@@ -5998,10 +6106,48 @@ function voiceSilenceCheck(){
         -> Workers AI Whisper 转写 -> 文本喂 voiceOnResult -> 复用已有的锚定/语速/完成状态机。
    失败降级：任何一步失败（无 getUserMedia / 权限拒绝 / 网络失败 / 转写失败）都明确提示并停止，
             绝不留下「监听中但不动」的假活状态。 */
-function voiceCloudAvailable(){
-  return !!(navigator && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function'
-    && typeof window.MediaRecorder !== 'undefined');
+/* 能力判定拆成两段（十七轮）：
+   ① 麦克风权限可以先于录音器申请 —— 旧版把 getUserMedia 和 MediaRecorder 捆在一起判，
+      WKWebView 缺 MediaRecorder 时权限框根本不会弹，用户看到「录音设备不可用」一头雾水。
+   ② 录音器缺失不再直接失败：用 AudioContext PCM 采集成 16kHz WAV 兜底。 */
+function voiceMicCapable(){
+  return !!(navigator && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
 }
+function voiceRecorderCapable(){
+  return (typeof window.MediaRecorder !== 'undefined') || !!(window.AudioContext || window.webkitAudioContext);
+}
+function voiceCloudAvailable(){ return voiceMicCapable() && voiceRecorderCapable(); }
+
+/* ★ 十七轮：显式麦克风授权。把 getUserMedia 放进用户直接点击的回调里（不再深埋在
+   startCloudVoice 的 async 链中），Telegram WKWebView 才有机会弹出系统权限提示。
+   成功后把 stream 暂存为 warm stream，startCloudVoice 直接复用，避免二次弹窗。 */
+async function voiceCloudEnsureMic(){
+  if (voiceCloudPerm === 'granted' && voiceCloudWarmStream) return true;
+  if (voiceCloudPermPending) return false;
+  if (!voiceMicCapable()){
+    voiceCloudPerm = 'denied';
+    showVoiceError('not-allowed');
+    renderVoiceUI();
+    return false;
+  }
+  voiceCloudPermPending = true;
+  setVoiceStatus(t('voiceCloudConnecting'));
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    voiceCloudWarmStream = s;
+    voiceCloudPerm = 'granted';
+    voiceStickyError = false;
+    return true;
+  } catch (e){
+    voiceCloudPerm = 'denied';
+    showVoiceError('not-allowed');
+    return false;
+  } finally {
+    voiceCloudPermPending = false;
+    renderVoiceUI();
+  }
+}
+
 function b64FromBlob(blob){
   return new Promise(function(resolve, reject){
     const fr = new FileReader();
@@ -6026,20 +6172,90 @@ async function voiceCloudTranscribe(session, blob, lang){
   if (session !== voiceCloudSession) throw new Error('stale_session'); // 已停止，丢弃迟到结果
   return String(data.text || '');
 }
+
+/* AudioContext PCM 兜底录音器（MediaRecorder 不可用时）。
+   统一重采样到 16kHz 单声道 PCM，封装成 WAV 分片 —— Workers AI Whisper 直接接受。 */
+function voiceResample16k(input, srcRate){
+  if (!srcRate || srcRate === 16000) return input;
+  const ratio = srcRate / 16000;
+  const outLen = Math.max(1, Math.floor(input.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i++){
+    const p = i * ratio, i0 = Math.floor(p), i1 = Math.min(input.length - 1, i0 + 1), f = p - i0;
+    out[i] = input[i0] * (1 - f) + input[i1] * f;
+  }
+  return out;
+}
+function voicePcmRecorder(stream){
+  const AudioCtor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtor) return null;
+  let ctx;
+  try { ctx = new AudioCtor(); } catch (e){ return null; }
+  const src = ctx.createMediaStreamSource(stream);
+  const proc = ctx.createScriptProcessor ? ctx.createScriptProcessor(4096, 1, 1) : null;
+  if (!proc) return null;
+  let frames = [];
+  proc.onaudioprocess = function(e){
+    const ch = e.inputBuffer.getChannelData(0);
+    if (ch && ch.length) frames.push(new Float32Array(ch));
+  };
+  src.connect(proc);
+  proc.connect(ctx.destination);
+  try { ctx.resume(); } catch (e){}
+  return {
+    mimeType: 'audio/wav',
+    state: 'recording',
+    start: function(){ this.state = 'recording'; },
+    stop: function(){
+      this.state = 'inactive';
+      const list = frames; frames = [];
+      if (!list.length) return;
+      const out = [];
+      for (const ch of list){
+        const r = voiceResample16k(ch, ctx.sampleRate);
+        for (let i = 0; i < r.length; i++) out.push(r[i]);
+      }
+      const bytes = new Uint8Array(44 + out.length * 2);
+      const dv = new DataView(bytes.buffer);
+      const put = function(o, s){ for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+      put(0, 'RIFF'); dv.setUint32(4, 36 + out.length * 2, true); put(8, 'WAVE');
+      put(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+      dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true);
+      dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+      put(36, 'data'); dv.setUint32(40, out.length * 2, true);
+      for (let i = 0; i < out.length; i++){
+        const v = Math.max(-1, Math.min(1, out[i]));
+        dv.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+      }
+      if (this.ondataavailable) this.ondataavailable({ data: new Blob([bytes], { type: 'audio/wav' }) });
+      if (this.onstop) this.onstop();
+    },
+    dispose: function(){ try { src.disconnect(); proc.disconnect(); ctx.close(); } catch (e){} },
+  };
+}
+
 // 停止录音并释放麦克风（stopVoiceFollow 调用）
 function stopCloudRecorder(){
   voiceCloudSession++;
   if (voiceCloudChunkTimer){ clearInterval(voiceCloudChunkTimer); voiceCloudChunkTimer = null; }
+  if (voiceCloudFirstTimer){ clearTimeout(voiceCloudFirstTimer); voiceCloudFirstTimer = null; }
   if (voiceCloudRecorder){
     try { if (voiceCloudRecorder.state !== 'inactive') voiceCloudRecorder.stop(); } catch(e){}
+    try { if (voiceCloudRecorder.dispose) voiceCloudRecorder.dispose(); } catch(e){}
     voiceCloudRecorder = null;
   }
   if (voiceCloudStream){
     try { voiceCloudStream.getTracks().forEach(function(tr){ tr.stop(); }); } catch(e){}
     voiceCloudStream = null;
   }
+  if (voiceCloudWarmStream){
+    try { voiceCloudWarmStream.getTracks().forEach(function(tr){ tr.stop(); }); } catch(e){}
+    voiceCloudWarmStream = null;
+    voiceCloudPerm = 'unknown'; // 流已释放，下次要重新授权
+  }
   voiceCloudText = '';
   voiceCloudBusy = false;
+  voiceCloudAnchorIdx = 0;
 }
 // 云端模式的启动主体；由 startVoiceFollow 分派调用
 async function startCloudVoice(session){
@@ -6048,14 +6264,17 @@ async function startCloudVoice(session){
     stopVoiceFollow(true);
     return;
   }
-  let stream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-  } catch (e){
-    // 权限拒绝 / WebView 不支持录制：明确提示，不留假活
-    showVoiceError('not-allowed');
-    stopVoiceFollow(true);
-    return;
+  // ★ 复用显式授权阶段拿到的流；权限已授予但流被消耗时再取一次不会弹窗
+  let stream = voiceCloudWarmStream;
+  voiceCloudWarmStream = null;
+  if (!stream){
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    } catch (e){
+      showVoiceError('not-allowed');
+      stopVoiceFollow(true);
+      return;
+    }
   }
   if (session !== voiceSessionId || !voiceFollowing){ stream.getTracks().forEach(function(tr){ tr.stop(); }); return; }
   voiceCloudStream = stream;
@@ -6063,15 +6282,18 @@ async function startCloudVoice(session){
   voiceMicStartAt = Date.now(); // 预滚起算点
   voiceLastEventAt = Date.now();
 
-  // 选一个 WKWebView 支持的 mime（Safari 系通常只支持 audio/mp4）
+  // 选一个 WKWebView 支持的 mime（Safari 系通常只支持 audio/mp4）；没有就走 PCM/WAV
   const candidates = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
   let mime = '';
   for (const c of candidates){
     try { if (window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported(c)){ mime = c; break; } } catch(e){}
   }
-  let rec;
-  try { rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
-  catch (e){ showVoiceError('audio-capture'); stopVoiceFollow(true); return; }
+  let rec = null;
+  try {
+    if (typeof window.MediaRecorder !== 'undefined') rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  } catch (e){ rec = null; }
+  if (!rec) rec = voicePcmRecorder(stream);
+  if (!rec){ showVoiceError('audio-capture'); stopVoiceFollow(true); return; }
   voiceCloudRecorder = rec;
 
   const chunks = [];
@@ -6092,13 +6314,27 @@ async function startCloudVoice(session){
     if (session !== voiceSessionId || !voiceFollowing || !chunks.length) return;
     const blob = new Blob(chunks, { type: rec.mimeType || mime || 'audio/mp4' });
     chunks.length = 0;
-    if (voiceCloudBusy) return;
+    /* ★ 十七轮：旧版 busy 时直接 return，网络稍慢就把这一片永久丢掉 ——
+       用户停读前最后一句话正好落在被丢的片里，光标就停在错误位置。
+       改为排队等待（最多 5 秒），绝不丢片。 */
+    let waited = 0;
+    while (voiceCloudBusy && session === voiceSessionId && voiceFollowing && waited < 5000){
+      await new Promise(function(r){ setTimeout(r, 120); });
+      waited += 120;
+    }
+    if (session !== voiceSessionId || !voiceFollowing) return;
     voiceCloudBusy = true;
     try {
       const text = await voiceCloudTranscribe(session, blob, (window.__asrLang || ''));
       if (session !== voiceSessionId || !voiceFollowing) return;
       if (text){
-        voiceCloudText = (voiceCloudText + ' ' + text).trim();
+        /* ★ 十七轮：Whisper 在静音片上偶尔把上一句再输出一遍。旧版无脑累加会让
+           snapshot 一直"变化"，停读计时被反复刷新，且字数比例兜底把光标越推越远。
+           完全重复的文本直接丢弃；只追加真正的新内容。 */
+        const addText = String(text).trim();
+        if (addText && voiceCloudText.indexOf(addText) < 0){
+          voiceCloudText = (voiceCloudText + ' ' + addText).trim();
+        }
         // 云端是整句转写：snapshot 用累计文本，transcript 用本片文本（语速估算取增量）
         voiceOnResult({ transcript: text, snapshot: voiceCloudText });
         voiceLastEventAt = Date.now();
@@ -6115,24 +6351,31 @@ async function startCloudVoice(session){
 
   try { rec.start(); } catch(e){ showVoiceError('audio-capture'); stopVoiceFollow(true); return; }
 
-  // 定时切片：start(ms) 在某些 WKWebView 不稳，改用 setInterval + stop/start 更可控
-  voiceCloudChunkTimer = setInterval(function(){
+  /* ★ 十七轮：切片由「首片 1.2s + 后续 4s」组成。
+     旧版第一片也要等满 4s，加上网络与 Whisper，用户读 5~7 秒光标才动。 */
+  const slice = function(){
     if (session !== voiceSessionId || !voiceFollowing) return;
     if (voiceCloudRecorder && voiceCloudRecorder.state === 'recording'){
       try { voiceCloudRecorder.stop(); } catch(e){}
       try { voiceCloudRecorder.start(); } catch(e){}
     }
     // 3 分钟上限：到达后停止录音但让最后一片转写完。
-    // ★ 单位坑：voiceStartAt 是 Date.now() 毫秒，VOICE_CLOUD_MAX_SEC 是秒，必须 ×1000。
-    //   漏乘会让录音开始 180ms 就被当成"超时"停掉（真机会表现为刚启动即停）。
+    // 单位坑：voiceStartAt 是 Date.now() 毫秒，VOICE_CLOUD_MAX_SEC 是秒，必须 ×1000。
     if (voiceStartAt > 0 && Date.now() - voiceStartAt > VOICE_CLOUD_MAX_SEC * 1000){
       stopCloudRecorder();
       setVoiceStatus(t('voiceStatusPaused'));
     }
-  }, VOICE_CLOUD_SLICE_MS);
+  };
+  voiceCloudFirstTimer = setTimeout(function(){
+    if (session !== voiceSessionId || !voiceFollowing) return;
+    slice();
+    if (voiceCloudChunkTimer){ clearInterval(voiceCloudChunkTimer); voiceCloudChunkTimer = null; }
+    if (voiceFollowing && session === voiceSessionId) voiceCloudChunkTimer = setInterval(slice, VOICE_CLOUD_SLICE_MS);
+  }, VOICE_CLOUD_FIRST_SLICE_MS);
+  voiceCloudChunkTimer = setInterval(slice, VOICE_CLOUD_SLICE_MS);
 
   setPlaying(true);
-  setVoiceStatus(t('voiceStatusListening'));
+  setVoiceStatus(t('voiceCloudConnecting'));
   renderVoiceUI();
 }
 
@@ -6177,6 +6420,7 @@ function startVoiceFollow(){
   voiceSpeakSeen = false;
   voiceMissCount = 0;
   voiceNoResultShown = false;
+  voiceCloudAnchorIdx = 0; // 云端局部锚定从讲稿开头重新起算
   voicePlanTargetY = null;
   voicePlanSpeed = 0;
   const tip = document.getElementById('voiceTip');
@@ -6323,6 +6567,7 @@ function stopVoiceFollow(keepStatus){
   voiceMicStartAt = 0; voiceLastNorm = ''; voiceBatchSec = 0.6; voiceSnapToProg = null;
   voiceSpeakActive = false; voiceSpeakStartAt = 0; voiceSpeakBaseY = 0;
   voiceSpeakSeen = false; voiceMissCount = 0; voiceNoResultShown = false;
+  voiceCloudAnchorIdx = 0;
   voicePlanTargetY = null; voicePlanSpeed = 0;
   setPlaying(false);
   // 致命错误停止时保留错误提示，用户关面板再打开仍看得到原因
@@ -8111,7 +8356,23 @@ function init(){
     voiceSheet.classList.remove('hidden'); renderVoiceUI();
   });
   document.getElementById('btnCloseVoice').addEventListener('click', function(){ voiceSheet.classList.add('hidden'); });
-  document.getElementById('btnVoiceToggle').addEventListener('click', function(){ if (voiceFollowing) stopVoiceFollow(); else startVoiceFollow(); });
+  document.getElementById('btnVoiceToggle').addEventListener('click', function(){
+    if (voiceFollowing){ stopVoiceFollow(); return; }
+    /* ★ 十七轮：Telegram iOS 的云端 ASR 必须先拿到麦克风权限。
+       把 getUserMedia 直接挂在这个用户点击回调里（不经其他 await），才有机会弹系统授权框。
+       成功后再走原来的 Pro 门禁 / 状态机 / 录音链路。 */
+    // 免费用户先走 Pro 门禁，不能让他为一个还用不了的功能授权麦克风
+    if (voiceIsCloud() && isPro() && voiceCloudPerm !== 'granted'){
+      voiceCloudEnsureMic().then(function(ok){ if (ok && !voiceFollowing) startVoiceFollow(); });
+      return;
+    }
+    startVoiceFollow();
+  });
+  const micPermitBtn = document.getElementById('btnMicPermit');
+  if (micPermitBtn) micPermitBtn.addEventListener('click', function(){
+    if (voiceFollowing || !voiceIsCloud() || !isPro()) return;
+    voiceCloudEnsureMic().then(function(ok){ if (ok && !voiceFollowing) startVoiceFollow(); });
+  });
   renderVoiceUI();
 
   rafId = requestAnimationFrame(loop);
