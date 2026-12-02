@@ -1220,6 +1220,8 @@ const I18N = {
   voiceStatusUnsupported:"当前环境不支持语音识别",
   voiceIosHint:"当前浏览器没有语音识别能力。iPhone / iPad 请先在系统设置里允许麦克风与语音识别，再重新进入 Mini App 尝试；若仍提示不可用，可换桌面 Chrome。其余功能不受影响。",
   voiceUnsupportedHint:"你的浏览器不支持语音识别（Web Speech API）。请改用 Android Chrome 或桌面 Chrome；其余功能不受影响。",
+  voiceAndroidHint:"Telegram 内置浏览器不提供语音识别。请点右上角菜单，选择在 Chrome 中打开本页，再开启语音跟随；也可以先用 ▶ 手动播放，其余功能不受影响。",
+  voiceErrNetworkAndroid:"语音识别服务连接失败。Android 的语音识别依赖 Google 语音服务，部分机型（如无 Google 服务的国行手机）不提供该能力；可改用桌面 Chrome，或用 ▶ 手动播放。",
   voiceStatusLabel:"状态"
  },
   en: { appTitle:'ScriptDeck', appSubtitle:'Teleprompter & Cue Cards', settings:'Settings', disclaimerTitle:'Disclaimer', disclaimerBody:'ScriptDeck is a teleprompter reading aid: it only displays and scrolls the text you type, on your own device. It does not write, publish, or judge your content. Scripts are stored in your device browser by default; unless you turn on Cloud Sync yourself, we do not read, upload, or back them up, and they may be lost if you clear browser data, uninstall, or change devices, so please keep your own copies of anything important. The app is provided as is; scroll speed and character estimates are aids only, and no guarantee is made about recording results or any outcome of use.', paidNotice:'You are about to buy Pro with Telegram Stars. Pro unlocks features and does not auto-renew at the end of the period. Within 14 days of purchase you can request a full refund via /paysupport, no reason required; repeated requests from the same account may be declined. This does not affect your statutory rights. Payment is handled by Telegram; we never receive your payment details.', reportTitle:'Report / Feedback', reportPlaceholder:'Describe the issue you want to report or your feedback…', reportSubmit:'Submit', reportThanks:'Thanks! We received your feedback and will review it soon.', aboutTitle:'About', langLabel:'Language', close:'Close',
@@ -1486,6 +1488,8 @@ const I18N = {
   voiceStatusUnsupported:"Speech recognition not supported here",
   voiceIosHint:"Speech recognition is unavailable in this browser. On iPhone / iPad, allow Microphone and Speech Recognition in system settings, then reopen the Mini App; if it still fails, try desktop Chrome. Other features are unaffected.",
   voiceUnsupportedHint:"Your browser does not support speech recognition (Web Speech API). Use Android Chrome or desktop Chrome instead; all other features are unaffected.",
+  voiceAndroidHint:"Voice recognition is not available in the in-app browser. Open this page in Chrome (top-right menu → open in browser), then turn on voice follow; you can also use ▶ manual playback — other features are unaffected.",
+  voiceErrNetworkAndroid:"Could not reach the speech recognition service. On Android it relies on Google speech services, which some devices do not provide; try desktop Chrome, or use ▶ manual playback.",
   voiceStatusLabel:"Status"
  },
  de: {
@@ -1765,6 +1769,8 @@ const I18N = {
   voiceStatusUnsupported:'Spracherkennung wird in dieser Umgebung nicht unterstützt',
   voiceIosHint:'Spracherkennung ist in diesem Browser nicht verfügbar. Erlaube auf iPhone / iPad Mikrofon und Spracherkennung in den Systemeinstellungen und öffne die Mini App erneut; falls es weiterhin scheitert, nutze Chrome am Desktop. Alle anderen Funktionen sind nicht betroffen.',
   voiceUnsupportedHint:'Dein Browser unterstützt keine Spracherkennung (Web Speech API). Nutze Chrome unter Android oder am Desktop; alle anderen Funktionen sind nicht betroffen.',
+  voiceAndroidHint:'Im integrierten Browser ist keine Spracherkennung verfügbar. Öffne diese Seite in Chrome (Menü oben rechts → im Browser öffnen) und starte dann die Sprachführung; alternativ kannst du ▶ zur manuellen Wiedergabe nutzen. Andere Funktionen sind nicht betroffen.',
+  voiceErrNetworkAndroid:'Der Spracherkennungsdienst ist nicht erreichbar. Unter Android hängt er an den Google-Sprachdiensten, die manche Geräte nicht anbieten; nutze Chrome am Desktop oder ▶ zur manuellen Wiedergabe.',
   voiceStatusLabel:'Status',
  },
  fr: {
@@ -2044,6 +2050,8 @@ const I18N = {
   voiceStatusUnsupported:'La reconnaissance vocale n’est pas prise en charge dans cet environnement',
   voiceIosHint:'La reconnaissance vocale n’est pas disponible dans ce navigateur. Sur iPhone / iPad, autorisez le micro et la reconnaissance vocale dans les réglages système, puis rouvrez la Mini App ; si cela échoue encore, essayez Chrome sur ordinateur. Les autres fonctions ne sont pas affectées.',
   voiceUnsupportedHint:'Votre navigateur ne prend pas en charge la reconnaissance vocale (Web Speech API). Utilisez Chrome sur Android ou sur ordinateur ; les autres fonctions ne sont pas affectées.',
+  voiceAndroidHint:'La reconnaissance vocale n’est pas disponible dans le navigateur intégré. Ouvrez cette page dans Chrome (menu en haut à droite → ouvrir dans le navigateur), puis activez le suivi vocal ; vous pouvez aussi utiliser ▶ pour la lecture manuelle. Les autres fonctions ne sont pas affectées.',
+  voiceErrNetworkAndroid:'Impossible de joindre le service de reconnaissance vocale. Sous Android, il dépend des services vocaux Google, que certains appareils ne proposent pas ; essayez Chrome sur ordinateur ou ▶ pour la lecture manuelle.',
   voiceStatusLabel:'Statut',
  },
   ja: { appTitle:'ScriptDeck', appSubtitle:'プロンプター＆キューヶード', settings:'設定', disclaimerTitle:'免責事項', disclaimerBody:'ScriptDeck は原稿読み上げを補助するテレプロンプターです。入力したテキストをご自身の端末上で表示・スクロールするだけで、内容の作成・公開・評価は行いません。原稿は初期設定で端末のブラウザ内に保存されます。ご自身で「クラウド同期」を有効にしない限り、当方が原稿を読み取り・送信・バックアップすることはありません。ブラウザデータの削除、アプリの削除、機種変更などで復元できない場合があるため、重要な原稿はご自身で保管してください。本アプリは現状のまま提供され、スクロール速度や文字数の推定は目安であり、収録結果や利用の結果について保証しません。', paidNotice:'まもなく Telegram Stars で Pro を購入します。Pro は機能の解放で、期間終了後の自動更新はありません。購入から 14 日以内であれば /paysupport から理由を問わず全額返金を申請できます（同一アカウントでの繰り返しの申請はお受けできない場合があります）。本条はお客様の法令上の権利に影響しません。決済は Telegram が処理し、当方が支払い情報を取得することはありません。', reportTitle:'報告 / フィードバック', reportPlaceholder:'報告したい問題やフィードバックを記述してください……', reportSubmit:'送信', reportThanks:'ありがとうございます。ご意見を確認いたします。', aboutTitle:'概要', langLabel:'言語', close:'閉じる',
@@ -2310,6 +2318,8 @@ const I18N = {
   voiceStatusUnsupported:"この環境では音声認識に対応していません",
   voiceIosHint:"このブラウザでは音声認識が利用できません。iPhone / iPad ではシステム設定でマイクと音声認識を許可してから Mini App を開き直してください。それでも使えない場合はデスクトップ Chrome をお試しください。他の機能には影響しません。",
   voiceUnsupportedHint:"お使いのブラウザは音声認識（Web Speech API）に対応していません。Android Chrome かデスクトップ Chrome をお使いください。他の機能は影響を受けません。",
+  voiceAndroidHint:"アプリ内ブラウザでは音声認識を利用できません。右上のメニューから Chrome でこのページを開き、音声追従をオンにしてください。▶ の手動再生も使えます。他の機能は影響を受けません。",
+  voiceErrNetworkAndroid:"音声認識サービスに接続できませんでした。Android では Google の音声サービスに依存しており、一部の端末では提供されていません。デスクトップ Chrome か ▶ の手動再生をお使いください。",
   voiceStatusLabel:"状態"
  },
   ko: { appTitle:'ScriptDeck', appSubtitle:'텔레프롬프터 & 큐 카드', settings:'설정', disclaimerTitle:'면책 조항', disclaimerBody:'ScriptDeck은 대본 낭독을 돕는 텔레프롬프터입니다. 입력한 텍스트를 사용자의 기기에서 표시하고 스크롤할 뿐, 내용을 작성·게시·평가하지 않습니다. 대본은 기본적으로 기기 브라우저에 저장되며, 사용자가 직접 ‘클라우드 동기화’를 켜지 않는 한 당사는 대본을 읽거나 전송하거나 백업하지 않습니다. 브라우저 데이터 삭제, 앱 삭제, 기기 변경 시 복구되지 않을 수 있으므로 중요한 대본은 직접 보관해 주세요. 본 앱은 있는 그대로 제공되며, 스크롤 속도와 글자 수 추정치는 참고용으로, 녹화 결과나 사용 결과에 대해 보증하지 않습니다.', paidNotice:'곧 Telegram Stars로 Pro를 구매합니다. Pro는 기능 잠금 해제이며 기간 만료 후 자동 갱신되지 않습니다. 구매 후 14일 이내에 /paysupport로 이유 없이 전액 환불을 요청할 수 있습니다(동일 계정의 반복 요청은 거절될 수 있습니다). 본 조항은 사용자의 법적 권리에 영향을 주지 않습니다. 결제는 Telegram이 처리하며 당사는 결제 정보를 받지 않습니다.', reportTitle:'신고 / 피드백', reportPlaceholder:'신고할 문제나 피드백을 설명해 주세요……', reportSubmit:'제출', reportThanks:'감사합니다. 피드백을 확인하겠습니다.', aboutTitle:'정보', langLabel:'언어', close:'닫기',
@@ -2576,6 +2586,8 @@ const I18N = {
   voiceStatusUnsupported:"현재 환경에서 음성 인식을 지원하지 않습니다",
   voiceIosHint:"이 브라우저에서는 음성 인식을 사용할 수 없습니다. iPhone / iPad라면 시스템 설정에서 마이크와 음성 인식을 허용한 뒤 Mini App을 다시 열어 주세요. 그래도 안 되면 데스크톱 Chrome을 사용해 주세요. 다른 기능은 영향을 받지 않습니다.",
   voiceUnsupportedHint:"브라우저가 음성 인식(Web Speech API)을 지원하지 않습니다. Android Chrome이나 데스크톱 Chrome을 사용해 주세요. 다른 기능은 영향을 받지 않습니다.",
+  voiceAndroidHint:"인앱 브라우저에서는 음성 인식을 사용할 수 없습니다. 오른쪽 위 메뉴에서 Chrome으로 이 페이지를 연 뒤 음성 추적을 켜 주세요. ▶ 수동 재생도 사용할 수 있으며 다른 기능은 영향을 받지 않습니다.",
+  voiceErrNetworkAndroid:"음성 인식 서비스에 연결하지 못했습니다. Android에서는 Google 음성 서비스에 의존하며 일부 기기에서는 제공되지 않습니다. 데스크톱 Chrome이나 ▶ 수동 재생을 사용해 주세요.",
   voiceStatusLabel:"상태"
  },
   ru: { appTitle:'ScriptDeck', appSubtitle:'Телесуфлёр · без заучивания', settings:'Настройки', disclaimerTitle:'Отказ от ответственности', disclaimerBody:'ScriptDeck — это телесуфлёр: он только показывает и прокручивает набранный вами текст на вашем устройстве. Приложение не создаёт, не публикует и не оценивает ваш контент. Сценарии по умолчанию хранятся в браузере устройства. Если вы сами не включите облачную синхронизацию, мы не читаем, не загружаем и не создаём их резервные копии. При очистке данных браузера, удалении приложения или смене устройства они могут быть утрачены, поэтому важные тексты сохраняйте отдельно. Приложение предоставляется «как есть»: скорость прокрутки и оценка числа символов носят справочный характер, а результат записи и последствия использования не гарантируются.', paidNotice:'Вы собираетесь приобрести Pro за Telegram Stars. Pro открывает функции и не продлевается автоматически по окончании срока. В течение 14 дней после покупки можно запросить полный возврат через /paysupport без объяснения причин; при повторных запросах с одного аккаунта может быть отказано. Это не ограничивает ваши права по закону. Платёж обрабатывает Telegram, мы не получаем ваши платёжные данные.', reportTitle:'Жалоба / Обратная связь', reportPlaceholder:'Опишите проблему или ваши замечания…', reportSubmit:'Отправить', reportThanks:'Спасибо! Мы получили ваше сообщение и скоро его рассмотрим.', aboutTitle:'О приложении', langLabel:'Язык', close:'Закрыть',
@@ -2842,6 +2854,8 @@ const I18N = {
   voiceStatusUnsupported:"Распознавание речи здесь не поддерживается",
   voiceIosHint:"В этом браузере распознавание речи недоступно. На iPhone / iPad разрешите доступ к микрофону и распознаванию речи в системных настройках и снова откройте Mini App. Если не поможет, попробуйте Chrome на компьютере. Остальные функции работают.",
   voiceUnsupportedHint:"Ваш браузер не поддерживает распознавание речи (Web Speech API). Используйте Android Chrome или Chrome на компьютере; остальные функции работают.",
+  voiceAndroidHint:"Во встроенном браузере распознавание речи недоступно. Откройте эту страницу в Chrome (меню справа вверху → открыть в браузере) и включите голосовое сопровождение; можно также использовать ▶ для ручного воспроизведения. Остальные функции работают.",
+  voiceErrNetworkAndroid:"Не удалось связаться со службой распознавания речи. В Android она зависит от служб Google, которые есть не на всех устройствах; используйте Chrome на компьютере или ▶ для ручного воспроизведения.",
   voiceStatusLabel:"Статус"
  },
 };
@@ -4443,6 +4457,17 @@ let voiceSnapToProg = null; // 首个识别结果的一次性【只向前】校�
 let voiceSpeakActive = false;
 let voiceSpeakStartAt = 0;
 let voiceSpeakBaseY = 0;   // 检测到人声那一刻的阅读头位置：预滚从这里续跑，不重复计行程
+/* ★ 2026-12-02 Android 覆盖（第十六轮）：Android Chrome 的行为与 iOS/桌面都不同。
+   1) 识别结果以「整句 final」批量到达，句间可能一个字都不出；speechend 却每句都派发。
+      旧版 speechend 后冻结窗口立刻收窄到 0.8 秒 → 用户还在读下一句，光标就停了，
+      表现为「一顿一顿」。voiceSpeakSeen 标记本会话是否真的支持人声事件，
+      支持时给句子间隙留 VOICE_SENTENCE_GAP_SEC 的豁免窗口。
+   2) 中文识别常漏字/错字，尾部锚点整段匹配失败 → 旧版完全不动（「读了没反应」）。
+      voiceMissCount 连续锚不上两次后，改用「已识别字数比例」保守估算，只前进。
+   3) 设备无 Google 语音服务时报 network，与真正的断网无法区分，靠平台文案分层。 */
+let voiceSpeakSeen = false;      // 本会话是否收到过 speechstart（该实现是否支持人声事件）
+const VOICE_SENTENCE_GAP_SEC = 1.1; // 句间换气豁免：有 speechend 的实现，间隙不判停读
+let voiceMissCount = 0;          // 连续「识别文字无法锚定讲稿」次数（Android 错字/漏字高发）
 const VOICE_LEAD_SEC = 0.45;
 const VOICE_PREROLL_SEC = 1.2;
 const VOICE_PREROLL_MULT = 1.35; // 预滚按 1.35× 默认语速起跑：宁可略快被识别校正，也不要慢半拍
@@ -5287,7 +5312,13 @@ function loop(ts){
           const liveWin = voiceSpeakActive
             ? Math.max(1.6, Math.min(2.6, voiceBatchSec * 1.15 + 1.0))
             : Math.max(0.6, Math.min(1.3, voiceBatchSec * 1.15) + 0.1);
-          const speaking = voiceSpeakActive || sinceNew < liveWin;
+          /* ★ Android 覆盖（十六轮）：Android 的识别结果以「整句 final」成批返回，
+             一句读完到下一句 final 之间可能一个字都不出，而 speechend 每句都会派发。
+             旧版 speechend 后窗口立刻收窄到 0.8 秒 → 用户明明还在读下一句，光标已经冻结，
+             听起来就是「一顿一顿」。凡是实现真的派发过 speechstart（voiceSpeakSeen），
+             就给句间换气留 VOICE_SENTENCE_GAP_SEC 的豁免，只放宽不收紧。 */
+          const gapGrace = voiceSpeakSeen ? VOICE_SENTENCE_GAP_SEC : 0;
+          const speaking = voiceSpeakActive || sinceNew < Math.max(liveWin, gapGrace);
           /* ★ 十五轮关键修正：停读冻结只冻结【前瞻】，不能冻结【追赶】。
              capY 在冻结时退化为「已确认位置 targetY」——识别已经确认到的位置必须追到，
              否则光标永远停在途中：loop 因 sinceNew≥liveWin 不再步进，而 voiceSilenceCheck
@@ -5553,6 +5584,22 @@ function isIOS(){
   const ua = (navigator.userAgent || '');
   return /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 }
+function isAndroid(){
+  return /Android/i.test(navigator.userAgent || '');
+}
+/* 语音环境分类：决定「不支持」时给哪一种说明，而不是笼统一句「不支持」。
+   - 'ok'             桌面 Chrome / Edge、Android Chrome（有 Google 语音服务）
+   - 'ios'            iPhone / iPad 的 Safari 与 WKWebView（含 Telegram iOS 内置浏览器）
+   - 'android-webview' Android 内置 WebView（Telegram Android Mini App 就是这一类）
+   - 'no-api'         其他（Firefox、桌面 Safari、旧内核）
+   注意：Android WebView 与 Chrome 的 UA 都含 "Android"，唯一可靠区分是 SpeechRecognition
+   是否存在——WebView 里该构造函数根本不存在，所以放在 speechSupported() 之后判断。 */
+function voiceEnvKind(){
+  if (speechSupported()) return 'ok';
+  if (isIOS()) return 'ios';
+  if (isAndroid()) return 'android-webview';
+  return 'no-api';
+}
 function voiceLangCode(){
   return ({ zh:'zh-CN', en:'en-US', ja:'ja-JP', ko:'ko-KR', ru:'ru-RU' })[curLang] || 'en-US';
 }
@@ -5611,6 +5658,21 @@ function createSpeechRecognition(opts){
 }
 function setVoiceStatus(text){ const el = document.getElementById('voiceStatus'); if (el) el.textContent = text; }
 function openProSheetSafe(){ const el = document.getElementById('proSheet'); if (el) el.classList.remove('hidden'); }
+// 「不支持」时按环境选文案：iOS 引导去系统设置，Android 内置浏览器引导换 Chrome，
+// 其余给通用说明。两处调用（renderVoiceUI / startVoiceFollow）共用，避免文案漂移。
+function voiceUnsupportedTip(){
+  const kind = voiceEnvKind();
+  if (kind === 'ios') return { key: 'voiceIosHint', iosBox: true };
+  if (kind === 'android-webview') return { key: 'voiceAndroidHint', iosBox: false };
+  return { key: 'voiceUnsupportedHint', iosBox: false };
+}
+function showVoiceUnsupportedTip(){
+  const tip = voiceUnsupportedTip();
+  const iosBox = document.getElementById('voiceIosBox');
+  const unsBox = document.getElementById('voiceUnsupportedBox');
+  if (tip.iosBox && iosBox){ iosBox.hidden = false; iosBox.textContent = t(tip.key); }
+  else if (unsBox){ unsBox.hidden = false; unsBox.textContent = t(tip.key); }
+}
 function renderVoiceUI(){
   const need = document.getElementById('voiceNeed');
   const iosBox = document.getElementById('voiceIosBox');
@@ -5620,14 +5682,15 @@ function renderVoiceUI(){
   if (hint && hint.dataset.i18n === 'voiceHint') hint.textContent = t('voiceHint');
   if (iosBox) iosBox.hidden = true;
   if (unsBox) unsBox.hidden = true;
-  // 关键顺序：设备不支持优先于 Pro 门禁。iOS 免费用户不该被引导去付费解锁一个用不了的功能。
+  // 关键顺序：设备不支持优先于 Pro 门禁。iOS / Android WebView 的免费用户不该被引导
+  // 去付费解锁一个根本用不了的功能。
   const unsupported = !speechSupported();
-  const ios = isIOS();
+  const tip = unsupported ? voiceUnsupportedTip() : null;
   if (need){
     if (unsupported){
       need.textContent = t('voiceStatusUnsupported');
-      if (ios && iosBox){ iosBox.hidden = false; iosBox.textContent = t('voiceIosHint'); }
-      else if (unsBox){ unsBox.hidden = false; unsBox.textContent = t('voiceUnsupportedHint'); }
+      if (tip.iosBox && iosBox){ iosBox.hidden = false; iosBox.textContent = t(tip.key); }
+      else if (unsBox){ unsBox.hidden = false; unsBox.textContent = t(tip.key); }
     }
     else if (!isPro()) need.textContent = t('voiceNeedPro');
     else need.textContent = '';
@@ -5640,12 +5703,16 @@ function renderVoiceUI(){
   // 出错停止后保留错误提示，不要被通用 idle 覆盖（真机 debug：错误一闪而过等于没提示）
   if (!voiceFollowing && !voiceStickyError) setVoiceStatus(unsupported ? t('voiceStatusUnsupported') : t('voiceStatusIdle'));
   const voiceBtn = document.getElementById('btnVoice');
-  if (voiceBtn) voiceBtn.title = (unsupported && ios) ? t('voiceIosHint') : t('voiceTitle');
+  if (voiceBtn) voiceBtn.title = unsupported ? t(tip.key) : t('voiceTitle');
 }
 /* Web Speech 错误码 → 用户可读提示（真机 debug：旧实现 onerror 静默 restart，
    权限/网络失败时界面零反馈，用户只看到"点了没反应"）。 */
 const VOICE_FATAL_ERRORS = { 'not-allowed':1, 'service-not-allowed':1, 'audio-capture':1 };
 function voiceErrorText(code){
+  // Android 的 'network' 有两种成因：真的断网，或设备根本没有 Google 语音服务
+  // （国行 ROM 常见）。两者无法从前端区分，但用户能做的动作一样：换桌面 Chrome 或手动播放。
+  // 所以 Android 上单独给一条说清依赖关系的文案，避免用户对着「网络错误」反复查 WiFi。
+  if (code === 'network' && isAndroid()) return t('voiceErrNetworkAndroid');
   const key = ({
     'not-allowed':'voiceErrNotAllowed', 'service-not-allowed':'voiceErrServiceNotAllowed',
     'network':'voiceErrNetwork', 'no-speech':'voiceErrNoSpeech',
@@ -5726,6 +5793,7 @@ function voiceOnResult(res){
   //   这是"跟随读到的文字"的核心；旧版只靠语速盲滚，永远对不上位置。
   const loc = voiceLocateInScript(snapshot);
   if (loc && loc.progress > 0 && loc.progress >= voiceTargetProgress - 0.05){
+    voiceMissCount = 0; // 锚定成功：清掉连续失败计数
     // 单调保护：识别偶有重述回退，忽略小幅倒退。
     // ★ 2026-12-01 真机修复：这里只记【目标进度】，不再直接把阅读头瞬移到目标。
     //   iOS 的识别结果按句成批到达，第一批又短又晚，直接赋值就是"先静止、再突然快速冲"；
@@ -5734,6 +5802,21 @@ function voiceOnResult(res){
     voiceProgressRatio = voiceTargetProgress; // 完成态保护仍以确认进度为准
     // 首个结果：预滚位置与真实识别位置做一次双向校准（见 loop ①）
     if (firstResult) voiceSnapToProg = voiceTargetProgress;
+  } else if (!loc){
+    /* ★ Android 覆盖（十六轮）：Android 的中文识别漏字、错字都多，尾部 16 字锚点整段
+       匹配不上时，旧版直接放弃定位 → 光标只靠预滚走 0.5 秒就停，用户读完一大段
+       「毫无反应」。连续两次锚不上才启用按「已识别字数 / 全文归一化字数」的保守估计：
+       只前进、打 0.85 折、上限 0.9 —— 宁可偏慢（下一步真实锚定会纠正），
+       也绝不让估计值把光标推到末尾提前弹完成卡。 */
+    voiceMissCount++;
+    const srcLenAll = voiceNorm(getActiveContent()).length;
+    if (voiceMissCount >= 2 && srcLenAll > 0 && normNow.length >= 2){
+      const est = Math.min(0.9, (normNow.length / srcLenAll) * 0.85);
+      if (est > voiceTargetProgress){
+        voiceTargetProgress = est;
+        voiceProgressRatio = Math.max(voiceProgressRatio, est);
+      }
+    }
   }
 
   // ★ 2026-12-01 真机第十二轮：从「识别文字增量 / 真实间隔」估算语速（内容 px/s）。
@@ -5790,12 +5873,20 @@ function voiceOnResult(res){
 function voiceSilenceCheck(){
   if (!voiceFollowing) return;
   const now = Date.now();
-  // ★ 看门狗（十二轮追修）：start() 成功但识别实例静默死亡（不产生任何事件）时，
-  //   每 8 秒重新武装一次（上限 5 次）。真机二次启动「点了没反应」多数是这种形态：
-  //   没有 error、没有 onend，只是再也不出结果。
-  if (voiceRecog && voiceLastEventAt > 0 && now - voiceLastEventAt > 8000 && typeof voiceArmFn === 'function'){
-    voiceRetryCount++;
-    if (voiceRetryCount < 5){ voiceLastEventAt = now; voiceArmFn(0); }
+  // ★ 看门狗（十二轮追修）：start() 成功但识别实例静默死亡（不产生任何事件）时重新武装。
+  //   ★ Android 覆盖（十六轮）：旧版「重建 5 次后永久放弃」在 Android 上是灾难——
+  //   Android 识别器安静几秒就可能 onend/静默，用户思考、翻页、喝水都会触发重建，
+  //   几次之后 voiceFollowing 仍为 true、界面还写「聆听中」，实际识别器已死 →
+  //   再开口毫无反应、永不弹卡（Android 高发；iOS 连贯朗读时不易暴露）。
+  //   现在只做节流、不设总次数上限：重建成功即恢复正常，彻底坏掉的设备最多每 8 秒重建一次。
+  //   暂停态（用户主动停读）拉长到 15 秒，避免反复重建搅乱会话。
+  if (voiceRecog && voiceLastEventAt > 0 && typeof voiceArmFn === 'function'){
+    const idleMs = now - voiceLastEventAt;
+    const limit = (playing || voiceSpeakActive) ? 8000 : 15000;
+    if (idleMs > limit){
+      voiceLastEventAt = now; // 先推迟下一次，避免同一轮定时器里重复重建
+      voiceArmFn(0);
+    }
   }
   // 关键修复：还没收到过任何识别结果时不判静音。否则权限/网络失败、或用户
   // 还没开口的 1.2 秒里就会被 pause，页面刚动一下就停回原位，表现为"完全没跟随"。
@@ -5816,13 +5907,11 @@ function voiceSilenceCheck(){
   }
 }
 function startVoiceFollow(){
-  // 设备不支持时绝不弹升级会员界面：iOS / 无 Web Speech API 的设备先给可用性说明
+  // 设备不支持时绝不弹升级会员界面：iOS / Android WebView / 无 Web Speech API 的设备
+  // 先给可用性说明（按环境分层：iOS 去系统设置，Android 内置浏览器换 Chrome）。
   if (!speechSupported()){
     renderVoiceUI();
-    const iosBox = document.getElementById('voiceIosBox');
-    const unsBox = document.getElementById('voiceUnsupportedBox');
-    if (isIOS() && iosBox){ iosBox.hidden = false; iosBox.textContent = t('voiceIosHint'); }
-    else if (unsBox){ unsBox.hidden = false; unsBox.textContent = t('voiceUnsupportedHint'); }
+    showVoiceUnsupportedTip();
     return;
   }
   if (!isPro()){ renderVoiceUI(); openProSheetSafe(); return; }
@@ -5853,6 +5942,8 @@ function startVoiceFollow(){
   voiceSpeakActive = false;
   voiceSpeakStartAt = 0;
   voiceSpeakBaseY = 0;
+  voiceSpeakSeen = false;
+  voiceMissCount = 0;
   voicePlanTargetY = null;
   voicePlanSpeed = 0;
   const tip = document.getElementById('voiceTip');
@@ -5901,6 +5992,7 @@ function startVoiceFollow(){
       onSpeechStart: function(){
         if (session !== voiceSessionId || voiceRecog !== inst || !voiceFollowing) return;
         voiceLastEventAt = Date.now();
+        voiceSpeakSeen = true; // 该实现支持人声事件：句间豁免窗口才启用
         voiceSpeakActive = true;
         voiceSpeakStartAt = Date.now();
         voiceSpeakBaseY = readHeadContentY;
@@ -5913,7 +6005,9 @@ function startVoiceFollow(){
         voiceLastEventAt = Date.now();
         voiceSpeakActive = false;
         voiceSpeakStartAt = 0;
-        voiceLastSpeechAt = Date.now(); // 冻结倒计时从「停止发声」起算
+        // Android 每句都派发 speechend，句间常常一个字都不出：冻结倒计时从「停止发声」起算，
+        // 但要靠 loop 里的 VOICE_SENTENCE_GAP_SEC 豁免撑过换气间隙，否则一顿一顿。
+        voiceLastSpeechAt = Date.now();
       },
       // 所有回调都绑会话 + 实例身份：旧实例迟到的结果/错误/结束绝不污染新会话
       onResult: function(e){
@@ -5984,6 +6078,7 @@ function stopVoiceFollow(keepStatus){
   voiceRatePx = 0; voiceLastUnits = 0; voiceLastResultAt = 0; voiceStartAt = 0; voiceLastEventAt = 0;
   voiceMicStartAt = 0; voiceLastNorm = ''; voiceBatchSec = 0.6; voiceSnapToProg = null;
   voiceSpeakActive = false; voiceSpeakStartAt = 0; voiceSpeakBaseY = 0;
+  voiceSpeakSeen = false; voiceMissCount = 0;
   voicePlanTargetY = null; voicePlanSpeed = 0;
   setPlaying(false);
   // 致命错误停止时保留错误提示，用户关面板再打开仍看得到原因

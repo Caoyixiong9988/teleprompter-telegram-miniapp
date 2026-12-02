@@ -1042,6 +1042,195 @@ test('A7 语音跟随：预滚即起跑 / 首结果只向前校准 / 按语速�
   await expect.poll(() => page.evaluate(() => playing)).toBe(true);
 });
 
+/* ================= A10. 语音跟随：Android 覆盖 =================
+   Android 与 iOS / 桌面的三个真实差异，全部来自 Web Speech API 实现而非我们的代码：
+   ① 识别结果以「整句 final」批量到达，句间 interim 常常一个字都不出；
+   ② speechend 每句都派发（iOS 完全不派发），旧版据此把冻结窗口收到 0.8 秒 → 一顿一顿；
+   ③ continuous 不稳，识别器会周期性 onend（Android 上约每 30~60 秒）。
+   另外 Android 内置 WebView（Telegram Mini App）根本没有 SpeechRecognition，
+   必须与 iOS 分开提示：iOS 去系统设置，Android 换 Chrome。 */
+const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
+const ANDROID_WEBVIEW_UA = 'Mozilla/5.0 (Linux; Android 14; SM-S918B Build/UP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.0.0 Mobile Safari/537.36';
+
+async function bootAndroid(browser, ua, opts) {
+  const context = await browser.newContext({ viewport: { width: 393, height: 852 }, userAgent: ua });
+  const page = await context.newPage();
+  await boot(page, opts);
+  return { context, page };
+}
+
+test('A10 Android Chrome：整句 final 批量到达 + 句间 speechend 不冻结 + 识别器 onend 自动续跑（2026-12-02 第十六轮）', async ({ browser }) => {
+  const { context, page } = await bootAndroid(browser, ANDROID_UA, { speech: true });
+  await page.evaluate((s) => {
+    state.isPro = true; state.finishCard = true; state.reads = 0;
+    state.displayName = '安卓用户';
+    state.scripts = [{ id: 'a1', title: '长稿', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a1';
+    loadActiveIntoEditor();
+  }, VOICE_SCRIPT); // 单份稿：repeat() 会让尾部 16 字锚点匹配到第一处 → progress 永远到不了 1
+
+  // 环境判定：Android Chrome 有 SpeechRecognition → 'ok'（不能误判成 android-webview）
+  expect(await page.evaluate(() => ({ android: isAndroid(), kind: voiceEnvKind() })))
+    .toEqual({ android: true, kind: 'ok' });
+
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  const head = () => page.evaluate(() => readHeadContentY);
+
+  // ① 人声事件起跑：speechstart 比首个识别结果早 1~2 秒，Android 会真的派发
+  await page.evaluate(() => window.__recog.onspeechstart && window.__recog.onspeechstart());
+  await expect.poll(() => head(), { timeout: 1500 }).toBeGreaterThan(0.3);
+
+  // ② 整句 final（Android 典型形态）：目标进度立即前进
+  const batch = await page.evaluate((s) => {
+    window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: s } }] });
+    return { target: voiceTargetProgress, speakSeen: voiceSpeakSeen };
+  }, VOICE_SCRIPT.slice(0, 30));
+  expect(batch.speakSeen).toBe(true);
+  expect(batch.target).toBeGreaterThan(0);
+
+  // ③ 句间换气：speechend 后 0.7 秒不得判停（旧版窗口 0.8 秒 → 光标一顿一顿）
+  await page.evaluate(() => window.__recog.onspeechend && window.__recog.onspeechend());
+  const h1 = await head();
+  await page.waitForTimeout(700);
+  const mid = await page.evaluate(() => ({ head: readHeadContentY, playing, speakActive: voiceSpeakActive }));
+  expect(mid.speakActive).toBe(false);   // speechend 已生效
+  expect(mid.playing).toBe(true);        // 但换气间隙内不许暂停
+  expect(mid.head).toBeGreaterThanOrEqual(h1 - 0.01); // 只前进不后退
+
+  // ④ 识别器周期 onend：自动复用同一实例续跑，会话与界面状态不断
+  const before = await page.evaluate(() => window.__startTotal);
+  await page.evaluate(() => window.__recog.onend && window.__recog.onend());
+  await page.waitForTimeout(400);
+  const resumed = await page.evaluate(() => ({ following: voiceFollowing, total: window.__startTotal }));
+  expect(resumed.following).toBe(true);
+  expect(resumed.total).toBeGreaterThan(before);
+
+  // ⑤ 读完整段 → 计次 + 弹完成卡（Android 上读完必须真的收尾）
+  await page.evaluate((s) => {
+    window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: s } }] });
+  }, VOICE_SCRIPT);
+  await expect.poll(() => page.evaluate(() => state.reads), { timeout: 14000 }).toBe(1);
+  await expect.poll(() => page.evaluate(() => document.getElementById('finishOverlay').classList.contains('hidden')), { timeout: 5000 }).toBe(false);
+  await context.close();
+});
+
+test('A10 Android 内置浏览器（Telegram Mini App）：提示换 Chrome、不引导升级、按钮禁用（2026-12-02 第十六轮）', async ({ browser }) => {
+  const { context, page } = await bootAndroid(browser, ANDROID_WEBVIEW_UA, { speech: false });
+
+  expect(await page.evaluate(() => ({ android: isAndroid(), ios: isIOS(), kind: voiceEnvKind() })))
+    .toEqual({ android: true, ios: false, kind: 'android-webview' });
+
+  await page.click('#btnVoice');
+  const r = await page.evaluate(() => ({
+    unsVisible: !document.getElementById('voiceUnsupportedBox').hidden,
+    unsText: document.getElementById('voiceUnsupportedBox').textContent,
+    want: t('voiceAndroidHint'),
+    iosHidden: document.getElementById('voiceIosBox').hidden,
+    disabled: document.getElementById('btnVoiceToggle').disabled,
+    btnText: document.getElementById('btnVoiceToggle').textContent,
+    wantBtn: t('voiceUnavailable'),
+    proHidden: document.getElementById('proSheet').classList.contains('hidden'),
+    need: document.getElementById('voiceNeed').textContent,
+    wantNeed: t('voiceStatusUnsupported'),
+  }));
+  expect(r.unsVisible).toBe(true);
+  expect(r.unsText).toBe(r.want);
+  expect(r.unsText).toContain('Chrome');   // 必须给出可执行的下一步，不能只说「不支持」
+  expect(r.iosHidden).toBe(true);          // 不能把 iOS 的「去系统设置」误给 Android
+  expect(r.disabled).toBe(true);
+  expect(r.btnText).toBe(r.wantBtn);
+  expect(r.proHidden).toBe(true);          // 用不了的功能绝不引导付费
+  expect(r.need).toBe(r.wantNeed);
+
+  // 即使误触（DOM click 绕过 disabled）也不弹升级面板
+  await page.evaluate(() => document.getElementById('btnVoiceToggle').click());
+  expect(await page.evaluate(() => document.getElementById('proSheet').classList.contains('hidden'))).toBe(true);
+  await context.close();
+});
+
+test('A10 看门狗：Android 长静默多次重建仍能恢复（旧版 5 次后永久假活）、暂停态阈值拉到 15 秒（2026-12-02 第十六轮）', async ({ page }) => {
+  await boot(page, { speech: true });
+  await page.evaluate((s) => {
+    state.isPro = true; state.finishCard = true; state.reads = 0;
+    state.displayName = '安卓用户';
+    state.scripts = [{ id: 'a3', title: '稿', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a3';
+    loadActiveIntoEditor();
+  }, VOICE_SCRIPT);
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => window.__recog && window.__recog.calls.start)).toBe(1);
+
+  // 连做 7 次「8 秒无事件」重建：旧版 voiceRetryCount 到 5 就彻底放弃 →
+  // 识别器已死但 voiceFollowing 仍为 true、界面还在写「聆听中」，用户再开口毫无反应。
+  for (let i = 0; i < 7; i++) {
+    await page.evaluate(() => {
+      setPlaying(true);                      // 播放态：8 秒阈值
+      voiceLastEventAt = Date.now() - 9000;
+      voiceSilenceCheck();
+    });
+    await page.waitForTimeout(80);
+  }
+  const after = await page.evaluate(() => ({ following: voiceFollowing, total: window.__startTotal }));
+  expect(after.following).toBe(true);
+  expect(after.total).toBeGreaterThanOrEqual(8); // 7 次重建每次都真的发生
+
+  // 第 7 次重建后仍能收到结果 → 证明没有「永久放弃」
+  await page.evaluate((s) => {
+    window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: s } }] });
+  }, VOICE_SCRIPT);
+  await expect.poll(() => page.evaluate(() => state.reads), { timeout: 10000 }).toBe(1);
+
+  // 暂停态（playing=false）：9 秒空闲不重建（阈值 15 秒），用户停读时不折腾会话
+  const idle = await page.evaluate(() => {
+    setPlaying(false);
+    const beforeTotal = window.__startTotal;
+    voiceLastEventAt = Date.now() - 9000;
+    voiceSilenceCheck();
+    return { beforeTotal, afterTotal: window.__startTotal };
+  });
+  expect(idle.afterTotal).toBe(idle.beforeTotal);
+});
+
+test('A10 Android：network 错误说清 Google 语音服务依赖；识别整段锚不上讲稿时按字数保守推进（2026-12-02 第十六轮）', async ({ browser }) => {
+  const { context, page } = await bootAndroid(browser, ANDROID_UA, { speech: true });
+  await page.evaluate((s) => {
+    state.isPro = true; state.finishCard = true; state.reads = 0;
+    state.scripts = [{ id: 'a4', title: '稿', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a4';
+    loadActiveIntoEditor();
+  }, VOICE_SCRIPT.repeat(3));
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+
+  // ① 断网 / 无 Google 语音服务：Android 上必须说清依赖，而不是笼统「网络错误」
+  await page.evaluate(() => window.__recog.onerror({ error: 'network' }));
+  const net = await page.evaluate(() => ({
+    status: document.getElementById('voiceStatus').textContent,
+    want: t('voiceErrNetworkAndroid'),
+    generic: t('voiceErrNetwork'),
+  }));
+  expect(net.status).toBe(net.want);
+  expect(net.status).not.toBe(net.generic);
+
+  // ② 锚定兜底：整段识别结果都是讲稿里不存在的字（中文同音字/漏字高发）→
+  //    旧版 progress 恒 0，光标预滚 0.5 秒后就停，用户读完整段「毫无反应」。
+  const h0 = await page.evaluate(() => readHeadContentY);
+  const miss = await page.evaluate(() => {
+    const fake = '错别字混同音假测试内容甲乙丙丁戊己庚辛壬癸子丑寅卯辰巳午未申酉戌亥乾坤震巽坎离艮兑';
+    for (let i = 0; i < 3; i++) {
+      window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: fake } }] });
+    }
+    return { progress: voiceTargetProgress, miss: voiceMissCount };
+  });
+  expect(miss.miss).toBeGreaterThanOrEqual(2);      // 连续锚不上才启用兜底
+  expect(miss.progress).toBeGreaterThan(0);
+  expect(miss.progress).toBeLessThanOrEqual(0.9);   // 保守上限：绝不冲到末尾误弹完成卡
+  await expect.poll(() => page.evaluate(() => readHeadContentY), { timeout: 3000 }).toBeGreaterThan(h0 + 0.3);
+  await context.close();
+});
+
 /* ================= A8. 遥控前端网络闭环 ================= */
 
 test('A8 遥控：建会话 → 轮询应用指令 → 控制端发指令 → 断开/停止', async ({ page }) => {

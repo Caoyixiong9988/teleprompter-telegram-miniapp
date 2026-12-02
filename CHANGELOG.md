@@ -8,6 +8,15 @@
 
 ---
 
+## 2026-12-02 · fix — Android 语音跟随补齐：句间不误停 / 锚定全失败兜底 / 看门狗不再永久假活（第六十三轮）
+
+- **改了什么**：① **句间换气豁免**——新增 `voiceSpeakSeen` + `VOICE_SENTENCE_GAP_SEC = 1.1`，`speaking` 改为 `sinceNew < max(liveWin, gapGrace)`，只对该实现真的派发过 `speechstart` 时生效；② **锚定兜底**——`voiceMissCount` 连续两次锚不上讲稿时，按「已识别字数 / 全文归一化字数 × 0.85，上限 0.9」保守推进，只前进，任一锚定成功立即清零；③ **看门狗去上限**——删掉 `voiceRetryCount < 5` 的永久放弃，改为播放态 8 秒、暂停态 15 秒的分档节流，可无限重建；④ **环境分层**——新增 `isAndroid()` / `voiceEnvKind()` / `voiceUnsupportedTip()`，Android 内置浏览器（Telegram Mini App）单独提示"换 Chrome 打开"，不再复用 iOS 的"去系统设置"；⑤ **断网文案分层**——Android 的 `network` 错误改为说清"依赖 Google 语音服务，部分机型不提供"；⑥ 新增 i18n 键 2 个 × 7 语，键总数 274 → 276。
+- **为什么**：语音跟随的承诺文案写的是「Android / 桌面」，但前十五轮全部只在 iPhone 与桌面 Chrome 验证过，Android 一直是空白。Android 有三个与 iOS / 桌面不同的实现差异：识别结果以整句 `final` 批量到达、`speechend` 每句都派发、`continuous` 不稳会周期性 `onend`。它们分别导致「光标一顿一顿」「读完整段纹丝不动」「界面显示聆听中但识别器已死、永不弹卡」。最后一条是旧看门狗「重建 5 次后放弃」在 Android 上的必然结果——用户安静 8 秒就会触发一次重建。
+- **怎么验证**：门禁全绿（单测 168/168、iOS 静态 387/387、i18n 44/44、E2E a-layer 36/36）。新增 A10 四条 E2E：Android Chrome 整句 final + 句间 `speechend` 不冻结 + `onend` 自动续跑 + 读完弹卡；Android 内置浏览器提示与禁用态（且不弹付费）；看门狗连做 7 次重建仍能恢复、暂停态 9 秒不重建；`network` 文案分层 + 锚定全失败时按字数保守推进且不超过 0.9。
+- **涉及文件**：`index.html`、`e2e/a-layer.spec.mjs`、`test_i18n_real.mjs`、`p3-payments/test-checkout.mjs`、`p8-import/test-import.mjs`、`p9-quota/test-quota.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.38。
+
+---
+
 ## 2026-12-02 · fix — 真机第十五轮：识别器实例隔离 / 光标不回跳 / 二次启动与读完弹卡（第六十二轮）
 
 - **改了什么**：① 识别回调改为闭包**实例身份**（`const inst`）+ `onend` 优先复用同一实例续跑，旧实例迟到事件一律丢弃；② 接入 `speechstart` / `speechend`：预滚从**人声起点**起算（1.35× 默认语速，上限 1.2s），speechend 才开始冻结倒计时；③ 语音模式阅读头**只许前进**（任何分支负步长归零，首结果校准只做向前）；④ 冻结只冻结前瞻、**不冻结对已确认位置的追赶**（`capY` 退化为 `targetY`），修掉"永久卡在播放态、读完不弹卡"的互锁；⑤ `voiceDefaultCps()` 改按**讲稿内容**判定 CJK/拉丁，不再看界面语言；⑥ 末句补完成安全出口（到末尾 + 停声 + 静音 1.2s + progress ≥0.85）。

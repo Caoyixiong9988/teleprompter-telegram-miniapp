@@ -743,7 +743,9 @@ const voiceCardState = await (async function () {
     const pacedByRate = /voiceStepToward\(capY, rate0, safeDt, 0\.35, 1\.5\)/.test(src) &&
       /function voiceStepToward\(targetY, rate0, dt, sec, mul\)/.test(src) &&
       /VOICE_LEAD_SEC \+ Math\.min\(2\.0, sinceNew\)/.test(src) &&
-      /const speaking = voiceSpeakActive \|\| sinceNew < liveWin;/.test(src) &&
+      // 2026-12-02 Android 覆盖：句间豁免把冻结窗口抬到 max(liveWin, gapGrace)
+      /const gapGrace = voiceSpeakSeen \? VOICE_SENTENCE_GAP_SEC : 0;/.test(src) &&
+      /const speaking = voiceSpeakActive \|\| sinceNew < Math\.max\(liveWin, gapGrace\);/.test(src) &&
       /const capY = speaking\s*\?/.test(src) &&
       /voiceRatePx > 0 \? voiceRatePx : voiceDefaultRatePx\(vEnd\)/.test(src);
     // 2026-12-02 真机第十五轮：预滚从 speechstart 起算（1.35× 默认语速）+ 阅读头只前进
@@ -770,7 +772,9 @@ const voiceCardState = await (async function () {
       /voiceSpeakBaseY = readHeadContentY;/.test(src) &&
       /if \(voiceSpeakActive\) return;/.test(src);
     const watchdogArmed = /voiceArmFn = armStart/.test(src) &&
-      /now - voiceLastEventAt > 8000/.test(src) &&
+      // 2026-12-02 Android 覆盖：不再「重建 5 次后永久放弃」，改为按播放态分档节流
+      /const limit = \(playing \|\| voiceSpeakActive\) \? 8000 : 15000;/.test(src) &&
+      /const idleMs = now - voiceLastEventAt;/.test(src) &&
       /code === 'no-speech'/.test(src) && /VOICE_SILENCE_VOICE_MS = 2000/.test(src);
     return previewExists && imageFirst && fallbackToast && imageOnlyShare && inviteDrawn &&
       previewZoom && zIndexFixed &&
@@ -781,6 +785,37 @@ const voiceCardState = await (async function () {
 })();
 console.log('43) 完成卡大图/语音收尾/平滑定位(二轮真机bug回归):', voiceCardState ? '✅' : '❌');
 
-const finalOk = allOk && voiceCardState;
+/* 44) 2026-12-02 Android 覆盖：环境分层文案 / 断网文案按平台 / 看门狗不再永久放弃 /
+   锚定失败的字数比例兜底 / 句间换气豁免。Android 与 iOS、桌面的真实差异都在这几条里。 */
+const androidVoice = (function () {
+  try {
+    const src = html;
+    // 环境分层：iOS → 系统设置；Android 内置浏览器 → 换 Chrome；其他 → 通用说明
+    const envKind = /function isAndroid\(\)\{/.test(src) && /function voiceEnvKind\(\)\{/.test(src) &&
+      /if \(speechSupported\(\)\) return 'ok';/.test(src) &&
+      /if \(isIOS\(\)\) return 'ios';/.test(src) &&
+      /if \(isAndroid\(\)\) return 'android-webview';/.test(src) &&
+      /function voiceUnsupportedTip\(\)\{/.test(src) && /function showVoiceUnsupportedTip\(\)\{/.test(src) &&
+      /voiceBtn\.title = unsupported \? t\(tip\.key\) : t\('voiceTitle'\);/.test(src);
+    // 文案：Android 内置浏览器引导换 Chrome；Android 的 network 错误说清 Google 语音服务依赖
+    const hints = /voiceAndroidHint:/.test(src) && /voiceErrNetworkAndroid:/.test(src) &&
+      /if \(code === 'network' && isAndroid\(\)\) return t\('voiceErrNetworkAndroid'\);/.test(src) &&
+      langList.every(l => keySets[l].has('voiceAndroidHint') && keySets[l].has('voiceErrNetworkAndroid'));
+    // 看门狗：无总次数上限（旧版 5 次后识别器永久死亡、界面仍显示「聆听中」）
+    const watchdogNoCap = /const idleMs = now - voiceLastEventAt;/.test(src) &&
+      /const limit = \(playing \|\| voiceSpeakActive\) \? 8000 : 15000;/.test(src) &&
+      !/voiceRetryCount < 5/.test(src);
+    // 锚定兜底：连续两次锚不上才按字数比例保守推进（只前进、0.85 折、上限 0.9）
+    const anchorFallback = /voiceMissCount\+\+;/.test(src) && /voiceMissCount = 0;/.test(src) &&
+      /Math\.min\(0\.9, \(normNow\.length \/ srcLenAll\) \* 0\.85\)/.test(src);
+    // 句间豁免：只有真的派发过 speechstart 的实现才启用
+    const gapGrace = /const VOICE_SENTENCE_GAP_SEC = 1\.1;/.test(src) &&
+      /voiceSpeakSeen = true;/.test(src) && /voiceSpeakSeen = false;/.test(src);
+    return envKind && hints && watchdogNoCap && anchorFallback && gapGrace;
+  } catch (e) { return false; }
+})();
+console.log('44) Android 语音覆盖(环境分层/断网文案/看门狗不放弃/锚定兜底/句间豁免):', androidVoice ? '✅' : '❌');
+
+const finalOk = allOk && voiceCardState && androidVoice;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

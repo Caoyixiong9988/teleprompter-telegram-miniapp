@@ -792,6 +792,51 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 ---
 
+### 8.38 Android 语音跟随补齐：句间误停 / 锚定全失败 / 看门狗永久假活 / 内置浏览器无 API（2026-12-02）
+
+**背景**：前十五轮全部在 iPhone 真机与桌面 Chrome 上验证，Android 一直是空白。语音跟随的承诺文案写的是「Android / 桌面」，等于对一个**从未测过的平台**做了承诺。本轮把 Android 当作独立目标平台补齐代码分支、E2E 场景与文案分层。
+
+**Android 与 iOS / 桌面的三个实现差异（不是 bug，是 Web Speech 实现不同）**
+
+| # | 差异 | 直接后果 |
+|---|---|---|
+| 1 | 识别结果以**整句 `isFinal` 批量**到达，句间 `interim` 常常一个字都不出 | 句间没有"新文字"事件 |
+| 2 | `speechend` **每句都派发**（iOS 完全不派发，桌面介于两者之间） | `voiceSpeakActive` 每句翻假，冻结窗口立刻收窄 |
+| 3 | `continuous` 不稳，识别器**周期性 `onend`**（约 30~60 秒一次） | 会话被判"意外结束"，需自动续跑 |
+
+**四个真实缺陷**
+
+| # | 现象 | 根因 |
+|---|---|---|
+| 1 | 用户明明在连续朗读，光标**一顿一顿**（每句停一下再走） | 差异 2 使 `liveWin` 落到 `0.6×1.15+0.1 ≈ 0.79s`；差异 1 使这 0.79 秒内没有任何新文字 → 冻结窗口一过就停步，下一句 `final` 到了才继续 |
+| 2 | 读了一整段**光标纹丝不动**（尤其口语化、同音字多的稿） | `voiceLocateInScript()` 取快照尾部 16 字反向找锚点；Android 中文识别漏字/错字多，整段匹配 `indexOf` 失败返回 `null` → 旧版直接放弃定位，只剩 0.5 秒兜底预滚 |
+| 3 | 读了几分钟后**界面还写"聆听中"，但再开口毫无反应、永不弹卡**（"假活"） | 看门狗写的是 `voiceRetryCount++` + `if (voiceRetryCount < 5)`：`voiceRetryCount` 只在 `startVoiceFollow` 清零。**Android 上安静 8 秒就触发一次**（思考、翻页、喝水），累计 5 次后永久放弃重建，而 `voiceFollowing` 一直是 `true` |
+| 4 | Telegram Android 里点语音按钮，提示"改用 Android Chrome"——用户就在 Android 上，说明不成立 | `renderVoiceUI` 只区分 iOS 与"其他"；Android 内置 WebView **根本没有 `SpeechRecognition` 构造函数**，与 Android Chrome（有、且可用）是两回事 |
+| 5 | 设备无 Google 语音服务（国行 ROM 常见）时报 `network`，界面写"网络错误" | Android 的识别走后端 Google 服务，`network` 是"连不上服务"与"服务不存在"的合并错误码，前端无法区分 |
+
+**修法**
+- **句间豁免**：新增 `voiceSpeakSeen`（本会话是否真的收到过 `speechstart`）与 `VOICE_SENTENCE_GAP_SEC = 1.1`；`speaking` 判定改为 `sinceNew < Math.max(liveWin, gapGrace)`。只放宽不收紧，且**只有实现真的派发过人声事件才启用**——没该事件的实现（iOS）行为完全不变。
+- **锚定兜底**：`voiceMissCount` 连续两次锚不上，才按「已识别归一化字数 / 全文归一化字数 × 0.85，上限 0.9」估算进度；任一锚定成功立即清零。只前进、绝不超过 0.9，保证不会把光标推到末尾提前弹卡。
+- **看门狗去上限**：删掉 `voiceRetryCount < 5`，改为按状态分档节流——`playing || voiceSpeakActive` 时 8 秒、暂停态 15 秒；不再设总次数上限（彻底坏掉的设备最多每 8 秒重建一次，比"永久假活"好）。
+- **环境分层**：新增 `isAndroid()` + `voiceEnvKind()`（`ok` / `ios` / `android-webview` / `no-api`）与 `voiceUnsupportedTip()`，`renderVoiceUI`、`startVoiceFollow`、按钮 `title` 三处共用。Android 内置浏览器的文案明确写"点右上角菜单 → 在 Chrome 中打开"，并给出 ▶ 手动播放的替代路径；**绝不把 iOS 的"去系统设置"文案给 Android**。
+- **断网文案分层**：`voiceErrorText('network')` 在 Android 上返回 `voiceErrNetworkAndroid`，说清"Android 依赖 Google 语音服务，部分机型不提供"，指向桌面 Chrome 或手动播放。
+- 新增 i18n 键 2 个 × 7 语（`voiceAndroidHint`、`voiceErrNetworkAndroid`），键总数 274 → 276。
+
+**通用判据（可直接迁移到任何平台）**
+- **"多久没新事件算停止"这类窗口，必须由实现能力决定，不能拍一个常数**。同一个 0.79 秒，在桌面 Chrome 是"用户停了"，在 Android 是"这句话刚说完、下一句还在路上"。先探测能力（有没有 `speechstart`），再选窗口。
+- **文本锚定是概率性组件，必须有保守兜底**。凡是"匹配失败就什么都不做"的定位逻辑，在识别质量差的设备上等于功能不存在。兜底方案要满足三条：只前进、按比例打折、有硬上限。
+- **任何"重试 N 次后放弃"的看门狗，都要问一句：放弃之后界面还显示正常吗？** 如果显示正常，它就是"假活"，比直接报错更糟。正确形态是永久节流，不是永久放弃。
+- **同一句"不支持"，不同平台要给不同处方**。用户能做的动作不一样（iOS 去系统设置、Android 换浏览器、国产 ROM 换设备），文案不区分等于没提示。
+- **WebView ≠ 浏览器**。Android 内置 WebView 没有 `SpeechRecognition`，Telegram Mini App 正是这一类。产品文案里承诺"Android 支持语音"，实际只有"Android Chrome 打开"才成立——这类差异必须在功能入口处讲清，而不是写进支持矩阵就算完。
+
+**门禁**：单测 168/168、iOS 静态 387/387、i18n 44/44（新增第 44 项 Android 覆盖：环境分层 / 断网文案 / 看门狗无上限 / 锚定兜底 / 句间豁免）、E2E a-layer 36/36（新增 A10 四条）。A10 覆盖：Android Chrome 整句 final + 句间 speechend 不冻结 + `onend` 自动续跑 + 读完弹卡；Android 内置浏览器文案与禁用态；看门狗连做 7 次重建仍能恢复 + 暂停态 15 秒不重建；`network` 文案分层 + 锚定全失败时按字数保守推进。
+
+**E2E 陷阱（记一笔）**：语音用例用 `VOICE_SCRIPT.repeat(n)` 造长稿时，尾部 16 字锚点会**匹配到第一处重复**，`progress` 最多到 `1/n`，永远读不完、不弹卡。测"读完"必须用**内容唯一**的单份稿；测长稿滚动才用 repeat，且不要断言完成态。
+
+**Play / iOS 线复用点**：① Android 原生 `SpeechRecognizer` 的 `onEndOfSpeech` + `onResults` 也是"整句批量"节奏，`onError(ERROR_NO_MATCH)` 对应本文的锚定失败——原生线应直接用 `SpeechRecognizer` 的 `EXTRA_CONFIDENCE` 与分段结果做定位，失败时同样按字数保守推进；② Android 原生识别器同样会在静音后自行结束（`onEndOfSpeech` 后需重新 `startListening`），**必须做无限节流重启**，不能设重试上限；③ 无 GMS 的国行设备在原生线上应走 `SpeechRecognizer.isRecognitionAvailable()` 前置判定，直接隐藏入口而不是报错；④ iOS 线的 `SFSpeechRecognizer.supportsOnDeviceRecognition` 与 `available` 同理——先判定能力再决定是否展示，文案按"去设置 / 换设备 / 用替代方式"三分；⑤ "只前进 + 打折 + 上限"的兜底进度算法与平台无关，可直接移植。
+
+---
+
 ## 9. 相关文档
 
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
