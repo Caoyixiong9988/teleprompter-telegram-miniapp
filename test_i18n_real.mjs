@@ -790,13 +790,27 @@ console.log('43) 完成卡大图/语音收尾/平滑定位(二轮真机bug回归
 const androidVoice = (function () {
   try {
     const src = html;
-    // 环境分层：iOS → 系统设置；Android 内置浏览器 → 换 Chrome；其他 → 通用说明
+    // 环境分层：iOS → 系统设置；Android 内置浏览器 → 换独立浏览器；其他 → 通用说明
     const envKind = /function isAndroid\(\)\{/.test(src) && /function voiceEnvKind\(\)\{/.test(src) &&
-      /if \(speechSupported\(\)\) return 'ok';/.test(src) &&
-      /if \(isIOS\(\)\) return 'ios';/.test(src) &&
-      /if \(isAndroid\(\)\) return 'android-webview';/.test(src) &&
+      /const inTelegram = isTelegramWebApp\(\);/.test(src) &&
+      /if \(isIOS\(\)\) return \(inTelegram \|\| !speechSupported\(\)\) \? 'ios' : 'ok';/.test(src) &&
+      /if \(isAndroid\(\)\) return \(inTelegram \|\| !speechSupported\(\)\) \? 'android-webview' : 'ok';/.test(src) &&
+      /function voiceUsable\(\)\{ return voiceEnvKind\(\) === 'ok'; \}/.test(src) &&
       /function voiceUnsupportedTip\(\)\{/.test(src) && /function showVoiceUnsupportedTip\(\)\{/.test(src) &&
       /voiceBtn\.title = unsupported \? t\(tip\.key\) : t\('voiceTitle'\);/.test(src);
+    // ★ 2026-12-02 真机视频复现：Telegram Android 的 WebView 有 SpeechRecognition 构造函数，
+    //   start() 不报错但永远不出结果。门禁必须用 voiceUsable()，绝不能退回 speechSupported()，
+    //   否则界面「监听中」、光标一动不动（57 秒正文未滚）。
+    const pseudoSupportGuard = /const unsupported = !voiceUsable\(\);/.test(src) &&
+      /if \(!voiceUsable\(\)\)\{/.test(src) &&
+      !/if \(speechSupported\(\)\) return 'ok';/.test(src);
+    // 开启后 6 秒零结果给一次可执行的诊断，而不是无限「等待开口」
+    const noResultHint = /now - voiceStartAt > 6000/.test(src) && /voiceNoResultShown = false;/.test(src) &&
+      langList.every(l => keySets[l].has('voiceStatusNoResult'));
+    // Pro 权益文案不再承诺「Android 可用」（真机上只有桌面 Chrome 能跑）
+    const proCopyFixed = /desktop Chrome only; not available in Telegram/.test(src) &&
+      /音声追従はデスクトップ版 Chrome が必要/.test(src) &&
+      !/语音跟随滚动（Android \/ 桌面）/.test(src);
     // 文案：Android 内置浏览器引导换 Chrome；Android 的 network 错误说清 Google 语音服务依赖
     const hints = /voiceAndroidHint:/.test(src) && /voiceErrNetworkAndroid:/.test(src) &&
       /if \(code === 'network' && isAndroid\(\)\) return t\('voiceErrNetworkAndroid'\);/.test(src) &&
@@ -811,10 +825,11 @@ const androidVoice = (function () {
     // 句间豁免：只有真的派发过 speechstart 的实现才启用
     const gapGrace = /const VOICE_SENTENCE_GAP_SEC = 1\.1;/.test(src) &&
       /voiceSpeakSeen = true;/.test(src) && /voiceSpeakSeen = false;/.test(src);
-    return envKind && hints && watchdogNoCap && anchorFallback && gapGrace;
+    return envKind && pseudoSupportGuard && noResultHint && proCopyFixed &&
+      hints && watchdogNoCap && anchorFallback && gapGrace;
   } catch (e) { return false; }
 })();
-console.log('44) Android 语音覆盖(环境分层/断网文案/看门狗不放弃/锚定兜底/句间豁免):', androidVoice ? '✅' : '❌');
+console.log('44) Android 语音覆盖(伪支持拦截/环境分层/断网文案/看门狗/锚定兜底/句间豁免/权益文案):', androidVoice ? '✅' : '❌');
 
 const finalOk = allOk && voiceCardState && androidVoice;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');

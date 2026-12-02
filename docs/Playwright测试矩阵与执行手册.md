@@ -794,6 +794,8 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 ### 8.38 Android 语音跟随补齐：句间误停 / 锚定全失败 / 看门狗永久假活 / 内置浏览器无 API（2026-12-02）
 
+> ⚠️ **本条被 §8.39 修正**：8.38 的前提「Android 内置 WebView 没有 `SpeechRecognition` 构造函数」是错的——Telegram Android 的 WebView **有构造函数**，只是永远不出结果。8.38 的四条修复（句间豁免、锚定兜底、看门狗去上限、文案分层）仍然有效，但门禁判据已改为「Telegram 内置浏览器一律不可用」，见 §8.39。
+
 **背景**：前十五轮全部在 iPhone 真机与桌面 Chrome 上验证，Android 一直是空白。语音跟随的承诺文案写的是「Android / 桌面」，等于对一个**从未测过的平台**做了承诺。本轮把 Android 当作独立目标平台补齐代码分支、E2E 场景与文案分层。
 
 **Android 与 iOS / 桌面的三个实现差异（不是 bug，是 Web Speech 实现不同）**
@@ -834,6 +836,60 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 **E2E 陷阱（记一笔）**：语音用例用 `VOICE_SCRIPT.repeat(n)` 造长稿时，尾部 16 字锚点会**匹配到第一处重复**，`progress` 最多到 `1/n`，永远读不完、不弹卡。测"读完"必须用**内容唯一**的单份稿；测长稿滚动才用 repeat，且不要断言完成态。
 
 **Play / iOS 线复用点**：① Android 原生 `SpeechRecognizer` 的 `onEndOfSpeech` + `onResults` 也是"整句批量"节奏，`onError(ERROR_NO_MATCH)` 对应本文的锚定失败——原生线应直接用 `SpeechRecognizer` 的 `EXTRA_CONFIDENCE` 与分段结果做定位，失败时同样按字数保守推进；② Android 原生识别器同样会在静音后自行结束（`onEndOfSpeech` 后需重新 `startListening`），**必须做无限节流重启**，不能设重试上限；③ 无 GMS 的国行设备在原生线上应走 `SpeechRecognizer.isRecognitionAvailable()` 前置判定，直接隐藏入口而不是报错；④ iOS 线的 `SFSpeechRecognizer.supportsOnDeviceRecognition` 与 `available` 同理——先判定能力再决定是否展示，文案按"去设置 / 换设备 / 用替代方式"三分；⑤ "只前进 + 打折 + 上限"的兜底进度算法与平台无关，可直接移植。
+
+---
+
+### 8.39 Android 真机复测：语音跟随在 Telegram 内置浏览器里是「假活」（2026-12-02，第十六轮追修）
+
+**现象（用户真机视频，57 秒逐帧）**
+1. 第 12 秒：语音面板显示「监听中 · 正在跟随你的语速」。
+2. 第 22 / 34 / 42 秒：正文**一次都没有滚动**，仍停在开场「天哪，我们居然建立了60个讲稿」，黄块一直在第一个词。
+3. 状态在「监听中」与「已开启，等待你开口朗读」之间反复跳变（说明识别实例被反复重建）。
+4. 第 56 秒关掉面板，整段 57 秒**没有任何卡片**，也没有任何错误提示。
+
+**根因一：Telegram Android 的 WebView 是「伪支持」**
+上一轮（§8.38）的判断前提是错的。实测：Telegram Android 的 WebView 基于 Android System WebView（Chromium），它**确实暴露 `window.SpeechRecognition` / `webkitSpeechRecognition` 构造函数**，`new` 不抛错、`start()` 返回成功、`onstart` 甚至可能触发——但底层没有可用的语音服务，**`onresult` 永远不来**。
+
+而上一轮的判据是 `speechSupported()`（只查构造函数是否存在）：
+- 它返回 `true` → `voiceEnvKind()` 返回 `'ok'` → 按钮可点、面板写「监听中」；
+- 用户读完整段，识别结果为零 → 光标不动、进度为 0、永不弹卡；
+- 8 秒看门狗重建一次（所以状态在「监听中/等待开口」间跳），但重建的还是同一个坏实现。
+
+**根因二：完成判定与静音暂停在最后 2px 赛跑（独立缺陷，影响所有平台）**
+最后一句识别确认到末尾后，光标还要按语速追 1~3 秒，而静音阈值是 2 秒。谁先到：
+- 静音检查先到 → `setPlaying(false)`；
+- 而 loop 的完成判定整块写在 `if (playing)` 里 → 下一帧不再判定 → **「读完」被记成「暂停」**，完成卡永远不弹。
+
+实测复现率 5 次挂 2 次，且完全静默（无错误、无卡）。这是「读完没卡」的第二个根因（第一个是 §8.37 的追赶/冻结互锁）。
+
+**修法**
+- 判据改为**「是否 Telegram 内置浏览器」**，而不是「构造函数是否存在」：
+  ```js
+  function voiceEnvKind(){
+    const inTelegram = isTelegramWebApp();
+    if (isIOS())     return (inTelegram || !speechSupported()) ? 'ios' : 'ok';
+    if (isAndroid()) return (inTelegram || !speechSupported()) ? 'android-webview' : 'ok';
+    return speechSupported() ? 'ok' : 'no-api';
+  }
+  function voiceUsable(){ return voiceEnvKind() === 'ok'; }
+  ```
+  所有门禁（面板文案、按钮 `disabled`、`startVoiceFollow` 入口）统一改用 `voiceUsable()`，**绝不再退回 `speechSupported()`**。
+- 新增「开启后长时间零结果」诊断：6 秒仍无任何识别结果 → 状态栏给一次可执行提示（`voiceStatusNoResult`），不再无限「等待开口」。
+- 静音检查里**完成优先于暂停**：已到末尾 2px 内 + 确认进度 ≥0.85（与 loop 完成态保护同一阈值）+ 未在发声 → 直接钉到末尾交给 loop 计次，绝不先关播放。2px 位移视觉无感。
+- 权益文案如实修正：`proB1` 由「语音跟随滚动（Android / 桌面）」改为「需桌面 Chrome；Telegram 内置浏览器不支持」，`proNote` 同步。**不再对 Android 真机做能力承诺。**
+
+**通用判据（比本轮任何代码都重要）**
+- **「API 存在」不等于「能力可用」。** WebView 常把浏览器的 API 表面暴露出来而底层服务缺失（语音、蓝牙、支付、摄像头都有这类）。凡是「能力探测」，判据必须是**厂商/宿主环境 + 已知能力矩阵**，而不是构造函数存在性。构造函数只能证明「语法上能调用」。
+- **替身测试会掩盖真实环境差异，而且掩盖得很彻底。** 上一轮 A10 四条全绿，因为替身的 `onresult` 永远按预期返回；真机上一个结果都没有。**替身只能验证「逻辑分支」，不能验证「能力可用」**——能力类断言必须来自真机或真实环境清单，测试绿了不代表能用。
+- **任何「条件不满足就什么都不做」的守护分支，必须有用户可见的出口。** 伪支持环境里旧代码既不报错也不出结果，用户 57 秒得不到任何信息。零结果超过阈值就要给可执行的诊断，沉默是最差的失败方式。
+- **状态机的两个写入者必须分优先级。** 「完成」与「暂停」都能关掉播放，但语义相反；谁先执行谁决定结果。凡是两个模块都能改同一个标志，必须显式规定「完成优先」，否则就是一个概率性 bug。
+- **对用户承诺的平台能力，必须在那个平台上实测过。** 文案里写「Android / 桌面」而只在桌面验证，等于把一个未验证的承诺卖给用户；付费权益尤其不能这样。
+
+**门禁**：单测 168/168、iOS 静态 387/387、i18n 44/44（第 44 项新增 `pseudoSupportGuard`：`unsupported = !voiceUsable()`、`startVoiceFollow` 用 `voiceUsable()`、且源码中不得再出现 `if (speechSupported()) return 'ok';`；新增 `noResultHint`、`proCopyFixed`）、E2E a-layer 37/37、A10 五条 ×3 轮全绿。新增用例「Android 真机形态」：构造函数存在（`speechSupported() === true`）+ Telegram 环境 → 必须判 `android-webview`、按钮禁用、`__startTotal === 0`（绝不启动）、误触也不启动。诊断脚本 `output/diag-android-finish.mjs` 连跑 5 次验证完成竞态修复（修前 3/5、修后 5/5）。
+
+**测试陷阱（记一笔）**：A7 有一条历史用例把 UA 覆盖成 iPhone 来复现「iOS 语速爆表」。新判据下 iOS + Telegram 直接走不可用分支，流程起不来、断言全挂。**流程类用例不要顺手改 UA 冒充平台**——平台差异应由专门的平台用例覆盖，流程用例保持中性环境。
+
+**Play / iOS 线复用点**：① 原生线同样存在「API 可用但服务缺失」：Android `SpeechRecognizer.isRecognitionAvailable()` 只说明有服务，`createSpeechRecognizer()` 后仍可能永远收不到 `onResults`（无 GMS / 服务被禁）；iOS `SFSpeechRecognizer(locale:)` 非 nil 也不代表 `isAvailable == true`。三步判定缺一不可：**能力可用 → 启动成功 → 首结果超时兜底**。② 「零结果超时」必须给用户可见提示，原生线同理（3~6 秒无 `onResults` 就提示检查麦克风/服务）。③ **完成优先于暂停**这条状态机规则与平台无关，原生播放器同样会遇到「追到末尾」与「静音暂停」竞争。④ 上架前把「语音跟随」在目标机型（含无 GMS 的国行 Android）列入真机验收清单，不要只在模拟器/替身上过。
 
 ---
 

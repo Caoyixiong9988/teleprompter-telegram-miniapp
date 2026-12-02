@@ -19,22 +19,26 @@ async function boot(page, opts = {}) {
     window.__canShare = true;
     window.__shareReject = null;
 
-    window.Telegram = {
-      WebApp: {
-        initData: o.initData ?? 'test-init-data',
-        initDataUnsafe: {
-          user: { first_name: 'Tester', last_name: '' },
-          start_param: o.startParam ?? '',
+    // o.telegram === false：模拟「在独立浏览器里直接打开本页」（没有 Telegram SDK），
+    // 用于 Android Chrome 可用路径；默认注入 Telegram 替身模拟 Mini App 内环境。
+    if (o.telegram !== false) {
+      window.Telegram = {
+        WebApp: {
+          initData: o.initData ?? 'test-init-data',
+          initDataUnsafe: {
+            user: { first_name: 'Tester', last_name: '' },
+            start_param: o.startParam ?? '',
+          },
+          ready() {},
+          expand() {},
+          setHeaderColor() {},
+          setBackgroundColor() {},
+          openTelegramLink(u) { window.__tgLinks.push(String(u)); },
+          switchInlineQuery() {},
+          showConfirm(msg, cb) { window.__confirmMsg = msg; if (typeof cb === 'function') cb(true); },
         },
-        ready() {},
-        expand() {},
-        setHeaderColor() {},
-        setBackgroundColor() {},
-        openTelegramLink(u) { window.__tgLinks.push(String(u)); },
-        switchInlineQuery() {},
-        showConfirm(msg, cb) { window.__confirmMsg = msg; if (typeof cb === 'function') cb(true); },
-      },
-    };
+      };
+    }
 
     // 下载：记录 <a download> 点击，不真的落盘
     const origAnchorClick = HTMLAnchorElement.prototype.click;
@@ -841,10 +845,11 @@ test('A7 语音跟随：首启即见高亮、按真实语速推进；「完成�
     state.scripts = [{ id: 'v12', title: '稿', content: s, updatedAt: Date.now() }];
     state.activeId = 'v12';
     loadActiveIntoEditor(); // 讲稿内容必须真正落到编辑器 DOM：词元/行模型按 DOM 测量
-    Object.defineProperty(navigator, 'userAgent', {
-      configurable: true,
-      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1',
-    });
+    /* ★ 2026-12-02 真机第十六轮追修：这里原本把 UA 覆盖成 iPhone 来复现"iOS 语速爆表"。
+       但现在的契约是「Telegram 内置浏览器（含 iOS）一律不可用语音」——iOS + Telegram 会
+       直接走 voiceUnsupportedTip 分支，按钮禁用，流程根本起不来，断言全挂。
+       本用例要验的是**流程**（首启即高亮 / 按语速走 / 二次仍可启动弹卡），与平台无关，
+       所以保持桌面 UA（voiceEnvKind === 'ok'）；iOS 不支持由 A7「iOS 只提示不可用」专门覆盖。 */
   }, VOICE_SCRIPT);
   await page.click('#btnVoice');
   await page.click('#btnVoiceToggle');
@@ -1060,7 +1065,8 @@ async function bootAndroid(browser, ua, opts) {
 }
 
 test('A10 Android Chrome：整句 final 批量到达 + 句间 speechend 不冻结 + 识别器 onend 自动续跑（2026-12-02 第十六轮）', async ({ browser }) => {
-  const { context, page } = await bootAndroid(browser, ANDROID_UA, { speech: true });
+  // telegram:false —— 只有「独立浏览器」才可能真支持；Mini App 内一律不可用（见下一条用例）
+  const { context, page } = await bootAndroid(browser, ANDROID_UA, { speech: true, telegram: false });
   await page.evaluate((s) => {
     state.isPro = true; state.finishCard = true; state.reads = 0;
     state.displayName = '安卓用户';
@@ -1115,7 +1121,49 @@ test('A10 Android Chrome：整句 final 批量到达 + 句间 speechend 不冻�
   await context.close();
 });
 
-test('A10 Android 内置浏览器（Telegram Mini App）：提示换 Chrome、不引导升级、按钮禁用（2026-12-02 第十六轮）', async ({ browser }) => {
+test('A10 Android 真机形态：Telegram 内置浏览器有 SpeechRecognition 构造函数但永不产结果 → 必须判不可用（2026-12-02 真机视频复现）', async ({ browser }) => {
+  // 真机实测（Telegram Android）正是这个形态：speechSupported() 为 true、start() 不抛错、
+  // onstart 也可能触发，但 onresult 永远不来 → 旧判定放行，界面一直「监听中」、
+  // 57 秒正文一次没滚、永不弹卡。判据必须看「是否 Telegram 内置浏览器」而不是构造函数。
+  const { context, page } = await bootAndroid(browser, ANDROID_UA, { speech: true, telegram: true });
+
+  const env = await page.evaluate(() => ({
+    supported: speechSupported(),        // 构造函数存在 = true（这正是坑）
+    inTg: isTelegramWebApp(),
+    kind: voiceEnvKind(),
+    usable: voiceUsable(),
+  }));
+  expect(env.supported).toBe(true);
+  expect(env.inTg).toBe(true);
+  expect(env.kind).toBe('android-webview');
+  expect(env.usable).toBe(false);
+
+  await page.click('#btnVoice');
+  const r = await page.evaluate(() => ({
+    unsVisible: !document.getElementById('voiceUnsupportedBox').hidden,
+    text: document.getElementById('voiceUnsupportedBox').textContent,
+    want: t('voiceAndroidHint'),
+    disabled: document.getElementById('btnVoiceToggle').disabled,
+    starts: window.__startTotal || 0,
+    proHidden: document.getElementById('proSheet').classList.contains('hidden'),
+    need: document.getElementById('voiceNeed').textContent,
+    wantNeed: t('voiceStatusUnsupported'),
+  }));
+  expect(r.unsVisible).toBe(true);
+  expect(r.text).toBe(r.want);
+  expect(r.disabled).toBe(true);
+  expect(r.starts).toBe(0);            // 绝不启动识别器（否则就是「假活」）
+  expect(r.proHidden).toBe(true);
+  expect(r.need).toBe(r.wantNeed);
+
+  // 误触（绕过 disabled）也不得启动
+  await page.evaluate(() => document.getElementById('btnVoiceToggle').click());
+  expect(await page.evaluate(() => voiceFollowing)).toBe(false);
+  expect(await page.evaluate(() => window.__startTotal || 0)).toBe(0);
+  await context.close();
+});
+
+test('A10 Android 内置浏览器（无 Web Speech API）：提示换浏览器、不引导升级、按钮禁用（2026-12-02 第十六轮）', async ({ browser }) => {
   const { context, page } = await bootAndroid(browser, ANDROID_WEBVIEW_UA, { speech: false });
 
   expect(await page.evaluate(() => ({ android: isAndroid(), ios: isIOS(), kind: voiceEnvKind() })))
@@ -1194,7 +1242,7 @@ test('A10 看门狗：Android 长静默多次重建仍能恢复（旧版 5 次�
 });
 
 test('A10 Android：network 错误说清 Google 语音服务依赖；识别整段锚不上讲稿时按字数保守推进（2026-12-02 第十六轮）', async ({ browser }) => {
-  const { context, page } = await bootAndroid(browser, ANDROID_UA, { speech: true });
+  const { context, page } = await bootAndroid(browser, ANDROID_UA, { speech: true, telegram: false });
   await page.evaluate((s) => {
     state.isPro = true; state.finishCard = true; state.reads = 0;
     state.scripts = [{ id: 'a4', title: '稿', content: s, updatedAt: Date.now() }];

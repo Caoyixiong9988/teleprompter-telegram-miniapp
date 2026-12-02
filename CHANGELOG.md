@@ -8,6 +8,15 @@
 
 ---
 
+## 2026-12-02 · fix — 真机第十六轮追修：Telegram 内置浏览器是「假活」，语音判据改为环境而非构造函数（第六十四轮）
+
+- **改了什么**：① 语音可用性判据从「有没有 `SpeechRecognition` 构造函数」改为「**是不是 Telegram 内置浏览器**」：`voiceEnvKind()` 引入 `isTelegramWebApp()` 判定，新增 `voiceUsable()`，面板文案 / 按钮禁用 / `startVoiceFollow` 入口全部统一用它；② 新增「开启后 6 秒零识别结果」诊断提示（`voiceStatusNoResult`），不再无限显示「等待开口」；③ 静音检查改为**完成优先于暂停**：已到末尾 2px 内且确认进度 ≥0.85 时钉到末尾、交给 loop 计次，绝不先把播放关掉；④ `proB1` / `proNote` 七语改为「需桌面 Chrome；Telegram 内置浏览器不支持」，不再对 Android 真机承诺语音跟随；⑤ i18n 新增 1 键 × 7 语，277 键。
+- **为什么**：真机视频（57 秒）显示语音跟随完全不工作——正文一次没滚、状态在「监听中 / 等待开口」间跳、读完没有任何卡片。根因是 Telegram Android 的 WebView **确实暴露 `SpeechRecognition` 构造函数**，`new` 不报错、`start()` 返回成功，但底层没有语音服务，**`onresult` 永远不产生**。上一轮只看构造函数存在性，于是判成「支持」→ 界面写「监听中」→ 用户读完整段光标不动。另外逐帧诊断还发现一个独立缺陷：最后 2px 与 2 秒静音赛跑时静音先赢，把「读完」记成「暂停」，完成卡永不弹出（5 次挂 2 次）。
+- **怎么验证**：门禁全绿（单测 168/168、iOS 静态 387/387、i18n 44/44、E2E a-layer 37/37、A10 五条 ×3 轮全绿）。新增 E2E「Android 真机形态」：构造函数存在 + Telegram 环境 → 必须判 `android-webview`、按钮禁用、`__startTotal === 0`（绝不启动）、误触也不启动。诊断脚本 `output/diag-android-finish.mjs` 修前 3/5、修后 5/5。
+- **涉及文件**：`index.html`、`e2e/a-layer.spec.mjs`、`test_i18n_real.mjs`、`p3-payments/test-checkout.mjs`、`p8-import/test-import.mjs`、`p9-quota/test-quota.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.39（并在 §8.38 顶部标注被修正）。
+
+---
+
 ## 2026-12-02 · fix — Android 语音跟随补齐：句间不误停 / 锚定全失败兜底 / 看门狗不再永久假活（第六十三轮）
 
 - **改了什么**：① **句间换气豁免**——新增 `voiceSpeakSeen` + `VOICE_SENTENCE_GAP_SEC = 1.1`，`speaking` 改为 `sinceNew < max(liveWin, gapGrace)`，只对该实现真的派发过 `speechstart` 时生效；② **锚定兜底**——`voiceMissCount` 连续两次锚不上讲稿时，按「已识别字数 / 全文归一化字数 × 0.85，上限 0.9」保守推进，只前进，任一锚定成功立即清零；③ **看门狗去上限**——删掉 `voiceRetryCount < 5` 的永久放弃，改为播放态 8 秒、暂停态 15 秒的分档节流，可无限重建；④ **环境分层**——新增 `isAndroid()` / `voiceEnvKind()` / `voiceUnsupportedTip()`，Android 内置浏览器（Telegram Mini App）单独提示"换 Chrome 打开"，不再复用 iOS 的"去系统设置"；⑤ **断网文案分层**——Android 的 `network` 错误改为说清"依赖 Google 语音服务，部分机型不提供"；⑥ 新增 i18n 键 2 个 × 7 语，键总数 274 → 276。

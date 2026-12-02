@@ -799,7 +799,7 @@
       <div class="field">
         <label data-i18n="proBenefitsTitle">Pro 权益</label>
         <ul class="pro-list">
-          <li data-i18n="proB1">语音跟随滚动（Android / 桌面）</li>
+          <li data-i18n="proB1">语音跟随滚动（桌面 Chrome）</li>
           <li data-i18n="proB2">去水印 · 高清导出完成卡</li>
           <li data-i18n="proB3">跨设备云同步讲稿</li>
           <li data-i18n="proB4">遥控器 / 远程预览</li>
@@ -1166,7 +1166,7 @@ const I18N = {
   proPerYear:"/年",
   proYearSave:"省 2 个月",
   proBenefitsTitle:"Pro 权益",
-  proB1:'语音跟随滚动：文字跟着你的语速走，停顿即暂停（Android / 桌面）',
+  proB1:"语音跟随滚动：文字跟着你的语速走，停顿即暂停（需桌面 Chrome；Telegram 内置浏览器不支持）",
   proB2:'导出无水印高清成片卡',
   proB3:'讲稿跨设备云同步',
   proB4:'双设备遥控：用手机控制另一台设备上的提词',
@@ -1177,7 +1177,7 @@ const I18N = {
   proF2:"镜像显示、本地 3 个讲稿",
   proF3:"带水印完成卡",
   proRefund:'14 天无理由退款：购买后 14 天内可申请全额退还 Stars。',
-  proNote:'价格以 Telegram Stars 结算；Pro 为按周期解锁，到期后不自动续费，可随时手动续期。云同步默认关闭，由你主动开启；开启后讲稿会保存到服务器，以便在其他设备取回。部分功能依赖设备能力（如语音跟随需 Android 或桌面浏览器）。',
+  proNote:'价格以 Telegram Stars 结算；Pro 为按周期解锁，到期后不自动续费，可随时手动续期。云同步默认关闭，由你主动开启；开启后讲稿会保存到服务器，以便在其他设备取回。部分功能依赖设备能力（如语音跟随需桌面 Chrome，Telegram 内置浏览器不支持）。',
   proCta:"升级 Pro",
   proCtaSoon:"Pro 即将上线，敬请期待",
   payNoBackend:"支付服务尚未配置，请稍后再试",
@@ -1220,7 +1220,8 @@ const I18N = {
   voiceStatusUnsupported:"当前环境不支持语音识别",
   voiceIosHint:"当前浏览器没有语音识别能力。iPhone / iPad 请先在系统设置里允许麦克风与语音识别，再重新进入 Mini App 尝试；若仍提示不可用，可换桌面 Chrome。其余功能不受影响。",
   voiceUnsupportedHint:"你的浏览器不支持语音识别（Web Speech API）。请改用 Android Chrome 或桌面 Chrome；其余功能不受影响。",
-  voiceAndroidHint:"Telegram 内置浏览器不提供语音识别。请点右上角菜单，选择在 Chrome 中打开本页，再开启语音跟随；也可以先用 ▶ 手动播放，其余功能不受影响。",
+  voiceAndroidHint:"语音跟随在 Telegram 内置浏览器里无法工作——内置浏览器不提供语音识别服务。请改用电脑上的 Chrome 打开本工具，或直接用 ▶ 手动播放；其余功能不受影响。",
+  voiceStatusNoResult:"已开启，但没有收到任何语音。请确认已允许麦克风权限；若在 Telegram 内置浏览器中，语音跟随不可用，请改用桌面 Chrome 或 ▶ 手动播放。",
   voiceErrNetworkAndroid:"语音识别服务连接失败。Android 的语音识别依赖 Google 语音服务，部分机型（如无 Google 服务的国行手机）不提供该能力；可改用桌面 Chrome，或用 ▶ 手动播放。",
   voiceStatusLabel:"状态"
  },
@@ -1434,7 +1435,7 @@ const I18N = {
   proPerYear:"/yr",
   proYearSave:"2 months free",
   proBenefitsTitle:"Pro benefits",
-  proB1:'Voice-follow scrolling: the text keeps pace with your speech and pauses when you do (Android / desktop)',
+  proB1:"Voice-follow scrolling: the text keeps pace with your speech and pauses when you do (desktop Chrome only; not available in Telegram’s in-app browser)",
   proB2:'Watermark-free high-resolution card export',
   proB3:'Cloud sync for scripts across devices',
   proB4:'Two-device remote: control the prompter from your phone',
@@ -1445,7 +1446,7 @@ const I18N = {
   proF2:"Mirror mode, 3 local scripts",
   proF3:"Watermarked result card",
   proRefund:'14-day refund: request a full Stars refund within 14 days of purchase, no reason needed.',
-  proNote:'Prices are settled in Telegram Stars. Pro unlocks features for the period you pay for; it does not auto-renew, and you can renew manually at any time. Cloud Sync is off by default and only turns on when you enable it; once on, scripts are stored on our servers so you can retrieve them on your other devices. Some features depend on your device (voice-follow needs Android or a desktop browser).',
+  proNote:'Prices are settled in Telegram Stars. Pro unlocks features for the period you pay for; it does not auto-renew, and you can renew manually at any time. Cloud Sync is off by default and only turns on when you enable it; once on, scripts are stored on our servers so you can retrieve them on your other devices. Some features depend on your device (voice-follow needs desktop Chrome; Telegram’s in-app browser is not supported).',
   proCta:"Upgrade to Pro",
   proCtaSoon:"Pro is coming soon",
   payNoBackend:"Payments are not configured yet. Please try again later",
@@ -1488,7 +1489,8 @@ const I18N = {
   voiceStatusUnsupported:"Speech recognition not supported here",
   voiceIosHint:"Speech recognition is unavailable in this browser. On iPhone / iPad, allow Microphone and Speech Recognition in system settings, then reopen the Mini App; if it still fails, try desktop Chrome. Other features are unaffected.",
   voiceUnsupportedHint:"Your browser does not support speech recognition (Web Speech API). Use Android Chrome or desktop Chrome instead; all other features are unaffected.",
-  voiceAndroidHint:"Voice recognition is not available in the in-app browser. Open this page in Chrome (top-right menu → open in browser), then turn on voice follow; you can also use ▶ manual playback — other features are unaffected.",
+  voiceAndroidHint:"Voice follow cannot work in Telegram’s in-app browser because it does not provide speech recognition. Open the tool in Chrome on a computer, or use ▶ manual playback; other features are unaffected.",
+  voiceStatusNoResult:"Voice follow is on but no speech has been detected. Make sure microphone access is allowed; in Telegram’s in-app browser voice follow cannot work — use desktop Chrome or ▶ manual playback.",
   voiceErrNetworkAndroid:"Could not reach the speech recognition service. On Android it relies on Google speech services, which some devices do not provide; try desktop Chrome, or use ▶ manual playback.",
   voiceStatusLabel:"Status"
  },
@@ -1715,7 +1717,7 @@ const I18N = {
   proPerYear:'/Jahr',
   proYearSave:'2 Monate gespart',
   proBenefitsTitle:'Pro-Vorteile',
-  proB1:'Sprachgeführte Wiedergabe: Der Text folgt deinem Tempo, bei Pausen hält er an (Android / Desktop)',
+  proB1:"Sprachgeführte Wiedergabe: Der Text folgt deinem Tempo, bei Pausen hält er an (nur Chrome am Desktop; im integrierten Browser von Telegram nicht verfügbar)",
   proB2:'Wasserzeichenfreie HD-Karte exportieren',
   proB3:'Skripte geräteübergreifend in der Cloud synchronisieren',
   proB4:'Fernsteuerung mit zwei Geräten: Vorlesung vom Handy aus steuern',
@@ -1726,7 +1728,7 @@ const I18N = {
   proF2:'Spiegelanzeige, 3 lokale Skripte',
   proF3:'Karte mit Wasserzeichen',
   proRefund:'14 Tage ohne Begründung: Innerhalb von 14 Tagen nach dem Kauf kannst du alle Stars zurückerstatten lassen.',
-  proNote:'Preise in Telegram Stars; Pro wird für einen Zeitraum freigeschaltet und verlängert sich nicht automatisch – eine manuelle Verlängerung ist jederzeit möglich. Cloud-Sync ist standardmäßig aus und muss von dir aktiviert werden; danach werden Skripte auf dem Server gespeichert, um sie auf anderen Geräten abzurufen. Einige Funktionen hängen vom Gerät ab (Sprachführung benötigt Android oder einen Desktop-Browser).',
+  proNote:'Preise in Telegram Stars; Pro wird für einen Zeitraum freigeschaltet und verlängert sich nicht automatisch – eine manuelle Verlängerung ist jederzeit möglich. Cloud-Sync ist standardmäßig aus und muss von dir aktiviert werden; danach werden Skripte auf dem Server gespeichert, um sie auf anderen Geräten abzurufen. Einige Funktionen hängen vom Gerät ab (Sprachführung benötigt Chrome am Desktop; der integrierte Browser von Telegram wird nicht unterstützt).',
   proCta:'Pro holen',
   proCtaSoon:'Pro startet bald – bleib dran',
   payNoBackend:'Zahlungsdienst noch nicht konfiguriert, bitte später erneut versuchen',
@@ -1769,7 +1771,8 @@ const I18N = {
   voiceStatusUnsupported:'Spracherkennung wird in dieser Umgebung nicht unterstützt',
   voiceIosHint:'Spracherkennung ist in diesem Browser nicht verfügbar. Erlaube auf iPhone / iPad Mikrofon und Spracherkennung in den Systemeinstellungen und öffne die Mini App erneut; falls es weiterhin scheitert, nutze Chrome am Desktop. Alle anderen Funktionen sind nicht betroffen.',
   voiceUnsupportedHint:'Dein Browser unterstützt keine Spracherkennung (Web Speech API). Nutze Chrome unter Android oder am Desktop; alle anderen Funktionen sind nicht betroffen.',
-  voiceAndroidHint:'Im integrierten Browser ist keine Spracherkennung verfügbar. Öffne diese Seite in Chrome (Menü oben rechts → im Browser öffnen) und starte dann die Sprachführung; alternativ kannst du ▶ zur manuellen Wiedergabe nutzen. Andere Funktionen sind nicht betroffen.',
+  voiceAndroidHint:"Sprachführung funktioniert im integrierten Browser von Telegram nicht, weil er keine Spracherkennung bereitstellt. Öffne das Tool in Chrome am Computer oder nutze ▶ zur manuellen Wiedergabe. Andere Funktionen sind nicht betroffen.",
+  voiceStatusNoResult:"Sprachführung ist aktiv, aber es wurde keine Sprache erkannt. Prüfe die Mikrofonfreigabe; im integrierten Browser von Telegram funktioniert sie nicht – nutze Chrome am Computer oder ▶.",
   voiceErrNetworkAndroid:'Der Spracherkennungsdienst ist nicht erreichbar. Unter Android hängt er an den Google-Sprachdiensten, die manche Geräte nicht anbieten; nutze Chrome am Desktop oder ▶ zur manuellen Wiedergabe.',
   voiceStatusLabel:'Status',
  },
@@ -1996,7 +1999,7 @@ const I18N = {
   proPerYear:'/an',
   proYearSave:'2 mois offerts',
   proBenefitsTitle:'Avantages Pro',
-  proB1:'Défilement guidé par la voix : le texte suit votre rythme et s’arrête quand vous pausez (Android / ordinateur)',
+  proB1:"Défilement guidé par la voix : le texte suit votre rythme et s’arrête quand vous pausez (Chrome sur ordinateur uniquement ; indisponible dans le navigateur intégré de Telegram)",
   proB2:'Exporter une carte HD sans filigrane',
   proB3:'Synchroniser vos scripts entre appareils via le cloud',
   proB4:'Télécommande à deux appareils : pilotez la lecture depuis votre téléphone',
@@ -2007,7 +2010,7 @@ const I18N = {
   proF2:'Affichage miroir, 3 scripts locaux',
   proF3:'Carte avec filigrane',
   proRefund:'14 jours sans justification : dans les 14 jours suivant l’achat, vous pouvez demander le remboursement intégral des Stars.',
-  proNote:'Les prix sont facturés en Telegram Stars ; Pro est débloqué pour une période donnée, sans renouvellement automatique, et peut être renouvelé manuellement à tout moment. La synchronisation cloud est désactivée par défaut et doit être activée par vous ; une fois activée, vos scripts sont enregistrés sur le serveur afin d’être récupérés sur d’autres appareils. Certaines fonctions dépendent de l’appareil (le défilement guidé par la voix nécessite Android ou un navigateur de bureau).',
+  proNote:'Les prix sont facturés en Telegram Stars ; Pro est débloqué pour une période donnée, sans renouvellement automatique, et peut être renouvelé manuellement à tout moment. La synchronisation cloud est désactivée par défaut et doit être activée par vous ; une fois activée, vos scripts sont enregistrés sur le serveur afin d’être récupérés sur d’autres appareils. Certaines fonctions dépendent de l’appareil (le défilement guidé par la voix nécessite Chrome sur ordinateur ; le navigateur intégré de Telegram n’est pas pris en charge).',
   proCta:'Passer à Pro',
   proCtaSoon:'Pro arrive bientôt, restez à l’écoute',
   payNoBackend:'Service de paiement non configuré, veuillez réessayer plus tard',
@@ -2050,7 +2053,8 @@ const I18N = {
   voiceStatusUnsupported:'La reconnaissance vocale n’est pas prise en charge dans cet environnement',
   voiceIosHint:'La reconnaissance vocale n’est pas disponible dans ce navigateur. Sur iPhone / iPad, autorisez le micro et la reconnaissance vocale dans les réglages système, puis rouvrez la Mini App ; si cela échoue encore, essayez Chrome sur ordinateur. Les autres fonctions ne sont pas affectées.',
   voiceUnsupportedHint:'Votre navigateur ne prend pas en charge la reconnaissance vocale (Web Speech API). Utilisez Chrome sur Android ou sur ordinateur ; les autres fonctions ne sont pas affectées.',
-  voiceAndroidHint:'La reconnaissance vocale n’est pas disponible dans le navigateur intégré. Ouvrez cette page dans Chrome (menu en haut à droite → ouvrir dans le navigateur), puis activez le suivi vocal ; vous pouvez aussi utiliser ▶ pour la lecture manuelle. Les autres fonctions ne sont pas affectées.',
+  voiceAndroidHint:"Le suivi vocal ne peut pas fonctionner dans le navigateur intégré de Telegram, qui ne fournit pas la reconnaissance vocale. Ouvrez l’outil dans Chrome sur ordinateur, ou utilisez ▶ pour la lecture manuelle. Les autres fonctions ne sont pas affectées.",
+  voiceStatusNoResult:"Le suivi vocal est actif mais aucune parole n’a été détectée. Vérifiez l’autorisation du micro ; dans le navigateur intégré de Telegram, il ne fonctionne pas — utilisez Chrome sur ordinateur ou ▶.",
   voiceErrNetworkAndroid:'Impossible de joindre le service de reconnaissance vocale. Sous Android, il dépend des services vocaux Google, que certains appareils ne proposent pas ; essayez Chrome sur ordinateur ou ▶ pour la lecture manuelle.',
   voiceStatusLabel:'Statut',
  },
@@ -2264,7 +2268,7 @@ const I18N = {
   proPerYear:"/年",
   proYearSave:"2 か月分お得",
   proBenefitsTitle:"Pro の特典",
-  proB1:'音声追従スクロール：話す速さに合わせて進み、止めれば止まる（Android / デスクトップ）',
+  proB1:"音声追従スクロール：話す速さに合わせて進み、止めれば止まる（デスクトップ Chrome のみ。Telegram のアプリ内ブラウザでは利用できません）",
   proB2:'ウォーターマークなしの高画質カード書き出し',
   proB3:'原稿の端末間クラウド同期',
   proB4:'2台リモート操作：スマホから別端末のプロンプターを操作',
@@ -2275,7 +2279,7 @@ const I18N = {
   proF2:"ミラー表示、ローカル原稿 3 件",
   proF3:"透かし入り結果カード",
   proRefund:'14 日間返金保証：購入から 14 日以内であれば理由を問わず全額返金を申請できます。',
-  proNote:'料金は Telegram Stars で決済されます。Pro は購入した期間のみ機能を解放し、自動更新はありません（いつでも手動で更新できます）。クラウド同期は初期状態でオフで、ご自身で有効にした場合のみ動作します。有効にすると原稿がサーバーに保存され、他の端末で取得できます。一部機能は端末に依存します（音声追従は Android またはデスクトップ版ブラウザが必要）。',
+  proNote:'料金は Telegram Stars で決済されます。Pro は購入した期間のみ機能を解放し、自動更新はありません（いつでも手動で更新できます）。クラウド同期は初期状態でオフで、ご自身で有効にした場合のみ動作します。有効にすると原稿がサーバーに保存され、他の端末で取得できます。一部機能は端末に依存します（音声追従はデスクトップ版 Chrome が必要。Telegram のアプリ内ブラウザは非対応）。',
   proCta:"Pro にアップグレード",
   proCtaSoon:"Pro は近日公開予定です",
   payNoBackend:"決済サービスが未設定です。しばらくしてからお試しください",
@@ -2318,7 +2322,8 @@ const I18N = {
   voiceStatusUnsupported:"この環境では音声認識に対応していません",
   voiceIosHint:"このブラウザでは音声認識が利用できません。iPhone / iPad ではシステム設定でマイクと音声認識を許可してから Mini App を開き直してください。それでも使えない場合はデスクトップ Chrome をお試しください。他の機能には影響しません。",
   voiceUnsupportedHint:"お使いのブラウザは音声認識（Web Speech API）に対応していません。Android Chrome かデスクトップ Chrome をお使いください。他の機能は影響を受けません。",
-  voiceAndroidHint:"アプリ内ブラウザでは音声認識を利用できません。右上のメニューから Chrome でこのページを開き、音声追従をオンにしてください。▶ の手動再生も使えます。他の機能は影響を受けません。",
+  voiceAndroidHint:"Telegram のアプリ内ブラウザは音声認識を提供しないため、音声追従は動作しません。パソコンの Chrome でこのツールを開くか、▶ の手動再生をご利用ください。他の機能は影響を受けません。",
+  voiceStatusNoResult:"音声追従はオンですが、音声を検出できません。マイクの許可を確認してください。Telegram のアプリ内ブラウザでは動作しないため、パソコンの Chrome か ▶ をお使いください。",
   voiceErrNetworkAndroid:"音声認識サービスに接続できませんでした。Android では Google の音声サービスに依存しており、一部の端末では提供されていません。デスクトップ Chrome か ▶ の手動再生をお使いください。",
   voiceStatusLabel:"状態"
  },
@@ -2532,7 +2537,7 @@ const I18N = {
   proPerYear:"/년",
   proYearSave:"2개월 무료",
   proBenefitsTitle:"Pro 혜택",
-  proB1:'음성 추적 스크롤: 말하는 속도에 맞춰 진행되고 멈추면 멈춥니다 (Android / 데스크톱)',
+  proB1:"음성 추적 스크롤: 말하는 속도에 맞춰 진행되고 멈추면 멈춥니다 (데스크톱 Chrome 전용, Telegram 인앱 브라우저에서는 사용 불가)",
   proB2:'워터마크 없는 고화질 카드 내보내기',
   proB3:'대본 기기 간 클라우드 동기화',
   proB4:'2대 원격 제어: 휴대폰으로 다른 기기의 프롬프터 조작',
@@ -2543,7 +2548,7 @@ const I18N = {
   proF2:"미러 모드, 로컬 대본 3개",
   proF3:"워터마크 포함 결과 카드",
   proRefund:'14일 환불 보장: 구매 후 14일 이내에 이유 없이 전액 환불을 요청할 수 있습니다.',
-  proNote:'가격은 Telegram Stars로 결제됩니다. Pro는 결제한 기간 동안 기능을 열어 주며 자동 갱신되지 않습니다(언제든 직접 갱신 가능). 클라우드 동기화는 기본적으로 꺼져 있으며 사용자가 직접 켤 때만 작동합니다. 켜면 대본이 서버에 저장되어 다른 기기에서 불러올 수 있습니다. 일부 기능은 기기에 따라 달라집니다(음성 추적은 Android 또는 데스크톱 브라우저 필요).',
+  proNote:'가격은 Telegram Stars로 결제됩니다. Pro는 결제한 기간 동안 기능을 열어 주며 자동 갱신되지 않습니다(언제든 직접 갱신 가능). 클라우드 동기화는 기본적으로 꺼져 있으며 사용자가 직접 켤 때만 작동합니다. 켜면 대본이 서버에 저장되어 다른 기기에서 불러올 수 있습니다. 일부 기능은 기기에 따라 달라집니다(음성 추적은 데스크톱 Chrome 필요, Telegram 인앱 브라우저는 미지원).',
   proCta:"Pro 업그레이드",
   proCtaSoon:"Pro 곧 출시 예정",
   payNoBackend:"결제 서비스가 아직 설정되지 않았습니다. 나중에 다시 시도해 주세요",
@@ -2586,7 +2591,8 @@ const I18N = {
   voiceStatusUnsupported:"현재 환경에서 음성 인식을 지원하지 않습니다",
   voiceIosHint:"이 브라우저에서는 음성 인식을 사용할 수 없습니다. iPhone / iPad라면 시스템 설정에서 마이크와 음성 인식을 허용한 뒤 Mini App을 다시 열어 주세요. 그래도 안 되면 데스크톱 Chrome을 사용해 주세요. 다른 기능은 영향을 받지 않습니다.",
   voiceUnsupportedHint:"브라우저가 음성 인식(Web Speech API)을 지원하지 않습니다. Android Chrome이나 데스크톱 Chrome을 사용해 주세요. 다른 기능은 영향을 받지 않습니다.",
-  voiceAndroidHint:"인앱 브라우저에서는 음성 인식을 사용할 수 없습니다. 오른쪽 위 메뉴에서 Chrome으로 이 페이지를 연 뒤 음성 추적을 켜 주세요. ▶ 수동 재생도 사용할 수 있으며 다른 기능은 영향을 받지 않습니다.",
+  voiceAndroidHint:"Telegram 인앱 브라우저는 음성 인식을 제공하지 않아 음성 추적이 동작하지 않습니다. 컴퓨터의 Chrome에서 이 도구를 열거나 ▶ 수동 재생을 사용해 주세요. 다른 기능은 영향을 받지 않습니다.",
+  voiceStatusNoResult:"음성 추적이 켜져 있지만 음성이 감지되지 않습니다. 마이크 권한을 확인해 주세요. Telegram 인앱 브라우저에서는 동작하지 않으므로 컴퓨터의 Chrome이나 ▶을 사용해 주세요.",
   voiceErrNetworkAndroid:"음성 인식 서비스에 연결하지 못했습니다. Android에서는 Google 음성 서비스에 의존하며 일부 기기에서는 제공되지 않습니다. 데스크톱 Chrome이나 ▶ 수동 재생을 사용해 주세요.",
   voiceStatusLabel:"상태"
  },
@@ -2800,7 +2806,7 @@ const I18N = {
   proPerYear:"/год",
   proYearSave:"выгода 2 месяца",
   proBenefitsTitle:"Что входит в Pro",
-  proB1:'Прокрутка за голосом: текст идёт в темпе вашей речи и останавливается, когда вы молчите (Android / компьютер)',
+  proB1:"Прокрутка за голосом: текст идёт в темпе вашей речи и останавливается, когда вы молчите (только Chrome на компьютере; во встроенном браузере Telegram недоступна)",
   proB2:'Экспорт карточки в высоком качестве без водяного знака',
   proB3:'Облачная синхронизация сценариев между устройствами',
   proB4:'Пульт с двух устройств: управляйте суфлёром с телефона',
@@ -2811,7 +2817,7 @@ const I18N = {
   proF2:"Зеркальный режим, до 3 сценариев локально",
   proF3:"Итоговая карточка с водяным знаком",
   proRefund:'Возврат в течение 14 дней: полный возврат Stars по запросу, без объяснения причин.',
-  proNote:'Цены рассчитываются в Telegram Stars. Pro открывает функции на оплаченный период, автопродления нет — продлить можно вручную в любой момент. Облачная синхронизация по умолчанию выключена и работает только после того, как вы включите её сами. После включения сценарии сохраняются на сервере, чтобы их можно было открыть на других устройствах. Некоторые функции зависят от устройства (для прокрутки за голосом нужен Android или браузер на компьютере).',
+  proNote:'Цены рассчитываются в Telegram Stars. Pro открывает функции на оплаченный период, автопродления нет — продлить можно вручную в любой момент. Облачная синхронизация по умолчанию выключена и работает только после того, как вы включите её сами. После включения сценарии сохраняются на сервере, чтобы их можно было открыть на других устройствах. Некоторые функции зависят от устройства (для прокрутки за голосом нужен Chrome на компьютере; встроенный браузер Telegram не поддерживается).',
   proCta:"Перейти на Pro",
   proCtaSoon:"Pro скоро появится",
   payNoBackend:"Платежи ещё не настроены. Попробуйте позже",
@@ -2854,7 +2860,8 @@ const I18N = {
   voiceStatusUnsupported:"Распознавание речи здесь не поддерживается",
   voiceIosHint:"В этом браузере распознавание речи недоступно. На iPhone / iPad разрешите доступ к микрофону и распознаванию речи в системных настройках и снова откройте Mini App. Если не поможет, попробуйте Chrome на компьютере. Остальные функции работают.",
   voiceUnsupportedHint:"Ваш браузер не поддерживает распознавание речи (Web Speech API). Используйте Android Chrome или Chrome на компьютере; остальные функции работают.",
-  voiceAndroidHint:"Во встроенном браузере распознавание речи недоступно. Откройте эту страницу в Chrome (меню справа вверху → открыть в браузере) и включите голосовое сопровождение; можно также использовать ▶ для ручного воспроизведения. Остальные функции работают.",
+  voiceAndroidHint:"Во встроенном браузере Telegram голосовое сопровождение не работает: он не предоставляет распознавание речи. Откройте инструмент в Chrome на компьютере или используйте ▶ для ручного воспроизведения. Остальные функции работают.",
+  voiceStatusNoResult:"Голосовое сопровождение включено, но речь не распознаётся. Проверьте доступ к микрофону; во встроенном браузере Telegram оно не работает — используйте Chrome на компьютере или ▶.",
   voiceErrNetworkAndroid:"Не удалось связаться со службой распознавания речи. В Android она зависит от служб Google, которые есть не на всех устройствах; используйте Chrome на компьютере или ▶ для ручного воспроизведения.",
   voiceStatusLabel:"Статус"
  },
@@ -4468,6 +4475,7 @@ let voiceSpeakBaseY = 0;   // 检测到人声那一刻的阅读头位置：预�
 let voiceSpeakSeen = false;      // 本会话是否收到过 speechstart（该实现是否支持人声事件）
 const VOICE_SENTENCE_GAP_SEC = 1.1; // 句间换气豁免：有 speechend 的实现，间隙不判停读
 let voiceMissCount = 0;          // 连续「识别文字无法锚定讲稿」次数（Android 错字/漏字高发）
+let voiceNoResultShown = false;  // 「开启后长时间零结果」的诊断提示是否已提示过（只提示一次）
 const VOICE_LEAD_SEC = 0.45;
 const VOICE_PREROLL_SEC = 1.2;
 const VOICE_PREROLL_MULT = 1.35; // 预滚按 1.35× 默认语速起跑：宁可略快被识别校正，也不要慢半拍
@@ -5588,18 +5596,27 @@ function isAndroid(){
   return /Android/i.test(navigator.userAgent || '');
 }
 /* 语音环境分类：决定「不支持」时给哪一种说明，而不是笼统一句「不支持」。
-   - 'ok'             桌面 Chrome / Edge、Android Chrome（有 Google 语音服务）
-   - 'ios'            iPhone / iPad 的 Safari 与 WKWebView（含 Telegram iOS 内置浏览器）
-   - 'android-webview' Android 内置 WebView（Telegram Android Mini App 就是这一类）
-   - 'no-api'         其他（Firefox、桌面 Safari、旧内核）
-   注意：Android WebView 与 Chrome 的 UA 都含 "Android"，唯一可靠区分是 SpeechRecognition
-   是否存在——WebView 里该构造函数根本不存在，所以放在 speechSupported() 之后判断。 */
+   - 'ok'              独立浏览器里的真支持（桌面 Chrome / Edge、Android Chrome）
+   - 'ios'             iPhone / iPad 的 Safari 与 WKWebView
+   - 'android-webview' Android 内置 WebView（Telegram Android Mini App 即此类）
+   - 'no-api'          其他（Firefox、桌面 Safari、旧内核）
+
+   ★ 2026-12-02 真机第十六轮追修（关键教训）：
+   Telegram Android 的 WebView 基于 Android System WebView（Chromium），它**确实暴露了
+   window.SpeechRecognition / webkitSpeechRecognition 构造函数**，start() 不抛错、
+   onstart 也可能触发，但底层没有可用的语音服务，**永远不产生 onresult**。
+   只看「构造函数是否存在」会把它判成支持 → 界面写「监听中」、光标一动不动、
+   57 秒读完一张卡都没有（真机视频逐帧确认：正文一次没滚）。
+   所以判据改为：Telegram 内置浏览器（iOS / Android）一律不可用，
+   只有真正独立的浏览器才走进语音跟随。 */
 function voiceEnvKind(){
-  if (speechSupported()) return 'ok';
-  if (isIOS()) return 'ios';
-  if (isAndroid()) return 'android-webview';
-  return 'no-api';
+  const inTelegram = isTelegramWebApp();
+  if (isIOS()) return (inTelegram || !speechSupported()) ? 'ios' : 'ok';
+  if (isAndroid()) return (inTelegram || !speechSupported()) ? 'android-webview' : 'ok';
+  return speechSupported() ? 'ok' : 'no-api';
 }
+// 「能不能真的用」= 环境分类为 ok。所有门禁/按钮/启动判断都必须用它，不能用 speechSupported()。
+function voiceUsable(){ return voiceEnvKind() === 'ok'; }
 function voiceLangCode(){
   return ({ zh:'zh-CN', en:'en-US', ja:'ja-JP', ko:'ko-KR', ru:'ru-RU' })[curLang] || 'en-US';
 }
@@ -5684,7 +5701,9 @@ function renderVoiceUI(){
   if (unsBox) unsBox.hidden = true;
   // 关键顺序：设备不支持优先于 Pro 门禁。iOS / Android WebView 的免费用户不该被引导
   // 去付费解锁一个根本用不了的功能。
-  const unsupported = !speechSupported();
+  // ★ 必须用 voiceUsable() 而不是 speechSupported()：Telegram Android 的 WebView
+  //   有构造函数但永远不出结果（真机视频确认），用后者会把「假支持」当成可用。
+  const unsupported = !voiceUsable();
   const tip = unsupported ? voiceUnsupportedTip() : null;
   if (need){
     if (unsupported){
@@ -5890,7 +5909,16 @@ function voiceSilenceCheck(){
   }
   // 关键修复：还没收到过任何识别结果时不判静音。否则权限/网络失败、或用户
   // 还没开口的 1.2 秒里就会被 pause，页面刚动一下就停回原位，表现为"完全没跟随"。
-  if (!voiceHasResult) return;
+  // ★ 真机第十六轮追修：但「长时间一个结果都没有」必须给用户看得见的解释。
+  //   伪支持环境（有构造函数、底层无语音服务）里旧版只会一直写「等待开口」，
+  //   用户等 1 分钟也不知道哪里错了（真机视频：57 秒正文未动，界面却显示监听中）。
+  if (!voiceHasResult){
+    if (voiceStartAt > 0 && now - voiceStartAt > 6000 && !voiceNoResultShown){
+      voiceNoResultShown = true;
+      setVoiceStatus(t('voiceStatusNoResult'));
+    }
+    return;
+  }
   // ★ 十五轮：speechstart/speechend 明确告知「正在发声」时不判停顿——识别没出字
   //   可能是网络/批处理延迟，不代表用户停了（旧版 2 秒就 pause，读慢一点就被打断）。
   //   但 speechend 事件在个别实现里可能不派发：发声标记超过 3 秒没有任何新文字就强制解除，
@@ -5902,14 +5930,27 @@ function voiceSilenceCheck(){
     // 用户看到的又是"静止不动"（2026-12-01 真机反馈）。
     const endY = readEndContentY();
     if (voiceTargetProgress > 0 && endY > 0 && readHeadContentY < voiceTargetProgress * endY - 2) return;
+    /* ★ 2026-12-02 真机第十六轮追修（偶发「读完不弹卡」的第二个根因）：
+       最后一句识别确认到末尾后，光标还要按语速追 1~3 秒；而静音阈值是 2 秒。
+       两者赛跑时，静音检查会先把手播放关掉（setPlaying(false)），
+       而 loop 的完成判定整块写在 `if (playing)` 里 → 下一帧根本不再判定 →
+       「读完」被记成「暂停」，完成卡永远不弹（实测 5 次挂 2 次，静默且无错误）。
+       判据：已到末尾 2px 内 + 确认进度 ≥0.85（loop 的完成态保护同一阈值）→ 直接钉到
+       末尾交给 loop 计次，这里绝不先关播放。2px 的位移视觉无感。 */
+    if (voiceProgressRatio >= 0.85 && !voiceSpeakActive && endY > 0 && readHeadContentY >= endY - 2){
+      readHeadContentY = endY;
+      return;
+    }
     setPlaying(false, true); // 语音停顿等同手动暂停，高亮定格在当前词
     setVoiceStatus(t('voiceStatusPaused'));
   }
 }
 function startVoiceFollow(){
   // 设备不支持时绝不弹升级会员界面：iOS / Android WebView / 无 Web Speech API 的设备
-  // 先给可用性说明（按环境分层：iOS 去系统设置，Android 内置浏览器换 Chrome）。
-  if (!speechSupported()){
+  // 先给可用性说明（按环境分层：iOS 去系统设置，Android 内置浏览器换独立浏览器）。
+  // ★ voiceUsable() 包含「Telegram 内置浏览器一律不可用」——Android WebView 有构造函数
+  //   但永远不出结果，若这里放行，用户会看到「聆听中」却一个字都不动。
+  if (!voiceUsable()){
     renderVoiceUI();
     showVoiceUnsupportedTip();
     return;
@@ -5944,6 +5985,7 @@ function startVoiceFollow(){
   voiceSpeakBaseY = 0;
   voiceSpeakSeen = false;
   voiceMissCount = 0;
+  voiceNoResultShown = false;
   voicePlanTargetY = null;
   voicePlanSpeed = 0;
   const tip = document.getElementById('voiceTip');
@@ -6078,7 +6120,7 @@ function stopVoiceFollow(keepStatus){
   voiceRatePx = 0; voiceLastUnits = 0; voiceLastResultAt = 0; voiceStartAt = 0; voiceLastEventAt = 0;
   voiceMicStartAt = 0; voiceLastNorm = ''; voiceBatchSec = 0.6; voiceSnapToProg = null;
   voiceSpeakActive = false; voiceSpeakStartAt = 0; voiceSpeakBaseY = 0;
-  voiceSpeakSeen = false; voiceMissCount = 0;
+  voiceSpeakSeen = false; voiceMissCount = 0; voiceNoResultShown = false;
   voicePlanTargetY = null; voicePlanSpeed = 0;
   setPlaying(false);
   // 致命错误停止时保留错误提示，用户关面板再打开仍看得到原因
