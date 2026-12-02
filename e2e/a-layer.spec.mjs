@@ -1335,6 +1335,12 @@ async function bootCloud(browser, opts = {}) {
       if (String(url).indexOf('/api/asr') >= 0) {
         const body = JSON.parse(opts.body || '{}');
         window.__asrUploads.push({ audioLen: (body.audio || '').length, lang: body.lang, initData: body.initData });
+        const seq = window.__asrUploads.length; // 第几次上传（1-based）
+        // 二十轮：按序注入「可恢复失败」(429 限流) 与「硬错误」(403 验签失败)
+        if (o.asrFailTimes && seq <= o.asrFailTimes)
+          return new Response(JSON.stringify({ ok: false, reason: 'rate_limited' }), { status: 429, headers: { 'content-type': 'application/json' } });
+        if (o.asrHardFail)
+          return new Response(JSON.stringify({ ok: false, reason: 'invalid_init_data' }), { status: 403, headers: { 'content-type': 'application/json' } });
         // 十九轮：模拟 Whisper 推理 + 网络往返延迟，验证「首批文字到达前光标不静止」
         if (o.asrDelay) await new Promise(function(r){ setTimeout(r, o.asrDelay); });
         const text = (o.asrTexts || [])[window.__asrUploads.length - 1];
@@ -1419,7 +1425,7 @@ test('A11 云端 ASR：录音分片上传 /api/asr，转写文本驱动光标前
   await context.close();
 });
 
-test('A11 云端 ASR 失败降级：权限拒绝 / 转写失败都明确停止，不留「监听中」假活（2026-12-02）', async ({ browser }) => {
+test('A11 云端 ASR 失败降级：权限拒绝 / 硬错误明确停止，软失败保持会话（2026-12-03 二十轮改语义）', async ({ browser }) => {
   // 1) 麦克风权限拒绝
   {
     const { context, page } = await bootCloud(browser, { denyMic: true });
@@ -1436,9 +1442,12 @@ test('A11 云端 ASR 失败降级：权限拒绝 / 转写失败都明确停止�
     expect(r.status).toMatch(/麦克风|Microphone/);
     await context.close();
   }
-  // 2) 转写接口失败
+  /* 2) 转写接口【硬错误】（403 验签失败）：重试也不会好，必须立即停止、不留假活。
+        ★ 二十轮：429 / 502 / 网络抖动已改判为【可恢复】——单片失败只跳过、保持跟读，
+          否则 4s/片 × 60s 撞限流就会把用户踢回「未开始」菜单（真机第二三次突然中断）。
+          软失败不打断会话由 A15 单独覆盖；这里只守住硬错误仍会停。 */
   {
-    const { context, page } = await bootCloud(browser, { asrFail: true });
+    const { context, page } = await bootCloud(browser, { asrHardFail: true });
     await page.evaluate(() => { curLang = 'zh'; state.isPro = true; });
     await page.click('#btnVoice');
     await page.click('#btnVoiceToggle');
@@ -1878,5 +1887,81 @@ test('A14 十九轮：批间隔中音频能量维持前瞻，静音后即时停�
   expect(h3).toBeGreaterThanOrEqual(h2.head - 0.5);
   await page.waitForTimeout(400);
   expect(await page.evaluate(() => readHeadContentY)).toBeLessThanOrEqual(h3 + 0.5);
+  await context.close();
+});
+
+/* ================= A15. 云端 ASR 真机第二十轮（2026-12-03） =================
+   ① 仍落后朗读三秒：光标巡游速率被 ASR 估算/80px 上限压到用户设定速度的一半以下
+   ② 第二三次突然中断、弹回「开启语音跟随」菜单：单片 429 被当成会话失败
+   新增替身选项 asrFailTimes（前 N 片 429）/ asrHardFail（403 验签失败）。 */
+test('A15 二十轮：云端巡游速率尊重用户设定速度 110px/s，不再被 ASR 估算压住', async ({ browser }) => {
+  // 首批转写延迟 6s：测量窗口内必定仍处于预滚段（targetProgress=0）
+  const { context, page } = await bootCloudScript(browser, {
+    asrTexts: ['天哪我们居然建立了六十个讲稿'], asrDelay: 6000,
+  });
+  await page.evaluate(() => { state.speedUnit = 'px'; state.speedPx = 110; });
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing), { timeout: 5000 }).toBe(true);
+  const h1 = await page.evaluate(() => readHeadContentY);
+  await page.waitForTimeout(600);
+  const h2 = await page.evaluate(() => ({
+    head: readHeadContentY, target: voiceTargetProgress,
+    rate0: voiceRatePx > 0 ? voiceRatePx : voiceDefaultRatePx(readEndContentY()),
+  }));
+  expect(h2.target).toBe(0); // 仍在预滚段，排除跟随段前瞻
+  // 旧版按 rate0(≈50px/s) 走 0.6s ≈ 30px；新版按用户 110px/s ≈ 66px
+  expect(h2.head - h1, '预滚速率应取用户设定速度，而非被 Whisper 延迟污染的 ASR 估算').toBeGreaterThan(h2.rate0 * 0.6 * 1.2);
+  await context.close();
+});
+
+test('A15 二十轮：单片 429 限流失败不中断会话、不弹回「开启语音跟随」菜单', async ({ browser }) => {
+  const { context, page } = await bootCloudScript(browser, {
+    asrTexts: ['', '', '天哪我们居然建立了六十个讲稿'], asrFailTimes: 2,
+  });
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing), { timeout: 5000 }).toBe(true);
+  // 等过前两片 429（1.2s / 5.2s）+ 第三片成功（9.2s）
+  await expect.poll(() => page.evaluate(() => window.__asrUploads.length), { timeout: 15000 }).toBeGreaterThanOrEqual(3);
+  const s = await page.evaluate(() => ({
+    following: voiceFollowing,
+    minimized: document.getElementById('voiceSheet').classList.contains('minimized'),
+    status: document.getElementById('voiceStatus').textContent,
+    softFail: voiceCloudSoftFail,
+    target: voiceTargetProgress,
+  }));
+  expect(s.following, '429 是单片可恢复失败，不得踢出会话').toBe(true);
+  expect(s.minimized, '不得恢复完整面板弹回「未开始」菜单').toBe(true);
+  expect(s.status).not.toContain('云端语音连接失败');
+  expect(s.softFail, '第三片成功后应清零连续失败计数').toBe(0);
+  expect(s.target, '后续成功片仍应正常推进锚点').toBeGreaterThan(0);
+  await context.close();
+});
+
+test('A15 二十轮：硬错误（403 验签失败）仍立即停止会话，不被软失败逻辑放过', async ({ browser }) => {
+  const { context, page } = await bootCloudScript(browser, { asrHardFail: true });
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => window.__asrUploads.length), { timeout: 5000 }).toBeGreaterThanOrEqual(1);
+  await expect.poll(() => page.evaluate(() => voiceFollowing), { timeout: 5000 }).toBe(false);
+  await context.close();
+});
+
+test('A15 二十轮：18 秒零结果看门狗只给非致命提示，不再弹回菜单', async ({ browser }) => {
+  const { context, page } = await bootCloudScript(browser, { asrTexts: ['天哪我们居然建立了六十个讲稿'] });
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing), { timeout: 5000 }).toBe(true);
+  const r = await page.evaluate(() => {
+    voiceStartAt = Date.now() - 20000;
+    voiceHasResult = false;
+    voiceNoResultShown = false;
+    voiceSilenceCheck();
+    return {
+      following: voiceFollowing,
+      minimized: document.getElementById('voiceSheet').classList.contains('minimized'),
+      status: document.getElementById('voiceStatus').textContent,
+    };
+  });
+  expect(r.following, '零结果不得 stopVoiceFollow').toBe(true);
+  expect(r.minimized, '零结果不得弹回完整面板').toBe(true);
+  expect(r.status).not.toContain('云端语音连接失败');
   await context.close();
 });

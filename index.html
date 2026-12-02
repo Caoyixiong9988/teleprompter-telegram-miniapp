@@ -4540,6 +4540,8 @@ let voiceCloudChunkTimer = null;  // 定时切片
 let voiceCloudText = '';          // 累计转写文本（作为 snapshot 喂给锚定）
 let voiceCloudBusy = false;       // 当前分片上传中，避免并发打乱时序
 let voiceCloudSession = 0;        // 云端会话令牌（与 voiceSessionId 同步，防迟到结果）
+let voiceCloudSoftFail = 0;       // 连续「可恢复失败」计数（429/502/网络抖动）：不打断会话，累计过多才停
+const VOICE_CLOUD_SOFT_FAIL_MAX = 12; // 连续失败上限（约 1 分钟），防无限静默假活
 const VOICE_CLOUD_SLICE_MS = 4000; // 常规切片：兼顾延迟(<5s)与 Whisper 上下文
 /* ★ 2026-12-02 真机第十七轮（启动慢）：首片固定用 1.2 秒，不再等满 4 秒。
    旧版首片 4s + 上传/Whisper 1~3s = 用户读完 5~7 秒光标才动。首片短切把首个锚点
@@ -4604,8 +4606,25 @@ const VOICE_LEAD_SEC = 0.45;
    十七轮为修「停读位置错」把云端前瞻归零、光标严格锚在滞后锚点 → 全程慢半拍。
    这里恢复「基准补偿 Δ + 距上批时间」的前瞻：capY 每帧按语速增长，既保证连续移动，
    又恰好抵消固有滞后；停读时前瞻归零（见 loop ③）。
-   ★ 唯一可调旋钮：真机若仍偏慢/偏快，只调这一个数（单位秒），不要动其它运动参数。 */
-const VOICE_CLOUD_LAG_SEC = 2.4;
+   ★ 唯一可调旋钮：真机若仍偏慢/偏快，只调这一个数（单位秒），不要动其它运动参数。
+   ★ 二十轮（2026-12-03 真机复测）：2.4 时用户仍报「落后三秒」→ 提到 3.0。
+     根因不只是数值：补偿量 = rate × Δ，而 rate 被 ASR 估算/80px 上限压到用户
+     设定速度（110px/s）的一半以下，Δ 再准也被同比稀释（见 loop ③ 的 rate 修正）。 */
+const VOICE_CLOUD_LAG_SEC = 3.0;
+/* ★ 二十轮：云端巡航速率的可信基准 = 用户手动设定的播放速度。
+   voiceRatePx 由「识别文字增量 / 结果到达间隔」估算，间隔混入 Whisper 推理+往返
+   （首片仅 1.2s 音频却除以 ~4s 墙钟），voiceDefaultRatePx 又硬上限 80px/s，
+   两者都把光标压到用户朗读速度的一半以下 → 落后线性累积、Δ 补偿也随之缩水。
+   用户设定速度是已知量（真机录屏 110 像素/秒），取它作下限；260 上限防跑飞。 */
+const VOICE_CLOUD_RATE_MAX_PX = 260;
+/* ★ 二十轮安全网：rate 提到用户设定速度后，Δ×rate 的绝对补偿量变大。
+   若 Whisper 长时间不返回/漏字严重，锚点会滞后过多，光标可能一路冲到文末。
+   限定「相对已确认锚点最多领先全文 35%」，正常跟随不受影响（实测 Δ 秒行程远小于此）。 */
+const VOICE_CLOUD_MAX_LEAD_RATIO = 0.35;
+/* ★ 二十轮：前瞻保持窗口与「停读判定」窗口必须分开。
+   中文朗读句间换气常达 1.5~2s，900ms 静音就把前瞻（含 Δ）归零 = 把补偿吐回去，
+   每停一次多欠一段；停读判定仍需 900ms 的灵敏度（十八轮真机已验证），不能放宽。 */
+const VOICE_CLOUD_LOOKAHEAD_HOLD_MS = 2200;
 const VOICE_PREROLL_SEC = 1.2;
 const VOICE_PREROLL_MULT = 1.35; // 预滚按 1.35× 默认语速起跑：宁可略快被识别校正，也不要慢半拍
 const VOICE_BASE_WPM = 150;     // 基准语速（en/ko/ru 按词计）；zh/ja 按字计，基准另算
@@ -5414,6 +5433,19 @@ function loop(ts){
         const nowMs = Date.now();
         const safeDt = Math.min(0.1, Math.max(0, dt));
         const rate0 = voiceRatePx > 0 ? voiceRatePx : voiceDefaultRatePx(vEnd);
+        /* ★ 二十轮真机（仍落后三秒）：云端巡游速率改以【用户设定的播放速度】为下限。
+           voiceRatePx 由「识别文字增量 / 结果到达间隔」估算，分母混入 Whisper 推理+往返
+           （首片只 1.2s 音频却除以 ~4s 墙钟），voiceDefaultRatePx 又硬上限 80px/s；
+           真机用户设 110 像素/秒，光标却按 ~44px/s 走 → 速度差 2.5 倍，落后线性累积，
+           且 Δ×rate 的补偿量被同比稀释。用户设定速度是唯一已知可信基准；
+           ASR 估算仅在高于用户速度时保留（快速朗读者），上限 260px/s 防跑飞。
+           本地 Web Speech 完全不变（rate === rate0）。 */
+        const userRate = state.speedUnit === 'px'
+          ? state.speedPx
+          : (state.speedCpm / 60) * measureCharWidth(state.fontSize);
+        const rate = voiceIsCloud()
+          ? Math.max(rate0, Math.min(VOICE_CLOUD_RATE_MAX_PX, Math.max(VOICE_MIN_PX, userRate * (remoteSpeedMul || 1))))
+          : rate0;
         if (voiceSnapToProg != null){
           // ① 首个识别结果：预滚位置 vs 真实识别位置，做一次校准。
           //    ★ 十五轮：只允许【向前】校准。识别位置落在预滚后面时原地等识别追上来，
@@ -5421,7 +5453,7 @@ function loop(ts){
           //      speechstart 起算 + 上限收紧，正常不会跑太远。
           const snapPx = voiceSnapToProg * vEnd;
           if (Math.abs(snapPx - readHeadContentY) <= 1) voiceSnapToProg = null;
-          else if (snapPx > readHeadContentY) step = voiceStepToward(snapPx, rate0, safeDt, 0.3, 2);
+          else if (snapPx > readHeadContentY) step = voiceStepToward(snapPx, rate, safeDt, 0.3, 2);
           else voiceSnapToProg = null; // 识别落后：保持原地，等目标自己追上来
         } else if (voiceTargetProgress <= 0){
           // ② 预滚：首个识别结果未到（真机常晚 1~2 秒）时先跑，让光标与开口同步。
@@ -5441,9 +5473,10 @@ function loop(ts){
             const capSec = voiceSpeakActive ? VOICE_PREROLL_SEC
               : (cloud ? (VOICE_CLOUD_LAG_SEC + VOICE_CLOUD_FIRST_SLICE_MS / 1000 + 2) : 0.5);
             const originY = voiceSpeakActive ? voiceSpeakBaseY : 0;
-            const preRate = rate0 * (cloud ? 1 : VOICE_PREROLL_MULT);
+            const preRate = rate * (cloud ? 1 : VOICE_PREROLL_MULT);
             const elapsed = Math.min(capSec, Math.max(0, (nowMs - preBase) / 1000));
-            const want = Math.min(vEnd, originY + preRate * elapsed);
+            const want = Math.min(vEnd, originY + preRate * elapsed,
+              cloud ? vEnd * VOICE_CLOUD_MAX_LEAD_RATIO : vEnd);
             const d0 = want - readHeadContentY;
             if (d0 > 0.05) step = Math.min(d0, preRate * safeDt);
           }
@@ -5470,8 +5503,11 @@ function loop(ts){
              两批之间 3 秒 speaking=false → capY 退化成 targetY（前瞻被关掉）→ 走走停停。
              改用上一轮已真机验证的【麦克风实时音量】判定：有人声就持续前瞻；
              读不到能量（meterReady=false）时降级为「整个批间隔都算在读」，绝不劣化。 */
+          /* ★ 二十轮：前瞻保持窗口（2200ms）与停读判定窗口（900ms）解耦。
+             中文句间换气常 1.5~2s，旧版 900ms 静音就把整个前瞻（含 Δ）关掉；
+             停读灵敏度仍由 voiceSilenceCheck 的 900ms 保证，两者互不干扰。 */
           const meterLive = isCloudFollow && voiceAudioMeterReady &&
-            (nowMs - voiceAudioLoudAt) < VOICE_AUDIO_QUIET_MS;
+            (nowMs - voiceAudioLoudAt) < VOICE_CLOUD_LOOKAHEAD_HOLD_MS;
           const speaking = isCloudFollow
             ? (meterLive || (!voiceAudioMeterReady && sinceNew < VOICE_CLOUD_SLICE_MS / 1000 + 1))
             : (voiceSpeakActive || sinceNew < Math.max(liveWin, gapGrace));
@@ -5487,9 +5523,16 @@ function loop(ts){
              前瞻归零、capY=targetY，而光标已领先锚点，只前进不回退的硬约束让它
              停在【实时停读位置】，位置反而更准。本地 Web Speech 完全不变。 */
           const leadSec = isCloudFollow
-            ? (VOICE_CLOUD_LAG_SEC + Math.min(VOICE_CLOUD_SLICE_MS / 1000, sinceNew))
+            ? (VOICE_CLOUD_LAG_SEC + (speaking ? Math.min(VOICE_CLOUD_SLICE_MS / 1000, sinceNew) : 0))
             : (VOICE_LEAD_SEC + Math.min(2.0, sinceNew));
-          const capY = speaking ? Math.min(vEnd, targetY + rate0 * leadSec) : targetY;
+          /* ★ 二十轮：云端 Δ 是【会话级固有滞后补偿】，必须恒定存在。
+             旧版 speaking=false 时 capY 直接退回 targetY（滞后锚点）= 把已补偿的位置
+             吐回去；中文朗读每次换气 0.9~2s 就丢一次补偿，欠账累积成 3 秒落后。
+             现在只让「距上批时间的增量」随 speaking 开关，Δ 基准永不归零。
+             停读时 voiceSilenceCheck 会 setPlaying(false)，loop 整段不执行，光标仍立即停住。 */
+          const capY = isCloudFollow
+            ? Math.min(vEnd, targetY + rate * leadSec, targetY + vEnd * VOICE_CLOUD_MAX_LEAD_RATIO)
+            : (speaking ? Math.min(vEnd, targetY + rate0 * leadSec) : targetY);
           if (capY > readHeadContentY + 0.05){
             /* ★ 2026-12-02 真机第十八轮（忽快忽慢 / 停几秒跳一段）：
                云端每 4 秒才出一批文字，旧版 voiceStepToward 的 sec=0.35 会把
@@ -5498,7 +5541,7 @@ function loop(ts){
                作收敛时间：4 秒的文字量用 4 秒匀速走完，恰好在下批到达时走到，
                视觉上连续跟随、速度恒定。mul=1.0 去掉保底冲刺倍率。
                本地 Web Speech 结果按句高频到达，保持 0.35/1.5 不变。 */
-            if (voiceIsCloud()) step = voiceStepToward(capY, rate0, safeDt, VOICE_CLOUD_SLICE_MS / 1000, 1.0);
+            if (voiceIsCloud()) step = voiceStepToward(capY, rate, safeDt, VOICE_CLOUD_SLICE_MS / 1000, 1.0);
             else step = voiceStepToward(capY, rate0, safeDt, 0.35, 1.5);
           }
           else voicePlanTargetY = null; // 已在目标之前：清掉定速计划，下次重新起速
@@ -6162,8 +6205,11 @@ function voiceSilenceCheck(){
     const noResultMs = voiceIsCloud() ? 18000 : 6000;
     if (voiceStartAt > 0 && now - voiceStartAt > noResultMs && !voiceNoResultShown){
       voiceNoResultShown = true;
-      setVoiceStatus(voiceIsCloud() ? t('voiceCloudErr') : t('voiceStatusNoResult'));
-      if (voiceIsCloud()) stopVoiceFollow(true);
+      /* ★ 二十轮：云端「零结果」多因限流/网络慢/首片慢，旧版直接 stopVoiceFollow(true)
+         会把用户踢回「未开始」菜单（真机第二三次中断的第二条触发路径）。
+         改为只给非致命提示、保持跟读：预滚巡航仍按用户速度前进，后续片成功即自动恢复；
+         真的一直失败由 rec.onstop 的 VOICE_CLOUD_SOFT_FAIL_MAX 收口。 */
+      setVoiceStatus(voiceIsCloud() ? t('voiceCloudConnecting') : t('voiceStatusNoResult'));
     }
     return;
   }
@@ -6482,6 +6528,7 @@ async function startCloudVoice(session){
     try {
       const text = await voiceCloudTranscribe(session, blob, (window.__asrLang || ''));
       if (session !== voiceSessionId || !voiceFollowing) return;
+      voiceCloudSoftFail = 0; // 服务恢复：清掉连续可恢复失败计数
       if (text){
         /* ★ 十七轮：Whisper 在静音片上偶尔把上一句再输出一遍。旧版无脑累加会让
            snapshot 一直"变化"，停读计时被反复刷新，且字数比例兜底把光标越推越远。
@@ -6496,9 +6543,27 @@ async function startCloudVoice(session){
       }
     } catch (e){
       if (session !== voiceSessionId || !voiceFollowing) return;
-      // 转写失败：明确提示并停止（不留假活）。网络类错误给可重试提示。
-      showVoiceError('network');
-      stopVoiceFollow(true);
+      const msg = String((e && e.message) || e);
+      /* ★ 2026-12-03 真机第二十轮（第二三次语音跟随突然中断、弹回「开启语音跟随」菜单）：
+         旧版把【单片】转写失败当成【会话】失败，任何错误都 stopVoiceFollow(true)。
+         而 /api/asr 是 4s/片、后端限流 12 次/60s → 第 12 片（≈48s）必撞 429；
+         滑动窗口还跨多次测试累积，第二三次刚开始就撞 → 用户被踢回「未开始」面板
+         （真机录屏 72s 明确显示「云端语音连接失败：请检查网络后重试，或改用手动播放」）。
+         改为分层：可恢复错误（429 / 5xx / 网络抖动 / Whisper 偶发失败）只跳过本片、
+         保持跟读；只有验签、AI 未配置、音频编码等硬错误才停会话。
+         连续失败上限（约 1 分钟）防无限静默假活；期间状态用「正在连接云端识别」。 */
+      // 硬错误白名单：验签/配置/请求体/音频规格问题（重试也不会好）才停会话；
+      // 其余一律视为可恢复（429 限流、5xx、Whisper 偶发失败、网络抖动、空音频片）。
+      const hard = /asr_http_401|asr_http_403|asr_invalid_init_data|asr_initData_required|asr_ai_not_configured|asr_method_not_post|asr_bad_body|asr_audio_required|asr_audio_too_large|asr_audio_too_short|asr_bad_audio_encoding|asr_http_413/i.test(msg);
+      if (!hard){
+        voiceCloudSoftFail++;
+        if (voiceCloudSoftFail === 1) setVoiceStatus(t('voiceCloudConnecting'));
+        if (voiceCloudSoftFail >= VOICE_CLOUD_SOFT_FAIL_MAX){
+          showVoiceError('network'); stopVoiceFollow(true);
+        }
+      } else {
+        showVoiceError('network'); stopVoiceFollow(true);
+      }
     } finally {
       voiceCloudBusy = false;
     }
@@ -6576,6 +6641,7 @@ function startVoiceFollow(){
   voiceMissCount = 0;
   voiceNoResultShown = false;
   voiceCloudAnchorIdx = 0; // 云端局部锚定从讲稿开头重新起算
+  voiceCloudSoftFail = 0;  // 每次会话独立计数，跨会话不累积（二十轮）
   voicePlanTargetY = null;
   voicePlanSpeed = 0;
   const tip = document.getElementById('voiceTip');
@@ -6726,6 +6792,7 @@ function stopVoiceFollow(keepStatus){
   voiceSpeakActive = false; voiceSpeakStartAt = 0; voiceSpeakBaseY = 0;
   voiceSpeakSeen = false; voiceMissCount = 0; voiceNoResultShown = false;
   voiceCloudAnchorIdx = 0;
+  voiceCloudSoftFail = 0;
   voicePlanTargetY = null; voicePlanSpeed = 0;
   setPlaying(false);
   // ★ 十八轮：停止后恢复完整面板，用户能看到状态/错误/重新授权入口

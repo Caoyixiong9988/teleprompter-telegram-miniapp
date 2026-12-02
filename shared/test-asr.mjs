@@ -105,15 +105,17 @@ test('ASR7) Whisper 失败降级 502，detail 截断', async () => {
   assert.equal((await r.json()).reason, 'asr_failed');
 });
 
-test('ASR8) 限流：同用户 60 秒内第 13 次返回 429', async () => {
+test('ASR8) 限流：超出 RATE_MAX 后返回 429（阈值对齐前端 4s 切片）', async () => {
   _internal.rateCheck('__ratelimit_probe__', Date.now()); // 无需清理，唯一 key
   const { env } = mockEnv();
   const v = makeInitData('999999');
   let last;
-  for (let i = 0; i < 12; i++) last = await handleAsr(req({ initData: v.initData, audio: AUDIO }), env);
-  assert.equal(last.status, 200, '前 12 次应通过');
+  for (let i = 0; i < _internal.RATE_MAX; i++) last = await handleAsr(req({ initData: v.initData, audio: AUDIO }), env);
+  assert.equal(last.status, 200, `前 ${_internal.RATE_MAX} 次应通过`);
   last = await handleAsr(req({ initData: v.initData, audio: AUDIO }), env);
   assert.equal(last.status, 429);
+  // 二十轮：4s/片 → 60s 约 15 片，阈值必须留余量，否则真机第二三次必撞限流
+  assert.ok(_internal.RATE_MAX >= 16, 'RATE_MAX 必须覆盖 60s 内约 15 片并留余量');
 });
 
 test('ASR9) base64 解码与常量', () => {

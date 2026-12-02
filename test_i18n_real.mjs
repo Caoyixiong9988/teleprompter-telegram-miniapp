@@ -734,8 +734,8 @@ const voiceCardState = await (async function () {
     const finishHidesVoice = /function showFinishCard\(\)[\s\S]{0,420}getElementById\('voiceSheet'\)[\s\S]{0,80}classList\.add\('hidden'\)/.test(src);
     const voiceBtnClosesCard = /btnVoice'\)\.addEventListener\('click'[\s\S]{0,240}closeFinishCard\(\)/.test(src);
     // 语音位置由 loop 平滑逼近目标，result 回调不再直接瞬移阅读头
-    // 十九轮：注释加长后距离到 2548 字符，窗口放宽到 3200（避免注释长度误伤契约）
-    const smoothInLoop = /if \(voiceFollowing\)\{[\s\S]{0,3200}voiceTargetProgress \* vEnd/.test(src);
+    // 十九轮 3200 → 二十轮 4200：新增 rate 基准注释后距离继续变长，窗口留 1.5× 余量
+    const smoothInLoop = /if \(voiceFollowing\)\{[\s\S]{0,4200}voiceTargetProgress \* vEnd/.test(src);
     const noInstantJump = !/targetY > readHeadContentY \+ 0\.5/.test(src);
     const targetReset = /voiceTargetProgress = 0;/.test(src);
     // 2026-12-01 真机第十二轮（追修）：首启即高亮、真实语速+前瞻推进、会话令牌隔离旧识别回调
@@ -745,24 +745,27 @@ const voiceCardState = await (async function () {
       /setVoiceStatus\(t\('voiceStatusWaiting'\)\)/.test(src);
     // 2026-12-02 真机第十四轮：预滚起跑 / 语速前瞻 / 停读冻结 / 重复结果不刷新不唤醒
     // 十八轮：云端改用整个切片周期匀速插值 (VOICE_CLOUD_SLICE_MS/1000, 1.0)，本地仍 0.35/1.5
+    // 二十轮：云端步进用 rate（尊重用户设定速度），本地仍 rate0
     const pacedByRate = /voiceStepToward\(capY, rate0, safeDt, 0\.35, 1\.5\)/.test(src) &&
-      /voiceStepToward\(capY, rate0, safeDt, VOICE_CLOUD_SLICE_MS \/ 1000, 1\.0\)/.test(src) &&
+      /voiceStepToward\(capY, rate, safeDt, VOICE_CLOUD_SLICE_MS \/ 1000, 1\.0\)/.test(src) &&
       /function voiceStepToward\(targetY, rate0, dt, sec, mul\)/.test(src) &&
-      // 十九轮：云端前瞻 = 固有滞后补偿 Δ + 距上批时间；本地仍 0.45 + sinceNew
-      /const VOICE_CLOUD_LAG_SEC = 2\.4;/.test(src) &&
-      /const leadSec = isCloudFollow\s*\?\s*\(VOICE_CLOUD_LAG_SEC \+ Math\.min\(VOICE_CLOUD_SLICE_MS \/ 1000, sinceNew\)\)/.test(src) &&
+      // 二十轮：Δ 提到 3.0，且只有「距上批时间增量」随 speaking 开关，Δ 基准恒定
+      /const VOICE_CLOUD_LAG_SEC = 3\.0;/.test(src) &&
+      /const leadSec = isCloudFollow\s*\?\s*\(VOICE_CLOUD_LAG_SEC \+ \(speaking \? Math\.min\(VOICE_CLOUD_SLICE_MS \/ 1000, sinceNew\) : 0\)\)/.test(src) &&
       /:\s*\(VOICE_LEAD_SEC \+ Math\.min\(2\.0, sinceNew\)\)/.test(src) &&
       // 2026-12-02 Android 覆盖：句间豁免把冻结窗口抬到 max(liveWin, gapGrace)
       /const gapGrace = voiceSpeakSeen \? VOICE_SENTENCE_GAP_SEC : 0;/.test(src) &&
-      // 十九轮：云端 speaking 改用麦克风实时音量 meterLive；本地保持原逻辑
+      // 二十轮：前瞻保持窗口 2200ms 与停读 900ms 解耦
       /const meterLive = isCloudFollow && voiceAudioMeterReady/.test(src) &&
-      /const speaking = isCloudFollow[\s\S]{0,300}:\s*\(voiceSpeakActive \|\| sinceNew < Math\.max\(liveWin, gapGrace\)\);/.test(src) &&
-      /const capY = speaking\s*\?/.test(src) &&
+      /VOICE_CLOUD_LOOKAHEAD_HOLD_MS/.test(src) &&
+      /const speaking = isCloudFollow[\s\S]{0,400}:\s*\(voiceSpeakActive \|\| sinceNew < Math\.max\(liveWin, gapGrace\)\);/.test(src) &&
+      // 二十轮：云端 capY 不再随 speaking 退回 targetY（Δ 恒定），本地保持原语义
+      /const capY = isCloudFollow\s*\?\s*Math\.min\(vEnd, targetY \+ rate \* leadSec/.test(src) &&
       /voiceRatePx > 0 \? voiceRatePx : voiceDefaultRatePx\(vEnd\)/.test(src);
     // 2026-12-02 真机第十五轮：预滚从 speechstart 起算（1.35× 默认语速）+ 阅读头只前进
     const prerollArmed = /VOICE_PREROLL_SEC = 1\.2/.test(src) &&
       /const originY = voiceSpeakActive \? voiceSpeakBaseY : 0;/.test(src) &&
-      /const preRate = rate0 \* \(cloud \? 1 : VOICE_PREROLL_MULT\);/.test(src) &&
+      /const preRate = rate \* \(cloud \? 1 : VOICE_PREROLL_MULT\);/.test(src) &&
       /if \(step < 0\) step = 0;/.test(src) &&
       /if \(firstResult\) voiceSnapToProg = voiceTargetProgress;/.test(src) &&
       /const changed = normNow !== voiceLastNorm;/.test(src) &&
@@ -910,7 +913,7 @@ const cloudTiming = (function () {
     const fastStart = /const VOICE_CLOUD_FIRST_SLICE_MS = 1200;/.test(src) &&
       /voiceCloudFirstTimer = setTimeout\(function\(\)/.test(src) &&
       /\(cloud \? \(VOICE_CLOUD_LAG_SEC \+ VOICE_CLOUD_FIRST_SLICE_MS \/ 1000 \+ 2\) : 0\.5\)/.test(src) &&
-      /const preRate = rate0 \* \(cloud \? 1 : VOICE_PREROLL_MULT\);/.test(src) &&
+      /const preRate = rate \* \(cloud \? 1 : VOICE_PREROLL_MULT\);/.test(src) &&
       /setVoiceStatus\(t\('voiceCloudConnecting'\)\)/.test(src);
     // ② 停读位置：十九轮云端前瞻改为「滞后补偿 Δ + 距上批时间」，停读时归零；
     //    ≤6px 收尾仍在（降级路径贴锚点时无感收尾），但不再把光标拉回滞后锚点。
@@ -959,7 +962,8 @@ const round18 = (function () {
       /setVoiceSheetMinimized\(true\);[\s\S]{0,80}setVoiceFollowingView\(true\);/.test(src) &&
       /setVoiceSheetMinimized\(false\);[\s\S]{0,80}setVoiceFollowingView\(false\);/.test(src);
     // ② 匀速插值：云端按切片周期走完一批，不再 0.35s 猛冲
-    const smoothPace = /if \(voiceIsCloud\(\)\) step = voiceStepToward\(capY, rate0, safeDt, VOICE_CLOUD_SLICE_MS \/ 1000, 1\.0\);/.test(src) &&
+    // 二十轮：云端步进改用 rate（用户设定速度基准），本地仍 rate0
+    const smoothPace = /if \(voiceIsCloud\(\)\) step = voiceStepToward\(capY, rate, safeDt, VOICE_CLOUD_SLICE_MS \/ 1000, 1\.0\);/.test(src) &&
       /else step = voiceStepToward\(capY, rate0, safeDt, 0\.35, 1\.5\);/.test(src);
     // ③ 音频能量即时停读：AnalyserNode 读 RMS，静音 900ms 判停，与 ASR 判停取先到者
     const audioStop = /function startVoiceAudioMeter\(stream\)/.test(src) &&
@@ -984,15 +988,16 @@ const round19 = (function () {
   try {
     const src = html;
     // ① 唯一可调旋钮：Whisper 推理+往返的固有滞后补偿 Δ（秒）
-    const lagKnob = /const VOICE_CLOUD_LAG_SEC = 2\.4;/.test(src) &&
+    const lagKnob = /const VOICE_CLOUD_LAG_SEC = 3\.0;/.test(src) &&
       /const VOICE_CLOUD_SLICE_MS = 4000;/.test(src);
     // ② 预滚持续巡航到首批文字到达，不再 1.2s 封顶（补齐启动相位）
     const cruisePreroll = /const capSec = voiceSpeakActive \? VOICE_PREROLL_SEC[\s\S]{0,200}VOICE_CLOUD_LAG_SEC \+ VOICE_CLOUD_FIRST_SLICE_MS \/ 1000 \+ 2/.test(src) &&
-      /const preRate = rate0 \* \(cloud \? 1 : VOICE_PREROLL_MULT\);/.test(src);
-    // ③ 前瞻：云端 Δ + sinceNew（capY 每帧按语速增长 → 连续匀速 + 抵消滞后），本地不变
-    const leadComp = /const leadSec = isCloudFollow\s*\?\s*\(VOICE_CLOUD_LAG_SEC \+ Math\.min\(VOICE_CLOUD_SLICE_MS \/ 1000, sinceNew\)\)\s*:\s*\(VOICE_LEAD_SEC \+ Math\.min\(2\.0, sinceNew\)\)/.test(src);
-    // ④ speaking：云端用麦克风实时音量；读不到能量降级为整个批间隔；本地保持原逻辑
-    const liveGate = /const meterLive = isCloudFollow && voiceAudioMeterReady &&[\s\S]{0,140}VOICE_AUDIO_QUIET_MS/.test(src) &&
+      /const preRate = rate \* \(cloud \? 1 : VOICE_PREROLL_MULT\);/.test(src);
+    // ③ 二十轮：Δ 基准恒定，只有「距上批时间增量」随 speaking 开关（换气不吐回补偿）
+    const leadComp = /const leadSec = isCloudFollow\s*\?\s*\(VOICE_CLOUD_LAG_SEC \+ \(speaking \? Math\.min\(VOICE_CLOUD_SLICE_MS \/ 1000, sinceNew\) : 0\)\)/.test(src) &&
+      /:\s*\(VOICE_LEAD_SEC \+ Math\.min\(2\.0, sinceNew\)\)/.test(src);
+    // ④ 二十轮：前瞻保持窗口 2200ms 与停读 900ms 解耦；本地保持原逻辑
+    const liveGate = /const meterLive = isCloudFollow && voiceAudioMeterReady &&[\s\S]{0,200}VOICE_CLOUD_LOOKAHEAD_HOLD_MS/.test(src) &&
       /meterLive \|\| \(!voiceAudioMeterReady && sinceNew < VOICE_CLOUD_SLICE_MS \/ 1000 \+ 1\)/.test(src) &&
       /:\s*\(voiceSpeakActive \|\| sinceNew < Math\.max\(liveWin, gapGrace\)\);/.test(src);
     // ⑤ 安全边界不变：只前进不回退、完成态仍以确认进度为准、停读判停仍取先到者
@@ -1006,6 +1011,49 @@ const round19 = (function () {
 console.log('48) 真机第十九轮(启动相位巡航/固有滞后补偿/音频能量前瞻/本地路径不变):', round19 ? '✅' : '❌');
 
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19;
+/* 49) 2026-12-03 真机第二十轮：① 仍落后朗读三秒 ② 第二三次开始后突然中断、弹回菜单。
+   ① 根因：光标巡游速率用 ASR 估算（分母混入 Whisper 推理）/ 默认上限 80px/s，
+      被压到用户设定 110px/s 的一半以下；Δ×rate 补偿量同比稀释；换气 900ms
+      还会把整个前瞻（含 Δ）归零。② 根因：单片转写失败（429 限流/5xx/网络抖动）
+      被当成会话失败直接 stopVoiceFollow，弹回「未开始」菜单。 */
+const round20 = (function () {
+  try {
+    const src = html;
+    const asrSrc = readFileSync(new URL('./shared/asr.js', import.meta.url), 'utf8');
+    // ① 速率基准：云端以用户设定播放速度为下限，不再被 ASR 估算/80px 上限压住
+    const rateFix = /const VOICE_CLOUD_RATE_MAX_PX = 260;/.test(src) &&
+      /const userRate = state\.speedUnit === 'px'/.test(src) &&
+      /const rate = voiceIsCloud\(\)\s*\?\s*Math\.max\(rate0, Math\.min\(VOICE_CLOUD_RATE_MAX_PX/.test(src) &&
+      /: rate0;/.test(src) &&
+      /const VOICE_CLOUD_LAG_SEC = 3\.0;/.test(src);
+    // ② Δ 恒定 + 前瞻/停读窗口解耦：换气不再把补偿吐回滞后锚点
+    const leadFix = /const VOICE_CLOUD_LOOKAHEAD_HOLD_MS = 2200;/.test(src) &&
+      /const VOICE_CLOUD_MAX_LEAD_RATIO = 0\.35;/.test(src) &&
+      /targetY \+ vEnd \* VOICE_CLOUD_MAX_LEAD_RATIO/.test(src) &&
+      /cloud \? vEnd \* VOICE_CLOUD_MAX_LEAD_RATIO : vEnd/.test(src) &&
+      /const capY = isCloudFollow\s*\?\s*Math\.min\(vEnd, targetY \+ rate \* leadSec/.test(src) &&
+      /VOICE_CLOUD_LAG_SEC \+ \(speaking \? Math\.min\(VOICE_CLOUD_SLICE_MS \/ 1000, sinceNew\) : 0\)/.test(src) &&
+      /const VOICE_AUDIO_QUIET_MS = 900;/.test(src); // 停读灵敏度不变
+    // ③ 单片失败 ≠ 会话失败：硬错误白名单 + 连续可恢复失败计数，不再一失败就踢回菜单
+    const softFail = /let voiceCloudSoftFail = 0;/.test(src) &&
+      /const VOICE_CLOUD_SOFT_FAIL_MAX = 12;/.test(src) &&
+      /voiceCloudSoftFail = 0; \/\/ 服务恢复/.test(src) &&
+      /const hard = \/asr_http_401/.test(src) &&
+      /if \(!hard\)\{[\s\S]{0,320}voiceCloudSoftFail\+\+/.test(src) &&
+      /voiceCloudSoftFail >= VOICE_CLOUD_SOFT_FAIL_MAX/.test(src) &&
+      /voiceCloudSoftFail = 0;  \/\/ 每次会话独立计数/.test(src);
+    // ④ 零结果看门狗不再 stopVoiceFollow（第二条弹回菜单路径）
+    const noResultFix = /setVoiceStatus\(voiceIsCloud\(\) \? t\('voiceCloudConnecting'\) : t\('voiceStatusNoResult'\)\);/.test(src) &&
+      !/setVoiceStatus\(voiceIsCloud\(\) \? t\('voiceCloudErr'\) : t\('voiceStatusNoResult'\)\);\s*if \(voiceIsCloud\(\)\) stopVoiceFollow\(true\);/.test(src);
+    // ⑤ 后端限流对齐 4s 切片（≈15 片/分钟），阈值留余量
+    const rateLimitFix = /const RATE_MAX = 20;/.test(asrSrc) &&
+      /_internal = \{[^}]*RATE_MAX, RATE_WINDOW_MS/.test(asrSrc);
+    return rateFix && leadFix && softFail && noResultFix && rateLimitFix;
+  } catch (e) { return false; }
+})();
+console.log('49) 真机第二十轮(用户速度基准/Δ恒定不吐回/单片失败不中断/限流对齐):', round20 ? '✅' : '❌');
+
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

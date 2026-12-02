@@ -11,7 +11,7 @@
  * 设计约束（数据/隐私/成本）：
  *   - 必须 initData 验签：只服务 Telegram Mini App 真实用户，防刷 AI 额度
  *   - 单片音频上限 320KB base64（约 10 秒 16kHz 单声道 opus），总时长上限由前端控制
- *   - 每用户每分钟最多 12 次转写（约每 5 秒一片），超出 429
+ *   - 每用户每分钟最多 20 次转写（前端 1.2s 首片 + 4s 常规片 ≈ 15 片/分钟，留余量），超出 429
  *   - 不落盘、不缓存音频；转写结果只回传当次请求
  */
 
@@ -19,7 +19,12 @@ import { verifyInitData, getUserIdFromInitData } from './verify.js';
 
 const MAX_AUDIO_B64 = 340 * 1024;     // base64 字符数上限
 const RATE_WINDOW_MS = 60 * 1000;
-const RATE_MAX = 12;                   // 每窗口最多请求数
+/* ★ 2026-12-03 真机第二十轮：原值 12 与前端切片节奏不匹配 —— 首片 1.2s +
+   常规 4s 意味着 60s 内约 15 片（12/60s 在第 48 秒就撞限流），且滑动窗口跨多次
+   测试累积，用户第二三次刚开始即 429 → 前端旧版把单片失败当会话失败，直接踢回
+   「未开始」菜单（真机录屏 72s 的「云端语音连接失败」）。这里放宽到 20 留 1.3× 余量，
+   前端同时改为「可恢复失败不打断会话」双保险。 */
+const RATE_MAX = 20;                   // 每窗口最多请求数（对齐 4s 切片 ≈ 15 片/分钟）
 const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
 
 // 进程内滑动窗口限流（Worker 单实例有效；跨实例为软限制，足以防误刷）
@@ -104,4 +109,4 @@ export async function handleAsr(request, env) {
   }
 }
 
-export const _internal = { rateCheck, decodeBase64, MAX_AUDIO_B64, WHISPER_MODEL };
+export const _internal = { rateCheck, decodeBase64, MAX_AUDIO_B64, WHISPER_MODEL, RATE_MAX, RATE_WINDOW_MS };
