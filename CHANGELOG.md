@@ -8,6 +8,28 @@
 
 ---
 
+## 2026-12-02 · feat — C 方案：Telegram iOS 语音跟随改走云端识别（第六十五轮）
+
+**改了什么**
+- Telegram iOS Mini App 的语音跟随不再判「不可用」，而是走**云端 ASR**：麦克风录音 → 每 4 秒切片 → 上传到同源 `/api/asr` → Workers AI 的 Whisper large-v3-turbo 转写 → 文本喂进原有的文字锚定/语速/完成状态机。
+- 后端新增 `/asr` 路由（`shared/asr.js`）：Worker 加 AI binding，验 Telegram initData 签名、每用户 60 秒限 12 次、单片音频上限 340KB；音频不落盘不缓存。
+- 七语新增两条提示（`voiceCloudHint` / `voiceCloudErr`）：说明语音通过云端识别、仅用于本次转写；失败时明确说云端连接失败。
+- 失败一律明确停止：无麦克风 / 权限拒绝 / 转写失败 / 18 秒零结果，都会显示原因并释放麦克风，绝不再出现「监听中但光标不动」。
+- 其他环境完全不变：桌面 Chrome 仍走本地 Web Speech；Telegram Android 仍提示不可用。
+
+**为什么**
+- 竞品调研确认 iPhone 上的语音跟随全部是原生 App（Apple Speech framework），因为 Safari iOS 至今不支持 Web Speech 的 `SpeechRecognition`；但 iOS 14.2+ 的 WKWebView 已开放 `getUserMedia`，可以录音，只是不能本地识别。C 方案用云端识别补上这个缺口。
+- 用户要求：若 C 方案真机测试未通过，回退 A（把语音跟随标为桌面 Chrome 专属）。
+
+**怎么验证**
+- 单测 177/177（新增 ASR 9 条）、iOS 静态 387/387、i18n 45/45、E2E a-layer 40/40（新增 A11 三条覆盖环境判定、上传与转写驱动光标、失败降级）。
+- Workers AI Whisper 通路用最小探针 Worker 实测可用；线上 `/api/asr` 返回 `invalid_init_data`（非 404，链路通）。
+- **待真机验证**：Telegram iPhone 内打开 Mini App → 语音跟随 → 允许麦克风 → 朗读，看文字是否跟随。**C 方案能否成立取决于 Telegram 的 WKWebView 是否放行麦克风权限**，这一点只有真机能确认。
+
+**涉及文件**：`index.html`、`shared/asr.js`、`shared/test-asr.mjs`、`worker.js`、`wrangler.toml`、`e2e/a-layer.spec.mjs`、`test_i18n_real.mjs`、`package.json`、四处键数断言、`docs/Playwright测试矩阵与执行手册.md` §8.40、`CHANGELOG.md`。
+
+---
+
 ## 2026-12-02 · fix — 真机第十六轮追修：Telegram 内置浏览器是「假活」，语音判据改为环境而非构造函数（第六十四轮）
 
 - **改了什么**：① 语音可用性判据从「有没有 `SpeechRecognition` 构造函数」改为「**是不是 Telegram 内置浏览器**」：`voiceEnvKind()` 引入 `isTelegramWebApp()` 判定，新增 `voiceUsable()`，面板文案 / 按钮禁用 / `startVoiceFollow` 入口全部统一用它；② 新增「开启后 6 秒零识别结果」诊断提示（`voiceStatusNoResult`），不再无限显示「等待开口」；③ 静音检查改为**完成优先于暂停**：已到末尾 2px 内且确认进度 ≥0.85 时钉到末尾、交给 loop 计次，绝不先把播放关掉；④ `proB1` / `proNote` 七语改为「需桌面 Chrome；Telegram 内置浏览器不支持」，不再对 Android 真机承诺语音跟随；⑤ i18n 新增 1 键 × 7 语，277 键。

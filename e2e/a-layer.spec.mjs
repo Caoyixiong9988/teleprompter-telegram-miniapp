@@ -805,13 +805,13 @@ test('A7 语音跟随：首句平滑推进，不再静止后突进（2026-12-01�
   })).then(r => r.d < 2), { timeout: 3000 }).toBe(true);
 });
 
-test('A7 语音跟随：iOS / 无 Web Speech 只提示不可用，不引导升级', async ({ browser }) => {
+test('A7 语音跟随：iOS Safari 独立浏览器 / 无 Web Speech 只提示不可用，不引导升级（Telegram iOS 走 A11 云端方案）', async ({ browser }) => {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
   });
   const page = await context.newPage();
-  await boot(page, { speech: false });
+  await boot(page, { speech: false, telegram: false }); // iOS Safari 独立浏览器：不在 Telegram 内 → 'ios'
   await page.click('#btnVoice');
 
   const r = await page.evaluate(() => ({
@@ -1277,6 +1277,179 @@ test('A10 Android：network 错误说清 Google 语音服务依赖；识别整�
   expect(miss.progress).toBeLessThanOrEqual(0.9);   // 保守上限：绝不冲到末尾误弹完成卡
   await expect.poll(() => page.evaluate(() => readHeadContentY), { timeout: 3000 }).toBeGreaterThan(h0 + 0.3);
   await context.close();
+});
+
+/* ================= A11. 语音跟随：Telegram iOS 云端 ASR（C 方案，2026-12-02） =================
+   Telegram iOS Mini App = WKWebView：无 Web Speech API（Safari iOS 至今不支持），
+   但 getUserMedia 可用（iOS 14.2+）。本组用 UA + Telegram 替身 + 麦克风/MediaRecorder/fetch
+   替身验证：环境判 cloud、按钮可用、录音分片上传、转写文本驱动光标、失败不留假活。 */
+
+const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+
+async function bootCloud(browser, opts = {}) {
+  const context = await browser.newContext({ viewport: { width: 393, height: 852 }, userAgent: IPHONE_UA });
+  const page = await context.newPage();
+  await page.addInitScript((o) => {
+    window.__asrUploads = [];
+    window.__recStarts = 0;
+    window.__recStops = 0;
+    window.__micStops = 0;
+
+    // 麦克风替身：返回一个带 stop() 计数的 track
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: async () => {
+          if (o.denyMic) throw new Error('NotAllowedError');
+          return { getTracks: () => [{ stop: () => { window.__micStops += 1; } }] };
+        },
+      },
+    });
+
+    // MediaRecorder 替身：start()/stop() 计数，stop 时塞一个假 Blob 触发 ondataavailable
+    class FakeRecorder {
+      constructor(stream, opts) { this.state = 'inactive'; this.mimeType = (opts && opts.mimeType) || 'audio/mp4'; }
+      static isTypeSupported(t) { return t === 'audio/mp4'; }
+      start() { this.state = 'recording'; window.__recStarts += 1; }
+      stop() {
+        this.state = 'inactive';
+        window.__recStops += 1;
+        if (this.ondataavailable) this.ondataavailable({ data: new Blob([new Uint8Array(512)], { type: 'audio/mp4' }) });
+        if (this.onstop) this.onstop();
+      }
+    }
+    window.MediaRecorder = FakeRecorder;
+
+    // FileReader 替身：readAsDataURL 直接给固定 base64（避免 jsdom 真读 Blob 异步抖动）
+    const OrigFR = window.FileReader;
+    window.FileReader = class {
+      readAsDataURL(blob) {
+        this.result = 'data:audio/mp4;base64,' + 'A'.repeat(1400);
+        if (this.onload) this.onload();
+      }
+    };
+
+    // /api/asr 替身：按上传序返回预置转写文本
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async (url, opts) => {
+      if (String(url).indexOf('/api/asr') >= 0) {
+        const body = JSON.parse(opts.body || '{}');
+        window.__asrUploads.push({ audioLen: (body.audio || '').length, lang: body.lang, initData: body.initData });
+        const text = (o.asrTexts || [])[window.__asrUploads.length - 1];
+        if (o.asrFail) return new Response(JSON.stringify({ ok: false, reason: 'asr_failed' }), { status: 502, headers: { 'content-type': 'application/json' } });
+        return new Response(JSON.stringify({ ok: true, text: text || '', lang: 'zh' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return origFetch(url, opts);
+    };
+  }, opts);
+  await boot(page, { speech: false, telegram: true });
+  return { context, page };
+}
+
+test('A11 Telegram iOS 云端 ASR：环境判 cloud、按钮可用、本地识别器绝不启动（2026-12-02）', async ({ browser }) => {
+  const { context, page } = await bootCloud(browser);
+  const env = await page.evaluate(() => ({
+    ios: isIOS(), tg: isTelegramWebApp(), speech: speechSupported(),
+    kind: voiceEnvKind(), usable: voiceUsable(), cloud: voiceIsCloud(),
+  }));
+  expect(env).toEqual({ ios: true, tg: true, speech: false, kind: 'cloud', usable: true, cloud: true });
+
+  await page.click('#btnVoice'); // 打开语音面板（不应误报「不支持」）
+  const free = await page.evaluate(() => ({
+    need: document.getElementById('voiceNeed').textContent,
+    cloudHint: t('voiceCloudHint'),
+    unsupportedShown: !document.getElementById('voiceUnsupportedBox').hidden || !document.getElementById('voiceIosBox').hidden,
+  }));
+  expect(free.need).toBe(free.cloudHint);
+  expect(free.unsupportedShown).toBe(false);
+
+  // 免费用户点启动应弹 Pro 面板（而不是「不支持」）
+  await page.click('#btnVoiceToggle');
+  expect(await page.evaluate(() => document.getElementById('proSheet').classList.contains('hidden'))).toBe(false);
+  await page.evaluate(() => { document.getElementById('proSheet').classList.add('hidden'); state.isPro = true; renderVoiceUI(); });
+  const toggle = await page.evaluate(() => ({
+    disabled: document.getElementById('btnVoiceToggle').disabled,
+    text: document.getElementById('btnVoiceToggle').textContent,
+  }));
+  expect(toggle.disabled).toBe(false);
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => window.__recStarts), { timeout: 5000 }).toBeGreaterThanOrEqual(1);
+  expect(await page.evaluate(() => window.__startTotal || 0)).toBe(0);
+  expect(await page.evaluate(() => voiceFollowing)).toBe(true);
+  await context.close();
+});
+
+test('A11 云端 ASR：录音分片上传 /api/asr，转写文本驱动光标前进（2026-12-02）', async ({ browser }) => {
+  const script = '天哪我们居然建立了六十个讲稿。今天的语音跟随终于可以在苹果手机上使用了。';
+  const { context, page } = await bootCloud(browser, {
+    asrTexts: ['天哪我们居然建立了六十个讲稿', '今天的语音跟随终于可以在苹果手机上使用了'],
+  });
+  await page.evaluate((s) => {
+    curLang = 'zh'; // 真机用户在中文界面；云端 ASR 的 lang 随界面语言走
+    state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'c1', title: '云稿', content: s, updatedAt: Date.now() }];
+    state.activeId = 'c1';
+    loadActiveIntoEditor();
+  }, script);
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => window.__asrUploads.length), { timeout: 15000 }).toBeGreaterThanOrEqual(1);
+  await expect.poll(() => page.evaluate(() => voiceCloudText), { timeout: 15000 }).toContain('六十个讲稿');
+
+  const r = await page.evaluate(() => ({
+    kind: voiceEnvKind(), text: voiceCloudText, progress: voiceTargetProgress,
+    uploads: window.__asrUploads, recStarts: window.__recStarts,
+    status: document.getElementById('voiceStatus').textContent,
+  }));
+  expect(r.kind).toBe('cloud');
+  expect(r.text).toContain('六十个讲稿');
+  expect(r.progress).toBeGreaterThan(0);
+  expect(r.uploads[0].audioLen).toBeGreaterThan(100);
+  expect(r.uploads[0].lang).toBe('zh');
+  expect(r.recStarts).toBeGreaterThanOrEqual(1);
+
+  // 停止后麦克风必须释放（不留录音指示灯）
+  await page.click('#btnVoiceToggle');
+  const stopped = await page.evaluate(() => ({ following: voiceFollowing, micStops: window.__micStops, cloudStream: voiceCloudStream }));
+  expect(stopped.following).toBe(false);
+  expect(stopped.micStops).toBeGreaterThanOrEqual(1);
+  expect(stopped.cloudStream).toBe(null);
+  await context.close();
+});
+
+test('A11 云端 ASR 失败降级：权限拒绝 / 转写失败都明确停止，不留「监听中」假活（2026-12-02）', async ({ browser }) => {
+  // 1) 麦克风权限拒绝
+  {
+    const { context, page } = await bootCloud(browser, { denyMic: true });
+    await page.evaluate(() => { curLang = 'zh'; state.isPro = true; });
+    await page.click('#btnVoice');
+    await page.click('#btnVoiceToggle');
+    await expect.poll(() => page.evaluate(() => voiceFollowing), { timeout: 5000 }).toBe(false);
+    const r = await page.evaluate(() => ({
+      status: document.getElementById('voiceStatus').textContent,
+      sticky: voiceStickyError,
+      micStops: window.__micStops,
+    }));
+    expect(r.sticky).toBe(true);
+    expect(r.status).toMatch(/麦克风|Microphone/);
+    await context.close();
+  }
+  // 2) 转写接口失败
+  {
+    const { context, page } = await bootCloud(browser, { asrFail: true });
+    await page.evaluate(() => { curLang = 'zh'; state.isPro = true; });
+    await page.click('#btnVoice');
+    await page.click('#btnVoiceToggle');
+    await expect.poll(() => page.evaluate(() => voiceFollowing), { timeout: 12000 }).toBe(false);
+    const r = await page.evaluate(() => ({
+      status: document.getElementById('voiceStatus').textContent,
+      sticky: voiceStickyError, micStops: window.__micStops,
+    }));
+    expect(r.sticky).toBe(true);
+    expect(r.micStops).toBeGreaterThanOrEqual(1);
+    expect(r.status).toMatch(/云端语音连接失败|Cloud voice connection failed/);
+    await context.close();
+  }
 });
 
 /* ================= A8. 遥控前端网络闭环 ================= */

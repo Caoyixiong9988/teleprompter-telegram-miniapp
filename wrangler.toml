@@ -12,6 +12,13 @@ binding = "DB"
 database_name = "teleprompter-credits"
 database_id = "4e4eb6f1-577b-4489-8600-9b1de0b86053"   # 生产库，2026-11-15 创建于 WNAM
 
+# 云端语音识别（C 方案）：Telegram iOS 内置 WKWebView 无 Web Speech API，
+# 但 getUserMedia 可用（iOS 14.2+ 开放 WKWebView 麦克风）。前端录音分片上传 /asr，
+# 由 Workers AI 的 Whisper 转写后喂给现有对齐链路。仅 Telegram Mini App 使用。
+# 注意：本段必须放在 [[d1_databases]] 之后——check-config C1 用首个 binding 校验 D1。
+[ai]
+binding = "AI"
+
 # 明文变量（非敏感）。BOT_USERNAME 用于分享深链，明文即可。
 [vars]
 BOT_USERNAME = "Dfb9988bot"   # 与 BotFather 用户名一致（t.me/<bot>?start=CODE 深链）

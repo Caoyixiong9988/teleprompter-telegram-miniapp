@@ -30,6 +30,7 @@
  */
 
 import { verifyInitData } from './shared/verify.js';
+import { handleAsr } from './shared/asr.js';
 
 import creditsHandler from './p2-credits/credits-worker.js';
 import paymentsHandler from './p3-payments/payments-worker.js';
@@ -109,6 +110,11 @@ async function fetch(request, env, ctx) {
   // 2) P0 验签端点（旧 P0 worker 的能力，现内建，避免多 Worker）
   if (path === '/verify') {
     return handleVerify(request, env);
+  }
+
+  // 2b) 云端语音转写（C 方案，仅 Telegram Mini App；/api/asr 由 Pages 同源代理转发）
+  if (path === '/asr') {
+    return handleAsr(request, env);
   }
 
   // 3) 按前缀分发给各模块 handler（模块内部保留完整路由与 404 兜底）

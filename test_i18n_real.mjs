@@ -793,9 +793,9 @@ const androidVoice = (function () {
     // 环境分层：iOS → 系统设置；Android 内置浏览器 → 换独立浏览器；其他 → 通用说明
     const envKind = /function isAndroid\(\)\{/.test(src) && /function voiceEnvKind\(\)\{/.test(src) &&
       /const inTelegram = isTelegramWebApp\(\);/.test(src) &&
-      /if \(isIOS\(\)\) return \(inTelegram \|\| !speechSupported\(\)\) \? 'ios' : 'ok';/.test(src) &&
+      /if \(inTelegram && isIOS\(\)\) return 'cloud';/.test(src) &&
       /if \(isAndroid\(\)\) return \(inTelegram \|\| !speechSupported\(\)\) \? 'android-webview' : 'ok';/.test(src) &&
-      /function voiceUsable\(\)\{ return voiceEnvKind\(\) === 'ok'; \}/.test(src) &&
+      /function voiceUsable\(\)\{ const k = voiceEnvKind\(\); return k === 'ok' \|\| k === 'cloud'; \}/.test(src) &&
       /function voiceUnsupportedTip\(\)\{/.test(src) && /function showVoiceUnsupportedTip\(\)\{/.test(src) &&
       /voiceBtn\.title = unsupported \? t\(tip\.key\) : t\('voiceTitle'\);/.test(src);
     // ★ 2026-12-02 真机视频复现：Telegram Android 的 WebView 有 SpeechRecognition 构造函数，
@@ -805,7 +805,7 @@ const androidVoice = (function () {
       /if \(!voiceUsable\(\)\)\{/.test(src) &&
       !/if \(speechSupported\(\)\) return 'ok';/.test(src);
     // 开启后 6 秒零结果给一次可执行的诊断，而不是无限「等待开口」
-    const noResultHint = /now - voiceStartAt > 6000/.test(src) && /voiceNoResultShown = false;/.test(src) &&
+    const noResultHint = /noResultMs = voiceIsCloud\(\) \? 18000 : 6000/.test(src) && /voiceNoResultShown = false;/.test(src) &&
       langList.every(l => keySets[l].has('voiceStatusNoResult'));
     // Pro 权益文案不再承诺「Android 可用」（真机上只有桌面 Chrome 能跑）
     const proCopyFixed = /desktop Chrome only; not available in Telegram/.test(src) &&
@@ -831,6 +831,55 @@ const androidVoice = (function () {
 })();
 console.log('44) Android 语音覆盖(伪支持拦截/环境分层/断网文案/看门狗/锚定兜底/句间豁免/权益文案):', androidVoice ? '✅' : '❌');
 
-const finalOk = allOk && voiceCardState && androidVoice;
+/* 45) 2026-12-02 C 方案：Telegram iOS 云端 ASR（录音分片 -> /api/asr -> Whisper -> 对齐）。
+   这是"手机端语音跟随"在 Telegram Mini App 内的唯一可行路径：WKWebView 无 SpeechRecognition
+   但 getUserMedia 可用。断言覆盖前端分流、后端鉴权限流、以及失败不留假活。 */
+const cloudVoice = (function () {
+  try {
+    const src = html;
+    // 前端：环境判定 cloud + 按钮可用 + 分流到 startCloudVoice
+    const envCloud = /if \(inTelegram && isIOS\(\)\) return 'cloud';/.test(src) &&
+      /function voiceIsCloud\(\)\{ return voiceEnvKind\(\) === 'cloud'; \}/.test(src) &&
+      /return k === 'ok' \|\| k === 'cloud';/.test(src) &&
+      /if \(voiceIsCloud\(\)\)\{/.test(src) && /startCloudVoice\(session\);/.test(src);
+    // 录音 / 分片 / 上传 / 转写接入 voiceOnResult
+    const capture = /function voiceCloudAvailable\(\)\{/.test(src) &&
+      /navigator\.mediaDevices\.getUserMedia/.test(src) &&
+      /new MediaRecorder\(/.test(src) &&
+      /const VOICE_CLOUD_SLICE_MS = 4000;/.test(src) &&
+      /fetch\('\/api\/asr'/.test(src) &&
+      /voiceOnResult\(\{ transcript: text, snapshot: voiceCloudText \}\)/.test(src);
+    // 失败不留假活：权限/网络/无 API 三处都 stopVoiceFollow
+    const noFakeAlive = /showVoiceError\('audio-capture'\);\s*stopVoiceFollow\(true\)/.test(src) &&
+      /showVoiceError\('not-allowed'\);\s*stopVoiceFollow\(true\)/.test(src) &&
+      /showVoiceError\('network'\);\s*stopVoiceFollow\(true\)/.test(src) &&
+      /stopCloudRecorder\(\);/.test(src);
+    // 云端静音阈值放宽（4s 切片不能被 2s 判停顿）
+    const silenceRelax = /const silenceMs = voiceIsCloud\(\) \? Math\.max\(7000, VOICE_CLOUD_SLICE_MS \+ 3000\)/.test(src) &&
+      /const noResultMs = voiceIsCloud\(\) \? 18000 : 6000;/.test(src);
+    // 七语 i18n
+    const i18n = langList.every(l => keySets[l].has('voiceCloudHint') && keySets[l].has('voiceCloudErr'));
+    // 后端：/asr 路由 + AI binding + 验签 + 限流 + 长度保护
+    let workerSrc = '', asrSrc = '', toml = '';
+    try {
+      workerSrc = readFileSync(new URL('./worker.js', import.meta.url), 'utf8');
+      asrSrc = readFileSync(new URL('./shared/asr.js', import.meta.url), 'utf8');
+      toml = readFileSync(new URL('./wrangler.toml', import.meta.url), 'utf8');
+    } catch (e) { return false; }
+    const backend = /import \{ handleAsr \} from '\.\/shared\/asr\.js';/.test(workerSrc) &&
+      /if \(path === '\/asr'\)/.test(workerSrc) &&
+      /\[ai\]/.test(toml) && /binding = "AI"/.test(toml) &&
+      /await verifyInitData\(initData, env\.BOT_TOKEN\)/.test(asrSrc) &&
+      /getUserIdFromInitData\(initData\)/.test(asrSrc) &&
+      /rateCheck\(uid, Date\.now\(\)\)/.test(asrSrc) &&
+      /audio\.length > MAX_AUDIO_B64/.test(asrSrc) &&
+      /env\.AI\.run\(WHISPER_MODEL/.test(asrSrc);
+    return envCloud && capture && noFakeAlive && silenceRelax && i18n && backend;
+  } catch (e) { return false; }
+})();
+console.log('45) Telegram iOS 云端 ASR(C方案:录音/分片/上传/Whisper/验签/限流/失败降级):', cloudVoice ? '✅' : '❌');
+
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

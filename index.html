@@ -1222,6 +1222,8 @@ const I18N = {
   voiceUnsupportedHint:"你的浏览器不支持语音识别（Web Speech API）。请改用 Android Chrome 或桌面 Chrome；其余功能不受影响。",
   voiceAndroidHint:"语音跟随在 Telegram 内置浏览器里无法工作——内置浏览器不提供语音识别服务。请改用电脑上的 Chrome 打开本工具，或直接用 ▶ 手动播放；其余功能不受影响。",
   voiceStatusNoResult:"已开启，但没有收到任何语音。请确认已允许麦克风权限；若在 Telegram 内置浏览器中，语音跟随不可用，请改用桌面 Chrome 或 ▶ 手动播放。",
+  voiceCloudHint:"语音跟随通过云端识别工作：请允许麦克风权限，朗读时文字会自动跟随。语音仅用于本次转写，不会保存。",
+  voiceCloudErr:"云端语音连接失败：请检查网络后重试，或改用 ▶ 手动播放。",
   voiceErrNetworkAndroid:"语音识别服务连接失败。Android 的语音识别依赖 Google 语音服务，部分机型（如无 Google 服务的国行手机）不提供该能力；可改用桌面 Chrome，或用 ▶ 手动播放。",
   voiceStatusLabel:"状态"
  },
@@ -1491,6 +1493,8 @@ const I18N = {
   voiceUnsupportedHint:"Your browser does not support speech recognition (Web Speech API). Use Android Chrome or desktop Chrome instead; all other features are unaffected.",
   voiceAndroidHint:"Voice follow cannot work in Telegram’s in-app browser because it does not provide speech recognition. Open the tool in Chrome on a computer, or use ▶ manual playback; other features are unaffected.",
   voiceStatusNoResult:"Voice follow is on but no speech has been detected. Make sure microphone access is allowed; in Telegram’s in-app browser voice follow cannot work — use desktop Chrome or ▶ manual playback.",
+  voiceCloudHint:"Voice follow uses cloud recognition: allow microphone access and the text follows as you read. Audio is used for this transcription only and is not stored.",
+  voiceCloudErr:"Cloud voice connection failed: check your connection and retry, or use ▶ manual playback.",
   voiceErrNetworkAndroid:"Could not reach the speech recognition service. On Android it relies on Google speech services, which some devices do not provide; try desktop Chrome, or use ▶ manual playback.",
   voiceStatusLabel:"Status"
  },
@@ -1773,6 +1777,8 @@ const I18N = {
   voiceUnsupportedHint:'Dein Browser unterstützt keine Spracherkennung (Web Speech API). Nutze Chrome unter Android oder am Desktop; alle anderen Funktionen sind nicht betroffen.',
   voiceAndroidHint:"Sprachführung funktioniert im integrierten Browser von Telegram nicht, weil er keine Spracherkennung bereitstellt. Öffne das Tool in Chrome am Computer oder nutze ▶ zur manuellen Wiedergabe. Andere Funktionen sind nicht betroffen.",
   voiceStatusNoResult:"Sprachführung ist aktiv, aber es wurde keine Sprache erkannt. Prüfe die Mikrofonfreigabe; im integrierten Browser von Telegram funktioniert sie nicht – nutze Chrome am Computer oder ▶.",
+  voiceCloudHint:"Sprachführung nutzt Cloud-Erkennung: erlaube den Mikrofonzugriff, dann folgt der Text deinem Lesen. Die Audio wird nur für diese Transkription verwendet und nicht gespeichert.",
+  voiceCloudErr:"Cloud-Sprachverbindung fehlgeschlagen: prüfe die Verbindung und versuche es erneut oder nutze ▶ zur manuellen Wiedergabe.",
   voiceErrNetworkAndroid:'Der Spracherkennungsdienst ist nicht erreichbar. Unter Android hängt er an den Google-Sprachdiensten, die manche Geräte nicht anbieten; nutze Chrome am Desktop oder ▶ zur manuellen Wiedergabe.',
   voiceStatusLabel:'Status',
  },
@@ -2055,6 +2061,8 @@ const I18N = {
   voiceUnsupportedHint:'Votre navigateur ne prend pas en charge la reconnaissance vocale (Web Speech API). Utilisez Chrome sur Android ou sur ordinateur ; les autres fonctions ne sont pas affectées.',
   voiceAndroidHint:"Le suivi vocal ne peut pas fonctionner dans le navigateur intégré de Telegram, qui ne fournit pas la reconnaissance vocale. Ouvrez l’outil dans Chrome sur ordinateur, ou utilisez ▶ pour la lecture manuelle. Les autres fonctions ne sont pas affectées.",
   voiceStatusNoResult:"Le suivi vocal est actif mais aucune parole n’a été détectée. Vérifiez l’autorisation du micro ; dans le navigateur intégré de Telegram, il ne fonctionne pas — utilisez Chrome sur ordinateur ou ▶.",
+  voiceCloudHint:"Le suivi vocal utilise la reconnaissance cloud : autorisez le micro et le texte suivra votre lecture. L’audio sert uniquement à cette transcription et n’est pas conservé.",
+  voiceCloudErr:"Connexion vocale cloud échouée : vérifiez la connexion et réessayez, ou utilisez ▶ pour la lecture manuelle.",
   voiceErrNetworkAndroid:'Impossible de joindre le service de reconnaissance vocale. Sous Android, il dépend des services vocaux Google, que certains appareils ne proposent pas ; essayez Chrome sur ordinateur ou ▶ pour la lecture manuelle.',
   voiceStatusLabel:'Statut',
  },
@@ -2324,6 +2332,8 @@ const I18N = {
   voiceUnsupportedHint:"お使いのブラウザは音声認識（Web Speech API）に対応していません。Android Chrome かデスクトップ Chrome をお使いください。他の機能は影響を受けません。",
   voiceAndroidHint:"Telegram のアプリ内ブラウザは音声認識を提供しないため、音声追従は動作しません。パソコンの Chrome でこのツールを開くか、▶ の手動再生をご利用ください。他の機能は影響を受けません。",
   voiceStatusNoResult:"音声追従はオンですが、音声を検出できません。マイクの許可を確認してください。Telegram のアプリ内ブラウザでは動作しないため、パソコンの Chrome か ▶ をお使いください。",
+  voiceCloudHint:"音声追従はクラウド認識で動作します。マイクを許可すると、読み上げに合わせて文字が追従します。音声は今回の文字起こしのみに使用し、保存しません。",
+  voiceCloudErr:"クラウド音声接続に失敗しました。接続を確認して再試行するか、▶ の手動再生をご利用ください。",
   voiceErrNetworkAndroid:"音声認識サービスに接続できませんでした。Android では Google の音声サービスに依存しており、一部の端末では提供されていません。デスクトップ Chrome か ▶ の手動再生をお使いください。",
   voiceStatusLabel:"状態"
  },
@@ -2593,6 +2603,8 @@ const I18N = {
   voiceUnsupportedHint:"브라우저가 음성 인식(Web Speech API)을 지원하지 않습니다. Android Chrome이나 데스크톱 Chrome을 사용해 주세요. 다른 기능은 영향을 받지 않습니다.",
   voiceAndroidHint:"Telegram 인앱 브라우저는 음성 인식을 제공하지 않아 음성 추적이 동작하지 않습니다. 컴퓨터의 Chrome에서 이 도구를 열거나 ▶ 수동 재생을 사용해 주세요. 다른 기능은 영향을 받지 않습니다.",
   voiceStatusNoResult:"음성 추적이 켜져 있지만 음성이 감지되지 않습니다. 마이크 권한을 확인해 주세요. Telegram 인앱 브라우저에서는 동작하지 않으므로 컴퓨터의 Chrome이나 ▶을 사용해 주세요.",
+  voiceCloudHint:"음성 추적은 클라우드 인식을 사용합니다. 마이크를 허용하면 읽는 대로 텍스트가 따라갑니다. 음성은 이번 변환에만 쓰이며 저장되지 않습니다.",
+  voiceCloudErr:"클라우드 음성 연결에 실패했습니다. 연결을 확인하고 다시 시도하거나 ▶ 수동 재생을 사용해 주세요.",
   voiceErrNetworkAndroid:"음성 인식 서비스에 연결하지 못했습니다. Android에서는 Google 음성 서비스에 의존하며 일부 기기에서는 제공되지 않습니다. 데스크톱 Chrome이나 ▶ 수동 재생을 사용해 주세요.",
   voiceStatusLabel:"상태"
  },
@@ -2862,6 +2874,8 @@ const I18N = {
   voiceUnsupportedHint:"Ваш браузер не поддерживает распознавание речи (Web Speech API). Используйте Android Chrome или Chrome на компьютере; остальные функции работают.",
   voiceAndroidHint:"Во встроенном браузере Telegram голосовое сопровождение не работает: он не предоставляет распознавание речи. Откройте инструмент в Chrome на компьютере или используйте ▶ для ручного воспроизведения. Остальные функции работают.",
   voiceStatusNoResult:"Голосовое сопровождение включено, но речь не распознаётся. Проверьте доступ к микрофону; во встроенном браузере Telegram оно не работает — используйте Chrome на компьютере или ▶.",
+  voiceCloudHint:"Слежение за голосом работает через облачное распознавание: разрешите доступ к микрофону, и текст будет следовать за вашим чтением. Аудио используется только для этой расшифровки и не сохраняется.",
+  voiceCloudErr:"Не удалось подключиться к облачному распознаванию: проверьте соединение и повторите попытку или используйте ▶ ручное воспроизведение.",
   voiceErrNetworkAndroid:"Не удалось связаться со службой распознавания речи. В Android она зависит от служб Google, которые есть не на всех устройствах; используйте Chrome на компьютере или ▶ для ручного воспроизведения.",
   voiceStatusLabel:"Статус"
  },
@@ -4439,6 +4453,18 @@ let voiceArmTimer = null;
 let voiceArmFn = null;
 let voiceLastEventAt = 0;
 const VOICE_SILENCE_VOICE_MS = 2000;
+/* ★ 2026-12-02 C 方案（云端 ASR，仅 Telegram iOS Mini App）：
+   Telegram iOS 内置浏览器是 WKWebView，没有 Web Speech API，但 getUserMedia 可用。
+   前端分片录音 -> 同源 /api/asr -> Workers AI Whisper -> 文本喂 voiceOnResult。
+   下面变量只在云端模式使用，本地 Web Speech 路径完全不受影响。 */
+let voiceCloudStream = null;      // MediaStream（麦克风）
+let voiceCloudRecorder = null;    // MediaRecorder
+let voiceCloudChunkTimer = null;  // 定时切片
+let voiceCloudText = '';          // 累计转写文本（作为 snapshot 喂给锚定）
+let voiceCloudBusy = false;       // 当前分片上传中，避免并发打乱时序
+let voiceCloudSession = 0;        // 云端会话令牌（与 voiceSessionId 同步，防迟到结果）
+const VOICE_CLOUD_SLICE_MS = 4000; // 每片 4 秒：兼顾延迟(<5s)与 Whisper 上下文
+const VOICE_CLOUD_MAX_SEC = 180;   // 单次跟随上限 3 分钟（成本/额度保护）
 /* ★ 2026-12-02 真机第十四轮（启动慢 / 自走 / 停不下来）：
    - voiceMicStartAt：识别器 start() 成功的时刻。首个识别结果前按默认语速「预滚」，
      让光标与开口同步起跑（旧版在目标进度为 0 时步进恒为 0，真机首结果晚 1~2 秒 =
@@ -5595,9 +5621,10 @@ function isIOS(){
 function isAndroid(){
   return /Android/i.test(navigator.userAgent || '');
 }
-/* 语音环境分类：决定「不支持」时给哪一种说明，而不是笼统一句「不支持」。
-   - 'ok'              独立浏览器里的真支持（桌面 Chrome / Edge、Android Chrome）
-   - 'ios'             iPhone / iPad 的 Safari 与 WKWebView
+/* 语音环境分类：决定走哪条识别路径 / 「不支持」时给哪一种说明。
+   - 'ok'              独立浏览器里的真支持（桌面 Chrome / Edge、Android Chrome）：本地 Web Speech API
+   - 'cloud'           Telegram iOS Mini App：无 Web Speech API，但 WKWebView 有 getUserMedia → 云端 ASR
+   - 'ios'             iPhone / iPad 的 Safari（非 Telegram），WKWebView 无 API 且不在 Mini App 内
    - 'android-webview' Android 内置 WebView（Telegram Android Mini App 即此类）
    - 'no-api'          其他（Firefox、桌面 Safari、旧内核）
 
@@ -5607,16 +5634,22 @@ function isAndroid(){
    onstart 也可能触发，但底层没有可用的语音服务，**永远不产生 onresult**。
    只看「构造函数是否存在」会把它判成支持 → 界面写「监听中」、光标一动不动、
    57 秒读完一张卡都没有（真机视频逐帧确认：正文一次没滚）。
-   所以判据改为：Telegram 内置浏览器（iOS / Android）一律不可用，
-   只有真正独立的浏览器才走进语音跟随。 */
+
+   ★ 2026-12-02 C 方案：Telegram iOS 单独走 cloud。
+   iOS 14.2+ 的 WKWebView 已开放 getUserMedia（i.e. 能录音），只是 Safari 系不提供
+   SpeechRecognition。云端 ASR 把音频送到 Workers AI Whisper 转写，绕开这个能力缺口。
+   Android 的 Telegram Mini App 仍判 android-webview（本轮范围只含 iOS）。 */
 function voiceEnvKind(){
   const inTelegram = isTelegramWebApp();
-  if (isIOS()) return (inTelegram || !speechSupported()) ? 'ios' : 'ok';
+  // C 方案：Telegram iOS 内置浏览器 —— 用云端 ASR（前提是 getUserMedia 可用，启动时检测）
+  if (inTelegram && isIOS()) return 'cloud';
+  if (isIOS()) return !speechSupported() ? 'ios' : 'ok';
   if (isAndroid()) return (inTelegram || !speechSupported()) ? 'android-webview' : 'ok';
   return speechSupported() ? 'ok' : 'no-api';
 }
-// 「能不能真的用」= 环境分类为 ok。所有门禁/按钮/启动判断都必须用它，不能用 speechSupported()。
-function voiceUsable(){ return voiceEnvKind() === 'ok'; }
+// 「能不能真的用」= ok（本地 Web Speech）或 cloud（云端 ASR）。不能用 speechSupported() 判断。
+function voiceUsable(){ const k = voiceEnvKind(); return k === 'ok' || k === 'cloud'; }
+function voiceIsCloud(){ return voiceEnvKind() === 'cloud'; }
 function voiceLangCode(){
   return ({ zh:'zh-CN', en:'en-US', ja:'ja-JP', ko:'ko-KR', ru:'ru-RU' })[curLang] || 'en-US';
 }
@@ -5681,6 +5714,7 @@ function voiceUnsupportedTip(){
   const kind = voiceEnvKind();
   if (kind === 'ios') return { key: 'voiceIosHint', iosBox: true };
   if (kind === 'android-webview') return { key: 'voiceAndroidHint', iosBox: false };
+  if (kind === 'cloud') return { key: 'voiceCloudErr', iosBox: false };
   return { key: 'voiceUnsupportedHint', iosBox: false };
 }
 function showVoiceUnsupportedTip(){
@@ -5704,12 +5738,17 @@ function renderVoiceUI(){
   // ★ 必须用 voiceUsable() 而不是 speechSupported()：Telegram Android 的 WebView
   //   有构造函数但永远不出结果（真机视频确认），用后者会把「假支持」当成可用。
   const unsupported = !voiceUsable();
+  const cloud = voiceIsCloud();
   const tip = unsupported ? voiceUnsupportedTip() : null;
   if (need){
     if (unsupported){
       need.textContent = t('voiceStatusUnsupported');
       if (tip.iosBox && iosBox){ iosBox.hidden = false; iosBox.textContent = t(tip.key); }
       else if (unsBox){ unsBox.hidden = false; unsBox.textContent = t(tip.key); }
+    }
+    else if (cloud){
+      // C 方案：让 Telegram iOS 用户知道语音通过云端识别（透明告知 + 麦克风权限预期）
+      need.textContent = t('voiceCloudHint');
     }
     else if (!isPro()) need.textContent = t('voiceNeedPro');
     else need.textContent = '';
@@ -5728,6 +5767,9 @@ function renderVoiceUI(){
    权限/网络失败时界面零反馈，用户只看到"点了没反应"）。 */
 const VOICE_FATAL_ERRORS = { 'not-allowed':1, 'service-not-allowed':1, 'audio-capture':1 };
 function voiceErrorText(code){
+  // C 方案：云端 ASR 的失败文案说清是云端连接问题，不能复用本地 Web Speech 的
+  // 「Chrome 需要 Google 服务器」——Telegram iOS 用户根本没用 Chrome，会一头雾水。
+  if (voiceIsCloud() && (code === 'network' || code === 'asr_failed')) return t('voiceCloudErr');
   // Android 的 'network' 有两种成因：真的断网，或设备根本没有 Google 语音服务
   // （国行 ROM 常见）。两者无法从前端区分，但用户能做的动作一样：换桌面 Chrome 或手动播放。
   // 所以 Android 上单独给一条说清依赖关系的文案，避免用户对着「网络错误」反复查 WiFi。
@@ -5913,9 +5955,13 @@ function voiceSilenceCheck(){
   //   伪支持环境（有构造函数、底层无语音服务）里旧版只会一直写「等待开口」，
   //   用户等 1 分钟也不知道哪里错了（真机视频：57 秒正文未动，界面却显示监听中）。
   if (!voiceHasResult){
-    if (voiceStartAt > 0 && now - voiceStartAt > 6000 && !voiceNoResultShown){
+    // 云端模式：首片 4s + 上传识别 1~3s，6s 就报「零结果」会误伤；放宽到 18s，
+    // 且文案用云端专用（"正在连接云端"而非"Telegram 不可用"）。
+    const noResultMs = voiceIsCloud() ? 18000 : 6000;
+    if (voiceStartAt > 0 && now - voiceStartAt > noResultMs && !voiceNoResultShown){
       voiceNoResultShown = true;
-      setVoiceStatus(t('voiceStatusNoResult'));
+      setVoiceStatus(voiceIsCloud() ? t('voiceCloudErr') : t('voiceStatusNoResult'));
+      if (voiceIsCloud()) stopVoiceFollow(true);
     }
     return;
   }
@@ -5925,7 +5971,9 @@ function voiceSilenceCheck(){
   //   否则会一直"以为你在说"，光标永远不冻结。
   if (voiceSpeakActive && (now - voiceLastSpeechAt) > 3000) voiceSpeakActive = false;
   if (voiceSpeakActive) return;
-  if (playing && (now - voiceLastSpeechAt) > VOICE_SILENCE_VOICE_MS){
+  // 云端模式每 4 秒才出一次转写，2 秒静音阈值会把切片间隔误判成停顿 → 放宽到 7 秒
+  const silenceMs = voiceIsCloud() ? Math.max(7000, VOICE_CLOUD_SLICE_MS + 3000) : VOICE_SILENCE_VOICE_MS;
+  if (playing && (now - voiceLastSpeechAt) > silenceMs){
     // 还在平滑追赶"已经识别到的位置"时不能判停顿，否则光标会被冻在半路，
     // 用户看到的又是"静止不动"（2026-12-01 真机反馈）。
     const endY = readEndContentY();
@@ -5945,6 +5993,149 @@ function voiceSilenceCheck(){
     setVoiceStatus(t('voiceStatusPaused'));
   }
 }
+/* ==================== C 方案：云端 ASR 语音跟随（Telegram iOS Mini App） ====================
+   链路：getUserMedia 录音 -> MediaRecorder 每 4s 切一片 -> base64 上传同源 /api/asr
+        -> Workers AI Whisper 转写 -> 文本喂 voiceOnResult -> 复用已有的锚定/语速/完成状态机。
+   失败降级：任何一步失败（无 getUserMedia / 权限拒绝 / 网络失败 / 转写失败）都明确提示并停止，
+            绝不留下「监听中但不动」的假活状态。 */
+function voiceCloudAvailable(){
+  return !!(navigator && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function'
+    && typeof window.MediaRecorder !== 'undefined');
+}
+function b64FromBlob(blob){
+  return new Promise(function(resolve, reject){
+    const fr = new FileReader();
+    fr.onload = function(){ resolve(String(fr.result || '').split(',')[1] || ''); };
+    fr.onerror = function(){ reject(new Error('fileread_failed')); };
+    fr.readAsDataURL(blob);
+  });
+}
+// 上传一片音频；返回转写文本（失败抛错）
+async function voiceCloudTranscribe(session, blob, lang){
+  const b64 = await b64FromBlob(blob);
+  if (!b64) throw new Error('empty_audio');
+  const initData = (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || '';
+  const resp = await fetch('/api/asr', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ initData, audio: b64, lang: lang || '' }),
+  });
+  if (!resp.ok) throw new Error('asr_http_' + resp.status);
+  const data = await resp.json().catch(function(){ return {}; });
+  if (!data || !data.ok) throw new Error('asr_' + ((data && data.reason) || 'failed'));
+  if (session !== voiceCloudSession) throw new Error('stale_session'); // 已停止，丢弃迟到结果
+  return String(data.text || '');
+}
+// 停止录音并释放麦克风（stopVoiceFollow 调用）
+function stopCloudRecorder(){
+  voiceCloudSession++;
+  if (voiceCloudChunkTimer){ clearInterval(voiceCloudChunkTimer); voiceCloudChunkTimer = null; }
+  if (voiceCloudRecorder){
+    try { if (voiceCloudRecorder.state !== 'inactive') voiceCloudRecorder.stop(); } catch(e){}
+    voiceCloudRecorder = null;
+  }
+  if (voiceCloudStream){
+    try { voiceCloudStream.getTracks().forEach(function(tr){ tr.stop(); }); } catch(e){}
+    voiceCloudStream = null;
+  }
+  voiceCloudText = '';
+  voiceCloudBusy = false;
+}
+// 云端模式的启动主体；由 startVoiceFollow 分派调用
+async function startCloudVoice(session){
+  if (!voiceCloudAvailable()){
+    showVoiceError('audio-capture');
+    stopVoiceFollow(true);
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (e){
+    // 权限拒绝 / WebView 不支持录制：明确提示，不留假活
+    showVoiceError('not-allowed');
+    stopVoiceFollow(true);
+    return;
+  }
+  if (session !== voiceSessionId || !voiceFollowing){ stream.getTracks().forEach(function(tr){ tr.stop(); }); return; }
+  voiceCloudStream = stream;
+  voiceCloudSession = session;
+  voiceMicStartAt = Date.now(); // 预滚起算点
+  voiceLastEventAt = Date.now();
+
+  // 选一个 WKWebView 支持的 mime（Safari 系通常只支持 audio/mp4）
+  const candidates = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+  let mime = '';
+  for (const c of candidates){
+    try { if (window.MediaRecorder.isTypeSupported && window.MediaRecorder.isTypeSupported(c)){ mime = c; break; } } catch(e){}
+  }
+  let rec;
+  try { rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
+  catch (e){ showVoiceError('audio-capture'); stopVoiceFollow(true); return; }
+  voiceCloudRecorder = rec;
+
+  const chunks = [];
+  rec.ondataavailable = function(e){ if (e.data && e.data.size > 0) chunks.push(e.data); };
+  rec.onstart = function(){
+    if (session !== voiceSessionId || !voiceFollowing) return;
+    voiceLastEventAt = Date.now();
+    setVoiceStatus(t('voiceStatusListening'));
+  };
+  rec.onerror = function(){
+    if (session !== voiceSessionId || !voiceFollowing) return;
+    showVoiceError('audio-capture');
+    stopVoiceFollow(true);
+  };
+
+  // 每片结束：上传转写。用 Blob 切片保证独立，避免 chunks 被后续清空。
+  rec.onstop = async function(){
+    if (session !== voiceSessionId || !voiceFollowing || !chunks.length) return;
+    const blob = new Blob(chunks, { type: rec.mimeType || mime || 'audio/mp4' });
+    chunks.length = 0;
+    if (voiceCloudBusy) return;
+    voiceCloudBusy = true;
+    try {
+      const text = await voiceCloudTranscribe(session, blob, (window.__asrLang || ''));
+      if (session !== voiceSessionId || !voiceFollowing) return;
+      if (text){
+        voiceCloudText = (voiceCloudText + ' ' + text).trim();
+        // 云端是整句转写：snapshot 用累计文本，transcript 用本片文本（语速估算取增量）
+        voiceOnResult({ transcript: text, snapshot: voiceCloudText });
+        voiceLastEventAt = Date.now();
+      }
+    } catch (e){
+      if (session !== voiceSessionId || !voiceFollowing) return;
+      // 转写失败：明确提示并停止（不留假活）。网络类错误给可重试提示。
+      showVoiceError('network');
+      stopVoiceFollow(true);
+    } finally {
+      voiceCloudBusy = false;
+    }
+  };
+
+  try { rec.start(); } catch(e){ showVoiceError('audio-capture'); stopVoiceFollow(true); return; }
+
+  // 定时切片：start(ms) 在某些 WKWebView 不稳，改用 setInterval + stop/start 更可控
+  voiceCloudChunkTimer = setInterval(function(){
+    if (session !== voiceSessionId || !voiceFollowing) return;
+    if (voiceCloudRecorder && voiceCloudRecorder.state === 'recording'){
+      try { voiceCloudRecorder.stop(); } catch(e){}
+      try { voiceCloudRecorder.start(); } catch(e){}
+    }
+    // 3 分钟上限：到达后停止录音但让最后一片转写完。
+    // ★ 单位坑：voiceStartAt 是 Date.now() 毫秒，VOICE_CLOUD_MAX_SEC 是秒，必须 ×1000。
+    //   漏乘会让录音开始 180ms 就被当成"超时"停掉（真机会表现为刚启动即停）。
+    if (voiceStartAt > 0 && Date.now() - voiceStartAt > VOICE_CLOUD_MAX_SEC * 1000){
+      stopCloudRecorder();
+      setVoiceStatus(t('voiceStatusPaused'));
+    }
+  }, VOICE_CLOUD_SLICE_MS);
+
+  setPlaying(true);
+  setVoiceStatus(t('voiceStatusListening'));
+  renderVoiceUI();
+}
+
 function startVoiceFollow(){
   // 设备不支持时绝不弹升级会员界面：iOS / Android WebView / 无 Web Speech API 的设备
   // 先给可用性说明（按环境分层：iOS 去系统设置，Android 内置浏览器换独立浏览器）。
@@ -6009,6 +6200,16 @@ function startVoiceFollow(){
   setVoiceStatus(t('voiceStatusWaiting'));
   if (voiceSilenceTimer) clearInterval(voiceSilenceTimer);
   voiceSilenceTimer = setInterval(voiceSilenceCheck, 250);
+
+  // ★ C 方案分流：Telegram iOS Mini App 无 Web Speech API，走云端 ASR。
+  //   共享上面已初始化的全部状态 + 静音定时器 + voiceOnResult 锚定链路。
+  //   webkitSpeechRecognition 的 armStart 本地路径在这里完全跳过。
+  if (voiceIsCloud()){
+    window.__asrLang = ({ zh:'zh', en:'en', ja:'ja', ko:'ko', ru:'ru' })[curLang] || '';
+    startCloudVoice(session);
+    renderVoiceUI();
+    return;
+  }
 
   const armStart = function(attempt){
     if (session !== voiceSessionId || !voiceFollowing) return;
@@ -6115,6 +6316,7 @@ function stopVoiceFollow(keepStatus){
   voiceArmFn = null;
   if (voiceSilenceTimer){ clearInterval(voiceSilenceTimer); voiceSilenceTimer = null; }
   if (voiceRecog){ try { voiceRecog.abort(); } catch(e){} voiceRecog = null; }
+  stopCloudRecorder(); // C 方案：停录音、关麦克风、丢弃迟到转写
   voiceScrollPx = null; voiceWindow = [];
   voiceTargetProgress = 0;
   voiceRatePx = 0; voiceLastUnits = 0; voiceLastResultAt = 0; voiceStartAt = 0; voiceLastEventAt = 0;

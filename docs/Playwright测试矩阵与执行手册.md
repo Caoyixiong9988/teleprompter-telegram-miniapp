@@ -893,6 +893,26 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 ---
 
+### 8.40 Telegram iOS 语音跟随 C 方案：云端 ASR（getUserMedia → Whisper → 对齐）（2026-12-02）
+
+**背景**：竞品调研（PromptSmart / CueFrame / CutKit / BIGVU / Teleprompter.com）证实——iPhone 上的语音跟随**全部是原生 App 用 `SFSpeechRecognizer` / `SpeechAnalyzer`**；Web 版竞品也明确 Safari iOS 不支持 `SpeechRecognition`（Web Features Explorer 2026-11：Safari iOS / macOS 均 Not supported，Chrome 139 / Edge 139 / Firefox 160 才支持）。但 iOS 14.2+ 的 WKWebView **已开放 `getUserMedia`**（2026-11 Raycast / 微信输入法的 1×1 隐藏 WKWebView 语音输入就是同一机制）。于是 Telegram iOS Mini App 有一条原生 Web Speech 之外的路：**前端录音 → 云端 ASR → 文本对齐**。
+
+**架构**（仅 Telegram iOS 走这条，其他环境不变）：
+- 环境分类 `voiceEnvKind()` 新增 `'cloud'`：`inTelegram && isIOS()` → cloud；`voiceUsable()` 认 `'ok' || 'cloud'`。Android Telegram 仍判 `android-webview` 不可用（本轮范围只含 iOS）。
+- 前端 `startCloudVoice()`：`navigator.mediaDevices.getUserMedia({audio})` → `MediaRecorder`（mime 优先 `audio/mp4`，WKWebView 唯一稳的格式）每 4 秒切片 → base64 上传同源 `/api/asr` → 返回 text 喂 `voiceOnResult({transcript, snapshot})`，复用已有的锚定 / 语速 / 完成状态机。
+- 后端 `shared/asr.js`：Worker 加 `[ai] binding = "AI"`，`env.AI.run('@cf/openai/whisper-large-v3-turbo', {audio, language})`；initData HMAC 验签 + 每用户 60 秒 12 次限流 + 340KB 单片上限；不落盘不缓存。Pages 同源 `/api/*` 代理转发，绕开国内到 workers.dev 不通的问题。
+- 失败降级：无 getUserMedia / 权限拒绝 / 转写失败 / 18 秒零结果，全部 `showVoiceError` + `stopVoiceFollow(true)`，绝不留下「监听中但不动」的假活。
+
+**踩坑（真 bug，替身测试抓到）**：语音超时上限写成 `Date.now() - voiceStartAt > VOICE_CLOUD_MAX_SEC`（180），但 `voiceStartAt` 是**毫秒**、`MAX_SEC` 是**秒** —— 录音开始 **180 毫秒**就被当成「超时」停掉，转写回调因会话令牌失效抛 `stale_session`，界面报 network。**任何 `Date.now()` 差值与「秒」常量比较都必须 ×1000**；诊断脚本 `output/diag-a11c.mjs` 通过 hook `stopCloudRecorder` 打印调用栈抓到（cloudSess 1→3 但 sess 1→2 的不一致）。修后 `> VOICE_CLOUD_MAX_SEC * 1000`。
+
+**测试**：单测 177/177（新增 `shared/test-asr.mjs` 9 条：未配置/方法/缺参/伪签/过大/限流/成功/失败/base64）、iOS 静态 387/387、i18n 45/45（新增第 45 项云端链路断言，键数 277→279）、E2E a-layer 40/40（新增 A11 三条：环境判 cloud 且本地识别器零启动；分片上传 + 转写驱动光标 + 停止释放麦克风；权限拒绝/转写失败都明确停止）。A7 原「iPhone + Telegram + speech:false」用例改传 `telegram:false` 以专测 iOS Safari 独立浏览器——**测「平台不可用」的用例不能顺手改 UA 冒充平台，否则平台语义漂移**。
+
+**验证结果（本地/替身，非真机）**：Whisper 通路用 `output/ai-probe` 最小 Worker 实测 `@cf/openai/whisper-large-v3-turbo` 可用（静音 1 秒返回空文本 + neurons 计数）；线上生产域含 cloud 代码 20 处特征命中；`/api/asr` 线上返回 `invalid_init_data`（非 404，证明 Pages 代理 → Worker → 验签链路通）。**真机 Telegram iOS 尚未验证**——`getUserMedia` 在 Telegram Mini App 的 WKWebView 内是否被允许，只有真机能确认；若不允许或无麦克风权限，界面会明确提示并停止（不会假活），届时按用户预案回退 A 方案（桌面 Chrome 专属）。
+
+**Play / iOS 线复用点**：① 原生 iOS 线不该走云端 ASR（有 `SFSpeechRecognizer` 本地识别，无需上传音频）；本方案仅适用于「无原生 API 但有 getUserMedia」的受限 WebView 环境。② 云端 ASR 必须做**验签 + 限流 + 单片长度上限**三件套，否则 AI 额度会被刷爆；原生线虽无此问题，但「识别服务调用要计费/配额」的意识通用。③ 音频分片 → 转写 → 文本锚定的对接方式可直接用于原生线的「离线回补转写」功能。④ 时间单位坑（秒 vs 毫秒）跨语言通用，原生 Swift/Kotlin 的 `Date()/System.currentTimeMillis()` 同样要显式统一。
+
+---
+
 ## 9. 相关文档
 
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
