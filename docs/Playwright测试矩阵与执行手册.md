@@ -725,6 +725,36 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 **Play / iOS 线复用点**：① 两线原生壳导出分享图（Android Bitmap / iOS UIGraphicsImageRenderer）同样应抽「底座 + 内容区」结构，Play Billing 与 StoreKit 的会员权益展示卡才不会漂移；② Pro 去水印权益必须在**每一张**导出卡上验证（权限门禁按卡检查，不是按功能检查）——iOS 这边尤其容易漏：完成卡当初就没接 noWatermark；③ 像素采样断言（getImageData 同坐标比较）在原生 UI 测试里等价于截图 diff，XCUITest / Espresso screenshot 比对可照搬该思路；④ 分享图统一后，"分享出去的卡"与"卡面预览"应是同一个 dataUrl，两线也照此约束（原生壳若重绘分享图，必须复用同一渲染器）。
 
+### 8.36 语音跟随第十四轮：预滚起跑 / 按语速走 / 停读即停（2026-12-02）
+
+**现象（iPhone 真机，用户口述）**：① 仍启动慢，读了一行多光标才动；② 光标不按语速走，而是按"自己的速度"匀速移动；③ 停止朗读后光标还在走。同轮用户送测两张卡片（完成卡 23/24 篇 + 成片卡）请鉴定——结论：**符合昨日预期**（聊天里每条只有一张 PNG、无链接预览卡；两卡同一模板：居中品牌头 + 右上等级徽章 + 底部「你也来试试 ScriptDeck / @Dfb9988bot」；Pro 无水印只留淡标识）。
+
+**取证方法**：`output/diag-voice-v14.mjs`（模拟 iOS 节奏：首结果晚 2.5s、每秒一批 +4 字、停读后每 300ms 重述同一段）按 100ms 级采样光标；`output/dbg-finish.mjs` 逐帧 hook `loop()` 打印 head/endY/plan/speed/sinceNew。两条脚本都保留，可直接复用。
+
+**根因（四条，全在 `voiceOnResult` / `loop` 语音分支）**：
+1. **启动慢**：`voiceTargetProgress=0` 时 loop 步进恒为 0，光标被锁在起点直到首个识别结果；iOS 首结果天然晚 1~2 秒。
+2. **自走**：识别间隙里 `lead = rate × (0.3 + 距上次结果秒数)` 无条件增长，与"用户是否还在说"无关；语速没估出来时还退回固定 12px/s。首句语速从"点按钮"起算，把武装/连接延迟算进去 → 语速被低估 → 光标更慢。
+3. **停不下来**：`voiceLastSpeechAt` 在**每次** `onresult` 刷新，而 WebKit 会把同一段文字反复重述（interim→final、句末确认）；`setPlaying(true)` 与"聆听中"状态也无条件执行——停顿暂停刚生效，300ms 后一个重复结果又把它唤醒。**这是"停读后还在动 / 永不暂停"的主因。**
+4. **收敛死区（改法引入后逐帧追踪发现）**：`剩余距离/收敛时间` 是指数逼近（越近越慢），0.6s 冻结窗口内到不了终点；且 `>0.5` 才步进 + `<=0.5` 早退形成死区——某帧 dt 极小时光标停在终点前 0.04px，`head >= endY` 永远不成立 → **读完不弹卡**。
+
+**修法**：
+- **预滚**：识别器 `start()` 成功即记 `voiceMicStartAt`，首结果前按语言默认语速（zh/ja 4 字/秒、ko 5、拼音文字 11 字母/秒）起跑，上限 `VOICE_PREROLL_SEC=1.2s` 行程；首结果到了做一次**双向**校准（`voiceSnapToProg`，可后退）。
+- **语速**：首句从识别器启动时刻起算并限幅在默认语速 0.6~2 倍；后续仍按文字增量/真实间隔 EWMA。
+- **停读判定**：`changed = normNow !== voiceLastNorm`——只有文字真变才刷新 `voiceLastSpeechAt` / 唤醒播放 / 刷"聆听中"；`voiceBatchSec`（结果间隔 EWMA）决定冻结窗口 `liveWin = max(0.6, min(1.3, batch×1.15)+0.1)`，超窗无新文字 → 光标冻结（不后退）。前瞻收敛为固定基准 `VOICE_LEAD_SEC=0.45s`。
+- **线性收敛** `voiceStepToward()`：目标跳 >2px 才按「剩余距离/sec」定一次速（下限 1.5×语速、上限 900px/s），匀速到点即钉死；半像素内直接钉到目标（消灭死区）。
+
+**通用判据（三平台）**：
+- 识别驱动的光标，**"新文字"才是唯一的活动信号**；任何"事件到达"都不能当作"用户在说话"。
+- 启动阶段必须有**有界预滚**（默认语速 × 固定秒数），否则首结果延迟 = 用户感知的"启动慢"；预滚上限保证不说话时不会走远。
+- 追赶必须**线性 + 钉死**，指数逼近 + 死区 = 永远差一点；完成判定依赖 `>=` 的地方尤其致命。
+- "停读后光标多走 lead + 一个批间隔"是物理下限（识别滞后不可消除），本线约 1.2s；再短只会换来开口时滞后。
+
+**门禁**：单测 168/168、iOS 387/387、i18n 43/43（回归 43 新增 `prerollArmed` 8 条源码断言；`smoothInLoop` 窗口 1200→2400 字符）、E2E 全量 45/45（新增 1 条：预滚即起跑且封顶 → 首结果向后校准 → 每秒前进 ≈ voiceRatePx → 重复结果下 1.2s 冻结、2s 暂停不唤醒 → 新文字恢复）。E2E 识别替身 `start()` 补 `return true`（此前返回 undefined，被封装层当作失败每 250ms 重建实例，靠断言时序侥幸通过）。
+
+**连锁坑（第十一次）**：旧断言锁死"启动时 head 恒为 0"（4 处）→ 改为 `0 ≤ head ≤ 预滚上限`；"校准后 |head−target|<1.5" 与前瞻冲突 → 改为"不落后于 target"。
+
+**Play / iOS 线复用点**：① Android `SpeechRecognizer.onPartialResults` 同样整句重述、iOS `SFSpeechRecognizer` 的 `onRecognitionTask` 在 `finish()` 后仍会回调——两线原生实现都要用 **normalized text diff** 判"新文字"，不要数回调次数；② 原生识别有真实时间戳（`SpeechRecognizer.results[i].getTimestamp()` / `SFTranscription.segments[].timestamp`），可直接拿音频时间戳对齐光标，**不需要预滚与前瞻**，但"有界预滚 + 首结果双向校准"仍是无时间戳平台的兜底范式；③ 停顿阈值 = max(平台批间隔 × 1.15, 0.6s) + 0.1，两线按各自实测批间隔调；④ 复现脚本必须包含"停读后重复重述"阶段，否则第三条根因测不出来。
+
 ---
 
 ## 9. 相关文档

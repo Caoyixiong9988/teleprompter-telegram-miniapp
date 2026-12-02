@@ -85,6 +85,7 @@ async function boot(page, opts = {}) {
         start() {
           if (window.__startFail > 0) { window.__startFail -= 1; throw new Error('InvalidStateError'); }
           this.calls.start += 1;
+          return true; // 真机 WebKit 的 start() 成功无返回值；封装层返回 true 表示启动成功
         }
         stop() { this.calls.stop += 1; }
       };
@@ -650,15 +651,21 @@ test('A7 语音跟随：识别结果驱动滚动、静音自动暂停、停止�
   await page.evaluate(() => { state.isPro = true; });
   await page.click('#btnVoice');
   await page.click('#btnVoiceToggle');
-  // 真机第十二轮：启动即显示开头高亮（playing=true），但 loop 在目标进度为 0 时不步进；
-  // 不沿用旧光标位置，状态仍是「等待开口」。
+  // 真机第十二轮：启动即显示开头高亮（playing=true）；
+  // 十四轮：识别器启动后按默认语速「预滚」，位置不超过预滚上限（默认语速 × 1.2 秒行程）。
+  const preroll = () => page.evaluate(() => {
+    const cap = voiceDefaultRatePx(readEndContentY()) * VOICE_PREROLL_SEC;
+    return { head: readHeadContentY, cap };
+  });
   expect(await page.evaluate(() => ({
     following: voiceFollowing,
     playing: playing,
     starts: window.__recog.calls.start,
-    head: readHeadContentY,
     statusOk: document.getElementById('voiceStatus').textContent === t('voiceStatusWaiting'),
-  }))).toEqual({ following: true, playing: true, starts: 1, head: 0, statusOk: true });
+  }))).toEqual({ following: true, playing: true, starts: 1, statusOk: true });
+  const pr0 = await preroll();
+  expect(pr0.head).toBeGreaterThanOrEqual(0);
+  expect(pr0.head).toBeLessThanOrEqual(pr0.cap + 0.5);
 
   // 先注入讲稿，让识别快照能锚定到内容（文本匹配定位的前提）
   const sample = '今天我们要学习提词器的使用方法'.repeat(3);
@@ -756,7 +763,8 @@ test('A7 语音跟随：读完自动弹卡并收起语音面板，二次启动�
   }));
   expect(restarted.following).toBe(true);
   expect(restarted.progress).toBe(0);
-  expect(restarted.head).toBe(0);
+  expect(restarted.head).toBeGreaterThanOrEqual(0);
+  expect(restarted.head).toBeLessThanOrEqual(await page.evaluate(() => voiceDefaultRatePx(readEndContentY()) * VOICE_PREROLL_SEC) + 0.5);
   expect(restarted.starts).toBe(1);
 
   // 第二次读到末尾：仍要计次并弹卡
@@ -837,13 +845,15 @@ test('A7 语音跟随：首启即见高亮、按真实语速推进；「完成�
   await page.click('#btnVoice');
   await page.click('#btnVoiceToggle');
 
-  // ① 启动即高亮（不等首个识别结果），但位置仍在开头、不盲滚
+  // ① 启动即高亮（不等首个识别结果），位置不超过预滚上限（十四轮：识别器启动后光标按默认语速起跑）
   const atStart = await page.evaluate(() => ({
     playing: playing, head: readHeadContentY,
+    cap: voiceDefaultRatePx(readEndContentY()) * VOICE_PREROLL_SEC,
     mark: document.getElementById('readMark').style.display,
   }));
   expect(atStart.playing).toBe(true);
-  expect(atStart.head).toBe(0);
+  expect(atStart.head).toBeGreaterThanOrEqual(0);
+  expect(atStart.head).toBeLessThanOrEqual(atStart.cap + 0.5);
   expect(atStart.mark).toBe('block');
   await page.evaluate(() => { window.__oldRecog = window.__recog; });
 
@@ -886,7 +896,8 @@ test('A7 语音跟随：首启即见高亮、按真实语速推进；「完成�
     starts: window.__recog.calls.start, isNew: window.__recog !== window.__oldRecog,
   }));
   expect(second.following).toBe(true);
-  expect(second.head).toBe(0);
+  expect(second.head).toBeGreaterThanOrEqual(0);
+  expect(second.head).toBeLessThanOrEqual(await page.evaluate(() => voiceDefaultRatePx(readEndContentY()) * VOICE_PREROLL_SEC) + 0.5);
   expect(second.readCounted).toBe(false);
   expect(second.isNew).toBe(true);
   expect(second.starts).toBe(1);
@@ -947,6 +958,67 @@ test('A7 语音跟随：启动失败自动重试 / no-speech 不误停 / 看门�
   }, VOICE_SCRIPT);
   await expect.poll(() => page.evaluate(() => state.reads), { timeout: 8000 }).toBe(1);
   await expect.poll(() => page.evaluate(() => document.getElementById('finishOverlay').classList.contains('hidden'))).toBe(false);
+});
+
+test('A7 语音跟随：预滚即起跑 / 首结果双向校准 / 按语速走 / 停读冻结并暂停、重复结果不唤醒（2026-12-02 真机第十四轮）', async ({ page }) => {
+  await boot(page, { speech: true });
+  await page.evaluate((s) => {
+    state.isPro = true; state.finishCard = true; state.reads = 0;
+    state.scripts = [{ id: 'v14', title: '长稿', content: s, updatedAt: Date.now() }];
+    state.activeId = 'v14';
+  }, VOICE_SCRIPT.repeat(6));
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  const head = () => page.evaluate(() => readHeadContentY);
+  const say = (n, fin) => page.evaluate(([k, f]) => {
+    window.__recog.onresult({ resultIndex: 0, results: [{ isFinal: f, 0: { transcript: window.__v14.slice(0, k) } }] });
+  }, [n, !!fin]);
+  await page.evaluate((s) => { window.__v14 = s; }, VOICE_SCRIPT.repeat(6));
+
+  // ① 预滚：识别器启动后光标立刻按默认语速起跑（不等首个结果），且不超过 1.2 秒行程上限
+  await expect.poll(() => head(), { timeout: 800 }).toBeGreaterThan(0.3);
+  await page.waitForTimeout(1700);
+  const capped = await head();
+  await page.waitForTimeout(400);
+  expect(await head()).toBeLessThanOrEqual(capped + 0.01);
+  const cap = await page.evaluate(() => voiceDefaultRatePx(readEndContentY()) * VOICE_PREROLL_SEC);
+  expect(capped).toBeLessThanOrEqual(cap + 0.5);
+  expect(capped).toBeGreaterThan(cap * 0.8);
+
+  // ② 首个识别结果只读了 3 个字（预滚已超前）：必须【向后】校准到真实位置，而不是只能前进
+  await say(3, false);
+  await expect.poll(async () => (await head()) < cap * 0.9, { timeout: 800 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => voiceSnapToProg), { timeout: 800 }).toBeNull(); // 校准完成后清空
+  const targetPx = await page.evaluate(() => voiceTargetProgress * readEndContentY());
+  // 校准后光标不落后于真实识别位置（之后按前瞻继续前进是预期行为）
+  expect(await head()).toBeGreaterThanOrEqual(targetPx - 1.5);
+
+  // ③ 之后每 500ms 多读 2 个字（≈4 字/秒）：光标每秒前进量 ≈ 估算语速 voiceRatePx
+  for (let k = 5; k <= 11; k += 2) { await page.waitForTimeout(500); await say(k, false); }
+  const h1 = await head(), r1 = await page.evaluate(() => voiceRatePx);
+  await page.waitForTimeout(1000);
+  const h2 = await head();
+  expect(r1).toBeGreaterThan(0);
+  expect(h2 - h1).toBeGreaterThan(r1 * 0.5);
+  expect(h2 - h1).toBeLessThan(r1 * 1.6);
+
+  // ④ 停读：WebKit 每 250ms 重述同一段文字（重复结果）。光标须在 ~1.2 秒内冻结，2 秒后进入暂停，
+  //    重复结果不得唤醒播放或刷新"聆听中"（旧版：每个 onresult 都刷新 → 永不暂停）
+  const hStop = await head();
+  for (let i = 0; i < 12; i++) { await page.waitForTimeout(250); await say(11, i % 3 === 0); }
+  const stopped = await page.evaluate(() => ({
+    playing: playing, head: readHeadContentY,
+    status: document.getElementById('voiceStatus').textContent, want: t('voiceStatusPaused'),
+    following: voiceFollowing,
+  }));
+  expect(stopped.playing).toBe(false);
+  expect(stopped.status).toBe(stopped.want);
+  expect(stopped.following).toBe(true); // 暂停不是停止：会话仍在
+  expect(stopped.head - hStop).toBeLessThan(r1 * 1.6); // 最多多走 lead+一个批间隔的行程
+
+  // ⑤ 新文字到来 → 恢复跟随
+  await say(15, false);
+  await expect.poll(() => page.evaluate(() => playing)).toBe(true);
 });
 
 /* ================= A8. 遥控前端网络闭环 ================= */
