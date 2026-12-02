@@ -1708,3 +1708,109 @@ test('A9 短稿保持不滚动：只做逐词高亮，不被尾部补白误伤�
   expect(r.pad, '短稿补白应回落到基础值').toBeLessThanOrEqual(48);
   expect(r.reached, '短稿高亮仍应走完全文').toBe(true);
 });
+
+/* ================= A13. 云端 ASR 真机第十八轮（2026-12-02） =================
+   ① 启动后面板最小化 + 台词区可滚动、展开后仍可滚/可收起
+   ② 音频能量即时停读（AnalyserNode RMS，静音 900ms 判停；读不到能量自动降级） */
+async function bootCloudWithAudio(browser, opts = {}) {
+  const { context, page } = await bootCloud(browser, opts);
+  await page.evaluate(() => {
+    window.__audioRms = 0.05; // 默认有声音
+    class FakeAnalyser {
+      constructor(){ this.fftSize = 1024; }
+      getByteTimeDomainData(buf){
+        const amp = Math.min(1, Math.max(0, window.__audioRms));
+        for (let i = 0; i < buf.length; i++) buf[i] = 128 + Math.round(amp * 60 * Math.sin(i / 7));
+      }
+    }
+    class FakeAudioContext {
+      constructor(){ this.state = 'running'; this.sampleRate = 16000; }
+      createMediaStreamSource(){ return { connect(){} }; }
+      createAnalyser(){ return new FakeAnalyser(); }
+      resume(){ return Promise.resolve(); }
+      close(){ return Promise.resolve(); }
+    }
+    window.AudioContext = FakeAudioContext;
+    window.webkitAudioContext = FakeAudioContext;
+  });
+  return { context, page };
+}
+
+test('A13 十八轮：启动即最小化面板、台词区可滚动，展开后仍可滚且能再收起', async ({ browser }) => {
+  const script = '天哪我们居然建立了六十个讲稿。今天的语音跟随终于可以在苹果手机上使用了。反复朗读时也要稳稳跟住每一句。';
+  const { context, page } = await bootCloudScript(browser, { asrTexts: ['天哪我们居然建立了六十个讲稿'] }, script);
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing), { timeout: 5000 }).toBe(true);
+
+  const mini = await page.evaluate(() => ({
+    minimized: document.getElementById('voiceSheet').classList.contains('minimized'),
+    followingView: document.getElementById('app').classList.contains('voice-following'),
+    expandVisible: getComputedStyle(document.getElementById('btnVoiceMiniExpand')).display !== 'none',
+    expandText: document.getElementById('btnVoiceMiniExpand').textContent,
+  }));
+  expect(mini.minimized).toBe(true);
+  expect(mini.followingView).toBe(true);
+  expect(mini.expandVisible).toBe(true);
+  expect(mini.expandText).toContain('展开');
+
+  // 点展开：面板还原，但台词区滚动与跟读状态保持不变
+  await page.click('#btnVoiceMiniExpand');
+  const expanded = await page.evaluate(() => ({
+    minimized: document.getElementById('voiceSheet').classList.contains('minimized'),
+    following: voiceFollowing,
+    followingView: document.getElementById('app').classList.contains('voice-following'),
+    collapseText: document.getElementById('btnVoiceMiniExpand').textContent,
+  }));
+  expect(expanded.minimized).toBe(false);
+  expect(expanded.following).toBe(true);
+  expect(expanded.followingView).toBe(true);
+  expect(expanded.collapseText).toContain('收起');
+
+  // 再点收起：回到最小化，滚动仍保持
+  await page.click('#btnVoiceMiniExpand');
+  const recollapsed = await page.evaluate(() => ({
+    minimized: document.getElementById('voiceSheet').classList.contains('minimized'),
+    followingView: document.getElementById('app').classList.contains('voice-following'),
+  }));
+  expect(recollapsed.minimized).toBe(true);
+  expect(recollapsed.followingView).toBe(true);
+
+  // 停止后：面板还原完整、滚动关闭
+  await page.click('#btnVoiceToggle');
+  const stopped = await page.evaluate(() => ({
+    following: voiceFollowing,
+    minimized: document.getElementById('voiceSheet').classList.contains('minimized'),
+    followingView: document.getElementById('app').classList.contains('voice-following'),
+  }));
+  expect(stopped.following).toBe(false);
+  expect(stopped.minimized).toBe(false);
+  expect(stopped.followingView).toBe(false);
+  await context.close();
+});
+
+test('A13 十八轮：音频能量静音 900ms 即时停读，早于 ASR 的 7 秒判定', async ({ browser }) => {
+  const text = '天哪我们居然建立了六十个讲稿今天的语音跟随终于可以在苹果手机上使用了';
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [text] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a13', title: '十八轮', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a13'; loadActiveIntoEditor();
+  }, text);
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing && voiceAudioMeterReady), { timeout: 6000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => voiceTargetProgress), { timeout: 8000 }).toBeGreaterThan(0);
+
+  // loudAt/文字时间都在 1.2 秒前（远小于 ASR 7 秒阈值），只有音频判停能解释此刻暂停
+  const r = await page.evaluate(() => {
+    window.__audioRms = 0;
+    voiceAudioLoudAt = Date.now() - 1200;
+    voiceLastSpeechAt = Date.now() - 1200;
+    readHeadContentY = voiceTargetProgress * readEndContentY(); // 已追上目标，排除保护分支
+    voiceSilenceCheck();
+    return { playing: playing, audioReady: voiceAudioMeterReady };
+  });
+  expect(r.audioReady).toBe(true);
+  expect(r.playing).toBe(false);
+  await context.close();
+});

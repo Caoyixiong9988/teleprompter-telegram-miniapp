@@ -70,6 +70,13 @@
     background:#c2cad8; border-radius:8px; border:2px solid #f3f5f9;
   }
   #app.playing #viewport{overflow:hidden;}
+  /* ★ 2026-12-02 真机第十八轮：语音跟随态必须能滚看完整台词。
+     旧版只要 playing 就 overflow:hidden，语音面板又全屏展开遮住下半屏，
+     真机只能看到前三行、后面完全看不到（录屏 16s~56s 全程如此）。
+     语音跟随改用原生滚动条：用户手指下滑即可预览后面的台词，
+     自动跟随的 transform 位移与 scrollTop 叠加、互不覆盖。 */
+  #app.voice-following #viewport{overflow-y:auto;}
+  #app.voice-following #playProgress{display:none;} /* 让位给原生滚动条，避免两条叠在一起 */
   /* 播放进度条：播放态关掉原生滚动条后，右侧这条既指示位置、也可拖动定位。
      2026-11-24：由只读改为可交互——播放中手指拖动它即时跳转（真机反馈"滚动条无效"）。
      可视轨道仍只 5px，但透明热区加宽到 18px 便于触摸命中；touch-action:none 防拖动触发缩放/滚动。 */
@@ -282,6 +289,34 @@
   .voice-hint{font-size:13px; color:var(--text); line-height:1.6; margin:10px 0 4px;}
   .sheet-actions{display:flex; gap:10px; margin-top:6px;}
   .sheet-actions .btn{flex:1;}
+
+  /* ★ 2026-12-02 真机第十八轮：语音跟随启动后把全屏 sheet 最小化为底部一条。
+     旧版 sheet 全屏展开 + 半透明遮罩，台词区只剩上面一小截、无法查看完整讲稿。
+     最小化后只留状态 + 停止 + 展开，遮罩透明（台词可点可滚）。
+     注意：停止按钮仍用原 #btnVoiceToggle（只挪视觉、不挪 DOM），保证所有
+     既有的「点 btnVoiceToggle 停止」流程与测试完全兼容。 */
+  .sheet.minimized{background:transparent; pointer-events:none;}
+  .sheet.minimized .sheet-inner{
+    pointer-events:auto; max-height:none; width:auto;
+    padding:8px 12px calc(8px + env(safe-area-inset-bottom));
+    border-radius:14px 14px 0 0; box-shadow:0 -4px 18px rgba(20,24,33,.18);
+  }
+  .sheet.minimized #voiceNeed, .sheet.minimized #voiceIosBox,
+  .sheet.minimized #voiceUnsupportedBox, .sheet.minimized .voice-hint,
+  .sheet.minimized #voiceMicBox, .sheet.minimized #voiceTip,
+  .sheet.minimized #btnCloseVoice, .sheet.minimized .field > label,
+  .sheet.minimized .sheet-inner > h3{display:none !important;}
+  .sheet.minimized .field{display:none;}
+  .sheet.minimized #voiceStatus{font-size:12px;}
+  /* 展开/收起按钮：最小化态显示「展开」；用户手动展开后（仍在跟读）必须还能「收起」，
+     否则台词又被全屏面板遮住、且没有一键回到跟随态的入口（十八轮实测补漏）。
+     注意 voiceSheet 是 <body> 直接子元素、不在 #app 内，故这里用 sheet 自身的
+     .voice-live 类判定「跟读中」，不能用 #app.voice-following 祖先选择器。 */
+  #btnVoiceMiniExpand{display:none;}
+  #voiceSheet.minimized #btnVoiceMiniExpand,
+  #voiceSheet.voice-live:not(.minimized) #btnVoiceMiniExpand{
+    display:flex; margin-bottom:6px; font-size:13px; min-height:34px;
+  }
 
   /* Card overlay */
   #cardOverlay .sheet-inner{text-align:center;}
@@ -914,6 +949,7 @@
         <button class="btn primary" id="btnMicPermit" style="margin-top:10px;width:100%;">允许麦克风并开始</button>
       </div>
 
+      <button class="btn" id="btnVoiceMiniExpand" title="展开语音面板" aria-label="展开语音面板">⌃ 展开</button>
       <button class="btn primary" id="btnVoiceToggle" data-i18n="voiceStart" style="width:100%;">开始语音跟随</button>
       <div class="hint" id="voiceTip" style="margin-top:8px;"></div>
       <button class="btn primary" id="btnCloseVoice" data-i18n="close" style="width:100%;margin-top:14px;">关闭</button>
@@ -4515,6 +4551,15 @@ let voiceCloudPerm = 'unknown';   // 'unknown' | 'granted' | 'denied'（仅本�
 let voiceCloudPermPending = false;
 let voiceCloudAnchorIdx = 0;      // 上次确认的归一化讲稿下标：后续锚定只从这里向后找
 const VOICE_CLOUD_MAX_SEC = 180;   // 单次跟随上限 3 分钟（成本/额度保护）
+/* ★ 2026-12-02 真机第十八轮（停读位置错 / 停顿光标还在动）：
+   云端 ASR 滞后 2~4 秒，仅靠「文字最后到达时间」判停顿必然迟到 7 秒且停在错处。
+   麦克风实时音量是唯一即时信号：挂 AnalyserNode 读 RMS，有声音就刷新 loudAt。
+   安全降级：只有【确实读到过有效人声能量】(meterReady) 才启用音频判停；
+   WKWebView 读数异常/权限受限时 meterReady 保持 false，回退到原 ASR 判停，绝不更差。 */
+let voiceAudioCtx = null, voiceAudioAnalyser = null, voiceAudioMeterTimer = null;
+let voiceAudioMeterReady = false;  // 读到过有效人声 → 才允许用音频判定停读
+let voiceAudioLoudAt = 0;          // 最近一次检测到人声的时刻
+const VOICE_AUDIO_QUIET_MS = 900;  // 音频静音多久判停读（远快于 ASR 的 7 秒）
 /* ★ 2026-12-02 真机第十四轮（启动慢 / 自走 / 停不下来）：
    - voiceMicStartAt：识别器 start() 成功的时刻。首个识别结果前按默认语速「预滚」，
      让光标与开口同步起跑（旧版在目标进度为 0 时步进恒为 0，真机首结果晚 1~2 秒 =
@@ -5420,7 +5465,17 @@ function loop(ts){
              "最后确认读到的词"。本地 Web Speech 保持原逻辑不变。 */
           const leadSec = voiceIsCloud() ? 0 : (VOICE_LEAD_SEC + Math.min(2.0, sinceNew));
           const capY = speaking ? Math.min(vEnd, targetY + rate0 * leadSec) : targetY;
-          if (capY > readHeadContentY + 0.05) step = voiceStepToward(capY, rate0, safeDt, 0.35, 1.5);
+          if (capY > readHeadContentY + 0.05){
+            /* ★ 2026-12-02 真机第十八轮（忽快忽慢 / 停几秒跳一段）：
+               云端每 4 秒才出一批文字，旧版 voiceStepToward 的 sec=0.35 会把
+               这一批的行进量在 0.35 秒内冲完，然后静止 3.65 秒等下一批 ——
+               录屏肉眼可见「停几秒 → 猛跳一段」。这里云端改用【整个切片周期】
+               作收敛时间：4 秒的文字量用 4 秒匀速走完，恰好在下批到达时走到，
+               视觉上连续跟随、速度恒定。mul=1.0 去掉保底冲刺倍率。
+               本地 Web Speech 结果按句高频到达，保持 0.35/1.5 不变。 */
+            if (voiceIsCloud()) step = voiceStepToward(capY, rate0, safeDt, VOICE_CLOUD_SLICE_MS / 1000, 1.0);
+            else step = voiceStepToward(capY, rate0, safeDt, 0.35, 1.5);
+          }
           else voicePlanTargetY = null; // 已在目标之前：清掉定速计划，下次重新起速
         }
         // ★ 十五轮硬约束：语音跟随的阅读头只前进。任何「目标低于当前位置」的分支
@@ -5766,6 +5821,25 @@ function createSpeechRecognition(opts){
   };
 }
 function setVoiceStatus(text){ const el = document.getElementById('voiceStatus'); if (el) el.textContent = text; }
+/* ★ 2026-12-02 真机第十八轮：语音跟随启动后自动最小化面板，停止后恢复。
+   分开封装是为了让 startVoiceFollow / stopVoiceFollow / 展开按钮共用同一套语义，
+   避免某条路径漏掉导致「面板还全屏盖着台词」（录屏中两条启动路径都踩了这个坑）。 */
+function setVoiceSheetMinimized(on){
+  const sheet = document.getElementById('voiceSheet');
+  if (sheet) sheet.classList.toggle('minimized', !!on);
+  const exp = document.getElementById('btnVoiceMiniExpand');
+  if (exp) exp.textContent = on ? '⌃ 展开' : '⌄ 收起';
+}
+/* 台词区可滚动只跟「语音跟随进行中」绑定，与面板是否展开无关。
+   十八轮实测：用户展开面板看设置时台词仍要能滚、跟读仍在继续；
+   旧版把两者绑一起，展开就撤销 overflow-y:auto → 台词又被遮死。 */
+function setVoiceFollowingView(on){
+  const ap = document.getElementById('app');
+  if (ap) ap.classList.toggle('voice-following', !!on);
+  // voiceSheet 是 body 子元素，用自身 voice-live 类驱动展开态「收起」按钮的显示
+  const sheet = document.getElementById('voiceSheet');
+  if (sheet) sheet.classList.toggle('voice-live', !!on);
+}
 function openProSheetSafe(){ const el = document.getElementById('proSheet'); if (el) el.classList.remove('hidden'); }
 // 「不支持」时按环境选文案：iOS 引导去系统设置，Android 内置浏览器引导换 Chrome，
 // 其余给通用说明。两处调用（renderVoiceUI / startVoiceFollow）共用，避免文案漂移。
@@ -5942,7 +6016,12 @@ function voiceOnResult(res){
   voiceStickyError = false;
   const tip = document.getElementById('voiceTip');
   if (tip) tip.textContent = '';
-  if (changed) voiceLastSpeechAt = now;
+  if (changed){
+    voiceLastSpeechAt = now;
+    // 十八轮：文字更新也是「还在发声」的强证据，重置音频静音计时，
+    // 避免 ASR 批处理间隙被 AnalyserNode 误读成停顿。
+    if (voiceIsCloud()) voiceAudioLoudAt = now;
+  }
 
   // ★ 进度匹配：把口述快照锚定到讲稿 → 直接把阅读头定位到"读到的位置"。
   //   这是"跟随读到的文字"的核心；旧版只靠语速盲滚，永远对不上位置。
@@ -6069,9 +6148,17 @@ function voiceSilenceCheck(){
   //   否则会一直"以为你在说"，光标永远不冻结。
   if (voiceSpeakActive && (now - voiceLastSpeechAt) > 3000) voiceSpeakActive = false;
   if (voiceSpeakActive) return;
-  // 云端模式每 4 秒才出一次转写，2 秒静音阈值会把切片间隔误判成停顿 → 放宽到 7 秒
-  const silenceMs = voiceIsCloud() ? Math.max(7000, VOICE_CLOUD_SLICE_MS + 3000) : VOICE_SILENCE_VOICE_MS;
-  if (playing && (now - voiceLastSpeechAt) > silenceMs){
+  /* ★ 2026-12-02 真机第十八轮：即时停读。
+     云端 ASR 滞后 2~4 秒 → 旧版用「文字最后到达」判停要等 7 秒，用户停读后
+     光标还在匀速走、停在读到的位置之后（"停读位置错"）。
+     音频能量可用时，静音 VOICE_AUDIO_QUIET_MS 即判停，光标钉在最后确认位置。
+     两个信号取【先到者】：文字先到用文字，音量先静音用音量——任一都更快。 */
+  const cloud = voiceIsCloud();
+  const asrSilenceMs = cloud ? Math.max(7000, VOICE_CLOUD_SLICE_MS + 3000) : VOICE_SILENCE_VOICE_MS;
+  const audioSilent = cloud && voiceAudioMeterReady && (now - voiceAudioLoudAt) > VOICE_AUDIO_QUIET_MS;
+  const asrSilent = (now - voiceLastSpeechAt) > asrSilenceMs;
+  const silenceMs = asrSilenceMs;
+  if (playing && (audioSilent || asrSilent)){
     // 还在平滑追赶"已经识别到的位置"时不能判停顿，否则光标会被冻在半路，
     // 用户看到的又是"静止不动"（2026-12-01 真机反馈）。
     const endY = readEndContentY();
@@ -6117,6 +6204,45 @@ function voiceRecorderCapable(){
   return (typeof window.MediaRecorder !== 'undefined') || !!(window.AudioContext || window.webkitAudioContext);
 }
 function voiceCloudAvailable(){ return voiceMicCapable() && voiceRecorderCapable(); }
+
+/* 十八轮：从麦克风流实时读 RMS 音量，驱动「即时停读」。
+   MediaRecorder 只给切片，拿不到实时电平；这里额外挂一个 AnalyserNode 到同一条 stream，
+   不影响录音。读不到（无 AudioContext / 静音设备 / WKWebView 限制）时保持 meterReady=false，
+   voiceSilenceCheck 自动回退到 ASR 文字判停——不引入任何新的失败模式。 */
+function startVoiceAudioMeter(stream){
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC || !stream) return;
+    stopVoiceAudioMeter();
+    voiceAudioCtx = new AC();
+    const src = voiceAudioCtx.createMediaStreamSource(stream);
+    const an = voiceAudioCtx.createAnalyser();
+    an.fftSize = 1024;
+    src.connect(an);
+    voiceAudioAnalyser = an;
+    voiceAudioMeterReady = false;
+    voiceAudioLoudAt = Date.now();
+    const buf = new Uint8Array(an.fftSize);
+    voiceAudioMeterTimer = setInterval(function(){
+      if (!voiceAudioAnalyser || !voiceFollowing) return;
+      try {
+        voiceAudioAnalyser.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++){ const v = (buf[i] - 128) / 128; sum += v * v; }
+        const rms = Math.sqrt(sum / buf.length);
+        if (rms > 0.012){ voiceAudioLoudAt = Date.now(); voiceAudioMeterReady = true; }
+        window.__voiceAudioRms = rms; // 测试/诊断可读
+      } catch (e){ /* 读失败：保持上一状态，靠 lookback 兜底 */ }
+    }, 120);
+    if (voiceAudioCtx.resume) { try { voiceAudioCtx.resume(); } catch(e){} }
+  } catch (e){ voiceAudioMeterReady = false; }
+}
+function stopVoiceAudioMeter(){
+  if (voiceAudioMeterTimer){ clearInterval(voiceAudioMeterTimer); voiceAudioMeterTimer = null; }
+  try { if (voiceAudioCtx) voiceAudioCtx.close(); } catch(e){}
+  voiceAudioCtx = null; voiceAudioAnalyser = null;
+  voiceAudioMeterReady = false;
+}
 
 /* ★ 十七轮：显式麦克风授权。把 getUserMedia 放进用户直接点击的回调里（不再深埋在
    startCloudVoice 的 async 链中），Telegram WKWebView 才有机会弹出系统权限提示。
@@ -6256,6 +6382,7 @@ function stopCloudRecorder(){
   voiceCloudText = '';
   voiceCloudBusy = false;
   voiceCloudAnchorIdx = 0;
+  stopVoiceAudioMeter(); // 十八轮：释放音量监测的 AudioContext
 }
 // 云端模式的启动主体；由 startVoiceFollow 分派调用
 async function startCloudVoice(session){
@@ -6281,6 +6408,7 @@ async function startCloudVoice(session){
   voiceCloudSession = session;
   voiceMicStartAt = Date.now(); // 预滚起算点
   voiceLastEventAt = Date.now();
+  startVoiceAudioMeter(stream); // 十八轮：实时音量 → 即时停读（失败自动降级）
 
   // 选一个 WKWebView 支持的 mime（Safari 系通常只支持 audio/mp4）；没有就走 PCM/WAV
   const candidates = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
@@ -6442,6 +6570,9 @@ function startVoiceFollow(){
   //   用户看到的就是"已经读出好几个字才出现光标"。
   setPlaying(true);
   setVoiceStatus(t('voiceStatusWaiting'));
+  // ★ 十八轮：启动即最小化语音面板并开放台词区原生滚动条，讲稿完整可见。
+  setVoiceSheetMinimized(true);
+  setVoiceFollowingView(true);
   if (voiceSilenceTimer) clearInterval(voiceSilenceTimer);
   voiceSilenceTimer = setInterval(voiceSilenceCheck, 250);
 
@@ -6570,6 +6701,9 @@ function stopVoiceFollow(keepStatus){
   voiceCloudAnchorIdx = 0;
   voicePlanTargetY = null; voicePlanSpeed = 0;
   setPlaying(false);
+  // ★ 十八轮：停止后恢复完整面板，用户能看到状态/错误/重新授权入口
+  setVoiceSheetMinimized(false);
+  setVoiceFollowingView(false);
   // 致命错误停止时保留错误提示，用户关面板再打开仍看得到原因
   if (!keepStatus) setVoiceStatus(t('voiceStatusIdle'));
   renderVoiceUI();
@@ -8356,6 +8490,12 @@ function init(){
     voiceSheet.classList.remove('hidden'); renderVoiceUI();
   });
   document.getElementById('btnCloseVoice').addEventListener('click', function(){ voiceSheet.classList.add('hidden'); });
+  // 最小化/展开只切面板 class；台词区可滚动状态（voice-following）保持不变——
+  // 用户在跟读中展开面板查设置，台词仍要能滚、跟读仍继续（十八轮实测补漏）。
+  const miniExpand = document.getElementById('btnVoiceMiniExpand');
+  if (miniExpand) miniExpand.addEventListener('click', function(){
+    setVoiceSheetMinimized(!voiceSheet.classList.contains('minimized'));
+  });
   document.getElementById('btnVoiceToggle').addEventListener('click', function(){
     if (voiceFollowing){ stopVoiceFollow(); return; }
     /* ★ 十七轮：Telegram iOS 的云端 ASR 必须先拿到麦克风权限。

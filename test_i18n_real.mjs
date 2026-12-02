@@ -738,9 +738,14 @@ const voiceCardState = await (async function () {
     const noInstantJump = !/targetY > readHeadContentY \+ 0\.5/.test(src);
     const targetReset = /voiceTargetProgress = 0;/.test(src);
     // 2026-12-01 真机第十二轮（追修）：首启即高亮、真实语速+前瞻推进、会话令牌隔离旧识别回调
-    const immediateMark = /setPlaying\(true\);\s*setVoiceStatus\(t\('voiceStatusWaiting'\)\)/.test(src);
+    // 十八轮：setPlaying 与 setVoiceStatus 之间插入了面板最小化/可滚动两行
+    // 十八轮：启动即最小化面板 + 开放台词滚动（分两段断言，避免跨多处同名词误匹配）
+    const immediateMark = /setPlaying\(true\);[\s\S]{0,240}setVoiceSheetMinimized\(true\);\s*setVoiceFollowingView\(true\);/.test(src) &&
+      /setVoiceStatus\(t\('voiceStatusWaiting'\)\)/.test(src);
     // 2026-12-02 真机第十四轮：预滚起跑 / 语速前瞻 / 停读冻结 / 重复结果不刷新不唤醒
+    // 十八轮：云端改用整个切片周期匀速插值 (VOICE_CLOUD_SLICE_MS/1000, 1.0)，本地仍 0.35/1.5
     const pacedByRate = /voiceStepToward\(capY, rate0, safeDt, 0\.35, 1\.5\)/.test(src) &&
+      /voiceStepToward\(capY, rate0, safeDt, VOICE_CLOUD_SLICE_MS \/ 1000, 1\.0\)/.test(src) &&
       /function voiceStepToward\(targetY, rate0, dt, sec, mul\)/.test(src) &&
       /const leadSec = voiceIsCloud\(\) \? 0 : \(VOICE_LEAD_SEC \+ Math\.min\(2\.0, sinceNew\)\)/.test(src) &&
       // 2026-12-02 Android 覆盖：句间豁免把冻结窗口抬到 max(liveWin, gapGrace)
@@ -755,9 +760,13 @@ const voiceCardState = await (async function () {
       /if \(step < 0\) step = 0;/.test(src) &&
       /if \(firstResult\) voiceSnapToProg = voiceTargetProgress;/.test(src) &&
       /const changed = normNow !== voiceLastNorm;/.test(src) &&
-      /if \(changed\) voiceLastSpeechAt = now;/.test(src) &&
+      // 十八轮：changed 分支内同时刷新音频静音计时 voiceAudioLoudAt
+      /if \(changed\)\{\s*voiceLastSpeechAt = now;/.test(src) &&
+      /if \(voiceIsCloud\(\)\) voiceAudioLoudAt = now;/.test(src) &&
       /if \(changed\)\{\s*if \(!playing\) setPlaying\(true\);\s*setVoiceStatus\(t\('voiceStatusListening'\)\);/.test(src) &&
-      !/^\s*voiceLastSpeechAt = now;\s*$/m.test(src.slice(src.indexOf('function voiceOnResult'), src.indexOf('function voiceSilenceCheck'))) &&
+      // 十八轮：voiceLastSpeechAt 刷新必须紧跟在 if(changed){ 之后（防止无条件裸重置）
+      /if \(changed\)\{\s*voiceLastSpeechAt = now;/.test(src) &&
+      (src.slice(src.indexOf('function voiceOnResult'), src.indexOf('function voiceSilenceCheck')).match(/voiceLastSpeechAt = now;/g) || []).length === 1 &&
       /voiceBatchSec = voiceBatchSec \* 0\.5 \+ Math\.min\(1\.5, gapSec\) \* 0\.5/.test(src);
     // 2026-12-02 十五轮：回调绑定实例本身（旧实例迟到事件不得杀死新实例）+ 人声起止事件
     const sessionGuarded = /const session = \+\+voiceSessionId/.test(src) &&
@@ -854,9 +863,13 @@ const cloudVoice = (function () {
       /showVoiceError\('not-allowed'\);\s*stopVoiceFollow\(true\)/.test(src) &&
       /showVoiceError\('network'\);\s*stopVoiceFollow\(true\)/.test(src) &&
       /stopCloudRecorder\(\);/.test(src);
-    // 云端静音阈值放宽（4s 切片不能被 2s 判停顿）
-    const silenceRelax = /const silenceMs = voiceIsCloud\(\) \? Math\.max\(7000, VOICE_CLOUD_SLICE_MS \+ 3000\)/.test(src) &&
-      /const noResultMs = voiceIsCloud\(\) \? 18000 : 6000;/.test(src);
+    // 云端静音阈值放宽（4s 切片不能被 2s 判停顿）+ 十八轮音频能量即时停读
+    const silenceRelax = /Math\.max\(7000, VOICE_CLOUD_SLICE_MS \+ 3000\)/.test(src) &&
+      /const noResultMs = voiceIsCloud\(\) \? 18000 : 6000;/.test(src) &&
+      /const audioSilent = cloud && voiceAudioMeterReady && \(now - voiceAudioLoudAt\) > VOICE_AUDIO_QUIET_MS/.test(src) &&
+      /if \(playing && \(audioSilent \|\| asrSilent\)\)/.test(src) &&
+      /function startVoiceAudioMeter\(stream\)/.test(src) &&
+      /function stopVoiceAudioMeter\(\)/.test(src);
     // 七语 i18n
     const i18n = langList.every(l => keySets[l].has('voiceCloudHint') && keySets[l].has('voiceCloudErr'));
     // 后端：/asr 路由 + AI binding + 验签 + 限流 + 长度保护
@@ -923,6 +936,39 @@ const cloudTiming = (function () {
 console.log('46) 云端ASR真机第十七轮(首片提速/停读钉位/局部锚定/授权入口/PCM兜底):', cloudTiming ? '✅' : '❌');
 
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming;
+/* 47) 2026-12-02 真机第十八轮：① 面板最小化 + 台词区可滚动 ② 匀速插值 + 音频能量即时停读。
+   问题1：全屏 sheet 遮住下半台词 + playing 态 overflow:hidden → 用户看不到完整讲稿。
+   问题2：云端每 4s 一批文字，旧版 0.35s 冲刺 → 忽快忽慢；停读靠滞后 ASR 文字判 → 停错位置。 */
+const round18 = (function () {
+  try {
+    const src = html;
+    // ① 面板最小化：启动即收起 sheet + 开放台词区原生滚动；停止/展开语义解耦
+    const uiMini = /function setVoiceSheetMinimized\(on\)/.test(src) &&
+      /function setVoiceFollowingView\(on\)/.test(src) &&
+      /#app\.voice-following #viewport\{overflow-y:auto;\}/.test(src) &&
+      /\.sheet\.minimized\{background:transparent; pointer-events:none;\}/.test(src) &&
+      /#voiceSheet\.voice-live:not\(\.minimized\) #btnVoiceMiniExpand/.test(src) &&
+      /id="btnVoiceMiniExpand"/.test(src) &&
+      /setVoiceSheetMinimized\(true\);[\s\S]{0,80}setVoiceFollowingView\(true\);/.test(src) &&
+      /setVoiceSheetMinimized\(false\);[\s\S]{0,80}setVoiceFollowingView\(false\);/.test(src);
+    // ② 匀速插值：云端按切片周期走完一批，不再 0.35s 猛冲
+    const smoothPace = /if \(voiceIsCloud\(\)\) step = voiceStepToward\(capY, rate0, safeDt, VOICE_CLOUD_SLICE_MS \/ 1000, 1\.0\);/.test(src) &&
+      /else step = voiceStepToward\(capY, rate0, safeDt, 0\.35, 1\.5\);/.test(src);
+    // ③ 音频能量即时停读：AnalyserNode 读 RMS，静音 900ms 判停，与 ASR 判停取先到者
+    const audioStop = /function startVoiceAudioMeter\(stream\)/.test(src) &&
+      /function stopVoiceAudioMeter\(\)/.test(src) &&
+      /getByteTimeDomainData\(buf\)/.test(src) &&
+      /const VOICE_AUDIO_QUIET_MS = 900;/.test(src) &&
+      /const audioSilent = cloud && voiceAudioMeterReady && \(now - voiceAudioLoudAt\) > VOICE_AUDIO_QUIET_MS;/.test(src) &&
+      /if \(playing && \(audioSilent \|\| asrSilent\)\)/.test(src) &&
+      /stopVoiceAudioMeter\(\); \/\/ 十八轮：释放音量监测的 AudioContext/.test(src) &&
+      /startVoiceAudioMeter\(stream\); \/\/ 十八轮/.test(src);
+    return uiMini && smoothPace && audioStop;
+  } catch (e) { return false; }
+})();
+console.log('47) 真机第十八轮(面板最小化/台词可滚动/匀速插值/音频能量即时停读):', round18 ? '✅' : '❌');
+
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

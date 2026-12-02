@@ -948,6 +948,35 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 **Play / iOS 线复用点**：① 「首结果延迟」在原生线同样存在（`SFSpeechRecognizer` 冷启动 + 麦克风授权），首包超时前必须给用户可见状态，否则体感就是「读了一段才动」。② **局部单调锚定**（从上一次确认位置向后做模糊匹配）是跨平台的：Android `onResults` 与 iOS `SFSpeechTranscription.segment` 都可能重复输出同一句，`indexOf` 从头找必错。③ 原生线有词级时间戳时不需要预滚/前瞻，但**停读必须钉到最后确认的词**这条规则不变。④ 麦克风权限一定要在用户手势的同步调用栈里请求，且要与「设备是否支持编码」解耦；原生线同理（先 `requestRecordPermission`，再判断编码器）。⑤ 队列而非丢弃：任何「上传忙碌就 return 掉当前分片」的写法都会丢掉用户最后一句话。
 
+### 8.42 云端 ASR 真机第十八轮：面板遮挡/台词不可滚 + 忽快忽慢/停读位置错（2026-12-02）
+
+**现象**（iPhone + Telegram Mini App 录屏 `694b8140...mp4`，逐帧抽帧确认）：
+1. 点「允许麦克风」或「开始语音跟随」后，语音设置面板仍全屏展开 + 半透明遮罩盖住下半屏，台词只露上面几行；播放态 `#app.playing #viewport{overflow:hidden}` 让用户手指无法下滑看完整讲稿（录屏 16s~56s 全程如此）。
+2. 光标呈「停约 3~4 秒 → 突然冲一段」的批次式移动，速度不跟随朗读语速；用户停读时光标没有停在对应位置、还继续往前走一小段。
+
+**诊断**（Playwright 逐帧 + 代码追踪）：
+- 逐帧抽帧（每 2s 一张）确认光标轨迹是离散跳变而非连续；面板从启动到结束始终 `.sheet` 全屏、台词区 `overflow:hidden`。
+- 追 `loop()` 的跟随分支：`voiceStepToward(capY, rate0, safeDt, 0.35, 1.5)` —— sec=0.35 意味着目标每跳一次，光标在 0.35 秒内冲完、然后静止等下一批；而云端 ASR 每 `VOICE_CLOUD_SLICE_MS=4000` 才出一批文字 → **冲 0.35s + 停 3.65s = 肉眼可见的顿挫**。本地 Web Speech 结果是高频句级回调，0.35s 合理；云端照搬就是灾难。
+- 追 `voiceSilenceCheck()`：停读判定用 `now - voiceLastSpeechAt > 7000`（文字最后到达时间）。云端 Whisper 转写滞后 2~4 秒，停读后最后一批文字还要几秒才回来 → **停读判定迟到、光标停在读到位置之后**。
+
+**根因**：把「本地流式 ASR」的运动/停顿参数原样套到「云端 4 秒批次 ASR」上——迭代周期不匹配（0.35s vs 4s），且停顿信号源（ASR 文字时间）本身滞后。UI 侧则是 `voice-following` 视图态从未与面板最小化联动。
+
+**修法**：
+1. **面板最小化 + 台词可滚动**：新增 `setVoiceSheetMinimized(on)`（切 `.sheet.minimized`，只留状态/停止/展开/收起）与 `setVoiceFollowingView(on)`（切 `#app.voice-following` → `#viewport{overflow-y:auto}` + 隐藏进度条让位原生滚动条），启动即开、停止即关、两者解耦。最小化态 `.sheet{minimized}` 背景透明 + `pointer-events:none`、内层 `auto`，遮罩不再挡台词。加 `btnVoiceMiniExpand` 展开/收起切换：展开后面板还原但**跟读与滚动不撤销**，可再收起。
+2. **云端匀速插值**：`loop()` 跟随分支改为 `voiceIsCloud() ? voiceStepToward(capY, rate0, safeDt, VOICE_CLOUD_SLICE_MS/1000, 1.0) : 原 0.35/1.5`。4 秒的文字量用 4 秒匀速走完，恰好下批到达时走到 → 视觉连续、速度恒定。
+3. **音频能量即时停读**：`startVoiceAudioMeter(stream)` 挂 `AnalyserNode` 到麦克风流读 RMS，`voiceAudioLoudAt` 随人声刷新；`voiceSilenceCheck` 改为 `audioSilent || asrSilent` 取先到者——静音 900ms 即判停，不再等 7 秒 ASR。**安全降级**：只有读到过有效人声（`voiceAudioMeterReady`）才启用音频判停，否则回退原 ASR 判停，不引入新失败模式。`voiceOnResult` 文字更新时同步刷新 `voiceAudioLoudAt`（ASR 批处理间隙不误判）。
+
+**验证结果**：
+- 单测 **183/183**；iOS 静态 **387/387**；i18n **47/47**（新增第 47 项锁定本轮两组修复；同步修正第 43/45 项因实现变更失效的正则——每次改实现必跑，区分「契约变更」与「回归」）。
+- E2E chromium 全量 **46/46**（新增 A13 两条：①启动即最小化+台词可滚、展开后仍可滚且能再收起、停止后复原；②音频能量静音 1.2s 即停读，早于 ASR 7s 阈值）。
+- 完成卡回归：A2/A10 卡片用例多轮全绿；本轮只改语音面板视图态与跟随运动/停顿，未触碰 `onReadComplete()` 与完成判定，第二、三次卡片正常弹出。
+
+**踩坑（真机问题被静态/结构误判）**：
+- **`voiceSheet` 是 `<body>` 直接子元素、不在 `#app` 内**。展开态「收起」按钮最初用 `#app.voice-following #voiceSheet:not(.minimized) #btnVoiceMiniExpand` 选择器，永远不匹配 → 展开后按钮消失、无法收起（E2E A13 第一次点展开就卡死）。修法：给 sheet 自身加 `voice-live` 类，用 `#voiceSheet.voice-live:not(.minimized)` 判定。**通用判据**：写祖先选择器前先 `element.parentElement` 确认 DOM 挂载点，单文件 HTML 里面板常被提到 `<body>` 下做层级管理。
+- `setPlaying(true)` 与 `setVoiceStatus(...)` 原本相邻，插入最小化两行后，i18n 第 43 项锁死相邻关系的正则失败——属**契约变更**非回归，改为宽松锚定即可。
+
+**Play / iOS 线复用点**：① **批处理的「运动周期」必须等于「结果到达周期」**：本地流式 ASR 用短收敛（0.35s），云端/任何分片 ASR 必须用「分片间隔」作收敛时间，否则必然顿挫。这条对原生线同样成立——若原生线改用云端识别或端点检测批处理，照搬 0.35s 会复现同一问题。② **停顿判定的信号源必须比"结果到达"更实时**：优先用音频能量（VAD/RMS），结果文字只作辅助与去抖；原生 SFSpeechRecognizer 有 `speechEnd` 事件更准，但 SDK/桥接异常时同样要有能量兜底。③ 任何「安全降级」增强（读不到能量就回退旧逻辑）都要有 `ready` 门闩，禁止在无信号时给出错误的强判定。④ 面板/浮层视图态（最小化、可滚动）与业务态（是否跟随）要**解耦成两个函数**，展开面板不该撤销滚动、停止跟随才撤销——这个分治在 Play/iOS 原生壳里对应「悬浮窗收起」与「识别会话状态」也是两套状态机。⑤ 祖先选择器前先验 DOM 挂载点（见踩坑）。
+
 ---
 
 ## 9. 相关文档
