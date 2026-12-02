@@ -85,6 +85,7 @@ async function boot(page, opts = {}) {
         start() {
           if (window.__startFail > 0) { window.__startFail -= 1; throw new Error('InvalidStateError'); }
           this.calls.start += 1;
+          window.__startTotal = (window.__startTotal || 0) + 1; // 跨实例总启动次数：识别器被悄悄重建时能看出来
           return true; // 真机 WebKit 的 start() 成功无返回值；封装层返回 true 表示启动成功
         }
         stop() { this.calls.stop += 1; }
@@ -729,6 +730,7 @@ test('A7 语音跟随：读完自动弹卡并收起语音面板，二次启动�
     state.isPro = true; state.finishCard = true; state.reads = 0;
     state.scripts = [{ id: 'v2', title: '稿', content: s, updatedAt: Date.now() }];
     state.activeId = 'v2';
+    loadActiveIntoEditor(); // 讲稿内容必须真正落到编辑器 DOM：词元/行模型按 DOM 测量
   }, VOICE_SCRIPT);
   await page.click('#btnVoice');
   await page.click('#btnVoiceToggle');
@@ -779,6 +781,7 @@ test('A7 语音跟随：首句平滑推进，不再静止后突进（2026-12-01�
     state.isPro = true;
     state.scripts = [{ id: 'v3', title: '长稿', content: s, updatedAt: Date.now() }];
     state.activeId = 'v3';
+    loadActiveIntoEditor(); // 讲稿内容必须真正落到编辑器 DOM：词元/行模型按 DOM 测量
   }, VOICE_SCRIPT.repeat(4));
   await page.click('#btnVoice');
   await page.click('#btnVoiceToggle');
@@ -837,6 +840,7 @@ test('A7 语音跟随：首启即见高亮、按真实语速推进；「完成�
     state.displayName = '诊断用户';
     state.scripts = [{ id: 'v12', title: '稿', content: s, updatedAt: Date.now() }];
     state.activeId = 'v12';
+    loadActiveIntoEditor(); // 讲稿内容必须真正落到编辑器 DOM：词元/行模型按 DOM 测量
     Object.defineProperty(navigator, 'userAgent', {
       configurable: true,
       value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1',
@@ -902,10 +906,18 @@ test('A7 语音跟随：首启即见高亮、按真实语速推进；「完成�
   expect(second.isNew).toBe(true);
   expect(second.starts).toBe(1);
 
-  // ⑤ 旧实例迟到的 onend 不得重启新实例（真机 WebKit 竞态）
+  // ⑤ 旧实例迟到的 onend 不得重启/重建新实例（真机 WebKit 竞态：被 abort 的实例 onend 异步到达，
+  //    旧代码用可变的外部变量判断身份 → 会把刚启动的新实例 abort 掉再重建，
+  //    用户看到的就是「第二次点语音跟随没反应、光标不动、读完不弹卡」）
+  const startsBefore = await page.evaluate(() => window.__startTotal);
   await page.evaluate(() => { if (window.__oldRecog.onend) window.__oldRecog.onend({}); });
-  await page.waitForTimeout(200);
-  expect(await page.evaluate(() => window.__recog.calls.start)).toBe(1);
+  await page.waitForTimeout(300);
+  const afterStale = await page.evaluate(() => ({
+    total: window.__startTotal, following: voiceFollowing, isNew: window.__recog !== window.__oldRecog,
+  }));
+  expect(afterStale.total).toBe(startsBefore); // 没有被重建再 start
+  expect(afterStale.following).toBe(true);
+  expect(afterStale.isNew).toBe(true);
 
   // ⑥ 第二次读完仍计次并弹卡
   await page.evaluate((s) => {
@@ -922,6 +934,7 @@ test('A7 语音跟随：启动失败自动重试 / no-speech 不误停 / 看门�
     state.displayName = '诊断用户';
     state.scripts = [{ id: 'v13', title: '稿', content: s, updatedAt: Date.now() }];
     state.activeId = 'v13';
+    loadActiveIntoEditor(); // 讲稿内容必须真正落到编辑器 DOM：词元/行模型按 DOM 测量
     window.__startFail = 3; // 前三次 start() 抛 InvalidStateError（双实例冲突）
   }, VOICE_SCRIPT);
   await page.click('#btnVoice');
@@ -960,12 +973,13 @@ test('A7 语音跟随：启动失败自动重试 / no-speech 不误停 / 看门�
   await expect.poll(() => page.evaluate(() => document.getElementById('finishOverlay').classList.contains('hidden'))).toBe(false);
 });
 
-test('A7 语音跟随：预滚即起跑 / 首结果双向校准 / 按语速走 / 停读冻结并暂停、重复结果不唤醒（2026-12-02 真机第十四轮）', async ({ page }) => {
+test('A7 语音跟随：预滚即起跑 / 首结果只向前校准 / 按语速走 / 停读冻结并暂停 / 阅读头绝不回退（2026-12-02 真机第十五轮）', async ({ page }) => {
   await boot(page, { speech: true });
   await page.evaluate((s) => {
     state.isPro = true; state.finishCard = true; state.reads = 0;
     state.scripts = [{ id: 'v14', title: '长稿', content: s, updatedAt: Date.now() }];
     state.activeId = 'v14';
+    loadActiveIntoEditor(); // 讲稿内容必须真正落到编辑器 DOM：词元/行模型按 DOM 测量
   }, VOICE_SCRIPT.repeat(6));
   await page.click('#btnVoice');
   await page.click('#btnVoiceToggle');
@@ -975,37 +989,36 @@ test('A7 语音跟随：预滚即起跑 / 首结果双向校准 / 按语速走 /
   }, [n, !!fin]);
   await page.evaluate((s) => { window.__v14 = s; }, VOICE_SCRIPT.repeat(6));
 
-  // ① 预滚：识别器启动后光标立刻按默认语速起跑（不等首个结果），且不超过 1.2 秒行程上限
+  // ① 预滚：识别器启动后光标立刻起跑（不等首个结果）。真机有 speechstart，测试替身没有，
+  //    走兜底：0.5 秒 × 1.35 倍默认语速后冻结，不空跑。
   await expect.poll(() => head(), { timeout: 800 }).toBeGreaterThan(0.3);
-  await page.waitForTimeout(1700);
+  await page.waitForTimeout(900);
   const capped = await head();
   await page.waitForTimeout(400);
   expect(await head()).toBeLessThanOrEqual(capped + 0.01);
-  const cap = await page.evaluate(() => voiceDefaultRatePx(readEndContentY()) * VOICE_PREROLL_SEC);
+  const defRate = await page.evaluate(() => voiceDefaultRatePx(readEndContentY()));
+  const cap = defRate * 0.5 * 1.35;
   expect(capped).toBeLessThanOrEqual(cap + 0.5);
-  expect(capped).toBeGreaterThan(cap * 0.8);
+  expect(capped).toBeGreaterThan(cap * 0.9);
 
-  // ② 首个识别结果只读了 3 个字（预滚已超前）：必须【向后】校准到真实位置，而不是只能前进
-  await say(3, false);
-  await expect.poll(async () => (await head()) < cap * 0.9, { timeout: 800 }).toBe(true);
-  await expect.poll(() => page.evaluate(() => voiceSnapToProg), { timeout: 800 }).toBeNull(); // 校准完成后清空
-  const targetPx = await page.evaluate(() => voiceTargetProgress * readEndContentY());
-  // 校准后光标不落后于真实识别位置（之后按前瞻继续前进是预期行为）
-  expect(await head()).toBeGreaterThanOrEqual(targetPx - 1.5);
+  // ② 首个识别结果明显超过预滚位置 → 向前校准到真实位置（旧版这里可双向，会在超调时回跳）
+  await say(30, false);
+  await expect.poll(() => head(), { timeout: 900 }).toBeGreaterThan(capped + 1);
+  await expect.poll(() => page.evaluate(() => voiceSnapToProg), { timeout: 2000 }).toBeNull(); // 校准完成即清空
 
-  // ③ 之后每 500ms 多读 2 个字（≈4 字/秒）：光标每秒前进量 ≈ 估算语速 voiceRatePx
-  for (let k = 5; k <= 11; k += 2) { await page.waitForTimeout(500); await say(k, false); }
+  // ③ 之后每 500ms 多读 4 个字：光标每秒前进量 ≈ 估算语速 voiceRatePx
+  for (let k = 34; k <= 46; k += 4) { await page.waitForTimeout(500); await say(k, false); }
   const h1 = await head(), r1 = await page.evaluate(() => voiceRatePx);
   await page.waitForTimeout(1000);
   const h2 = await head();
   expect(r1).toBeGreaterThan(0);
   expect(h2 - h1).toBeGreaterThan(r1 * 0.5);
-  expect(h2 - h1).toBeLessThan(r1 * 1.6);
+  expect(h2 - h1).toBeLessThan(r1 * 1.8);
 
   // ④ 停读：WebKit 每 250ms 重述同一段文字（重复结果）。光标须在 ~1.2 秒内冻结，2 秒后进入暂停，
   //    重复结果不得唤醒播放或刷新"聆听中"（旧版：每个 onresult 都刷新 → 永不暂停）
   const hStop = await head();
-  for (let i = 0; i < 12; i++) { await page.waitForTimeout(250); await say(11, i % 3 === 0); }
+  for (let i = 0; i < 12; i++) { await page.waitForTimeout(250); await say(46, i % 3 === 0); }
   const stopped = await page.evaluate(() => ({
     playing: playing, head: readHeadContentY,
     status: document.getElementById('voiceStatus').textContent, want: t('voiceStatusPaused'),
@@ -1014,10 +1027,18 @@ test('A7 语音跟随：预滚即起跑 / 首结果双向校准 / 按语速走 /
   expect(stopped.playing).toBe(false);
   expect(stopped.status).toBe(stopped.want);
   expect(stopped.following).toBe(true); // 暂停不是停止：会话仍在
-  expect(stopped.head - hStop).toBeLessThan(r1 * 1.6); // 最多多走 lead+一个批间隔的行程
+  expect(stopped.head - hStop).toBeLessThan(r1 * 2.0); // 最多多走 lead+一个批间隔的行程
 
-  // ⑤ 新文字到来 → 恢复跟随
-  await say(15, false);
+  // ⑤ 真机「光标突然向后跳」的直接回归：停读后只来了 1 个字的增量，前瞻窗口从 2.45s 收窄到
+  //    0.45s → 目标上限会落到当前位置之下。旧版这里产生负步长（肉眼可见的后退）；
+  //    现在必须原地不动。
+  const hBefore = await head();
+  await say(47, false);
+  await page.waitForTimeout(300);
+  expect(await head()).toBeGreaterThanOrEqual(hBefore - 0.01);
+
+  // ⑥ 新文字成段到来 → 恢复跟随
+  await say(60, false);
   await expect.poll(() => page.evaluate(() => playing)).toBe(true);
 });
 

@@ -742,27 +742,41 @@ const voiceCardState = await (async function () {
     // 2026-12-02 真机第十四轮：预滚起跑 / 语速前瞻 / 停读冻结 / 重复结果不刷新不唤醒
     const pacedByRate = /voiceStepToward\(capY, rate0, safeDt, 0\.35, 1\.5\)/.test(src) &&
       /function voiceStepToward\(targetY, rate0, dt, sec, mul\)/.test(src) &&
-      /rate0 \* \(VOICE_LEAD_SEC \+ sinceNew\)/.test(src) &&
-      /if \(sinceNew < liveWin\)/.test(src) &&
+      /VOICE_LEAD_SEC \+ Math\.min\(2\.0, sinceNew\)/.test(src) &&
+      /const speaking = voiceSpeakActive \|\| sinceNew < liveWin;/.test(src) &&
+      /const capY = speaking\s*\?/.test(src) &&
       /voiceRatePx > 0 \? voiceRatePx : voiceDefaultRatePx\(vEnd\)/.test(src);
+    // 2026-12-02 真机第十五轮：预滚从 speechstart 起算（1.35× 默认语速）+ 阅读头只前进
     const prerollArmed = /VOICE_PREROLL_SEC = 1\.2/.test(src) &&
-      /Math\.min\(VOICE_PREROLL_SEC, Math\.max\(0, \(nowMs - voiceMicStartAt\) \/ 1000\)\)/.test(src) &&
+      /const originY = voiceSpeakActive \? voiceSpeakBaseY : 0;/.test(src) &&
+      /const preRate = rate0 \* VOICE_PREROLL_MULT;/.test(src) &&
+      /if \(step < 0\) step = 0;/.test(src) &&
       /if \(firstResult\) voiceSnapToProg = voiceTargetProgress;/.test(src) &&
       /const changed = normNow !== voiceLastNorm;/.test(src) &&
       /if \(changed\) voiceLastSpeechAt = now;/.test(src) &&
       /if \(changed\)\{\s*if \(!playing\) setPlaying\(true\);\s*setVoiceStatus\(t\('voiceStatusListening'\)\);/.test(src) &&
       !/^\s*voiceLastSpeechAt = now;\s*$/m.test(src.slice(src.indexOf('function voiceOnResult'), src.indexOf('function voiceSilenceCheck'))) &&
       /voiceBatchSec = voiceBatchSec \* 0\.5 \+ Math\.min\(1\.5, gapSec\) \* 0\.5/.test(src);
+    // 2026-12-02 十五轮：回调绑定实例本身（旧实例迟到事件不得杀死新实例）+ 人声起止事件
     const sessionGuarded = /const session = \+\+voiceSessionId/.test(src) &&
-      /session !== voiceSessionId \|\| voiceRecog !== ctrl/.test(src) &&
+      /const inst = createSpeechRecognition\(/.test(src) &&
+      /session !== voiceSessionId \|\| voiceRecog !== inst \|\| !voiceFollowing/.test(src) &&
+      !/voiceRecog !== ctrl/.test(src) &&
       /voiceSessionId\+\+/.test(src) && /voiceRecog\.abort\(\)/.test(src);
+    const speechSignals = /onSpeechStart: function\(\)/.test(src) &&
+      /onSpeechEnd: function\(\)/.test(src) &&
+      /recognition\.onspeechstart = opts\.onSpeechStart/.test(src) &&
+      /recognition\.onspeechend = opts\.onSpeechEnd/.test(src) &&
+      /voiceSpeakBaseY = readHeadContentY;/.test(src) &&
+      /if \(voiceSpeakActive\) return;/.test(src);
     const watchdogArmed = /voiceArmFn = armStart/.test(src) &&
       /now - voiceLastEventAt > 8000/.test(src) &&
       /code === 'no-speech'/.test(src) && /VOICE_SILENCE_VOICE_MS = 2000/.test(src);
     return previewExists && imageFirst && fallbackToast && imageOnlyShare && inviteDrawn &&
       previewZoom && zIndexFixed &&
       finishStopsVoice && finishHidesVoice && voiceBtnClosesCard && smoothInLoop &&
-      noInstantJump && targetReset && immediateMark && pacedByRate && prerollArmed && sessionGuarded && watchdogArmed;
+      noInstantJump && targetReset && immediateMark && pacedByRate && prerollArmed &&
+      sessionGuarded && speechSignals && watchdogArmed;
   } catch (e) { return false; }
 })();
 console.log('43) 完成卡大图/语音收尾/平滑定位(二轮真机bug回归):', voiceCardState ? '✅' : '❌');

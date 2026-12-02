@@ -4432,9 +4432,20 @@ const VOICE_SILENCE_VOICE_MS = 2000;
 let voiceMicStartAt = 0;
 let voiceLastNorm = '';
 let voiceBatchSec = 0.6;
-let voiceSnapToProg = null; // 首个识别结果的一次性双向校准目标（进度 0..1）
+let voiceSnapToProg = null; // 首个识别结果的一次性【只向前】校准目标（进度 0..1）
+/* ★ 2026-12-02 真机第十五轮（首启慢 / 光标回跳 / 二次失灵）：
+   - voiceSpeakActive / voiceSpeakStartAt：Web Speech 的 speechstart / speechend 事件。
+     识别文字要比「人声」晚 1~2 秒，用它当预滚起算点，光标才能真正跟开口同步；
+     旧版用「start() 成功的时刻」，用户点完按钮停两秒再开口，光标已经空跑一段 →
+     识别一到位就被拉回去 = 真机看到的「突然向后移动」。
+   - 语音模式下阅读头**只许前进**：预滚/前瞻收缩造成的「目标低于当前位置」一律原地等，
+     绝不回退。回退对用户是明显的视觉错误，宁可短暂停一拍。 */
+let voiceSpeakActive = false;
+let voiceSpeakStartAt = 0;
+let voiceSpeakBaseY = 0;   // 检测到人声那一刻的阅读头位置：预滚从这里续跑，不重复计行程
 const VOICE_LEAD_SEC = 0.45;
 const VOICE_PREROLL_SEC = 1.2;
+const VOICE_PREROLL_MULT = 1.35; // 预滚按 1.35× 默认语速起跑：宁可略快被识别校正，也不要慢半拍
 const VOICE_BASE_WPM = 150;     // 基准语速（en/ko/ru 按词计）；zh/ja 按字计，基准另算
 const VOICE_SILENCE_MS = 1200;  // 静音超过该值即暂停滚动（"停顿即暂停"）
 const VOICE_MIN_PX = 5, VOICE_MAX_PX = 400; // 与 speech-follow.js 一致的边界
@@ -5242,16 +5253,28 @@ function loop(ts){
         const safeDt = Math.min(0.1, Math.max(0, dt));
         const rate0 = voiceRatePx > 0 ? voiceRatePx : voiceDefaultRatePx(vEnd);
         if (voiceSnapToProg != null){
-          // ① 首个识别结果：预滚位置 vs 真实识别位置，做一次双向校准（可后退），≤0.3 秒线性收敛
-          if (Math.abs(voiceSnapToProg * vEnd - readHeadContentY) <= 1) voiceSnapToProg = null;
-          else step = voiceStepToward(voiceSnapToProg * vEnd, rate0, safeDt, 0.3, 2);
+          // ① 首个识别结果：预滚位置 vs 真实识别位置，做一次校准。
+          //    ★ 十五轮：只允许【向前】校准。识别位置落在预滚后面时原地等识别追上来，
+          //      旧版会反向跑（真机肉眼可见的「光标突然后退」）；预滚本身已改成从
+          //      speechstart 起算 + 上限收紧，正常不会跑太远。
+          const snapPx = voiceSnapToProg * vEnd;
+          if (Math.abs(snapPx - readHeadContentY) <= 1) voiceSnapToProg = null;
+          else if (snapPx > readHeadContentY) step = voiceStepToward(snapPx, rate0, safeDt, 0.3, 2);
+          else voiceSnapToProg = null; // 识别落后：保持原地，等目标自己追上来
         } else if (voiceTargetProgress <= 0){
-          // ② 预滚：识别器已启动但首个结果未到（真机常晚 1~2 秒）。按默认语速起跑，
-          //    让光标与开口同步；最多领先 VOICE_PREROLL_SEC 秒行程，首个结果到了再校准。
-          if (voiceMicStartAt > 0){
-            const want = Math.min(vEnd, rate0 * Math.min(VOICE_PREROLL_SEC, Math.max(0, (nowMs - voiceMicStartAt) / 1000)));
+          // ② 预滚：首个识别结果未到（真机常晚 1~2 秒）时先跑，让光标与开口同步。
+          //    ★ 十五轮：起算点优先用 speechstart（真的检测到人声），没有该事件才退回
+          //      mic 启动时刻；速率 1.35× 默认语速（旧版慢半拍 = 真机「读了一行才启动」）。
+          const preBase = voiceSpeakActive ? voiceSpeakStartAt : voiceMicStartAt;
+          if (preBase > 0){
+            // 没检测到人声时只允许很短的预滚（防止用户点完按钮迟迟不开口、光标先空跑）
+            const capSec = voiceSpeakActive ? VOICE_PREROLL_SEC : 0.5;
+            const originY = voiceSpeakActive ? voiceSpeakBaseY : 0;
+            const preRate = rate0 * VOICE_PREROLL_MULT;
+            const elapsed = Math.min(capSec, Math.max(0, (nowMs - preBase) / 1000));
+            const want = Math.min(vEnd, originY + preRate * elapsed);
             const d0 = want - readHeadContentY;
-            if (d0 > 0.5) step = Math.min(d0, rate0 * safeDt);
+            if (d0 > 0.05) step = Math.min(d0, preRate * safeDt);
           }
         } else {
           // ③ 跟随：目标 = 已识别位置 + 前瞻（基准 + 距上次新文字的时间）。
@@ -5259,13 +5282,26 @@ function loop(ts){
           //    光标以【识别出的语速】连续移动，而不是按某个固定速度自走。
           const targetY = voiceTargetProgress * vEnd;
           const sinceNew = Math.max(0, (nowMs - voiceLastSpeechAt) / 1000);
-          const liveWin = Math.max(0.6, Math.min(1.3, voiceBatchSec * 1.15) + 0.1);
-          if (sinceNew < liveWin){
-            const capY = Math.min(vEnd, targetY + rate0 * (VOICE_LEAD_SEC + sinceNew));
-            step = voiceStepToward(capY, rate0, safeDt, 0.35, 1.5);
-          }
-          // sinceNew ≥ liveWin：超过一个识别批间隔没有新文字 = 用户停读 → 光标冻结（不后退）。
+          // 正在发声（speechstart 未结束）时把冻结窗口放宽：识别没出字不代表用户停了；
+          // 没这个事件的环境仍按「批间隔」判停读。
+          const liveWin = voiceSpeakActive
+            ? Math.max(1.6, Math.min(2.6, voiceBatchSec * 1.15 + 1.0))
+            : Math.max(0.6, Math.min(1.3, voiceBatchSec * 1.15) + 0.1);
+          const speaking = voiceSpeakActive || sinceNew < liveWin;
+          /* ★ 十五轮关键修正：停读冻结只冻结【前瞻】，不能冻结【追赶】。
+             capY 在冻结时退化为「已确认位置 targetY」——识别已经确认到的位置必须追到，
+             否则光标永远停在途中：loop 因 sinceNew≥liveWin 不再步进，而 voiceSilenceCheck
+             又因为「还没追到目标」拒绝暂停 → 永久卡在播放态、读完了也不弹完成卡
+             （真机「第二次朗读完没有任何卡片」的另一半根因）。 */
+          const capY = speaking
+            ? Math.min(vEnd, targetY + rate0 * (VOICE_LEAD_SEC + Math.min(2.0, sinceNew)))
+            : targetY;
+          if (capY > readHeadContentY + 0.05) step = voiceStepToward(capY, rate0, safeDt, 0.35, 1.5);
+          else voicePlanTargetY = null; // 已在目标之前：清掉定速计划，下次重新起速
         }
+        // ★ 十五轮硬约束：语音跟随的阅读头只前进。任何「目标低于当前位置」的分支
+        //   （预滚超调、前瞻回落、首结果校准）都不许产生负步长。
+        if (step < 0) step = 0;
       }
     } else {
       // 手动播放：按字符匀速，步速随当前行权重缩放；空白带再按像素一步跨完
@@ -5280,9 +5316,17 @@ function loop(ts){
     let finished = endY > 0 ? (readHeadContentY >= endY) : (offset >= maxOffset());
     // ★ 语音模式完成态保护：必须是文本匹配确实读到讲稿末尾（progress 接近 1）才算读完。
     //   防止识别偶发把开头几个字误锚到文末 → 光标瞬移末尾 → 误弹完成卡。
+    // ★ 十五轮补充：末句识别常比实际早几个字（尾锚在重复句里匹配到靠前位置），
+    //   progress 卡在 0.85~0.92 之间 → 光标被钳在末尾前 1px，永远不弹卡（真机
+    //   「读完了什么都没有」）。补一条安全出口：已到末尾 + 已停止发声 + 静音 1.2 秒 +
+    //   progress ≥0.85，判定为读完。
     if (finished && voiceFollowing && voiceProgressRatio < 0.92){
-      finished = false;
-      if (endY > 0){ readHeadContentY = Math.min(readHeadContentY, endY - 1); offset = offsetForHead(readHeadContentY); }
+      const tailOk = voiceProgressRatio >= 0.85 && !voiceSpeakActive &&
+        (Date.now() - voiceLastSpeechAt) > 1200;
+      if (!tailOk){
+        finished = false;
+        if (endY > 0){ readHeadContentY = Math.min(readHeadContentY, endY - 1); offset = offsetForHead(readHeadContentY); }
+      }
     }
     if (finished){
       if (endY > 0) readHeadContentY = endY; // 阅读头钉在末行末尾（仅用于下次重播起点计算）
@@ -5462,8 +5506,17 @@ function voiceCountUnits(text){
 }
 /* 2026-12-02 真机第十四轮：默认语速（归一化字符/秒），用于首个识别结果前的预滚和首句限幅。
    中文/日文按字 ~4 字/秒；韩文 ~5；拼音文字按字母 ~11（≈2.2 词/秒）。 */
+/* 默认语速（归一化字符/秒）。★ 十五轮：旧版按【界面语言】取基准，界面英文 + 读中文稿
+   时被当成 11 字符/秒（约为中文实际语速 2.5 倍）→ 预滚跑得太快，首个识别结果一到位
+   就被拉回，真机表现为「光标先冲出去再往回跳」。改为按【讲稿内容】判定：CJK 为主
+   用 4.5 字/秒，拉丁/西里尔字母用 11 字符/秒（≈130 词/分），韩文 5。 */
 function voiceDefaultCps(){
-  return (curLang === 'zh' || curLang === 'ja') ? 4 : (curLang === 'ko' ? 5 : 11);
+  const s = String(getActiveContent() || '').slice(0, 400);
+  const cjk = (s.match(/[一-鿿぀-ヿ]/g) || []).length;
+  const latin = (s.match(/[A-Za-zЀ-ӿ]/g) || []).length;
+  if (cjk > 0 && cjk >= latin) return 4.5;
+  if (curLang === 'ko') return 5;
+  return 11;
 }
 function voiceDefaultRatePx(vEnd){
   const srcLen = voiceNorm(getActiveContent()).length;
@@ -5537,6 +5590,10 @@ function createSpeechRecognition(opts){
   if (typeof (opts && opts.onEnd) === 'function') recognition.onend = opts.onEnd;
   // 2026-12-02：识别器真正启动（麦克风可用）的事件，预滚从这里起算
   if (typeof (opts && opts.onStart) === 'function') recognition.onstart = opts.onStart;
+  // 2026-12-02 十五轮：人声起止事件。识别文字比人声晚 1~2 秒，预滚用它当起跑信号，
+  // 才能真正「一开口光标就走」。不支持的实现只是不触发，不影响其他逻辑。
+  if (typeof (opts && opts.onSpeechStart) === 'function') recognition.onspeechstart = opts.onSpeechStart;
+  if (typeof (opts && opts.onSpeechEnd) === 'function') recognition.onspeechend = opts.onSpeechEnd;
   return {
     // 返回是否真的启动成功。真机 WebKit 在上一实例尚未 onend 时会抛 InvalidStateError，
     // 旧版 catch 后静默失败 → 用户点「开始」毫无反应。现在由调用方限时重试。
@@ -5743,6 +5800,12 @@ function voiceSilenceCheck(){
   // 关键修复：还没收到过任何识别结果时不判静音。否则权限/网络失败、或用户
   // 还没开口的 1.2 秒里就会被 pause，页面刚动一下就停回原位，表现为"完全没跟随"。
   if (!voiceHasResult) return;
+  // ★ 十五轮：speechstart/speechend 明确告知「正在发声」时不判停顿——识别没出字
+  //   可能是网络/批处理延迟，不代表用户停了（旧版 2 秒就 pause，读慢一点就被打断）。
+  //   但 speechend 事件在个别实现里可能不派发：发声标记超过 3 秒没有任何新文字就强制解除，
+  //   否则会一直"以为你在说"，光标永远不冻结。
+  if (voiceSpeakActive && (now - voiceLastSpeechAt) > 3000) voiceSpeakActive = false;
+  if (voiceSpeakActive) return;
   if (playing && (now - voiceLastSpeechAt) > VOICE_SILENCE_VOICE_MS){
     // 还在平滑追赶"已经识别到的位置"时不能判停顿，否则光标会被冻在半路，
     // 用户看到的又是"静止不动"（2026-12-01 真机反馈）。
@@ -5787,6 +5850,11 @@ function startVoiceFollow(){
   voiceLastNorm = '';
   voiceBatchSec = 0.6;
   voiceSnapToProg = null;
+  voiceSpeakActive = false;
+  voiceSpeakStartAt = 0;
+  voiceSpeakBaseY = 0;
+  voicePlanTargetY = null;
+  voicePlanSpeed = 0;
   const tip = document.getElementById('voiceTip');
   if (tip) tip.textContent = '';
 
@@ -5809,35 +5877,58 @@ function startVoiceFollow(){
   if (voiceSilenceTimer) clearInterval(voiceSilenceTimer);
   voiceSilenceTimer = setInterval(voiceSilenceCheck, 250);
 
-  let ctrl = null;
   const armStart = function(attempt){
     if (session !== voiceSessionId || !voiceFollowing) return;
     if (voiceArmTimer){ clearTimeout(voiceArmTimer); voiceArmTimer = null; }
     // 每次武装都【重建识别实例】：WebKit 全局只允许一个识别器，复用曾被拒/已死的
     // 实例可能永远收不到事件（真机二次启动「无响应」的形态）。旧实例先 abort。
     if (voiceRecog){ try { voiceRecog.abort(); } catch(e){} voiceRecog = null; }
-    ctrl = createSpeechRecognition({
+    /* ★ 2026-12-02 真机第十五轮（二次语音失灵 / 读完不弹卡）：
+       回调必须绑定【实例本身】，不能用外层可变的 ctrl 变量判断身份。
+       旧写法拿「当前实例 === 外层 ctrl」做校验，而 ctrl 每次 armStart 都会被重新赋值，
+       于是被 abort 的旧实例迟到的 onend 会通过校验 → 120ms 后又把刚启动的新实例
+       abort 掉 → 无限重建、永远收不到结果（表现为「第二次点了没反应、
+       光标不动、读完不弹卡」）。用 const inst 闭包后，旧实例的事件一律丢弃。 */
+    const inst = createSpeechRecognition({
       lang: voiceLangCode(),
       // 识别器真正跑起来（麦克风可用）：预滚从这里起算。测试替身不触发 onstart，
       // 由下面 start() 成功处兜底记录。
       onStart: function(){
-        if (session !== voiceSessionId || voiceRecog !== ctrl || !voiceFollowing) return;
+        if (session !== voiceSessionId || voiceRecog !== inst || !voiceFollowing) return;
         if (voiceTargetProgress <= 0 && voiceMicStartAt === 0) voiceMicStartAt = Date.now();
+      },
+      // ★ 人声起止：比识别文字早 1~2 秒，预滚/冻结都靠它，不再「读了一行才启动」
+      onSpeechStart: function(){
+        if (session !== voiceSessionId || voiceRecog !== inst || !voiceFollowing) return;
+        voiceLastEventAt = Date.now();
+        voiceSpeakActive = true;
+        voiceSpeakStartAt = Date.now();
+        voiceSpeakBaseY = readHeadContentY;
+        if (voiceMicStartAt === 0) voiceMicStartAt = voiceSpeakStartAt;
+        voiceLastSpeechAt = voiceSpeakStartAt;
+        if (!playing) setPlaying(true); // 停顿暂停后再次开口，立刻恢复跟随
+      },
+      onSpeechEnd: function(){
+        if (session !== voiceSessionId || voiceRecog !== inst || !voiceFollowing) return;
+        voiceLastEventAt = Date.now();
+        voiceSpeakActive = false;
+        voiceSpeakStartAt = 0;
+        voiceLastSpeechAt = Date.now(); // 冻结倒计时从「停止发声」起算
       },
       // 所有回调都绑会话 + 实例身份：旧实例迟到的结果/错误/结束绝不污染新会话
       onResult: function(e){
-        if (session !== voiceSessionId || voiceRecog !== ctrl || !voiceFollowing) return;
+        if (session !== voiceSessionId || voiceRecog !== inst || !voiceFollowing) return;
         voiceLastEventAt = Date.now();
         voiceOnResult(e);
       },
       onError: function(e){
-        if (session !== voiceSessionId || voiceRecog !== ctrl || !voiceFollowing) return;
+        if (session !== voiceSessionId || voiceRecog !== inst || !voiceFollowing) return;
         voiceLastEventAt = Date.now();
         const code = (e && e.error) || 'unknown';
         if (code === 'aborted') return; // 主动停止的回声，不提示
         if (code === 'no-speech'){
           // 环境安静：安静重启即可。旧版把它计进失败次数，读慢一点就被误停（真机追修）。
-          voiceArmTimer = setTimeout(function(){ armStart(0); }, 300);
+          if (!voiceArmTimer) voiceArmTimer = setTimeout(function(){ armStart(0); }, 300);
           return;
         }
         showVoiceError(code);
@@ -5846,21 +5937,30 @@ function startVoiceFollow(){
           voiceRetryCount++;
           if (voiceRetryCount >= 5){ stopVoiceFollow(true); showVoiceError(code); return; }
         }
-        voiceArmTimer = setTimeout(function(){ armStart(0); }, 400);
+        if (!voiceArmTimer) voiceArmTimer = setTimeout(function(){ armStart(0); }, 400);
       },
       onEnd: function(){
-        if (session !== voiceSessionId || voiceRecog !== ctrl || !voiceFollowing) return;
+        if (session !== voiceSessionId || voiceRecog !== inst || !voiceFollowing) return;
         voiceLastEventAt = Date.now();
-        // 意外结束（如系统语音超时）才续跑；stopVoiceFollow 已递增会话令牌，不会误触
-        voiceArmTimer = setTimeout(function(){ armStart(0); }, 120);
+        voiceSpeakActive = false;
+        // 意外结束（如系统语音超时）才续跑；stopVoiceFollow 已递增会话令牌，不会误触。
+        // ★ 十五轮：优先复用同一实例续跑（重新 new 一次在 iOS 上要重新申请麦克风，
+        //   二次启动会有感延迟），只有续跑失败才重建。
+        if (voiceArmTimer) return;
+        voiceArmTimer = setTimeout(function(){
+          voiceArmTimer = null;
+          if (session !== voiceSessionId || voiceRecog !== inst || !voiceFollowing) return;
+          if (inst.start()) return;
+          armStart(0);
+        }, 120);
       }
     });
-    if (!ctrl){ stopVoiceFollow(true); showVoiceError('service-not-allowed'); return; }
-    voiceRecog = ctrl;
+    if (!inst){ stopVoiceFollow(true); showVoiceError('service-not-allowed'); return; }
+    voiceRecog = inst;
     voiceLastEventAt = Date.now();
     // start() 在 WebKit 双实例冲突时返回 false；重试窗口放宽到 5 秒（20 次×250ms），
     // 旧版 1.5 秒不够真机上旧实例收尾（分享面板会拖慢 WebView 调度）。
-    if (!ctrl.start()){
+    if (!inst.start()){
       if (attempt < 20) voiceArmTimer = setTimeout(function(){ armStart(attempt + 1); }, 250);
       else { stopVoiceFollow(true); showVoiceError('service-not-allowed'); }
     } else if (voiceTargetProgress <= 0 && voiceMicStartAt === 0){
@@ -5882,7 +5982,9 @@ function stopVoiceFollow(keepStatus){
   voiceScrollPx = null; voiceWindow = [];
   voiceTargetProgress = 0;
   voiceRatePx = 0; voiceLastUnits = 0; voiceLastResultAt = 0; voiceStartAt = 0; voiceLastEventAt = 0;
-  voiceMicStartAt = 0; voiceLastNorm = ''; voiceBatchSec = 0.6; voiceSnapToProg = null; voicePlanTargetY = null; voicePlanSpeed = 0;
+  voiceMicStartAt = 0; voiceLastNorm = ''; voiceBatchSec = 0.6; voiceSnapToProg = null;
+  voiceSpeakActive = false; voiceSpeakStartAt = 0; voiceSpeakBaseY = 0;
+  voicePlanTargetY = null; voicePlanSpeed = 0;
   setPlaying(false);
   // 致命错误停止时保留错误提示，用户关面板再打开仍看得到原因
   if (!keepStatus) setVoiceStatus(t('voiceStatusIdle'));
