@@ -8,6 +8,15 @@
 
 ---
 
+## 2026-12-03 · fix — 修复 GitHub Actions 连续四次 Test gate 红灯（测试竞态，业务代码不改）（第七十七轮）
+
+- **改了什么**：① A13 静音用例显式清零 `voiceAnchorUpdatedAt`，避免上一阶段残留的「迟到 ASR 锚点」合法触发补钉；② A16 自适应门限用例先用 `expect.poll` 等 `voiceVadGateOn` 与 `voiceVadScale` 在同一采样帧收敛，再做精确相等断言。
+- **为什么**：GitHub Check Runs 注释显示连续四次 CI 都只红这两条用例：A13 静音步长期望 0 实得 7~8px，A16 门限期望 0.007176 实得 0.011960。根因分别是异步事件未隔离、周期采样的跨帧快照，不是业务代码回归，也不是 git push 失败。
+- **怎么验证**：相关用例 3/3；全量 E2E 81/81、单测 177/177、iOS 387/387、i18n 55/55、Worker smoke 18/18。
+- **涉及文件**：`e2e/a-layer.spec.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.53。
+
+---
+
 ## 2026-12-03 · fix — 云端语音真机第二十七轮：时间轴漏账 / 末句锚定空窗 / 双滚动条（第七十六轮）
 
 - **改了什么**：① 发声时长累计改用 `VOICE_VAD_HOLD_MS=320` 滞回窗口（`inHold`），与运动判据 `speaking` 同源，字间/换气短停顿不再漏账；② `voiceLocateInScript` 的锚点搜索起点 clamp 到 `src.length-win0`，末句不再因下界>上界而认不出；③ 新增 `asrReadEnd`（云端 + 电平可用 + 有锚点 + progress≥0.92）直接钉末尾结算，脱钩光标外推与 0.985 两道慢门；④ 语音跟随态隐藏播放进度条（CSS 规则移到 block 之后并提高特异性），`updatePlayProgress` 对 following 早退。

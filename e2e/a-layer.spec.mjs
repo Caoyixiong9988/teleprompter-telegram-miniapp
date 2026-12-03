@@ -1831,6 +1831,7 @@ test('A13 十八轮→二十二轮：音频静音 900ms 即停住光标，2.6 �
   const r1 = await page.evaluate(() => {
     window.__audioRms = 0;
     voiceVadOn = false; voiceVadOffAt = 0;         // 排除「正在发声」分支
+    voiceAnchorUpdatedAt = 0;                     // 无停读后迟到锚点，隔离检验静音冻结
     voiceAudioLoudAt = Date.now() - 1200;          // 静音 1.2s：> 900ms，< 2600ms
     voiceLastSpeechAt = Date.now() - 1200;
     /* 二十六轮新增 8s ASR 陈旧兜底：本用例要单独检验音量判停，
@@ -2353,6 +2354,12 @@ test('A16 二十六轮：ASR 有证据但 VAD 没响时，兜底乘数参与门�
   /* 二十六轮：门限 = clamp(噪声底×2.5) × voiceVadScale，每 120ms 重算。
      本用例钉住"兜底乘数确实参与门限计算"；具体某台低增益设备能否触发由
      自适应门限用例覆盖——恒定人声场景下噪声底等于人声，本来就无法区分。 */
+  // 乘数在采样帧末更新，门限在下一帧才按新乘数重算；必须轮询到两者同帧生效，
+  // 不能拿「新乘数 + 旧门限」的跨帧快照做精确相等断言（Linux CI 固定复现该竞态）。
+  await expect.poll(() => page.evaluate(() => {
+    const adaptive = Math.max(0.004, Math.min(0.02, voiceNoiseFloor * 2.5));
+    return Math.abs(voiceVadGateOn - Math.max(0.002, adaptive * voiceVadScale));
+  }), { timeout: 3000 }).toBeLessThan(0.0005);
   const r = await page.evaluate(() => ({
     gate: voiceVadGateOn, scale: voiceVadScale, nf: voiceNoiseFloor,
   }));

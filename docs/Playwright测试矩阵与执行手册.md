@@ -1367,6 +1367,32 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 **Play / iOS 线复用点**：① 任何"累计型时间轴"（语音发声、播放进度、动画时钟）都要写一条单测证明停顿不漏账；② 局部匹配算法一律做"最后一段"边界用例（全文当输入、idx 推到极限）；③ 完成/结算类 UI 用"确凿证据直达"，不要串联多个弱信号；④ 互斥 UI 元素（滚动条/进度条/浮层）要在 e2e 里用 computed style 验证只显示一个，不能只靠肉眼看截图。
 
+### 8.53 GitHub Actions 连续四轮红灯：Linux runner 暴露的两类测试竞态（2026-12-03）
+
+**现象**：用户收到「Test gate: All jobs have failed」通知；接口查询显示 `47061139563 / 47069299881 / 47079625908 / 47092110854` 连续四次 conclusion=failure，失败步骤都停在 `E2E A-layer (Chromium, real browser)`。但本地、Gitee、GitHub 三端 HEAD 均为 `e534430`，说明 **push 成功，只是 CI 测试门红**，不是推送失败，也不需要为了同步代码而重推。
+
+**取证**：匿名下载 job logs 返回 403；改读 GitHub Check Runs annotations，直接拿到失败用例、行号和 expected/received：
+- A13 从第二十四轮起一直失败：`静音超过 900ms 后步长必须为 0`，expected `0`，received `7.23~8.13`；
+- A16 从第二十六轮起叠加失败：`门限必须等于自适应基准乘兜底乘数`，expected `0.007176`，received `0.011960`。
+- 最新一次是 `79 passed / 2 failed`，其余 79 条均通过，业务门禁并非整体崩坏。
+
+**根因**：两条用例都隐含了「多个状态在同一时刻可比较」的假设，Linux runner 的调度时序稳定地把中间态暴露出来。
+1. **A13 残留异步事件**：用例把音量设为静音，却没有清 `voiceAnchorUpdatedAt`。此前 ASR 已写入的新锚点仍满足 `fresh = voiceAnchorUpdatedAt > voiceAudioLoudAt + 900ms`，`voiceVadStep` 合法执行「停读后迟到锚点只向前钉位」，所以步长不是 0。业务行为正确，测试隔离不完整。
+2. **A16 跨帧快照**：`voiceVadScale` 在采样帧末尾下降，但 `voiceVadGateOn` 要等下一个 120ms 采样帧才按新乘数重算。测试一次读取「新乘数 + 旧门限」，却要求精确相等；Windows 调度侥幸同步，Linux runner 固定失败。
+
+**修法**：
+1. A13 初始状态显式 `voiceAnchorUpdatedAt = 0`，隔离「迟到锚点补钉」，只检验 900ms 静音冻结与 2.6s 退播放；
+2. A16 先用 `expect.poll` 等门限与当前乘数在同一帧收敛，再做精确断言；
+3. 不改业务代码、不降低断言强度。
+
+**验证**：相关 3 条用例 3/3；完整 E2E **81/81**；单测 177/177、i18n 55/55、iOS 387/387、Worker smoke 18/18。Windows 本地 Playwright 偶发 `safe-delete ETIMEDOUT`，用全新时间戳 `--output` 目录即可绕开，不要误判为测试失败。
+
+**通用判据（跨项目）**：① CI 邮件≠push 失败，先看三端 HEAD 与 run conclusion；② 匿名日志 403 时读 Check Runs annotations，足够定位用例与 expected/received；③ 异步系统测试必须清空所有「事件新鲜度」时间戳，只保留被测路径；④ 周期采样产生的派生量不能与当帧刚更新的输入做精确相等断言，要轮询到同一帧或用同一函数重算；⑤ 同一测试在 Windows 绿、Linux 固定红，优先查时序假设，不要改产品语义迁就平台。
+
+**Play / iOS 线复用点**：原生语音、传感器、蓝牙等回调同样存在「跨帧状态」和「迟到事件」。e2e 初始化必须有一份完整状态清单；对 `scale → threshold`、`event → state` 这类链路写等待收敛的断言，而非瞬时快照。CI 通知与代码同步要分开判，避免无效重推。
+
+---
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。
