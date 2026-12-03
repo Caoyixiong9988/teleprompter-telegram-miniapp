@@ -76,7 +76,11 @@
      语音跟随改用原生滚动条：用户手指下滑即可预览后面的台词，
      自动跟随的 transform 位移与 scrollTop 叠加、互不覆盖。 */
   #app.voice-following #viewport{overflow-y:auto;}
-  #app.voice-following #playProgress{display:none;} /* 让位给原生滚动条，避免两条叠在一起 */
+  /* ★ 2026-12-03 真机第二十七轮：旧规则写在这里，特异性(0,2,1)与下面
+     `#app.playing #playProgress{display:block}`(0,2,1) 完全相同，后者在 CSS 后面
+     出现 → 覆盖本条 → 语音跟随时两条滚动条同时显示（原生 scrollbar + 蓝色进度条），
+     且两条各自按不同量更新 top/height，视觉上就是用户截图里的双条 + 闪烁。
+     修法：把隐藏规则移到 #playProgress 的 display:block 之后并用更高特异性。 */
   /* 播放进度条：播放态关掉原生滚动条后，右侧这条既指示位置、也可拖动定位。
      2026-11-24：由只读改为可交互——播放中手指拖动它即时跳转（真机反馈"滚动条无效"）。
      可视轨道仍只 5px，但透明热区加宽到 18px 便于触摸命中；touch-action:none 防拖动触发缩放/滚动。 */
@@ -89,6 +93,10 @@
     background:rgba(20,24,33,.06); border-radius:3px;
   }
   #app.playing #playProgress{display:block;}
+  /* 语音跟随态：只留原生滚动条供手指预览，隐藏播放进度条（放在 block 规则之后 +
+     两条 class 提高特异性到 0,3,1，确保真正覆盖）。 */
+  #app.playing.voice-following #playProgress,
+  #app.voice-following #playProgress{display:none;}
   #playProgress > i{
     position:absolute; right:0; top:0; width:5px; height:24px; border-radius:3px;
     background:rgba(45,108,223,.55);
@@ -4827,6 +4835,9 @@ function offsetForHead(head){
 function updatePlayProgress(){
   const bar = document.getElementById('playProgress');
   if (!bar || !viewport || !scrollText) return;
+  /* 二十七轮：语音跟随态进度条已由 CSS 隐藏（让位原生滚动条），
+     每帧再写它的 height/top 只会做无用重排 —— 双条问题里"闪烁"的来源之一。 */
+  if (document.getElementById('app') && document.getElementById('app').classList.contains('voice-following')) return;
   const thumb = bar.firstElementChild;
   if (!thumb) return;
   const track = viewport.clientHeight;
@@ -5710,6 +5721,23 @@ function loop(ts){
        ASR（2~4s）+ 静音 1.2s 才弹卡 —— 用户实测「到最后一个字还等约 5 秒」。
        安全网：voiceVadStep 的 targetY 被限制为「相对最新锚点领先 ≤35% 全文」，
        光标能到末尾就说明锚点至少已在 65% 处，且用户确实发过足够时长。 */
+    /* ★ 二十七轮（80d6 视频）：ASR 已把末句"所以我要问一下"锚到文末（progress=1），
+       但完成卡 49s 才弹（用户 31.8s 读完）——两道门都太严：
+       ① atEndNow 要 progress≥0.985，Whisper 把"天哪→天呐"这类同音字认错时，尾部
+          16 字锚点模糊匹配的 progress 会卡在 0.96~0.98，够不到 0.985；
+       ② vadFinished 要求光标必须先到末尾，而光标因发声时长少算正慢 1.6 倍 ——
+          「等光标追上才结算」在慢速设备上等于把完成卡无限后延。
+       新判据：ASR 进度 ≥0.92 且已有确认锚点（确凿读到末句）→ 直接钉到末尾并结算，
+       不再等光标外推、不再等 0.985。0.92 与下面残留保护的 0.92 同尺度，安全网是
+       「必须有真实锚点 + 电平可用」，偶发把开头误锚到文末仍被 voiceAnchorCount 挡住。 */
+    const asrReadEnd = voiceFollowing && voiceIsCloud() && voiceMeterAlive &&
+      voiceAnchorCount > 0 && voiceProgressRatio >= 0.92 && endY > 0;
+    if (asrReadEnd && readHeadContentY < endY){
+      readHeadContentY = endY;
+      offset = offsetForHead(readHeadContentY);
+      voicePlanTargetY = null;
+      if (readHeadContentY > voiceHeadFloor) voiceHeadFloor = readHeadContentY;
+    }
     const vadFinished = voiceFollowing && voiceIsCloud() && voiceMeterAlive &&
       voiceAnchorCount > 0 && endY > 0 && readHeadContentY >= endY - 0.5;
     if (finished && voiceFollowing && voiceProgressRatio < 0.92 && !vadFinished){
@@ -6258,8 +6286,18 @@ function voiceLocateInScript(snapshot){
        于是光标锚在错误位置，用户越读偏得越多，停读时自然停在错的那个词。
        云端模式改为「从上一次确认的下标向后找」，并对漏字/错字做模糊匹配。 */
     const cloud = voiceIsCloud();
-    const from = cloud ? Math.max(0, Math.min(src.length - 1, Math.floor(voiceCloudAnchorIdx))) : 0;
     const anchor = said.slice(-Math.min(16, said.length));
+    /* ★ 二十七轮（80d6 视频）：读到末句时 voiceCloudAnchorIdx 已被前几片推到
+       src.length-1 附近，而模糊匹配的循环上界是 src.length-win（win≈16）→
+       下界 > 上界，循环一次都不执行 → idx=-1 → 兜底精确匹配也从越界位置找，
+       结果是「最后一句明明读了，ASR 却认不出是最后一个字」，progress 卡在 0.9x，
+       完成卡一直不弹（真机 31.8s 读完、49s 才弹，末段就是这个）。
+       修法：搜索起点必须给尾部锚点留出窗口，且末段允许从更早位置重扫（配合
+       voiceAnchorY 只增不减的栅栏，重复扫不会让光标后退）。 */
+    const win0 = Math.min(16, said.length);
+    const from = cloud
+      ? Math.max(0, Math.min(src.length - win0, Math.floor(voiceCloudAnchorIdx)))
+      : 0;
     let idx = -1, used = anchor;
     // ① 模糊锚定：尾部 16 字里允许 25% 不一致（Whisper 中文常漏一个字）
     if (anchor.length >= 4){
@@ -6716,8 +6754,18 @@ function startVoiceAudioMeter(stream){
         /* ★ 二十二轮：证据窗口不再限定「VAD 从未响过」。
            理由与 voiceOnResult 里同处一致：VAD 会因音量变小而漏检，而 ASR 的新文字
            是确凿的「刚说过话」证据。窗口 900ms 后自然失效，停读时不会拖尾。 */
+        /* ★ 二十六轮真机复测（80d6 视频）第二十七轮修：发声时长累计漏掉字间短停顿。
+           症状：用户 18.3~31.8s 读完 67 字（5 字/秒），光标 40s 才到末尾，慢约 1.6 倍。
+           根因：本行旧版只在 voiceVadOn（rms>门限）时才累计 dtMs，而人声在字与字之间、
+           换气瞬间会自然掉到门限下 100~300ms；loop 的 speaking 判定早就用了
+           VOICE_VAD_HOLD_MS=320 的滞回窗口（见 voiceVadStep），但时间轴累计没有 ——
+           两套判据不一致，让 voiceVoicedMs 只累计了约 60% 的真实发声时长，光标按
+           4.5 字/秒 × 0.6 ≈ 2.7 字/秒推进，正好是实测的 1.6 倍慢。
+           修法：累计也用同一滞回窗口（延后 320ms 关账），停读后 320ms 内不再累计，
+           不会给噪声充电机会；停读的硬判据仍是 voiceAudioLoudAt + 900ms。 */
         const evidence = voiceVadEvidenceAt > 0 && (t - voiceVadEvidenceAt) < 900;
-        if (voiceVadOn || evidence) voiceVoicedMs += dtMs;
+        const inHold = voiceVadOffAt > 0 && (t - voiceVadOffAt) < VOICE_VAD_HOLD_MS;
+        if (voiceVadOn || evidence || inHold) voiceVoicedMs += dtMs;
       } catch (e){ /* 读失败：保持上一状态，靠 lookback 兜底 */ }
     }, 120);
     if (voiceAudioCtx.resume) { try { voiceAudioCtx.resume(); } catch(e){} }

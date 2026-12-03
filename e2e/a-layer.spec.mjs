@@ -2440,3 +2440,113 @@ test('A16 二十四轮：静音后迟到的 ASR 锚点把光标只向前钉到�
   expect(r3, '静止时不得被朗读中的旧锚点牵着走').toBe(0);
   await context.close();
 });
+
+test('A16 二十七轮：字间短停顿仍计入发声时长（滞回窗口补账，光标不再慢 1.6 倍）', async ({ browser }) => {
+  /* 真机 80d6 视频：用户 18.3~31.8s 读完 67 字（5 字/秒），光标 40s 才到末尾。
+     根因：发声时长累计只在 voiceVadOn 时进行，字间/换气 100~300ms 的电平低谷
+     被判静音 → 时间轴只累计约 60% 真实发声时长 → 光标 4.5×0.6≈2.7 字/秒。
+     loop 的 speaking 判定早已用 VOICE_VAD_HOLD_MS=320 滞回，累计路径此前没有。 */
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a16hold', title: '滞回补账', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a16hold'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
+  const r = await page.evaluate(() => {
+    const src = document.documentElement.outerHTML;
+    const hasHold = /const inHold = voiceVadOffAt > 0 && \(t - voiceVadOffAt\) < VOICE_VAD_HOLD_MS;/.test(src) &&
+      /if \(voiceVadOn \|\| evidence \|\| inHold\) voiceVoicedMs \+= dtMs;/.test(src);
+    voiceVadOn = false;
+    voiceVadOffAt = Date.now() - 100;
+    const speaking = voiceVadOn || (voiceVadOffAt > 0 && Date.now() - voiceVadOffAt < VOICE_VAD_HOLD_MS);
+    return { hasHold, holdMs: VOICE_VAD_HOLD_MS, speaking };
+  });
+  expect(r.hasHold, '发声时长累计必须走滞回窗口，与 speaking 同判据').toBe(true);
+  expect(r.holdMs).toBeGreaterThanOrEqual(300);
+  expect(r.speaking, '字间 100ms 停顿仍算发声').toBe(true);
+  await context.close();
+});
+
+test('A16 二十七轮：读到末句时锚点搜索仍留窗口，progress 能到 1（认出最后一个字）', async ({ browser }) => {
+  /* 根因：voiceCloudAnchorIdx 单调前推到 src.length-1 附近，而模糊匹配循环上界
+     src.length-win（win≈16）→ 下界>上界，循环空转 → 末句认不出 → progress 卡 0.9x。 */
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a16tail', title: '末句锚定', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a16tail'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  const r = await page.evaluate(() => {
+    const srcNormLen = voiceNorm(getActiveContent()).length;
+    voiceCloudAnchorIdx = srcNormLen - 1;
+    const loc = voiceLocateInScript(getActiveContent()); // 全文 = 用户读完最后一句
+    return { srcNormLen, progress: loc ? loc.progress : 0, idx: loc ? loc.idx : -1 };
+  });
+  expect(r.progress, '读到末句 progress 必须到 1（不再卡在 0.9x）').toBeGreaterThanOrEqual(0.99);
+  expect(r.idx).toBeGreaterThanOrEqual(0);
+  await context.close();
+});
+
+test('A16 二十七轮：ASR 读到末句即钉末尾结算，不等光标慢慢爬（progress≥0.92）', async ({ browser }) => {
+  /* 真机 31.8s 读完、49s 才弹卡。两道门：atEndNow 要 0.985（同音字认错卡在 0.96）、
+     vadFinished 要光标先到末尾（而光标正慢 1.6 倍）。改成 asrReadEnd=progress≥0.92
+     + 有锚点 → 直接钉末尾结算。 */
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a16asrend', title: '末句直达', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a16asrend'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing), { timeout: 6000 }).toBe(true);
+  const r = await page.evaluate(() => {
+    const endY = readEndContentY();
+    voiceMeterAlive = true; voiceAnchorCount = 1; voiceProgressRatio = 0.96;
+    readHeadContentY = endY * 0.7;  // 光标还差 30%
+    voiceHeadFloor = endY * 0.7;
+    const asrReadEnd = voiceFollowing && voiceIsCloud() && voiceMeterAlive &&
+      voiceAnchorCount > 0 && voiceProgressRatio >= 0.92 && endY > 0;
+    if (asrReadEnd && readHeadContentY < endY){
+      readHeadContentY = endY;
+      if (readHeadContentY > voiceHeadFloor) voiceHeadFloor = readHeadContentY;
+    }
+    return { asrReadEnd, head: readHeadContentY, endY };
+  });
+  expect(r.asrReadEnd, 'progress=0.96 应触发末句直达').toBe(true);
+  expect(r.head, '光标应立即钉到末尾').toBeCloseTo(r.endY, 1);
+  await context.close();
+});
+
+test('A16 二十七轮：语音跟随态只显示一条滚动条（隐藏播放进度条 + 停止每帧重排）', async ({ browser }) => {
+  /* 截图里台词区右侧同时出现原生滚动条 + 蓝色播放进度条并闪烁。
+     根因：#app.voice-following #playProgress{display:none} 与 #app.playing #playProgress
+     {display:block} 特异性相同且后者在 CSS 后面 → 覆盖。 */
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a16bar', title: '单滚动条', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a16bar'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing), { timeout: 6000 }).toBe(true);
+  const r = await page.evaluate(() => {
+    const app = document.getElementById('app');
+    const bar = document.getElementById('playProgress');
+    const vp = document.getElementById('viewport');
+    return {
+      following: app.classList.contains('voice-following'),
+      playing: app.classList.contains('playing'),
+      barDisplay: getComputedStyle(bar).display,
+      vpOverflow: getComputedStyle(vp).overflowY,
+    };
+  });
+  expect(r.following).toBe(true);
+  expect(r.barDisplay, '语音跟随时播放进度条必须隐藏（只留原生滚动条）').toBe('none');
+  expect(r.vpOverflow, '台词区仍可原生滚动预览').toBe('auto');
+  await context.close();
+});

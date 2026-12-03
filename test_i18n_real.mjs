@@ -923,7 +923,9 @@ const cloudTiming = (function () {
       /wantY >= readHeadContentY && wantY - readHeadContentY <= 6/.test(src) &&
       /voicePlanTargetY = null;/.test(src);
     // ③ 逐字不同步：局部模糊锚定 + 单调锚点下标；重复短语不再锚到全文第一次出现
-    const fuzzyAnchor = /const from = cloud \? Math\.max\(0, Math\.min\(src\.length - 1, Math\.floor\(voiceCloudAnchorIdx\)\)\) : 0;/.test(src) &&
+    /* 二十七轮：from 上界从 src.length-1 改成 src.length-win0（给尾部锚点留窗口），
+       否则读到末句时下界>上界，搜索空转 → 末句认不出。 */
+    const fuzzyAnchor = /const from = cloud[\s\S]{0,120}Math\.min\(src\.length - win0, Math\.floor\(voiceCloudAnchorIdx\)\)/.test(src) &&
       /Math\.ceil\(win \* 0\.75\)/.test(src) &&
       /voiceCloudAnchorIdx = Math\.max\(voiceCloudAnchorIdx, loc\.idx \+ \(loc\.usedLen \|\| 0\)\);/.test(src) &&
       /src\.indexOf\(used, from\)/.test(src);
@@ -1070,7 +1072,7 @@ const round21 = (function () {
     const vad = /const VOICE_VAD_ON_RMS = 0\.005;/.test(src) &&
       /const VOICE_VAD_OFF_RMS = 0\.003;/.test(src) &&
       /if \(rms > voiceVadGateOn\)\{/.test(src) &&
-      /if \(voiceVadOn \|\| evidence\) voiceVoicedMs \+= dtMs;/.test(src) &&
+      /if \(voiceVadOn \|\| evidence \|\| inHold\) voiceVoicedMs \+= dtMs;/.test(src) &&
       /let voiceVoicedMs = 0;/.test(src);
     // ② 开口即启动（唯一入口是人声，不是定时器）
     const onset = /if \(!playing && voiceFollowing\) setPlaying\(true\);/.test(src);
@@ -1218,6 +1220,34 @@ const round26 = (function () {
 })();
 console.log('54) 真机第二十六轮(自适应噪声底/ASR陈旧兜底/语速4.5):', round26 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26;
+/* 55) 2026-12-03 真机第二十七轮：80d6 视频（用户 18.3~31.8s 读完，光标 40s 到末尾、
+   49s 弹卡，截图双滚动条闪烁）三项根因修复。
+   ① 发声时长累计漏掉字间短停顿 → 时间轴只累计约 60% → 光标慢 1.6 倍：
+      累计改用 VOICE_VAD_HOLD_MS 滞回窗口，与 speaking 判定同源。
+   ② 末句锚定搜索空间枯竭（from>src.length-win → 循环空转）→ 认不出最后一句：
+      from 上界留 win0 窗口。
+   ③ ASR 已读末句却要等光标先到末尾 + progress≥0.985 才结算 → 卡 17s：
+      asrReadEnd（progress≥0.92 + 有锚点）直接钉到末尾结算。
+   ④ CSS 特异性冲突导致双滚动条 + 闪烁：隐藏规则移到 block 之后并提高特异性、
+      语音跟随时跳过 updatePlayProgress。 */
+const round27 = (function () {
+  try {
+    const src = html;
+    const holdAxis = /const inHold = voiceVadOffAt > 0 && \(t - voiceVadOffAt\) < VOICE_VAD_HOLD_MS;/.test(src) &&
+      /if \(voiceVadOn \|\| evidence \|\| inHold\) voiceVoicedMs \+= dtMs;/.test(src);
+    const tailWindow = /const win0 = Math\.min\(16, said\.length\);/.test(src) &&
+      /Math\.min\(src\.length - win0, Math\.floor\(voiceCloudAnchorIdx\)\)/.test(src);
+    const asrEnd = /const asrReadEnd = voiceFollowing && voiceIsCloud\(\) && voiceMeterAlive &&/.test(src) &&
+      /voiceProgressRatio >= 0\.92 && endY > 0;/.test(src) &&
+      /if \(asrReadEnd && readHeadContentY < endY\)/.test(src);
+    const scrollbars = /#app\.playing\.voice-following #playProgress,/.test(src) &&
+      /#app\.voice-following #playProgress\{display:none;\}/.test(src) &&
+      /classList\.contains\('voice-following'\)\) return;/.test(src);
+    return holdAxis && tailWindow && asrEnd && scrollbars;
+  } catch (e) { return false; }
+})();
+console.log('55) 真机第二十七轮(发声时长滞回补账/末句锚定窗口/ASR末句直达结算/单滚动条):', round27 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

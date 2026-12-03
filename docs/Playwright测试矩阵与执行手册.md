@@ -1339,6 +1339,34 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 **Play / iOS 线复用点**：① 所有语音功能验收视频必须带音轨，且要留"读完后停住"的尾巴；② 音频门控算法用自适应噪声底标定，出厂固定值只作下限；③ 异步证据（ASR）与实时证据（VAD）要互相兜底，任一超时都要有收口路径；④ 可观测量（`__voiceAudioRms`、`__voiceNoiseFloor`）要在真机问题出现前就埋好，否则只能靠猜。
 
+### 8.52 云端语音第二十七轮：上轮修完仍慢 —— 时间轴漏账 / 末句锚定空窗 / CSS 同特异性（2026-12-03）
+
+**现象**（用户 80d6 视频 + 截图，第二十六轮自适应噪声底部署后复测）：① 光标仍跟不上正常朗读；② 到最后一个字停留很久才弹卡，用户判断"没识别出这是最后一个字"；③ 台词区右侧出现两条滚动条并伴随闪烁。
+
+**取证**（沿用 §8.51 方法，60s 带音轨视频）：ffmpeg 抽 wav → AudioTranscribe 逐句时间戳 → silencedetect 双档 → 逐秒拼图。测得：**用户 18.34~31.77s 一口气读完 67 字（≈5 字/秒）**；19s 帧光标在"讲"字（第 10 字）、24s 帧仍在"讲"字附近、31s 帧在"上"字（约第 40 字）、**40s 帧才到"下"字（末尾）**，**49s 才弹完成卡**——读完到弹卡差 17 秒。截图放大后确认：右侧一条原生灰色滚动条 + 一条蓝色播放进度条（`rgba(45,108,223,.55)`）并存。
+
+**根因（三条互相独立）**：
+1. **发声时间轴漏账 → 光标慢 1.6 倍**。`voiceVoicedMs` 累计只在 `voiceVadOn`（rms>门限）时进行；人声在字与字之间、换气瞬间会自然掉到门限下 100~300ms，这些时段不计入 → 时间轴只有真实发声的约 60%。而 loop 的 `speaking` 判定早就用了 `VOICE_VAD_HOLD_MS=320` 滞回，**累计路径与运动判据不同源**：4.5 字/秒 × 0.6 ≈ 2.7 字/秒，正好对应"读完 13.4 秒、光标走 21.7 秒"的 1.6 倍。
+2. **末句锚定搜索空间枯竭 → 认不出最后一个字**。`voiceLocateInScript` 用 `from = voiceCloudAnchorIdx` 向后找尾部 16 字锚点，循环上界是 `src.length - win`。读到末尾时 `from` 已被前几片推到 `src.length-1` 附近，下界 > 上界 → 循环一次都不执行 → `idx=-1` → progress 卡在 0.9x，`atEndNow(≥0.985)` 永远不触发。
+3. **结算门叠加 → 弹卡晚 17 秒**。即使 progress 到了，完成判定仍要求 `vadFinished`（光标先到末尾，而光标正慢 1.6 倍）与 `progress≥0.985`（Whisper 把"天哪→天呐"同音字认错时尾部锚点 progress 卡在 0.96~0.98）。两道门把"读完了"事实无限后延。
+4. **CSS 特异性冲突 → 双滚动条 + 闪烁**。`#app.voice-following #playProgress{display:none}` 与 `#app.playing #playProgress{display:block}` 特异性均为 (0,2,1)，后者在样式表更后面 → 覆盖前者。两条各自按不同量更新 `top/height`，视觉上闪烁。
+
+**修法**：
+1. 发声时长累计改 `if (voiceVadOn || evidence || inHold) voiceVoicedMs += dtMs`，`inHold = voiceVadOffAt>0 && t-voiceVadOffAt < VOICE_VAD_HOLD_MS`，与 `speaking` 完全同源；停读 320ms 后仍停止累计，不给噪声充电机会。
+2. 锚定搜索起点留尾部窗口：`from = clamp(voiceCloudAnchorIdx, 0, src.length - win0)`，末段仍可重扫；配合 `voiceAnchorY` 只增栅栏，重复扫不会后退。
+3. 新增 `asrReadEnd = 云端 + 电平可用 + 有锚点 + progress≥0.92` → 直接把阅读头钉到末尾并结算，不再等光标外推、不再等 0.985；0.92 与残留保护同尺度，仍要求真实锚点避免误弹。
+4. 隐藏规则移到 `display:block` 之后并提高特异性到 `#app.playing.voice-following`；`updatePlayProgress()` 对 `voice-following` 早退，不再每帧重排隐藏元素。
+
+**验证**：i18n 静态契约 55/55（新增第 55 项锁死四项修复）；E2E 新增 4 条 A16 用例（滞回补账 / 末句锚定 progress=1 / ASR 末句直达结算 / 单滚动条）。门禁数据见当日工作日志。
+
+**通用判据（跨项目）**：
+1. **"时间轴"与"运动判据"必须同源**：只要 one 用 hold/滞回、another 用瞬时阈值，长稿必然累积倍数级偏差。诊断口诀：推进用的时间从哪来 / 冻结用的判据是不是同一个 / 中途停顿有没有被两边同样对待。
+2. **单调下标 + 固定窗口搜索 = 末段空窗**：任何"从上次的 idx 往后找固定长度模式"的算法，在接近尾部时下界会超过上界。修法是给搜索起点 clamp 出尾部窗口，并靠"只前进"栅栏保证重复扫描安全。
+3. **结算门槛不要叠加两个慢信号**：视觉已到末尾 + ASR 已读到末尾，任一确凿即可弹卡；让"等光标追上"和"等文字确认"串联，等于把延迟相乘。
+4. **CSS 覆盖看的是特异性 + 源码顺序，不是"写了 display:none 就生效"**：同类开关（两条规则都带 `#app` + 一个状态 class）必须显式提高特异性或调整顺序，且要有 computed-style 断言（`getComputedStyle(bar).display === 'none'`）钉住，否则真机上两条一起显示。
+
+**Play / iOS 线复用点**：① 任何"累计型时间轴"（语音发声、播放进度、动画时钟）都要写一条单测证明停顿不漏账；② 局部匹配算法一律做"最后一段"边界用例（全文当输入、idx 推到极限）；③ 完成/结算类 UI 用"确凿证据直达"，不要串联多个弱信号；④ 互斥 UI 元素（滚动条/进度条/浮层）要在 e2e 里用 computed style 验证只显示一个，不能只靠肉眼看截图。
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。
