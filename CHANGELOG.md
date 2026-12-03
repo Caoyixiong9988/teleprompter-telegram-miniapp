@@ -8,6 +8,16 @@
 
 ---
 
+## 2026-12-03 · fix — 云端语音真机第二十一轮：从「时钟驱动」改成「发声驱动」（第七十轮）
+
+- **改了什么**：① 新增滞回 VAD（RMS 0.012 起声 / 0.008 收声）与 `voiceVoicedMs`（**只在发声时累计**的发声时长），它成为云端跟随唯一的时间轴；② 新增锚点 `voiceAnchorY / voiceAnchorVoicedMs`（锚点 = 讲稿位置 + 该片音频结束时的发声时长），Whisper 的固有滞后由时间轴吸收，**不再用 `VOICE_CLOUD_LAG_SEC` 猜**；③ 新增 `voiceMeasuredPxPerVs = Δ锚点位移 / Δ发声时长`，语速改为**实测**（用户设定速度只作首锚点前的先验）；④ 新增 `voiceVadStep()`：未发声不推进、静音 900ms 归零、停声 320ms 内只朝「已冻结目标」收敛；⑤ 启动入口唯一化 —— VAD 起声时才 `setPlaying(true)`，点按钮不再自己起跑；⑥ 电平采样改双标志（`voiceMeterAlive` 选模型 / `voiceAudioMeterReady` 判停读），启动后 1.5 秒仍无电平才回退二十轮墙钟模型。**本地 Web Speech 路径与降级路径零改动。**
+- **为什么**：真机第四次录屏（97s）证明两个 bug 是同一个病 —— 云端三种状态（首结果校准 / 预滚 / 跟随）全都在用 `墙钟时间 × 速度` 推阅读头：预滚从 `voiceMicStartAt`（点按钮时刻）起算，用户还没开口时间已在跑；跟随的 `rate` 取用户设定速度，与「是否在说话」无关；ASR 4 秒一批只能事后校正，误差又被「只许前进」固化成滞后。调 `VOICE_CLOUD_LAG_SEC` 治不好「时间轴错了」。
+- **GitHub 开源调研（用户要求）**：`yibeigen/PipTeleprompter`（8⭐）与 `zhang-brook/web-teleprompter`（9⭐）都是 Web Speech API `interimResults` + 模糊/编辑距离对齐，**在 Telegram iOS 的 WKWebView 里没有 `SpeechRecognition` 可直接用**；且本项目输入是 4 秒整片转写（延迟 2~3s），问题不在匹配算法（`voiceLocateInScript` 已覆盖），而在批次 ASR 下的运动模型 → 结论：不引入新依赖，只借「锚点 + 本地时间轴外推 + 单调不回退」思路。
+- **怎么验证**：新增 A16 四条（未开口 2.5s 位移 <1px / 停声后 900ms 内暂停且 800ms 位移 <1.5px 且发声时长冻结 / 设定 20px·s⁻¹ 而实测 150px·s⁻¹ 时单帧步长 ≈24px / 静音时 `voiceVadStep` 恒为 0）；改写 A15 第一条为新语义（前 1.5 秒不推进，1.5 秒后无电平才回退墙钟模型）。门禁：单测 177/177、iOS 387/387、i18n 50/50、E2E chromium **69/69**。
+- **涉及文件**：`index.html`、`e2e/a-layer.spec.mjs`、`test_i18n_real.mjs`、`docs/Playwright测试矩阵与执行手册.md`（新增 §8.46）、`CHANGELOG.md`。本轮**只改前端**，Worker / `shared/asr.js` 未动 → 只需部署 Pages。
+
+---
+
 ## 2026-12-03 · fix — 云端语音真机第二十轮：速率基准修正 + 单片失败不再杀会话（第六十九轮）
 
 - **改了什么**：① 云端巡游速率改以**用户设定的播放速度**为下限（`VOICE_CLOUD_RATE_MAX_PX = 260` 上限），预滚/前瞻/步进统一用 `rate`；本地 Web Speech 仍用 `rate0` 零改动。② `VOICE_CLOUD_LAG_SEC 2.4 → 3.0`；新增 `VOICE_CLOUD_LOOKAHEAD_HOLD_MS = 2200` 与停读 900ms 解耦，Δ 基准恒定不随换气归零，云端 `capY` 不再退回滞后锚点；新增 `VOICE_CLOUD_MAX_LEAD_RATIO = 0.35` 安全网防跑飞。③ 单片转写失败分层：硬错误白名单（401/403/413/验签/配置/音频规格）才停会话，429/5xx/网络抖动等可恢复错误只 `voiceCloudSoftFail++` 跳过本片、保持跟读，成功清零，累计 ≥12 收口。④ 18s 零结果看门狗改为非致命提示，不再 `stopVoiceFollow`。⑤ 后端 `shared/asr.js` 限流 `RATE_MAX 12 → 20`（对齐 4s 切片 ≈15 片/分钟）。

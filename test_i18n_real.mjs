@@ -771,7 +771,7 @@ const voiceCardState = await (async function () {
       /const changed = normNow !== voiceLastNorm;/.test(src) &&
       // 十八轮：changed 分支内同时刷新音频静音计时 voiceAudioLoudAt
       /if \(changed\)\{\s*voiceLastSpeechAt = now;/.test(src) &&
-      /if \(voiceIsCloud\(\)\) voiceAudioLoudAt = now;/.test(src) &&
+      /if \(voiceIsCloud\(\) && !voiceMeterAlive\) voiceAudioLoudAt = now;/.test(src) &&
       /if \(changed\)\{\s*if \(!playing\) setPlaying\(true\);\s*setVoiceStatus\(t\('voiceStatusListening'\)\);/.test(src) &&
       // 十八轮：voiceLastSpeechAt 刷新必须紧跟在 if(changed){ 之后（防止无条件裸重置）
       /if \(changed\)\{\s*voiceLastSpeechAt = now;/.test(src) &&
@@ -866,7 +866,8 @@ const cloudVoice = (function () {
       /new MediaRecorder\(/.test(src) &&
       /const VOICE_CLOUD_SLICE_MS = 4000;/.test(src) &&
       /fetch\('\/api\/asr'/.test(src) &&
-      /voiceOnResult\(\{ transcript: text, snapshot: voiceCloudText \}\)/.test(src);
+      // 二十一轮：转写结果额外携带「本片结束时的累计发声时长」作为锚点时间轴
+      /voiceOnResult\(\{ transcript: text, snapshot: voiceCloudText, atVoicedMs: atVoicedMs \}\)/.test(src);
     // 失败不留假活：权限/网络/无 API 三处都 stopVoiceFollow
     const noFakeAlive = /showVoiceError\('audio-capture'\);\s*stopVoiceFollow\(true\)/.test(src) &&
       /showVoiceError\('not-allowed'\);\s*stopVoiceFollow\(true\)/.test(src) &&
@@ -1054,6 +1055,47 @@ const round20 = (function () {
 console.log('49) 真机第二十轮(用户速度基准/Δ恒定不吐回/单片失败不中断/限流对齐):', round20 ? '✅' : '❌');
 
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20;
+/* 50) 2026-12-03 真机第二十一轮：把「时钟驱动」换成「发声驱动」。
+   真机现象：① 点完按钮光标就按设定速度自己起跑，与人何时开口无关；
+   ② 全程匀速，停顿不跟手，与朗读速度差距大。
+   契约：时间轴只能是「累计发声时长」，速度只能是「锚点位移 / 发声时长」，
+   未发声不得推进；读不到电平时必须回退到二十轮的墙钟模型，不得失效。 */
+const round21 = (function () {
+  try {
+    const src = html;
+    // ① 滞回 VAD + 发声时长累计（唯一时间轴）
+    const vad = /const VOICE_VAD_ON_RMS = 0\.012;/.test(src) &&
+      /const VOICE_VAD_OFF_RMS = 0\.008;/.test(src) &&
+      /if \(rms > VOICE_VAD_ON_RMS\)\{/.test(src) &&
+      /if \(voiceVadOn\) voiceVoicedMs \+= dtMs;/.test(src) &&
+      /let voiceVoicedMs = 0;/.test(src);
+    // ② 开口即启动（唯一入口是人声，不是定时器）
+    const onset = /if \(!playing && voiceFollowing\) setPlaying\(true\);/.test(src);
+    // ③ 运动模型：锚点 + 发声时长 × 实测语速；静音归零
+    const model = /function voiceVadStep\(dt, vEnd\)\{/.test(src) &&
+      /const voicedSec = Math\.max\(0, voiceVoicedMs - voiceAnchorVoicedMs\) \/ 1000;/.test(src) &&
+      /const baseY = voiceAnchorCount > 0 \? voiceAnchorY : 0;/.test(src) &&
+      /let targetY = baseY \+ voicedSec \* rate;/.test(src) &&
+      /if \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\) return 0;/.test(src) &&
+      /step = voiceVadStep\(safeDt, vEnd\);/.test(src);
+    // ④ 速度实测：锚点位移 / 锚点间发声时长（不是墙钟、不是用户设定值）
+    const measured = /voiceMeasuredPxPerVs = voiceMeasuredPxPerVs > 0/.test(src) &&
+      /const dPx = yNew - voiceAnchorY;/.test(src) &&
+      /const inst = Math\.max\(VOICE_MIN_PX, Math\.min\(VOICE_CLOUD_RATE_MAX_PX, dPx \/ dVoiced\)\);/.test(src) &&
+      /voiceAnchorVoicedMs = atVoiced;/.test(src);
+    // ⑤ 锚点时间轴取自「切片结束那一刻」，不能等转写回来再取
+    const sliceClock = /voiceCloudPendingVoicedMs = voiceVoicedMs;/.test(src) &&
+      /const atVoicedMs = voiceCloudPendingVoicedMs;/.test(src) &&
+      /atVoicedMs: atVoicedMs/.test(src);
+    // ⑥ 降级：读不到电平仍走二十轮墙钟模型（不得因新模型而失效）
+    const fallback = /if \(voiceIsCloud\(\) && voiceMeterAlive\)\{/.test(src) &&
+      /if \(voiceIsCloud\(\)\) step = voiceStepToward\(capY, rate, safeDt, VOICE_CLOUD_SLICE_MS \/ 1000, 1\.0\);/.test(src);
+    return vad && onset && model && measured && sliceClock && fallback;
+  } catch (e) { return false; }
+})();
+console.log('50) 真机第二十一轮(发声驱动VAD/开口才启动/实测语速/停读冻结/降级保留):', round21 ? '✅' : '❌');
+
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

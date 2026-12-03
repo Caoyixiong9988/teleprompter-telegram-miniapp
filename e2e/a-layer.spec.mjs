@@ -1904,14 +1904,23 @@ test('A14 十九轮：批间隔中音频能量维持前瞻，静音后即时停�
    ① 仍落后朗读三秒：光标巡游速率被 ASR 估算/80px 上限压到用户设定速度的一半以下
    ② 第二三次突然中断、弹回「开启语音跟随」菜单：单片 429 被当成会话失败
    新增替身选项 asrFailTimes（前 N 片 429）/ asrHardFail（403 验签失败）。 */
-test('A15 二十轮：云端巡游速率尊重用户设定速度 110px/s，不再被 ASR 估算压住', async ({ browser }) => {
-  // 首批转写延迟 6s：测量窗口内必定仍处于预滚段（targetProgress=0）
+test('A15 二十轮：读不到电平的降级路径仍按用户设定速度巡航（前 1.5 秒不推进）', async ({ browser }) => {
+  /* 二十一轮语义变更：有电平 → 发声驱动（未开口不动，见 A16）；
+     无电平（本用例，bootCloudScript 不挂 AudioContext）→ 1.5 秒待定后回退二十轮的墙钟模型。
+     这里同时守住两件事：待定期不得自己起跑；降级后仍取用户设定速度而非 ASR 估算。 */
   const { context, page } = await bootCloudScript(browser, {
-    asrTexts: ['天哪我们居然建立了六十个讲稿'], asrDelay: 6000,
+    asrTexts: ['天哪我们居然建立了六十个讲稿'], asrDelay: 8000,
   });
   await page.evaluate(() => { state.speedUnit = 'px'; state.speedPx = 110; });
   await page.click('#btnVoiceToggle');
   await expect.poll(() => page.evaluate(() => voiceFollowing), { timeout: 5000 }).toBe(true);
+
+  // ① 电平待定期（<1.5s）：未开口绝不推进（旧版这 900ms 就窜 ~99px）
+  await page.waitForTimeout(900);
+  expect(await page.evaluate(() => readHeadContentY), '电平待定期不得起跑').toBeLessThan(2);
+
+  // ② 1.5s 后确认无电平 → 回退墙钟模型，按用户 110px/s 巡航
+  await page.waitForTimeout(800);
   const h1 = await page.evaluate(() => readHeadContentY);
   await page.waitForTimeout(600);
   const h2 = await page.evaluate(() => ({
@@ -1920,7 +1929,8 @@ test('A15 二十轮：云端巡游速率尊重用户设定速度 110px/s，不�
   }));
   expect(h2.target).toBe(0); // 仍在预滚段，排除跟随段前瞻
   // 旧版按 rate0(≈50px/s) 走 0.6s ≈ 30px；新版按用户 110px/s ≈ 66px
-  expect(h2.head - h1, '预滚速率应取用户设定速度，而非被 Whisper 延迟污染的 ASR 估算').toBeGreaterThan(h2.rate0 * 0.6 * 1.2);
+  expect(h2.head - h1, '降级路径的巡游速率应取用户设定速度，而非被 Whisper 延迟污染的 ASR 估算')
+    .toBeGreaterThan(h2.rate0 * 0.6 * 1.2);
   await context.close();
 });
 
@@ -1973,5 +1983,128 @@ test('A15 二十轮：18 秒零结果看门狗只给非致命提示，不再弹�
   expect(r.following, '零结果不得 stopVoiceFollow').toBe(true);
   expect(r.minimized, '零结果不得弹回完整面板').toBe(true);
   expect(r.status).not.toContain('云端语音连接失败');
+  await context.close();
+});
+
+/* ================= A16. 云端 ASR 真机第二十一轮（2026-12-03） =================
+   真机现象：① 点完按钮光标就按设定速度自己起跑（与人何时开口无关）；
+   ② 全程匀速，停顿不跟手，与朗读速度差距大。
+   修法：时间轴换成「累计发声时长」（VAD 只在发声时累加），语速换成
+   「锚点位移 / 锚点间发声时长」，未发声不推进。以下四条钉住这套模型。 */
+
+test('A16 二十一轮：未开口光标完全不动（不再按时钟自己起跑），开口才启动', async ({ browser }) => {
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a16', title: '二十一轮', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a16'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  await page.evaluate(() => { window.__audioRms = 0; }); // 环境安静：用户还没开口
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
+
+  await page.waitForTimeout(2500); // 旧版此时已按 110px/s 空跑 ~250px
+  const idle = await page.evaluate(() => ({
+    head: readHeadContentY, vad: voiceVadOn, voiced: voiceVoicedMs,
+  }));
+  expect(idle.vad, '安静时不得判为发声').toBe(false);
+  expect(idle.voiced, '安静时发声时长不得累计').toBe(0);
+  expect(idle.head, '未开口不得有任何位移').toBeLessThan(1);
+
+  // 开口：唯一允许启动的信号
+  await page.evaluate(() => { window.__audioRms = 0.05; });
+  await expect.poll(() => page.evaluate(() => voiceVadOn), { timeout: 3000 }).toBe(true);
+  await page.waitForTimeout(900);
+  const on = await page.evaluate(() => ({
+    head: readHeadContentY, voiced: voiceVoicedMs, playing: playing,
+  }));
+  expect(on.playing, '开口后必须进入播放态').toBe(true);
+  expect(on.voiced).toBeGreaterThan(300);
+  expect(on.head, '开口后应立即起跑').toBeGreaterThan(5);
+  await context.close();
+});
+
+test('A16 二十一轮：停声后冻结在停读位置，不再按墙钟匀速溜走', async ({ browser }) => {
+  const { context, page } = await bootCloudScript(browser,
+    { asrTexts: ['天哪我们居然建立了六十个讲稿'] });
+  // 补挂假电平（bootCloudScript 不带 AudioContext 替身）
+  await page.evaluate(() => {
+    window.__audioRms = 0.05;
+    class FakeAnalyser {
+      constructor(){ this.fftSize = 1024; }
+      getByteTimeDomainData(buf){
+        const amp = Math.min(1, Math.max(0, window.__audioRms));
+        for (let i = 0; i < buf.length; i++) buf[i] = 128 + Math.round(amp * 60 * Math.sin(i / 7));
+      }
+    }
+    class FakeAudioContext {
+      constructor(){ this.state = 'running'; this.sampleRate = 16000; }
+      createMediaStreamSource(){ return { connect(){} }; }
+      createAnalyser(){ return new FakeAnalyser(); }
+      resume(){ return Promise.resolve(); }
+      close(){ return Promise.resolve(); }
+    }
+    window.AudioContext = FakeAudioContext;
+    window.webkitAudioContext = FakeAudioContext;
+  });
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => voiceVoicedMs), { timeout: 6000 }).toBeGreaterThan(1200);
+
+  // 停声：语音判停 900ms 内必须停住，且此后位置不再变化
+  await page.evaluate(() => { window.__audioRms = 0; });
+  await expect.poll(() => page.evaluate(() => playing), { timeout: 5000 }).toBe(false);
+  const h1 = await page.evaluate(() => readHeadContentY);
+  await page.waitForTimeout(800);
+  const h2 = await page.evaluate(() => readHeadContentY);
+  expect(Math.abs(h2 - h1), '停读后不得继续匀速前进').toBeLessThan(1.5);
+
+  // 停声期间时间照走、发声时长不涨：这就是「停顿处目标不增长」的判据
+  const frozen = await page.evaluate(() => ({ voiced: voiceVoicedMs }));
+  await page.waitForTimeout(700);
+  const frozen2 = await page.evaluate(() => ({ voiced: voiceVoicedMs }));
+  expect(frozen2.voiced, '静音期间发声时长必须冻结').toBe(frozen.voiced);
+  await context.close();
+});
+
+test('A16 二十一轮：语速取实测（锚点位移/发声时长），不取用户设定值', async ({ browser }) => {
+  const { context, page } = await bootCloudScript(browser, { asrTexts: [] });
+  const r = await page.evaluate(() => {
+    // 未开始跟读时 readEndContentY() 可能还是 0（排版量测在播放态才建）；这里只测运动模型，
+    // 用一个稳定的内容高度代替，避免被排版时序干扰。
+    const endY = readEndContentY() || Math.max(600, scrollText.offsetHeight || 0);
+    voiceMeterAlive = true;
+    voiceVadOn = true; voiceAudioLoudAt = Date.now(); voiceVadOffAt = 0;
+    // 锚点说：2 秒发声读了 25% 的稿 → 实测 150px/s
+    voiceAnchorCount = 2; voiceAnchorY = endY * 0.25; voiceAnchorVoicedMs = 2000;
+    voiceVoicedMs = 3000; voiceMeasuredPxPerVs = 150;
+    state.speedUnit = 'px'; state.speedPx = 20; // 用户设定故意极慢
+    readHeadContentY = endY * 0.25;
+    const step = voiceVadStep(0.1, endY);
+    return { step: step, endY: endY };
+  });
+  // 目标领先 1 秒 × 150px = 150px，本帧应走 150 × 1.6 倍追赶 × 0.1s = 24px
+  expect(r.step).toBeGreaterThan(21);
+  expect(r.step).toBeLessThan(27);
+  await context.close();
+});
+
+test('A16 二十一轮：静音时 voiceVadStep 恒为 0（目标冻结，不随墙钟增长）', async ({ browser }) => {
+  const { context, page } = await bootCloudScript(browser, { asrTexts: [] });
+  const r = await page.evaluate(() => {
+    const endY = readEndContentY();
+    voiceMeterAlive = true;
+    voiceAnchorCount = 1; voiceAnchorY = endY * 0.2; voiceAnchorVoicedMs = 1000;
+    voiceVoicedMs = 2000; voiceMeasuredPxPerVs = 120;
+    voiceVadOn = false; voiceVadOffAt = Date.now() - 1200; voiceAudioLoudAt = Date.now() - 1500;
+    readHeadContentY = endY * 0.2 + 60; // 落后冻结目标 60px
+    const a = voiceVadStep(0.1, endY);
+    voiceVoicedMs += 1000;              // 墙钟过了 1 秒，但没发声 → 时间轴不该动
+    const b = voiceVadStep(0.1, endY);
+    return { a: a, b: b };
+  });
+  expect(r.a).toBe(0);
+  expect(r.b).toBe(0);
   await context.close();
 });

@@ -4541,6 +4541,7 @@ let voiceCloudText = '';          // 累计转写文本（作为 snapshot 喂给
 let voiceCloudBusy = false;       // 当前分片上传中，避免并发打乱时序
 let voiceCloudSession = 0;        // 云端会话令牌（与 voiceSessionId 同步，防迟到结果）
 let voiceCloudSoftFail = 0;       // 连续「可恢复失败」计数（429/502/网络抖动）：不打断会话，累计过多才停
+let voiceCloudPendingVoicedMs = 0;// 本片音频结束时的累计发声时长（二十一轮：锚点时间轴）
 const VOICE_CLOUD_SOFT_FAIL_MAX = 12; // 连续失败上限（约 1 分钟），防无限静默假活
 const VOICE_CLOUD_SLICE_MS = 4000; // 常规切片：兼顾延迟(<5s)与 Whisper 上下文
 /* ★ 2026-12-02 真机第十七轮（启动慢）：首片固定用 1.2 秒，不再等满 4 秒。
@@ -4562,6 +4563,35 @@ let voiceAudioCtx = null, voiceAudioAnalyser = null, voiceAudioMeterTimer = null
 let voiceAudioMeterReady = false;  // 读到过有效人声 → 才允许用音频判定停读
 let voiceAudioLoudAt = 0;          // 最近一次检测到人声的时刻
 const VOICE_AUDIO_QUIET_MS = 900;  // 音频静音多久判停读（远快于 ASR 的 7 秒）
+/* ★ 2026-12-03 真机第二十一轮：把「时钟驱动」换成「发声驱动」。
+   真机实测两个现象：① 点完按钮后光标按 110 像素/秒自己起跑，与人何时开口无关；
+   ② 全程匀速，停顿时不跟手，与用户朗读速度差距大。
+   根因：云端链路的运动量一直是 rate × 墙钟时间 —— rate 取用户设定速度，时间取
+   「现在 - 开始」，两个因子都与人是否在说话无关。ASR 4 秒一批只能事后校正位置，
+   校正又必须"只前进"，于是错误被固化成累积滞后。
+   改法（只用本地就能拿到的信号，不引入新依赖）：
+   - VAD：麦克风 RMS 带滞回，得到「此刻是否在发声」的即时布尔量；
+   - 发声累计时长 voiceVoicedMs：唯一的时间轴，静音不累计 → 停顿处目标自动冻结；
+   - 锚点 (voiceAnchorY, voiceAnchorVoicedMs)：ASR 每批文字对应的「发声时刻 + 位置」，
+     滞后由时间轴本身吸收，不再用写死的 VOICE_CLOUD_LAG_SEC 猜；
+   - 实测语速 voiceMeasuredPxPerVs = 锚点位移 / 锚点间的发声时长（不是墙钟），
+     因此换气、思考都不再拉低语速估计，速度自动等于用户真实朗读速度。
+   未发声时 loop 不推进 → 「听到朗读才启动」「停顿即停」由同一套状态保证。
+   读不到电平（无 AnalyserNode / 权限异常）时 voiceAudioMeterReady=false，
+   自动回退到二十轮的墙钟模型，绝不比线上版本更差。 */
+const VOICE_VAD_ON_RMS = 0.012;   // 起声门限（与十八轮真机验证过的电平阈值一致）
+const VOICE_VAD_OFF_RMS = 0.008;  // 保持门限：滞回，避免字间掉电平被判成停顿
+const VOICE_VAD_HOLD_MS = 320;    // 停声后仍朝「已冻结目标」收敛的窗口（保证落在停读处）
+const VOICE_VAD_CATCHUP = 1.6;    // 追赶锚点时的最大倍率（不改变匀速手感，只补欠账）
+let voiceVadOn = false;           // 当前是否判定为「正在发声」
+let voiceVadOffAt = 0;            // 最近一次由发声转为静音的时刻
+let voiceMeterAlive = false;      // 电平采样是否真的跑起来了（决定走发声模型还是降级）
+let voiceVoicedMs = 0;            // 本会话累计发声时长（ms）：驱动阅读头的时间轴
+let voiceMeterLastAt = 0;         // 上一次电平采样时刻（用于累计 dt）
+let voiceAnchorY = 0;             // 最新 ASR 锚点在内容坐标里的位置（px）
+let voiceAnchorVoicedMs = 0;      // 该锚点对应音频结束时的累计发声时长
+let voiceAnchorCount = 0;         // 本会话已生效的锚点数
+let voiceMeasuredPxPerVs = 0;     // 实测语速：px / 发声秒（0 = 尚未测出，用设定速度当前验）
 /* ★ 2026-12-02 真机第十四轮（启动慢 / 自走 / 停不下来）：
    - voiceMicStartAt：识别器 start() 成功的时刻。首个识别结果前按默认语速「预滚」，
      让光标与开口同步起跑（旧版在目标进度为 0 时步进恒为 0，真机首结果晚 1~2 秒 =
@@ -5446,7 +5476,18 @@ function loop(ts){
         const rate = voiceIsCloud()
           ? Math.max(rate0, Math.min(VOICE_CLOUD_RATE_MAX_PX, Math.max(VOICE_MIN_PX, userRate * (remoteSpeedMul || 1))))
           : rate0;
-        if (voiceSnapToProg != null){
+        /* ★ 二十一轮：云端 + 电平可用 → 走发声驱动模型（见 voiceVadStep）。
+           旧分支（预滚定时器 / Δ 补偿 / 用户设定速度巡航）保留给
+           「读不到麦克风电平」的降级路径，线上不出现时不改变任何行为。 */
+        /* 电平采样每 120ms 才出第一个值：启动后 1.5 秒内即使还没 alive 也按「发声驱动」
+           处理（此时未开口，步长为 0）。否则这 1~2 帧会掉进下面的预滚分支，
+           真机上就是「点完按钮先窜一小段」——正是用户说的自行起跑。
+           1.5 秒后仍未 alive 才认定电平不可用，退回墙钟模型。 */
+        const meterPending = voiceIsCloud() && !voiceMeterAlive &&
+          voiceMicStartAt > 0 && (nowMs - voiceMicStartAt) < 1500;
+        if (voiceIsCloud() && (voiceMeterAlive || meterPending)){
+          step = voiceVadStep(safeDt, vEnd);
+        } else if (voiceSnapToProg != null){
           // ① 首个识别结果：预滚位置 vs 真实识别位置，做一次校准。
           //    ★ 十五轮：只允许【向前】校准。识别位置落在预滚后面时原地等识别追上来，
           //      旧版会反向跑（真机肉眼可见的「光标突然后退」）；预滚本身已改成从
@@ -5776,6 +5817,37 @@ function voiceDefaultRatePx(vEnd){
    现在：目标一跳（>2px）就按「剩余距离 / sec」定一次速（下限 mul 倍语速、上限 900px/s），
    之后匀速走、到点即停；目标平滑增长（<2px）时不重定速，光标贴着目标连续移动。 */
 let voicePlanTargetY = null, voicePlanSpeed = 0;
+/* ★ 2026-12-03 真机第二十一轮：发声驱动的云端跟随步长。
+   位置 = 最新锚点 + (累计发声时长 - 锚点处的发声时长) × 实测语速。
+   旧版是 用户设定速度 × 墙钟时间：两个因子都与人是否开口无关，于是「点完就自己跑」
+   「停顿不停」「速度与朗读无关」。这里把时间轴换成「只在发声时累计」的时长，
+   停顿处目标自动冻结；语速用锚点位移 / 发声时长实测，等于用户真实朗读速度。
+   没有锚点时（开口后首批文字尚未回来）用用户设定速度当前验，从讲稿开头起算，
+   所以「一开口就动」，而不是等定时器或等 ASR。 */
+function voiceVadStep(dt, vEnd){
+  const now = Date.now();
+  const priorRate = state.speedUnit === 'px'
+    ? state.speedPx
+    : (state.speedCpm / 60) * measureCharWidth(state.fontSize);
+  const prior = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, priorRate * (remoteSpeedMul || 1)));
+  const rate = Math.max(VOICE_MIN_PX,
+    Math.min(VOICE_CLOUD_RATE_MAX_PX, voiceMeasuredPxPerVs > 0 ? voiceMeasuredPxPerVs : prior));
+  const voicedSec = Math.max(0, voiceVoicedMs - voiceAnchorVoicedMs) / 1000;
+  const baseY = voiceAnchorCount > 0 ? voiceAnchorY : 0;
+  let targetY = baseY + voicedSec * rate;
+  /* 安全网：① 相对最新锚点的领先量不超过全文 35%（ASR 长时间不回来也不跑飞）；
+     ② 绝不越过文末（越界会立刻触发完成卡）。 */
+  targetY = Math.min(vEnd, targetY, baseY + vEnd * VOICE_CLOUD_MAX_LEAD_RATIO);
+  const sinceLoud = voiceAudioLoudAt > 0 ? (now - voiceAudioLoudAt) : Infinity;
+  const speaking = voiceVadOn || (voiceVadOffAt > 0 && now - voiceVadOffAt < VOICE_VAD_HOLD_MS);
+  /* 静音：目标已经冻结，此刻只允许「收敛到冻结目标」这一种运动；
+     超过停读阈值立即归零。旧版在这里仍按 rate 推进，就是「停顿处不跟手」的根因。 */
+  if (!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS) return 0;
+  const gap = targetY - readHeadContentY;
+  if (gap <= 0.5) return 0;
+  const mul = speaking ? VOICE_VAD_CATCHUP : 1.0;
+  return Math.min(gap, rate * mul * Math.max(0, Math.min(0.1, dt)));
+}
 function voiceStepToward(targetY, rate0, dt, sec, mul){
   const d = targetY - readHeadContentY;
   // 半像素内直接钉到目标：不能用"距离小就不动"的死区——某帧 dt 极小时光标会停在终点前
@@ -6088,7 +6160,9 @@ function voiceOnResult(res){
     voiceLastSpeechAt = now;
     // 十八轮：文字更新也是「还在发声」的强证据，重置音频静音计时，
     // 避免 ASR 批处理间隙被 AnalyserNode 误读成停顿。
-    if (voiceIsCloud()) voiceAudioLoudAt = now;
+    // ★ 二十一轮：只在【读不到电平】的降级路径这样做。电平可用时发声与否由 VAD 判定，
+    //   再用「文字到达」续命会把静音期也算成发声，停顿处就不敢停。
+    if (voiceIsCloud() && !voiceMeterAlive) voiceAudioLoudAt = now;
   }
 
   // ★ 进度匹配：把口述快照锚定到讲稿 → 直接把阅读头定位到"读到的位置"。
@@ -6106,6 +6180,43 @@ function voiceOnResult(res){
     //   现在由 loop 每帧平滑逼近目标，视觉上连续跟随。
     voiceTargetProgress = Math.max(voiceTargetProgress, Math.min(1, loc.progress));
     voiceProgressRatio = voiceTargetProgress; // 完成态保护仍以确认进度为准
+    /* ★ 二十一轮：登记「锚点 = 位置 + 发声时刻」。
+       ASR 的固有滞后不再用写死的 VOICE_CLOUD_LAG_SEC 猜：本片音频是在
+       atVoicedMs 这个发声时刻结束的，它对应的讲稿位置就是 loc.progress。
+       之后 loop 用「发声时长 - atVoicedMs」外推，滞后被时间轴自动吸收。
+       只有本片里确实新增了发声才更新基准（防止静音片幻觉文字把目标推走）。 */
+    if (voiceIsCloud() && voiceMeterAlive){
+      const endY0 = readEndContentY();
+      const atV = Number(res && res.atVoicedMs);
+      const atVoiced = Number.isFinite(atV) && atV > 0 ? atV : voiceVoicedMs;
+      const yNew = Math.min(1, loc.progress) * endY0;
+      if (endY0 > 0 && (voiceAnchorCount === 0 || atVoiced > voiceAnchorVoicedMs + 150)){
+        if (voiceAnchorCount > 0){
+          const dVoiced = (atVoiced - voiceAnchorVoicedMs) / 1000;
+          const dPx = yNew - voiceAnchorY;
+          if (dVoiced >= 0.6 && dPx > 0){
+            const inst = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, dPx / dVoiced));
+            voiceMeasuredPxPerVs = voiceMeasuredPxPerVs > 0
+              ? voiceMeasuredPxPerVs * 0.45 + inst * 0.55
+              : inst;
+          }
+        } else {
+          // 首锚点：直接用「已读位移 / 已发声时长」定初值，半权与设定速度混合，
+          // 避免 1.2 秒短片的噪声把语速带偏。
+          const dVoiced = atVoiced / 1000;
+          if (dVoiced >= 0.6 && yNew > 0){
+            const inst = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, yNew / dVoiced));
+            const userRate = state.speedUnit === 'px'
+              ? state.speedPx
+              : (state.speedCpm / 60) * measureCharWidth(state.fontSize);
+            voiceMeasuredPxPerVs = inst * 0.5 + userRate * 0.5;
+          }
+        }
+        voiceAnchorY = yNew;
+        voiceAnchorVoicedMs = atVoiced;
+        voiceAnchorCount++;
+      }
+    }
     // 首个结果：预滚位置与真实识别位置做一次双向校准（见 loop ①）
     if (firstResult) voiceSnapToProg = voiceTargetProgress;
   } else if (!loc){
@@ -6229,11 +6340,15 @@ function voiceSilenceCheck(){
   const audioSilent = cloud && voiceAudioMeterReady && (now - voiceAudioLoudAt) > VOICE_AUDIO_QUIET_MS;
   const asrSilent = (now - voiceLastSpeechAt) > asrSilenceMs;
   const silenceMs = asrSilenceMs;
+  const vadMode = cloud && voiceMeterAlive;
   if (playing && (audioSilent || asrSilent)){
     // 还在平滑追赶"已经识别到的位置"时不能判停顿，否则光标会被冻在半路，
     // 用户看到的又是"静止不动"（2026-12-01 真机反馈）。
     const endY = readEndContentY();
-    if (voiceTargetProgress > 0 && endY > 0 && readHeadContentY < voiceTargetProgress * endY - 2) return;
+    /* ★ 二十一轮：这条保护只留给「读不到电平」的降级路径。
+       发声驱动模型下光标是【领先】锚点的（按发声时长外推），若仍用这条拦，
+       锚点一跳前就会永远 pause 不了：目标已冻结、又不敢追，播放态卡死。 */
+    if (!vadMode && voiceTargetProgress > 0 && endY > 0 && readHeadContentY < voiceTargetProgress * endY - 2) return;
     /* ★ 十九轮：云端已带 VOICE_CLOUD_LAG_SEC 前瞻补偿，停读时光标【领先】确认锚点
        （领先量 ≈ Δ 秒语速行程），这个 ≤6px 收尾自然不再触发 —— 也不该触发：
        把光标拉回滞后的锚点等于倒退 2~3 秒，正是本轮要修的「落后」。
@@ -6253,6 +6368,24 @@ function voiceSilenceCheck(){
        「读完」被记成「暂停」，完成卡永远不弹（实测 5 次挂 2 次，静默且无错误）。
        判据：已到末尾 2px 内 + 确认进度 ≥0.85（loop 的完成态保护同一阈值）→ 直接钉到
        末尾交给 loop 计次，这里绝不先关播放。2px 的位移视觉无感。 */
+    /* ★ 二十一轮：发声驱动模型的停读收尾。
+       目标位置在停声瞬间就冻结了，此时残差只剩「最后一帧到冻结目标」的一小段；
+       ≤40px 直接钉过去（视觉上是一行内的贴合），避免停在停读位置之前半行处。
+       这不会往前推进 —— 冻结目标本身不会随时间增长，钉过去只是把欠的最后一帧走完。 */
+    if (vadMode && endY > 0){
+      const anchorY = voiceTargetProgress * endY;
+      if (anchorY > readHeadContentY + 1 && anchorY - readHeadContentY <= 40){
+        readHeadContentY = anchorY;
+        voicePlanTargetY = null;
+        offset = offsetForHead(readHeadContentY);
+      }
+      /* 已确认读到末尾（末锚点落在文末 1.5% 内）：钉到末尾交给 loop 弹完成卡。
+         旧版靠「按语速再追 1~3 秒」，新模型没有这段盲追，必须显式收口。 */
+      if (voiceProgressRatio >= 0.985 && readHeadContentY < endY){
+        readHeadContentY = endY;
+        return;
+      }
+    }
     if (voiceProgressRatio >= 0.85 && !voiceSpeakActive && endY > 0 && readHeadContentY >= endY - 2){
       readHeadContentY = endY;
       return;
@@ -6296,6 +6429,7 @@ function startVoiceAudioMeter(stream){
     voiceAudioMeterReady = false;
     voiceAudioLoudAt = Date.now();
     const buf = new Uint8Array(an.fftSize);
+    voiceMeterLastAt = Date.now();
     voiceAudioMeterTimer = setInterval(function(){
       if (!voiceAudioAnalyser || !voiceFollowing) return;
       try {
@@ -6303,8 +6437,33 @@ function startVoiceAudioMeter(stream){
         let sum = 0;
         for (let i = 0; i < buf.length; i++){ const v = (buf[i] - 128) / 128; sum += v * v; }
         const rms = Math.sqrt(sum / buf.length);
-        if (rms > 0.012){ voiceAudioLoudAt = Date.now(); voiceAudioMeterReady = true; }
         window.__voiceAudioRms = rms; // 测试/诊断可读
+        const t = Date.now();
+        const dtMs = Math.max(0, Math.min(300, t - (voiceMeterLastAt || t)));
+        voiceMeterLastAt = t;
+        voiceMeterAlive = true; // 采样链路通了：即使此刻还没开口，也走发声驱动模型（不动）
+        /* 滞回 VAD：起声用高门限、保持用低门限。
+           字与字之间、换气瞬间电平会掉到门限下方几十毫秒，单门限会让阅读头
+           一顿一顿；滞回区的采样仍算「在发声」，只是为了累计时长不断档。 */
+        if (rms > VOICE_VAD_ON_RMS){
+          if (!voiceVadOn){
+            voiceVadOn = true;
+            voiceAudioMeterReady = true;
+            // ★ 二十一轮：开口即启动。旧版靠 setInterval/预滚定时器决定起跑时刻，
+            //   与人何时开口无关；现在唯一能让阅读头动起来的入口是「检测到人声」。
+            if (!playing && voiceFollowing) setPlaying(true);
+          }
+          voiceAudioLoudAt = t;
+        } else if (voiceVadOn && rms < VOICE_VAD_OFF_RMS){
+          voiceVadOn = false;
+          voiceVadOffAt = t;
+        } else if (voiceVadOn){
+          voiceAudioLoudAt = t; // 滞回区：仍算发声，避免换气被判停
+        }
+        /* 累计发声时长：云端跟随唯一的「时间轴」。
+           静音不累计 → loop 里的目标位置不再随墙钟增长，停顿处自然冻结；
+           同时它也是实测语速的分母，换气/思考不会把语速算低。 */
+        if (voiceVadOn) voiceVoicedMs += dtMs;
       } catch (e){ /* 读失败：保持上一状态，靠 lookback 兜底 */ }
     }, 120);
     if (voiceAudioCtx.resume) { try { voiceAudioCtx.resume(); } catch(e){} }
@@ -6315,6 +6474,8 @@ function stopVoiceAudioMeter(){
   try { if (voiceAudioCtx) voiceAudioCtx.close(); } catch(e){}
   voiceAudioCtx = null; voiceAudioAnalyser = null;
   voiceAudioMeterReady = false;
+  voiceMeterAlive = false;
+  voiceVadOn = false;
 }
 
 /* ★ 十七轮：显式麦克风授权。把 getUserMedia 放进用户直接点击的回调里（不再深埋在
@@ -6479,8 +6640,14 @@ async function startCloudVoice(session){
   if (session !== voiceSessionId || !voiceFollowing){ stream.getTracks().forEach(function(tr){ tr.stop(); }); return; }
   voiceCloudStream = stream;
   voiceCloudSession = session;
-  voiceMicStartAt = Date.now(); // 预滚起算点
+  voiceMicStartAt = Date.now(); // 预滚起算点（仅降级路径使用）
   voiceLastEventAt = Date.now();
+  /* 二十一轮：新会话重置「发声驱动」状态。发声时长从 0 起算，锚点/实测语速清空，
+     保证上一次会话的语速估计不会污染这次（用户可能换了朗读速度）。 */
+  voiceVadOn = false; voiceVadOffAt = 0; voiceVoicedMs = 0; voiceMeterLastAt = 0;
+  voiceMeterAlive = false;
+  voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
+  voiceCloudPendingVoicedMs = 0;
   startVoiceAudioMeter(stream); // 十八轮：实时音量 → 即时停读（失败自动降级）
 
   // 选一个 WKWebView 支持的 mime（Safari 系通常只支持 audio/mp4）；没有就走 PCM/WAV
@@ -6513,6 +6680,9 @@ async function startCloudVoice(session){
   // 每片结束：上传转写。用 Blob 切片保证独立，避免 chunks 被后续清空。
   rec.onstop = async function(){
     if (session !== voiceSessionId || !voiceFollowing || !chunks.length) return;
+    /* 二十一轮：这一片音频在「切片那一刻」结束，对应当时的累计发声时长。
+       全程锚定用的就是这个时刻，不能等到转写回来才取（那时已过 2~3 秒）。 */
+    const atVoicedMs = voiceCloudPendingVoicedMs;
     const blob = new Blob(chunks, { type: rec.mimeType || mime || 'audio/mp4' });
     chunks.length = 0;
     /* ★ 十七轮：旧版 busy 时直接 return，网络稍慢就把这一片永久丢掉 ——
@@ -6538,7 +6708,7 @@ async function startCloudVoice(session){
           voiceCloudText = (voiceCloudText + ' ' + addText).trim();
         }
         // 云端是整句转写：snapshot 用累计文本，transcript 用本片文本（语速估算取增量）
-        voiceOnResult({ transcript: text, snapshot: voiceCloudText });
+        voiceOnResult({ transcript: text, snapshot: voiceCloudText, atVoicedMs: atVoicedMs });
         voiceLastEventAt = Date.now();
       }
     } catch (e){
@@ -6576,6 +6746,9 @@ async function startCloudVoice(session){
   const slice = function(){
     if (session !== voiceSessionId || !voiceFollowing) return;
     if (voiceCloudRecorder && voiceCloudRecorder.state === 'recording'){
+      // 二十一轮：先记「本片结束时的发声时长」，再 stop —— onstop 是异步的，
+      // 等它执行时下一次 slice 可能已经改了全局值（首片 1.2s 后紧跟常规 4s）。
+      voiceCloudPendingVoicedMs = voiceVoicedMs;
       try { voiceCloudRecorder.stop(); } catch(e){}
       try { voiceCloudRecorder.start(); } catch(e){}
     }
@@ -6642,6 +6815,11 @@ function startVoiceFollow(){
   voiceNoResultShown = false;
   voiceCloudAnchorIdx = 0; // 云端局部锚定从讲稿开头重新起算
   voiceCloudSoftFail = 0;  // 每次会话独立计数，跨会话不累积（二十轮）
+  // 二十一轮：发声驱动状态随会话清零（否则上次的语速/锚点会污染这次）
+  voiceVadOn = false; voiceVadOffAt = 0; voiceVoicedMs = 0; voiceMeterLastAt = 0;
+  voiceMeterAlive = false; voiceAudioLoudAt = 0;
+  voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
+  voiceCloudPendingVoicedMs = 0;
   voicePlanTargetY = null;
   voicePlanSpeed = 0;
   const tip = document.getElementById('voiceTip');

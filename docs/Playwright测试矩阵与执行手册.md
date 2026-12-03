@@ -1093,9 +1093,60 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 **影响边界（用户第 2 问的答案）**：当前 CI 红 → 源码不丢、Cloudflare 不回滚、真机可继续测 `Δ=3.0` 与 110px/s 拟合；但 master 显示红叉、每次 push 都会再收一封失败邮件、**云端门禁这道保险目前失效**，将来若配 Branch Protection 或改成「CI 通过才自动部署」会被阻断。假设真的 push 失败：则三端 HEAD 不一致、线上仍是旧版本、真机复验会测到旧参数（Δ=2.4 / 限流 12），且下次推送可能 non-fast-forward；处置是先 `git ls-remote` 定位落后哪一端，再补推，不要 `reset --hard`。
 
-**遗留**：具体失败用例名待 GitHub 页面日志或加 github reporter 后确认；Pro 月付 1⭐ 仍为临时实测价，实测结束后必须恢复 400⭐ 并重新部署 Pages + Worker（改 `shared/asr.js` 后必须同时部署两端）。
+**闭环（2026-12-03 08:30，同一天修完）**：加 `--reporter=list,github` 后，下一次 run 的 annotations 直接点名失败用例 —— **A13「音频能量静音 900ms 即时停读，早于 ASR 的 7 秒判定」**（`e2e/a-layer.spec.mjs:1829`，`expect(playing).toBe(false)` 实际 `true`）。根因：测试用短稿 + ASR 直接返回全文，`voiceTargetProgress ≈ 1` → `readHeadContentY` 被设到几乎末尾 → 命中 `voiceSilenceCheck()` 的「已读完」保护 `voiceProgressRatio >= 0.85 && readHeadContentY >= endY - 2 → return`，`playing` **合法地**保持 true；Windows 字体度量不同、`endY` 较大侥幸未命中，Linux runner 才暴露。修法是**只改测试**：把 `voiceTargetProgress=0.5` / `voiceProgressRatio=0.4` / `readHeadContentY=0.9×endY` / `voiceSpeakActive=false` 四个状态钉死，让它只检验「音频静音 → 停读」一条路径，业务保护分支一行未动。推送后 run #45（`cf4a29d`）**success**，8 个步骤全绿。
+
+**遗留**：Pro 月付 1⭐ 仍为临时实测价，实测结束后必须恢复 400⭐ 并重新部署 Pages + Worker（改 `shared/asr.js` 后必须同时部署两端）。CI 已绿，但 Linux runner 的字体/音频差异仍是潜在 flaky 源，后续新增像素类断言优先用相对量。
 
 **Play / iOS 线复用点**：① 迁仓到 GitHub 后任何仓库都会收到 Actions 通知，先教会「workflow 失败 ≠ 代码没上传」，避免误判回滚。② CI 只测不部署时，CI 红不影响 TestFlight / Play 内部轨道包；但一旦接「CI 通过才打包」就必须先修红。③ 云端 Linux runner 与本地 Windows/macOS 的字体、音频、时区、路径大小写都会让浏览器 E2E 分叉；跨端用例优先用相对量（比例、类名、状态位），少用绝对像素与固定等待。
+
+### 8.46 云端语音跟随第二十一轮：从「时钟驱动」改成「发声驱动」（2026-12-03）
+
+**现象（用户第 4 次真机录屏，`d1d4e083…mp4`，97s，592×1280）**
+1. 点完「允许麦克风并开始」后，**光标立刻按 110 像素/秒自己起跑**，与人何时开口无关；用户还在调整姿势，高亮已经走到「下」。
+2. 全程匀速，**停顿时不跟手**；朗读快慢变化时光标完全不受影响，与朗读速度差距很大。
+3. 短稿（67 字）不滚动，问题只在高亮位置，所以「跟随」的本质是**时间轴**，不是滚动实现。
+
+**录屏取证的两个坑**
+- 该 mp4 的音频轨是**纯数字静音**（`volumedetect` 的 `mean_volume: -91.0 dB`）：iOS 录屏默认不录麦克风。**不要拿录屏音轨当朗读基准**，只能靠画面里高亮位置的变化推断运动。
+- 本机没有 `ffmpeg`。现成可用的是 Python 的 `imageio_ffmpeg` 自带二进制：
+  `python -c "import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())"` → `…/imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v9.0.2.exe`。抽帧/看时长都用它，别再装新工具。
+
+**根因（三条路径，同一个病）**
+`loop()` 里云端跟随的三种状态（首结果校准 / 预滚 / 跟随）**都在用「墙钟时间 × 速度」推进阅读头**：
+- 预滚：`preBase` 优先 `voiceSpeakStartAt`，云端没有该事件 → 退回 `voiceMicStartAt`（**点按钮的时刻**），`want = originY + preRate × (now - preBase)`。用户还没开口，时间已经在跑。
+- 跟随：`capY = targetY + rate × (VOICE_CLOUD_LAG_SEC + sinceNew)`，`rate` 取**用户设定速度**。两个因子都与「是否在说话」无关，只有 `voiceSilenceCheck()` 事后 900ms 判停能拦一下。
+- 语速：`voiceRatePx` 用「识别字数增量 / 结果到达间隔」估算，分母混入 Whisper 推理 + 往返，**必然偏低**；二十轮只好拿用户设定速度兜底，于是彻底变成「按设定值匀速」。
+- 结论：ASR 每 4 秒一批只能**事后**校正位置，而运动本身是自由的 → 误差被「只许前进」固化成滞后，Δ 只是一个用来追债的常数。**调 Δ 永远治不好「时间轴错了」**。
+
+**修法（只动云端路径；本地 Web Speech 与降级路径一行不改）**
+1. **VAD 滞回**：`RMS > 0.012` 起声、`< 0.008` 收声（与十八轮真机验证过的门限一致），中间带仍算发声，避免字间掉电平造成一顿一顿。
+2. **发声时长 `voiceVoicedMs` 成为唯一时间轴**：只在 `voiceVadOn` 时累加。静音不累计 → 目标位置自然冻结，**不需要任何「停顿检测」去拦运动**。
+3. **锚点 = 位置 + 发声时刻**：切片 `stop()` 前记 `voiceCloudPendingVoicedMs = voiceVoicedMs`，`onstop` 里取本地快照后随 `voiceOnResult({…, atVoicedMs})` 传入；锚点写 `voiceAnchorY / voiceAnchorVoicedMs`。Whisper 的固有滞后由时间轴吸收，**不再用 `VOICE_CLOUD_LAG_SEC` 猜**。
+4. **语速实测**：`voiceMeasuredPxPerVs = Δ锚点位移 / Δ发声时长`，EWMA 0.55。分母是发声时长，换气/思考不会拉低估计；首锚点用「位移 / 已发声时长」与设定速度 50/50 混合，避免 1.2s 短片的噪声。
+5. **未发声不推进**：`voiceVadStep()` 在「不在发声且静音已超 900ms」时直接返回 0；停声后 320ms 内只允许「收敛到已冻结目标」（保证停在停读处，而不是停在前一行）。
+6. **启动入口唯一化**：VAD 起声时 `if (!playing && voiceFollowing) setPlaying(true)`。不再有「点按钮即起跑」。
+7. **降级**：电平采样分两个标志 —— `voiceMeterAlive`（采样链路通，第 1 个 tick 置位）决定走哪套模型；`voiceAudioMeterReady`（读到过有效人声）仍用于停读判定。启动后 1.5 秒仍不 alive 才回退二十轮墙钟模型；**这 1.5 秒内按发声模型处理（未开口 → 不动）**，否则开头两帧会掉进预滚分支、真机上就是「先窜一小段」。
+
+**验证**
+- 新增 A16 四条：① 未开口 2.5s 位移 < 1px、`voiceVoicedMs === 0`，开口后 0.9s 内 `head > 5px`；② 停声后 900ms 内 `playing=false`，此后 800ms 位移 < 1.5px，且静音期间 `voiceVoicedMs` 不增长；③ 设定 20px/s、实测 150px/s 时单帧步长 = 150×1.6×0.1 ≈ 24px（**证明取实测**）；④ 静音时 `voiceVadStep` 恒返回 0。
+- 改写 A15 第一条：原断言「预滚按用户设定速度自己巡航」与新语义冲突，改为「前 1.5 秒不推进 + 1.5 秒后无电平才回退墙钟模型」。
+- 全量门禁：单测 177、iOS 387、i18n 50（新增第 50 项钉住发声模型）、E2E 69。
+
+**通用判据（跟随类功能自检三问，Play/iOS 通用）**
+1. **时间轴是什么？** 如果它是 `Date.now()` 的差，那功能一定「自己会动」。必须是「只在该事件发生时累加」的量（发声时长 / 词数 / 音频采样数）。
+2. **速度从哪来？** 用户设定值只能作**先验**，稳定态必须收敛到实测（位移 / 时间轴增量）。两者混用时要写清楚谁覆盖谁。
+3. **停顿靠什么停？** 靠「时间轴不增长」自然冻结，而不是靠「超时后刹车」。前者误差有界，后者必然停在停读点之后。
+- 另：**不要用一个写死的延迟常数去补另一个模块的滞后**。常数只能补固定开销；一旦上游速率会变，补偿量就被同比稀释（这正是 8.43/8.44 里 Δ=2.4→3.0 无效的原因）。
+
+**GitHub 开源调研结论（用户要求「能否直接用」）**
+- `yibeigen/PipTeleprompter`（JS，8⭐）：`continuous=true` + `interimResults=true` 的 `SpeechRecognition` + N-Gram 模糊匹配，纯前端、零上传。
+- `zhang-brook/web-teleprompter`（Vue3，9⭐）：同样是 Web Speech API + 编辑距离容错对齐（允许替换/删除/插入），移动端靠 onend 自动重启。
+- **两者都不能直接用**：Telegram iOS 是 WKWebView，`SpeechRecognition` 不存在（Safari 至今不提供），它们的核心输入就没有了；而且它们的位置更新来自「逐词 interim 结果」，延迟 ~200ms，本项目的输入是「4 秒整片转写」，延迟 2~3 秒 —— **问题不在匹配算法（本项目已有模糊锚定），而在批次 ASR 下的运动模型**。
+- 可借鉴的只有对齐思路（本项目 `voiceLocateInScript` 已覆盖），所以最终没有引入新依赖。
+
+**Play / iOS 线复用点**：① 原生线有 `SFSpeechRecognizer` / `SpeechAnalyzer` 的逐词 partial，天然是「发声驱动」，但仍要把**时间轴**定义成「已播放音频时长」而不是墙钟，否则暂停/缓冲一样会漂。② 任何「跟随外部事件运动」的 UI（字幕、歌词、健身节拍、朗读高亮）都适用上面三问。③ 云端 ASR 的批次延迟不要用常数补偿，用「锚点 + 本地时间轴外推 + 单调不回退」三件套。
+
+**遗留**：需用户在 iPhone 上真机复验「开口才动 / 停顿即停 / 速度贴合」，重点观察短稿（不滚动、只看高亮）。`VOICE_CLOUD_LAG_SEC` 仅保留在降级路径，若真机仍报落后，先确认 `voiceAudioMeterReady` 是否为 true（为 false 说明电平没读到，走的是降级模型）。Pro 月付 1⭐ 仍是临时实测价。
 
 ---
 
