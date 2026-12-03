@@ -4592,6 +4592,17 @@ let voiceAnchorY = 0;             // 最新 ASR 锚点在内容坐标里的位�
 let voiceAnchorVoicedMs = 0;      // 该锚点对应音频结束时的累计发声时长
 let voiceAnchorCount = 0;         // 本会话已生效的锚点数
 let voiceMeasuredPxPerVs = 0;     // 实测语速：px / 发声秒（0 = 尚未测出，用设定速度当前验）
+/* 电平门限的「设备增益兜底」。
+   0.012 是在一台 iPhone 上验证过的门限，但不同机型/保护壳/系统增益会差几倍：
+   若门限偏高，VAD 永不触发 → 光标一个字都不动（比"跟着走但偏慢"严重得多）。
+   判据用现成的强信号：ASR 连续两次报告「文字变了」（确实有人在说话），而 VAD 一次都没响
+   → 认定增益偏低，把门限按 0.55 逐级下调（下限 0.005），并给一个 900ms 的「有发声」窗口，
+   让文字到达当场就能推进。正常设备上 ASR 变化时 VAD 必然已响，这条分支永不进入。 */
+let voiceVadGateOn = VOICE_VAD_ON_RMS;
+let voiceVadGateOff = VOICE_VAD_OFF_RMS;
+let voiceVadAsrMiss = 0;          // 连续「ASR 有新文字但 VAD 没响」次数
+let voiceVadEvidenceAt = 0;       // ASR 证明「刚说过话」的时刻（仅兜底路径使用）
+let voiceVadEverOn = false;       // 本会话是否成功触发过 VAD（决定要不要启用增益兜底）
 /* ★ 2026-12-02 真机第十四轮（启动慢 / 自走 / 停不下来）：
    - voiceMicStartAt：识别器 start() 成功的时刻。首个识别结果前按默认语速「预滚」，
      让光标与开口同步起跑（旧版在目标进度为 0 时步进恒为 0，真机首结果晚 1~2 秒 =
@@ -5839,7 +5850,8 @@ function voiceVadStep(dt, vEnd){
      ② 绝不越过文末（越界会立刻触发完成卡）。 */
   targetY = Math.min(vEnd, targetY, baseY + vEnd * VOICE_CLOUD_MAX_LEAD_RATIO);
   const sinceLoud = voiceAudioLoudAt > 0 ? (now - voiceAudioLoudAt) : Infinity;
-  const speaking = voiceVadOn || (voiceVadOffAt > 0 && now - voiceVadOffAt < VOICE_VAD_HOLD_MS);
+  const evidence = !voiceVadEverOn && voiceVadEvidenceAt > 0 && (now - voiceVadEvidenceAt) < 900;
+  const speaking = voiceVadOn || evidence || (voiceVadOffAt > 0 && now - voiceVadOffAt < VOICE_VAD_HOLD_MS);
   /* 静音：目标已经冻结，此刻只允许「收敛到冻结目标」这一种运动；
      超过停读阈值立即归零。旧版在这里仍按 rate 推进，就是「停顿处不跟手」的根因。 */
   if (!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS) return 0;
@@ -6163,6 +6175,20 @@ function voiceOnResult(res){
     // ★ 二十一轮：只在【读不到电平】的降级路径这样做。电平可用时发声与否由 VAD 判定，
     //   再用「文字到达」续命会把静音期也算成发声，停顿处就不敢停。
     if (voiceIsCloud() && !voiceMeterAlive) voiceAudioLoudAt = now;
+    /* ★ 二十一轮增益兜底：ASR 明确「文字变了」= 确实有人在说话，而 VAD 没响
+       → 这台设备的麦克风增益低于 0.012 门限。逐级下调门限并给一个发声窗口，
+       否则表现是「光标一个字都不动」（比偏慢严重得多）。正常设备不会进入这条分支。
+       只在「本会话 VAD 从未响过」时启用 —— 否则用户正常停顿后，迟到的转写也会
+       伪造 900ms 发声窗口，变成「停下来了又往前溜一段」，正是本轮要修的病。 */
+    if (voiceIsCloud() && voiceMeterAlive && !voiceVadOn && !voiceVadEverOn){
+      voiceVadAsrMiss++;
+      voiceVadEvidenceAt = now;
+      if (voiceVadAsrMiss >= 2 && voiceVadGateOn > 0.005){
+        voiceVadGateOn = Math.max(0.005, voiceVadGateOn * 0.55);
+        voiceVadGateOff = Math.max(0.003, voiceVadGateOn * 0.65);
+        voiceVadAsrMiss = 0;
+      }
+    }
   }
 
   // ★ 进度匹配：把口述快照锚定到讲稿 → 直接把阅读头定位到"读到的位置"。
@@ -6445,16 +6471,19 @@ function startVoiceAudioMeter(stream){
         /* 滞回 VAD：起声用高门限、保持用低门限。
            字与字之间、换气瞬间电平会掉到门限下方几十毫秒，单门限会让阅读头
            一顿一顿；滞回区的采样仍算「在发声」，只是为了累计时长不断档。 */
-        if (rms > VOICE_VAD_ON_RMS){
+        if (rms > voiceVadGateOn){
           if (!voiceVadOn){
             voiceVadOn = true;
+            voiceVadEverOn = true;
+            voiceVadEvidenceAt = 0; // 电平能听见人声：兜底证据作废
             voiceAudioMeterReady = true;
             // ★ 二十一轮：开口即启动。旧版靠 setInterval/预滚定时器决定起跑时刻，
             //   与人何时开口无关；现在唯一能让阅读头动起来的入口是「检测到人声」。
             if (!playing && voiceFollowing) setPlaying(true);
           }
           voiceAudioLoudAt = t;
-        } else if (voiceVadOn && rms < VOICE_VAD_OFF_RMS){
+          voiceVadEvidenceAt = 0; // 电平自己听到了：兜底证据不再需要
+        } else if (voiceVadOn && rms < voiceVadGateOff){
           voiceVadOn = false;
           voiceVadOffAt = t;
         } else if (voiceVadOn){
@@ -6462,8 +6491,10 @@ function startVoiceAudioMeter(stream){
         }
         /* 累计发声时长：云端跟随唯一的「时间轴」。
            静音不累计 → loop 里的目标位置不再随墙钟增长，停顿处自然冻结；
-           同时它也是实测语速的分母，换气/思考不会把语速算低。 */
-        if (voiceVadOn) voiceVoicedMs += dtMs;
+           同时它也是实测语速的分母，换气/思考不会把语速算低。
+           兜底：VAD 因增益偏低没响、但 ASR 刚证明说过话 → 这 900ms 也计入发声。 */
+        const evidence = !voiceVadEverOn && voiceVadEvidenceAt > 0 && (t - voiceVadEvidenceAt) < 900;
+        if (voiceVadOn || evidence) voiceVoicedMs += dtMs;
       } catch (e){ /* 读失败：保持上一状态，靠 lookback 兜底 */ }
     }, 120);
     if (voiceAudioCtx.resume) { try { voiceAudioCtx.resume(); } catch(e){} }
@@ -6646,6 +6677,8 @@ async function startCloudVoice(session){
      保证上一次会话的语速估计不会污染这次（用户可能换了朗读速度）。 */
   voiceVadOn = false; voiceVadOffAt = 0; voiceVoicedMs = 0; voiceMeterLastAt = 0;
   voiceMeterAlive = false;
+  voiceVadGateOn = VOICE_VAD_ON_RMS; voiceVadGateOff = VOICE_VAD_OFF_RMS;
+  voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceCloudPendingVoicedMs = 0;
   startVoiceAudioMeter(stream); // 十八轮：实时音量 → 即时停读（失败自动降级）
@@ -6818,6 +6851,8 @@ function startVoiceFollow(){
   // 二十一轮：发声驱动状态随会话清零（否则上次的语速/锚点会污染这次）
   voiceVadOn = false; voiceVadOffAt = 0; voiceVoicedMs = 0; voiceMeterLastAt = 0;
   voiceMeterAlive = false; voiceAudioLoudAt = 0;
+  voiceVadGateOn = VOICE_VAD_ON_RMS; voiceVadGateOff = VOICE_VAD_OFF_RMS;
+  voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceCloudPendingVoicedMs = 0;
   voicePlanTargetY = null;

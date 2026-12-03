@@ -2108,3 +2108,36 @@ test('A16 二十一轮：静音时 voiceVadStep 恒为 0（目标冻结，不随
   expect(r.b).toBe(0);
   await context.close();
 });
+
+test('A16 二十一轮：麦克风增益偏低时自动降门限，光标不会「一个字都不动」', async ({ browser }) => {
+  /* 0.012 是某台 iPhone 验证过的门限，但不同机型/保护壳/系统增益能差几倍。
+     门限偏高 → VAD 永不触发 → 光标完全不动，比"偏慢"严重得多。
+     兜底判据：ASR 连续两次报告文字变了（确实在说话）而 VAD 一次没响 → 门限逐级下调。 */
+  const { context, page } = await bootCloudWithAudio(browser, {
+    asrTexts: ['天哪我们居然建立了六十个讲稿', '今天的语音跟随终于可以在苹果手机上使用了'],
+  });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a16g', title: '增益兜底', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a16g'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  // FakeAnalyser 的幅度 → RMS 约 0.33 倍：0.027 → rms ≈ 0.009（低于 0.012、高于降级后 0.0066）
+  await page.evaluate(() => { window.__audioRms = 0.027; });
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
+  const g0 = await page.evaluate(() => voiceVadGateOn);
+  expect(g0, '默认门限 0.012').toBeCloseTo(0.012, 3);
+
+  // 第一次转写只给「发声证据」窗口（推一下），第二次后才真正降门限
+  await expect.poll(() => page.evaluate(() => window.__asrUploads.length), { timeout: 9000 }).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => page.evaluate(() => voiceVadGateOn), { timeout: 9000 }).toBeLessThan(0.012);
+  const r = await page.evaluate(() => ({
+    gate: voiceVadGateOn, ever: voiceVadEverOn, vad: voiceVadOn, head: readHeadContentY,
+  }));
+  expect(r.gate).toBeGreaterThanOrEqual(0.005);
+  expect(r.ever, '降门限后必须真正听见人声').toBe(true);
+  expect(r.vad).toBe(true);
+  expect(r.head, '低增益设备也必须能动').toBeGreaterThan(1);
+  await context.close();
+});

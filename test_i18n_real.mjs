@@ -1066,8 +1066,8 @@ const round21 = (function () {
     // ① 滞回 VAD + 发声时长累计（唯一时间轴）
     const vad = /const VOICE_VAD_ON_RMS = 0\.012;/.test(src) &&
       /const VOICE_VAD_OFF_RMS = 0\.008;/.test(src) &&
-      /if \(rms > VOICE_VAD_ON_RMS\)\{/.test(src) &&
-      /if \(voiceVadOn\) voiceVoicedMs \+= dtMs;/.test(src) &&
+      /if \(rms > voiceVadGateOn\)\{/.test(src) &&
+      /if \(voiceVadOn \|\| evidence\) voiceVoicedMs \+= dtMs;/.test(src) &&
       /let voiceVoicedMs = 0;/.test(src);
     // ② 开口即启动（唯一入口是人声，不是定时器）
     const onset = /if \(!playing && voiceFollowing\) setPlaying\(true\);/.test(src);
@@ -1090,7 +1090,13 @@ const round21 = (function () {
     // ⑥ 降级：读不到电平仍走二十轮墙钟模型（不得因新模型而失效）
     const fallback = /if \(voiceIsCloud\(\) && voiceMeterAlive\)\{/.test(src) &&
       /if \(voiceIsCloud\(\)\) step = voiceStepToward\(capY, rate, safeDt, VOICE_CLOUD_SLICE_MS \/ 1000, 1\.0\);/.test(src);
-    return vad && onset && model && measured && sliceClock && fallback;
+    // ⑦ 增益兜底：门限过高时靠「ASR 有文字但 VAD 没响」逐级降门限；且必须限定
+    //    「本会话 VAD 从未响过」，否则正常停顿后迟到的转写会伪造发声窗口（停不下来）
+    const rescue = /let voiceVadEverOn = false;/.test(src) &&
+      /voiceVadGateOn = Math\.max\(0\.005, voiceVadGateOn \* 0\.55\);/.test(src) &&
+      /!voiceVadEverOn && voiceVadEvidenceAt > 0/.test(src) &&
+      /!voiceVadOn && !voiceVadEverOn/.test(src);
+    return vad && onset && model && measured && sliceClock && fallback && rescue;
   } catch (e) { return false; }
 })();
 console.log('50) 真机第二十一轮(发声驱动VAD/开口才启动/实测语速/停读冻结/降级保留):', round21 ? '✅' : '❌');
