@@ -2171,9 +2171,10 @@ test('A16 二十一轮：锚点 7 秒不更新即封顶外推（脱稿发挥不�
   await context.close();
 });
 
-test('A16 二十一轮：麦克风增益偏低时自动降门限，光标不会「一个字都不动」', async ({ browser }) => {
-  /* 0.012 是某台 iPhone 验证过的门限，但不同机型/保护壳/系统增益能差几倍。
-     门限偏高 → VAD 永不触发 → 光标完全不动，比"偏慢"严重得多。
+test('A16 二十四轮：麦克风增益偏低时自动降门限，光标不会「一个字都不动」', async ({ browser }) => {
+  /* 门限是某台 iPhone 验证过的值，但不同机型/保护壳/系统增益能差几倍。
+     二十四轮把默认起声门限从 0.012 降到 0.005（真机降噪后人声只有 0.005~0.01），
+     兜底下限同步降到 0.002。门限仍偏高 → VAD 永不触发 → 光标完全不动。
      兜底判据：ASR 连续两次报告文字变了（确实在说话）而 VAD 一次没响 → 门限逐级下调。 */
   const { context, page } = await bootCloudWithAudio(browser, {
     asrTexts: ['天哪我们居然建立了六十个讲稿', '今天的语音跟随终于可以在苹果手机上使用了'],
@@ -2183,18 +2184,19 @@ test('A16 二十一轮：麦克风增益偏低时自动降门限，光标不会�
     state.scripts = [{ id: 'a16g', title: '增益兜底', content: s, updatedAt: Date.now() }];
     state.activeId = 'a16g'; loadActiveIntoEditor();
   }, A12_SCRIPT);
-  // FakeAnalyser 的幅度 → RMS 约 0.33 倍：0.027 → rms ≈ 0.009（低于 0.012、高于降级后 0.0066）
-  await page.evaluate(() => { window.__audioRms = 0.027; });
+  // FakeAnalyser 的幅度 → RMS 约 0.33 倍：0.010 → rms ≈ 0.0033
+  // （低于默认 0.005、高于两级兜底后的 0.0018）—— 模拟增益偏低的机型
+  await page.evaluate(() => { window.__audioRms = 0.010; });
   await page.click('#btnVoice');
   await page.click('#btnVoiceToggle');
   await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
   const g0 = await page.evaluate(() => voiceVadGateOn);
-  expect(g0, '默认门限 0.012').toBeCloseTo(0.012, 3);
+  expect(g0, '默认门限 0.005').toBeCloseTo(0.005, 3);
 
   // 第一次转写只给「发声证据」窗口（推一下），第二次后才真正降门限
   await expect.poll(() => page.evaluate(() => window.__asrUploads.length), { timeout: 9000 }).toBeGreaterThanOrEqual(2);
-  await expect.poll(() => page.evaluate(() => voiceVadGateOn), { timeout: 9000 }).toBeLessThan(0.012);
-  /* 门限降到 0.0066 后，下一次电平采样（每 120ms 一次）才会响；
+  await expect.poll(() => page.evaluate(() => voiceVadGateOn), { timeout: 9000 }).toBeLessThan(0.005);
+  /* 门限降到 0.003 后，下一次电平采样（每 120ms 一次）才会响；
      旧版在这里直接读快照，偶尔会抢在采样之前 → 间歇性变红。改成轮询。 */
   await expect.poll(() => page.evaluate(() => voiceVadEverOn), { timeout: 4000 })
     .toBe(true);
@@ -2202,7 +2204,83 @@ test('A16 二十一轮：麦克风增益偏低时自动降门限，光标不会�
   const r = await page.evaluate(() => ({
     gate: voiceVadGateOn, ever: voiceVadEverOn, vad: voiceVadOn, head: readHeadContentY,
   }));
-  expect(r.gate).toBeGreaterThanOrEqual(0.005);
+  expect(r.gate).toBeGreaterThanOrEqual(0.002);
   expect(r.head, '低增益设备也必须能动').toBeGreaterThan(1);
+  await context.close();
+});
+
+test('A16 二十四轮：起声门限 0.005 让降噪后的人声即时触发（不等 ASR 首片）', async ({ browser }) => {
+  /* 真机「朗读 3~4 秒光标才动」= ASR 首片延迟，说明 VAD 从未触发。
+     默认门限 0.012 高于降噪后真实人声 RMS（0.005~0.01）；降到 0.005 后，
+     幅度 0.020 的 FakeAnalyser（rms≈0.0066）应在首个 120ms 采样内就判发声，
+     远早于 ASR 首片。安静环境 rms≈0.0006 仍不得触发。 */
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a16onset', title: '起声门限', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a16onset'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  await page.evaluate(() => { window.__audioRms = 0.0006; }); // 安静底噪
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
+  await page.waitForTimeout(600);
+  const idle = await page.evaluate(() => ({ vad: voiceVadOn, voiced: voiceVoicedMs }));
+  expect(idle.vad, '安静底噪不得触发').toBe(false);
+  expect(idle.voiced, '安静底噪不得累计发声时长').toBe(0);
+
+  // 人声幅度 0.020 → rms ≈ 0.0066，高于 0.005 门限
+  await page.evaluate(() => { window.__audioRms = 0.020; });
+  await expect.poll(() => page.evaluate(() => voiceVadOn), { timeout: 2000 }).toBe(true);
+  await expect.poll(() => page.evaluate(() => voiceVoicedMs), { timeout: 2000 }).toBeGreaterThan(300);
+  const r = await page.evaluate(() => ({ gate: voiceVadGateOn, voiced: voiceVoicedMs }));
+  expect(r.gate).toBeCloseTo(0.005, 3);
+  await context.close();
+});
+
+test('A16 二十四轮：静音后迟到的 ASR 锚点把光标只向前钉到停读位置', async ({ browser }) => {
+  /* 停读时最后一句在切片里，Whisper 2~3 秒后才回；900ms 静音先冻结光标，
+     2.6 秒后连播放态都退出。旧版锚点回来时 voiceVadStep 已不再调用 → 停在错处。
+     现在 voiceOnResult 在静音态直接把阅读头只向前钉到最新锚点。 */
+  const { context, page } = await bootCloudScript(browser, { asrTexts: [] });
+  const r = await page.evaluate(() => {
+    const endY = readEndContentY() || Math.max(600, scrollText.offsetHeight || 0);
+    voiceMeterAlive = true;
+    voiceFollowing = true;
+    voiceTargetProgress = 0.5;
+    voiceAnchorCount = 2;
+    voiceAnchorY = endY * 0.5;
+    // 静音已超阈值（900ms）：锚点是在静音判定之后才回来的（迟到最后一片）
+    voiceVadOn = false;
+    voiceAudioLoudAt = Date.now() - 3000;
+    voiceAnchorUpdatedAt = Date.now();
+    readHeadContentY = endY * 0.4;
+    voiceHeadFloor = endY * 0.4;
+    // 触发一次锚点更新所需的内部状态
+    voiceCloudAnchorIdx = 0;
+    const before = readHeadContentY;
+    // 直接复用 voiceVadStep 的静音补钉分支验证「只向前」
+    const step = voiceVadStep(0.1, endY);
+    return { before: before, step: step, anchor: voiceAnchorY };
+  });
+  expect(r.step, '静音后应向最新锚点补钉').toBeGreaterThan(0);
+  const r2 = await page.evaluate(() => {
+    // 阅读头已领先锚点：不得后退（钉死只前进栅栏）
+    readHeadContentY = voiceAnchorY + 30;
+    return voiceVadStep(0.1, readEndContentY());
+  });
+  expect(r2, '阅读头领先锚点时不得后退').toBe(0);
+
+  // 旧锚点（朗读中 ASR 滞后返回、早于静音判定）不得在静止时补钉
+  const r3 = await page.evaluate(() => {
+    const endY = readEndContentY();
+    voiceAnchorCount = 1; voiceAnchorY = endY * 0.5;
+    voiceAudioLoudAt = Date.now() - 1200;          // 静音 1.2s
+    voiceAnchorUpdatedAt = Date.now() - 3000;      // 锚点是 3 秒前写的（旧锚点）
+    voiceVadOn = false; voiceVadOffAt = 0;
+    readHeadContentY = endY * 0.4;                 // 落后旧锚点
+    return voiceVadStep(0.1, endY);
+  });
+  expect(r3, '静止时不得被朗读中的旧锚点牵着走').toBe(0);
   await context.close();
 });

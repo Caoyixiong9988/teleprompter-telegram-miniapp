@@ -1067,8 +1067,8 @@ const round21 = (function () {
   try {
     const src = html;
     // ① 滞回 VAD + 发声时长累计（唯一时间轴）
-    const vad = /const VOICE_VAD_ON_RMS = 0\.012;/.test(src) &&
-      /const VOICE_VAD_OFF_RMS = 0\.008;/.test(src) &&
+    const vad = /const VOICE_VAD_ON_RMS = 0\.005;/.test(src) &&
+      /const VOICE_VAD_OFF_RMS = 0\.003;/.test(src) &&
       /if \(rms > voiceVadGateOn\)\{/.test(src) &&
       /if \(voiceVadOn \|\| evidence\) voiceVoicedMs \+= dtMs;/.test(src) &&
       /let voiceVoicedMs = 0;/.test(src);
@@ -1080,7 +1080,7 @@ const round21 = (function () {
       /const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;/.test(src) &&
       /const baseY = voiceAnchorCount > 0 \? voiceAnchorY : 0;/.test(src) &&
       /let targetY = baseY \+ voicedSec \* rate;/.test(src) &&
-      /if \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\) return 0;/.test(src) &&
+      /if \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\{/.test(src) &&
       /step = voiceVadStep\(safeDt, vEnd\);/.test(src);
     // ④ 速度实测：锚点位移 / 锚点间发声时长（不是墙钟、不是用户设定值）
     const measured = /voiceMeasuredPxPerVs = voiceMeasuredPxPerVs > 0/.test(src) &&
@@ -1098,7 +1098,7 @@ const round21 = (function () {
     // ⑦ 增益兜底：门限过高时靠「ASR 有文字但 VAD 没响」逐级降门限；且必须限定
     //    「本会话 VAD 从未响过」，否则正常停顿后迟到的转写会伪造发声窗口（停不下来）
     const rescue = /let voiceVadEverOn = false;/.test(src) &&
-      /voiceVadGateOn = Math\.max\(0\.005, voiceVadGateOn \* 0\.55\);/.test(src) &&
+      /voiceVadGateOn = Math\.max\(0\.002, voiceVadGateOn \* 0\.6\);/.test(src) &&
       // 二十二轮：evidence 窗口不再要求「VAD 从未响过」——VAD 偶尔漏检（音量变小、
       // 距离变远）时若继续关闭它，光标会冻住 5~6 秒等下一片 ASR，然后猛追一段。
       /const evidence = voiceVadEvidenceAt > 0 && \(now - voiceVadEvidenceAt\) < 900;/.test(src) &&
@@ -1139,7 +1139,7 @@ const round22 = (function () {
     const splitSilence = /const VOICE_AUDIO_QUIET_MS = 900;/.test(src) &&
       /const VOICE_PAUSE_QUIET_MS = 2600;/.test(src) &&
       /const audioSilent = cloud && voiceMeterAlive && \(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS/.test(src) &&
-      /if \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\) return 0;/.test(src);
+      /if \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\{/.test(src);
     // ⑤ 欠账大不加速追；证据窗口不再被「VAD 曾响过」永久关闭
     const smoothCatch = /const VOICE_VAD_CATCHUP = 1\.15;/.test(src) &&
       /const mul = \(speaking && gap <= rate \* 2\) \? VOICE_VAD_CATCHUP : 1\.0;/.test(src) &&
@@ -1151,6 +1151,32 @@ const round22 = (function () {
 console.log('51) 真机第二十二~二十三轮(自然语速4.0字/秒/只前进栅栏/停读与暂停分离/不加速追):', round22 ? '\u2705' : '\u274c');
 
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22;
+/* 52) 2026-12-03 真机第二十四轮：启动慢/停读位置错/二次启动慢同源。
+   现象：朗读 3~4 秒光标才动（= ASR 首片延迟），停读停在倒数第二句，二次启动同样慢。
+   根因：起声门限 0.012 高于降噪后真实人声 RMS（0.005~0.01）→ VAD 从未触发。
+   修法：① 门限 0.012→0.005、保持 0.008→0.003、兜底下限 0.005→0.002；
+        ② 静音后迟到 ASR 锚点把阅读头只向前钉到停读位置（voiceVadStep + voiceOnResult）。 */
+const round24 = (function () {
+  try {
+    const src = html;
+    const gate = /const VOICE_VAD_ON_RMS = 0\.005;/.test(src) &&
+      /const VOICE_VAD_OFF_RMS = 0\.003;/.test(src) &&
+      /voiceVadGateOn = Math\.max\(0\.002, voiceVadGateOn \* 0\.6\);/.test(src) &&
+      /voiceVadGateOff = Math\.max\(0\.0012, voiceVadGateOn \* 0\.6\);/.test(src);
+    const settle = /const settled = \(fresh && voiceAnchorCount > 0\) \? voiceAnchorY : -1;/.test(src) &&
+      /if \(settled > readHeadContentY \+ 0\.5\)/.test(src) &&
+      /const quietNow = voiceMeterAlive/.test(src) &&
+      /if \(quietNow && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(src) &&
+      /readHeadContentY = voiceAnchorY;/.test(src) &&
+      // 只消费「静音判定之后才回来」的锚点：朗读中 ASR 滞后的旧锚点不补钉
+      /const fresh = voiceAnchorUpdatedAt > voiceAudioLoudAt \+ VOICE_AUDIO_QUIET_MS;/.test(src) &&
+      /voiceAnchorUpdatedAt = now;/.test(src) &&
+      /voiceAnchorUpdatedAt = 0;/.test(src);
+    return gate && settle;
+  } catch (e) { return false; }
+})();
+console.log('52) 真机第二十四轮(起声门限降到0.005/迟到锚点只向前钉位):', round24 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);
