@@ -2090,11 +2090,12 @@ test('A16 二十一轮：停声后冻结在停读位置，不再按墙钟匀速�
   await context.close();
 });
 
-test('A16 二十三轮：实测语速只在自然语速 0.9~1.25 倍内生效，不偏慢也不带飞', async ({ browser }) => {
+test('A16 二十三轮：实测语速只在自然语速 1.0~1.25 倍内生效，不偏慢也不带飞', async ({ browser }) => {
   /* 二十一轮让「锚点位移 / 发声时长」直接当速率，上限 260px/s。真机上 ASR 批次噪声
      （某片只认到一半发声、文字却整段识别出来）能把比值顶到两三倍，表现就是「飞快」。
-     二十二轮把实测值夹在自然语速附近；二十三轮把窗口收成 0.9~1.25 倍：
-     上限继续防飞，下限抬到正常讲述速度，修「光标慢、跟不上」。 */
+     二十二轮把实测值夹在自然语速附近；二十三轮把窗口收成 0.9~1.25 倍，
+     二十五轮再把下限抬到 1.0 倍（VAD 高估发声时长时会把实测压到 216 字/分，
+     用户体感「慢、跟不上」）；上限继续防飞。 */
   const { context, page } = await bootCloudScript(browser, { asrTexts: [] });
   const r = await page.evaluate(() => {
     const endY = readEndContentY() || Math.max(600, scrollText.offsetHeight || 0);
@@ -2125,6 +2126,85 @@ test('A16 二十三轮：实测语速只在自然语速 0.9~1.25 倍内生效，
   expect(f, '不得按 150px/s 之类的绝对值走').toBeLessThan(0.18);
   expect(c, '离谱实测必须被夹回 1.25×').toBeLessThan(0.18);
   expect(c, '夹紧后仍应照常推进').toBeGreaterThan(0.13);
+  await context.close();
+});
+
+test('A16 二十五轮：光标到末尾即弹完成卡，不再等 ASR 末片+静音约 5 秒', async ({ browser }) => {
+  /* 真机反馈：光标已经到最后一个字，还要等约 5 秒才弹卡。根因是完成判定仍要求
+     ASR 文字进度≥0.92（或≥0.85+静音1.2s），而发声驱动模型下光标早已靠发声时长
+     外推到末尾 —— 两套判据脱钩，要等末片 ASR（2~4s）+ 静音才放行。 */
+  const { context, page } = await bootCloudScript(browser, { asrTexts: [] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = true; state.reads = 0;
+    state.scripts = [{ id: 'a16finish', title: '完成卡', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a16finish'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  // 挂电平替身：voiceMeterAlive=true 才走发声驱动模型（完成判定的 vadFinished 分支）
+  await page.evaluate(() => {
+    window.__audioRms = 0.05;
+    class FakeAnalyser {
+      constructor(){ this.fftSize = 1024; }
+      getByteTimeDomainData(buf){
+        const amp = Math.min(1, Math.max(0, window.__audioRms));
+        for (let i = 0; i < buf.length; i++) buf[i] = 128 + Math.round(amp * 60 * Math.sin(i / 7));
+      }
+    }
+    class FakeAudioContext {
+      constructor(){ this.state = 'running'; this.sampleRate = 16000; }
+      createMediaStreamSource(){ return { connect(){} }; }
+      createAnalyser(){ return new FakeAnalyser(); }
+      resume(){ return Promise.resolve(); }
+      close(){ return Promise.resolve(); }
+    }
+    window.AudioContext = FakeAudioContext;
+    window.webkitAudioContext = FakeAudioContext;
+  });
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
+  const setup = await page.evaluate(() => {
+    const endY = readEndContentY();
+    // 光标已到末尾，但 ASR 末片还没回来：文字进度只有 0.7（旧判据会否决完成）
+    voiceAnchorCount = 1; voiceAnchorY = endY * 0.9; voiceAnchorVoicedMs = 1000;
+    voiceVoicedMs = 4000; voiceMeasuredPxPerVs = 0;
+    voiceProgressRatio = 0.7; voiceTargetProgress = 0.7;
+    readHeadContentY = endY; voiceHeadFloor = endY;
+    readCounted = false;
+    setPlaying(true);
+    return { endY, cloud: voiceIsCloud() };
+  });
+  expect(setup.cloud, '本用例必须走云端发声驱动路径').toBe(true);
+  await expect.poll(() => page.evaluate(() => state.reads), { timeout: 2500 }).toBe(1);
+  await expect.poll(() => page.evaluate(() =>
+    !document.getElementById('finishOverlay').classList.contains('hidden')), { timeout: 2500 }).toBe(true);
+  await context.close();
+});
+
+test('A16 二十五轮：落后锚点有界加速，外推领先不盲追', async ({ browser }) => {
+  const { context, page } = await bootCloudScript(browser, { asrTexts: [] });
+  const r = await page.evaluate(() => {
+    const endY = readEndContentY() || Math.max(600, scrollText.offsetHeight || 0);
+    voiceMeterAlive = true; voiceVadOn = true;
+    voiceAudioLoudAt = Date.now(); voiceVadOffAt = 0;
+    const natural = voiceNaturalRatePx(endY);
+
+    // ① ASR 锚点确凿在前方（读到 50%），光标还在开头 → 1.5 倍有界追上
+    voiceAnchorCount = 2; voiceAnchorY = endY * 0.5; voiceAnchorVoicedMs = 1000;
+    voiceVoicedMs = 4000; voiceMeasuredPxPerVs = 0;
+    readHeadContentY = 0; voiceVadTargetY = 0;
+    const behind = voiceVadStep(0.1, endY);
+
+    // ② 锚点就在开头，只是发声外推领先 → 无锚点证据，不盲追（1.0 倍）
+    voiceAnchorY = 0; voiceAnchorVoicedMs = 4000; voiceVoicedMs = 7000;
+    readHeadContentY = 0; voiceVadTargetY = 0;
+    const extrap = voiceVadStep(0.1, endY);
+    return { natural, behind, extrap };
+  });
+  expect(r.natural).toBeGreaterThan(0);
+  const bf = r.behind / (r.natural * 0.1);
+  expect(bf, '落后已确认锚点应 1.5 倍有界加速').toBeGreaterThan(1.45);
+  expect(bf, '不得无限加速').toBeLessThan(1.55);
+  const ef = r.extrap / (r.natural * 0.1);
+  expect(ef, '外推领先时不得盲追').toBeLessThan(1.05);
   await context.close();
 });
 

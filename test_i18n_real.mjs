@@ -1120,7 +1120,7 @@ const round22 = (function () {
     // ① 自然语速：按讲稿内容判语言，几何换算每字垂直像素；实测只小幅微调
     const natural = /const VOICE_CPS_CJK = 4\.0;/.test(src) &&
       /const VOICE_CPS_LATIN = 12\.5;/.test(src) &&
-      /const VOICE_RATE_ADJ_MIN = 0\.9;/.test(src) &&
+      /const VOICE_RATE_ADJ_MIN = 1\.0;/.test(src) &&
       /const VOICE_RATE_ADJ_MAX = 1\.25;/.test(src) &&
       /function voiceNaturalRatePx\(vEnd\)\{/.test(src) &&
       /return cps \* \(vEnd \/ n\);/.test(src) &&
@@ -1140,9 +1140,11 @@ const round22 = (function () {
       /const VOICE_PAUSE_QUIET_MS = 2600;/.test(src) &&
       /const audioSilent = cloud && voiceMeterAlive && \(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS/.test(src) &&
       /if \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\{/.test(src);
-    // ⑤ 欠账大不加速追；证据窗口不再被「VAD 曾响过」永久关闭
+    // ⑤ 目标接近时轻微补账；锚点确凿在前方时有界加速（二十五轮）
     const smoothCatch = /const VOICE_VAD_CATCHUP = 1\.15;/.test(src) &&
-      /const mul = \(speaking && gap <= rate \* 2\) \? VOICE_VAD_CATCHUP : 1\.0;/.test(src) &&
+      /const VOICE_ANCHOR_CATCHUP = 1\.5;/.test(src) &&
+      /const anchorAhead = voiceAnchorCount > 0 && voiceAnchorY > readHeadContentY \+ 2;/.test(src) &&
+      /\? \(gap <= rate \* 2 \? VOICE_VAD_CATCHUP : \(anchorAhead \? VOICE_ANCHOR_CATCHUP : 1\.0\)\)/.test(src) &&
       /const evidence = voiceVadEvidenceAt > 0 && \(now - voiceVadEvidenceAt\) < 900;/.test(src) &&
       !/const evidence = !voiceVadEverOn && voiceVadEvidenceAt > 0/.test(src);
     return natural && noPxBase && monotonic && splitSilence && smoothCatch;
@@ -1177,6 +1179,25 @@ const round24 = (function () {
 })();
 console.log('52) 真机第二十四轮(起声门限降到0.005/迟到锚点只向前钉位):', round24 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24;
+/* 53) 2026-12-03 真机第二十五轮：完成卡延迟约 5 秒 + 跟随速度慢。
+   现象：① 光标到最后一个字后还等约 5 秒才弹卡；② 启动后移动慢、跟不上朗读。
+   根因：① 完成判定仍要求 ASR 文字进度≥0.92 或（≥0.85 + 静音1.2s），而光标
+        已靠发声时长外推到末尾 —— 两套判据脱钩，要等末片 ASR + 静音；
+        ② gap>rate*2 时倍率压到 1.0，锚点确凿在前方光标仍按基础速度爬。
+   修法：① VAD 模型下光标到末尾即判完成（锚点领先≤35% 全文作安全网）；
+        ② 落后新鲜锚点 1.5 倍有界加速；③ 实测下限抬到 1.0×自然语速。 */
+const round25 = (function () {
+  try {
+    const src = html;
+    const finish = /const vadFinished = voiceFollowing && voiceIsCloud\(\) && voiceMeterAlive &&\s*\n\s*voiceAnchorCount > 0 && endY > 0 && readHeadContentY >= endY - 0\.5;/.test(src) &&
+      /if \(finished && voiceFollowing && voiceProgressRatio < 0\.92 && !vadFinished\)\{/.test(src);
+    const speed = /const VOICE_ANCHOR_CATCHUP = 1\.5;/.test(src) &&
+      /const VOICE_RATE_ADJ_MIN = 1\.0;/.test(src);
+    return finish && speed;
+  } catch (e) { return false; }
+})();
+console.log('53) 真机第二十五轮(到末尾即弹卡/落后锚点有界加速/语速下限1.0):', round25 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

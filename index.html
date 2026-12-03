@@ -4596,7 +4596,14 @@ const VOICE_PAUSE_QUIET_MS = 2600;
 const VOICE_VAD_ON_RMS = 0.005;   // 起声门限（降噪后真实人声 0.005~0.01，仍能压住环境底噪）
 const VOICE_VAD_OFF_RMS = 0.003;  // 保持门限：滞回，避免字间掉电平被判成停顿
 const VOICE_VAD_HOLD_MS = 320;    // 停声后仍朝「已冻结目标」收敛的窗口（保证落在停读处）
-const VOICE_VAD_CATCHUP = 1.15;   // 追赶锚点的倍率：只轻轻补欠账，绝不「飞过去」
+const VOICE_VAD_CATCHUP = 1.15;   // 目标接近时的轻微补账倍率（gap 小时用，绝不「飞过去」）
+/* ★ 2026-12-03 真机第二十五轮：落后【已确认锚点】时的有界加速倍率。
+   二十二轮为了防「停一阵突然飞一段」，把 gap > rate*2 的倍率从 1.6 压到 1.0，
+   代价是：ASR 锚点已明确读到前面，光标却仍按基础语速爬，永远追不上 —— 用户体感
+   「启动后移动太慢，跟不上朗读」。现在区分两种情况：
+     ① 只是外推目标领先（人已发声、ASR 未回）→ 不加速，避免盲追；
+     ② 锚点坐标已在阅读头前方（ASR 确凿读到那里）→ 1.5 倍有界追上，单帧仍受 dt 限制。 */
+const VOICE_ANCHOR_CATCHUP = 1.5;
 /* ★ 2026-12-03 真机第二十二轮：语速基准改成「正常朗读语速」（按字符几何换算），
    彻底不用界面上的「像素/秒」。
    证据：本轮录屏 67 字 / 6 行，界面速度 110 像素/秒 ≈ 每字 6px → 18 字/秒，
@@ -4606,12 +4613,15 @@ const VOICE_VAD_CATCHUP = 1.15;   // 追赶锚点的倍率：只轻轻补欠账�
    220~250 字/分，央视新闻朗读约 240~270 字/分（4~4.5 字/秒）。上一版取
    3.4 字/秒后又允许实测下探到 0.75 倍 = 2.55 字/秒（153 字/分），
    已经落到「庄重朗诵」区间，这就是本次偏慢的直接原因。
-   现在取 4.0 字/秒（240 字/分）作自然语速基准，实测只允许 0.9~1.25 倍
-   （216~300 字/分）：下限仍是正常讲述速度，上限容纳快口播，
-   同时继续用夹紧挡住 ASR 批次噪声。 */
+   现在取 4.0 字/秒（240 字/分）作自然语速基准，实测只允许 1.0~1.25 倍
+   （240~300 字/分）：下限仍是正常讲述速度，上限容纳快口播，
+   同时继续用夹紧挡住 ASR 批次噪声。
+   ★ 二十五轮再校准（同日真机「启动后移动速度太慢」）：0.9 倍下限在 VAD 高估
+   发声时长（降噪后字间停顿被计入）时会把实测压到 3.6 字/秒；直接抬到 1.0 倍，
+   保证光标永不慢于资料支持的中位语速 240 字/分。 */
 const VOICE_CPS_CJK = 4.0;        // 中日文：字/秒（240 字/分，正式口播/演讲区间）
 const VOICE_CPS_LATIN = 12.5;     // 拉丁/西里尔：字符/秒（≈2.4 词/秒，145 wpm）
-const VOICE_RATE_ADJ_MIN = 0.9;   // 实测语速下限（相对自然语速）：3.6 字/秒
+const VOICE_RATE_ADJ_MIN = 1.0;   // 实测语速下限（相对自然语速）：4.0 字/秒（240 字/分）
 const VOICE_RATE_ADJ_MAX = 1.25;  // 实测语速上限（相对自然语速）：5.0 字/秒
 /* 外推上限（秒）：锚点只到「上一片音频结束」，之后靠发声时长外推。正常切片 4s +
    推理往返 2~3s，跨两个锚点的发声时长不超过 ~7s。超过这个量说明【锚点没更新】
@@ -5677,7 +5687,15 @@ function loop(ts){
     //   progress 卡在 0.85~0.92 之间 → 光标被钳在末尾前 1px，永远不弹卡（真机
     //   「读完了什么都没有」）。补一条安全出口：已到末尾 + 已停止发声 + 静音 1.2 秒 +
     //   progress ≥0.85，判定为读完。
-    if (finished && voiceFollowing && voiceProgressRatio < 0.92){
+    /* ★ 2026-12-03 真机第二十五轮：发声驱动模型的完成判定必须脱钩 ASR 文字进度。
+       光标位置来自 voiceVoicedMs × rate 外推，不依赖 ASR 文字进度；旧版仍要求
+       progress>=0.92（或 >=0.85 + 静音 1.2s），于是光标到末尾后还要等最后一片
+       ASR（2~4s）+ 静音 1.2s 才弹卡 —— 用户实测「到最后一个字还等约 5 秒」。
+       安全网：voiceVadStep 的 targetY 被限制为「相对最新锚点领先 ≤35% 全文」，
+       光标能到末尾就说明锚点至少已在 65% 处，且用户确实发过足够时长。 */
+    const vadFinished = voiceFollowing && voiceIsCloud() && voiceMeterAlive &&
+      voiceAnchorCount > 0 && endY > 0 && readHeadContentY >= endY - 0.5;
+    if (finished && voiceFollowing && voiceProgressRatio < 0.92 && !vadFinished){
       const tailOk = voiceProgressRatio >= 0.85 && !voiceSpeakActive &&
         (Date.now() - voiceLastSpeechAt) > 1200;
       if (!tailOk){
@@ -5952,7 +5970,14 @@ function voiceVadStep(dt, vEnd){
   /* ★ 二十二轮：欠账大（超过约 2 行）时不加速追。
      上一版无论欠多少都用 1.6 倍，锚点隔 5~6 秒才更新时就会「停一阵 → 突然飞一段」；
      用户能接受慢一点补齐，不能接受忽快忽慢。 */
-  const mul = (speaking && gap <= rate * 2) ? VOICE_VAD_CATCHUP : 1.0;
+  /* ★ 二十五轮：区分「外推领先」与「锚点确凿在前方」。
+     二十二轮把大欠账一律压到 1.0 倍，虽然防住了盲追飞快，但 ASR 已经读到前面
+     时光标仍按基础语速爬，用户体感「跟不上」。锚点坐标是确凿证据，允许 1.5 倍
+     有界追上；单帧位移仍受 dt≤0.1 限制（最多约几像素），不会突然飞一段。 */
+  const anchorAhead = voiceAnchorCount > 0 && voiceAnchorY > readHeadContentY + 2;
+  const mul = speaking
+    ? (gap <= rate * 2 ? VOICE_VAD_CATCHUP : (anchorAhead ? VOICE_ANCHOR_CATCHUP : 1.0))
+    : 1.0;
   return Math.min(gap, rate * mul * Math.max(0, Math.min(0.1, dt)));
 }
 function voiceStepToward(targetY, rate0, dt, sec, mul){
