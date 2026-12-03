@@ -1073,7 +1073,8 @@ const round21 = (function () {
     const onset = /if \(!playing && voiceFollowing\) setPlaying\(true\);/.test(src);
     // ③ 运动模型：锚点 + 发声时长 × 实测语速；静音归零
     const model = /function voiceVadStep\(dt, vEnd\)\{/.test(src) &&
-      /const voicedSec = Math\.max\(0, voiceVoicedMs - voiceAnchorVoicedMs\) \/ 1000;/.test(src) &&
+      /const voicedSec = Math\.min\(VOICE_CLOUD_EXTRAP_MAX_SEC,\s*\n?\s*Math\.max\(0, voiceVoicedMs - voiceAnchorVoicedMs\) \/ 1000\);/.test(src) &&
+      /const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;/.test(src) &&
       /const baseY = voiceAnchorCount > 0 \? voiceAnchorY : 0;/.test(src) &&
       /let targetY = baseY \+ voicedSec \* rate;/.test(src) &&
       /if \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\) return 0;/.test(src) &&

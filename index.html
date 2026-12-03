@@ -4583,6 +4583,11 @@ const VOICE_VAD_ON_RMS = 0.012;   // 起声门限（与十八轮真机验证过�
 const VOICE_VAD_OFF_RMS = 0.008;  // 保持门限：滞回，避免字间掉电平被判成停顿
 const VOICE_VAD_HOLD_MS = 320;    // 停声后仍朝「已冻结目标」收敛的窗口（保证落在停读处）
 const VOICE_VAD_CATCHUP = 1.6;    // 追赶锚点时的最大倍率（不改变匀速手感，只补欠账）
+/* 外推上限（秒）：锚点只到「上一片音频结束」，之后靠发声时长外推。正常切片 4s +
+   推理往返 2~3s，跨两个锚点的发声时长不超过 ~7s。超过这个量说明【锚点没更新】
+   （用户在脱稿发挥 / ASR 一直匹配不上 / 服务失败）——此时必须停住等重新锚定，
+   否则会按实测语速一路跑到「领先全文 35%」的安全网边界。 */
+const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;
 let voiceVadOn = false;           // 当前是否判定为「正在发声」
 let voiceVadOffAt = 0;            // 最近一次由发声转为静音的时刻
 let voiceMeterAlive = false;      // 电平采样是否真的跑起来了（决定走发声模型还是降级）
@@ -5843,7 +5848,8 @@ function voiceVadStep(dt, vEnd){
   const prior = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, priorRate * (remoteSpeedMul || 1)));
   const rate = Math.max(VOICE_MIN_PX,
     Math.min(VOICE_CLOUD_RATE_MAX_PX, voiceMeasuredPxPerVs > 0 ? voiceMeasuredPxPerVs : prior));
-  const voicedSec = Math.max(0, voiceVoicedMs - voiceAnchorVoicedMs) / 1000;
+  const voicedSec = Math.min(VOICE_CLOUD_EXTRAP_MAX_SEC,
+    Math.max(0, voiceVoicedMs - voiceAnchorVoicedMs) / 1000);
   const baseY = voiceAnchorCount > 0 ? voiceAnchorY : 0;
   let targetY = baseY + voicedSec * rate;
   /* 安全网：① 相对最新锚点的领先量不超过全文 35%（ASR 长时间不回来也不跑飞）；

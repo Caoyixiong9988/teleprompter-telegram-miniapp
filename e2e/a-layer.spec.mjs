@@ -2109,6 +2109,26 @@ test('A16 二十一轮：静音时 voiceVadStep 恒为 0（目标冻结，不随
   await context.close();
 });
 
+test('A16 二十一轮：锚点长时间不更新时外推封顶（脱稿发挥不会一路跑飞）', async ({ browser }) => {
+  const { context, page } = await bootCloudScript(browser, { asrTexts: [] });
+  const r = await page.evaluate(() => {
+    const endY = readEndContentY() || Math.max(2000, scrollText.offsetHeight || 0);
+    voiceMeterAlive = true;
+    voiceVadOn = true; voiceAudioLoudAt = Date.now(); voiceVadOffAt = 0;
+    voiceAnchorCount = 1; voiceAnchorY = 100; voiceAnchorVoicedMs = 1000;
+    voiceVoicedMs = 21000;            // 20 秒都在说话，但锚点一直没更新
+    voiceMeasuredPxPerVs = 100;
+    readHeadContentY = 100 + 7 * 100; // 已走到「锚点 + 7 秒语速」的封顶处
+    const capped = voiceVadStep(0.1, endY);
+    readHeadContentY = 100 + 5 * 100; // 封顶前：应继续推进
+    const moving = voiceVadStep(0.1, endY);
+    return { capped: capped, moving: moving };
+  });
+  expect(r.capped, '超过外推上限必须停住等重新锚定').toBe(0);
+  expect(r.moving, '上限内应正常推进').toBeGreaterThan(15);
+  await context.close();
+});
+
 test('A16 二十一轮：麦克风增益偏低时自动降门限，光标不会「一个字都不动」', async ({ browser }) => {
   /* 0.012 是某台 iPhone 验证过的门限，但不同机型/保护壳/系统增益能差几倍。
      门限偏高 → VAD 永不触发 → 光标完全不动，比"偏慢"严重得多。
