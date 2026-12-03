@@ -876,7 +876,7 @@ const cloudVoice = (function () {
     // 云端静音阈值放宽（4s 切片不能被 2s 判停顿）+ 十八轮音频能量即时停读
     const silenceRelax = /Math\.max\(7000, VOICE_CLOUD_SLICE_MS \+ 3000\)/.test(src) &&
       /const noResultMs = voiceIsCloud\(\) \? 18000 : 6000;/.test(src) &&
-      /const audioSilent = cloud && voiceMeterAlive && \(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS/.test(src) &&
+      /const audioSilent = cloud && voiceMeterAlive &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
       /if \(playing && \(audioSilent \|\| asrSilent\)\)/.test(src) &&
       /function startVoiceAudioMeter\(stream\)/.test(src) &&
       /function stopVoiceAudioMeter\(\)/.test(src);
@@ -973,7 +973,7 @@ const round18 = (function () {
       /getByteTimeDomainData\(buf\)/.test(src) &&
       /const VOICE_AUDIO_QUIET_MS = 900;/.test(src) &&
       /const VOICE_PAUSE_QUIET_MS = 2600;/.test(src) &&
-      /const audioSilent = cloud && voiceMeterAlive && \(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS;/.test(src) &&
+      /const audioSilent = cloud && voiceMeterAlive &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\);/.test(src) &&
       /if \(playing && \(audioSilent \|\| asrSilent\)\)/.test(src) &&
       /stopVoiceAudioMeter\(\); \/\/ 十八轮：释放音量监测的 AudioContext/.test(src) &&
       /startVoiceAudioMeter\(stream\); \/\/ 十八轮/.test(src);
@@ -1098,7 +1098,7 @@ const round21 = (function () {
     // ⑦ 增益兜底：门限过高时靠「ASR 有文字但 VAD 没响」逐级降门限；且必须限定
     //    「本会话 VAD 从未响过」，否则正常停顿后迟到的转写会伪造发声窗口（停不下来）
     const rescue = /let voiceVadEverOn = false;/.test(src) &&
-      /voiceVadGateOn = Math\.max\(0\.002, voiceVadGateOn \* 0\.6\);/.test(src) &&
+      /voiceVadScale = Math\.max\(0\.4, voiceVadScale \* 0\.6\);/.test(src) &&
       // 二十二轮：evidence 窗口不再要求「VAD 从未响过」——VAD 偶尔漏检（音量变小、
       // 距离变远）时若继续关闭它，光标会冻住 5~6 秒等下一片 ASR，然后猛追一段。
       /const evidence = voiceVadEvidenceAt > 0 && \(now - voiceVadEvidenceAt\) < 900;/.test(src) &&
@@ -1118,7 +1118,7 @@ const round22 = (function () {
   try {
     const src = html;
     // ① 自然语速：按讲稿内容判语言，几何换算每字垂直像素；实测只小幅微调
-    const natural = /const VOICE_CPS_CJK = 4\.0;/.test(src) &&
+    const natural = /const VOICE_CPS_CJK = 4\.5;/.test(src) &&
       /const VOICE_CPS_LATIN = 12\.5;/.test(src) &&
       /const VOICE_RATE_ADJ_MIN = 1\.0;/.test(src) &&
       /const VOICE_RATE_ADJ_MAX = 1\.25;/.test(src) &&
@@ -1138,7 +1138,7 @@ const round22 = (function () {
     // ④ 停读 ≠ 暂停：900ms 冻结光标，2.6s 才退出播放
     const splitSilence = /const VOICE_AUDIO_QUIET_MS = 900;/.test(src) &&
       /const VOICE_PAUSE_QUIET_MS = 2600;/.test(src) &&
-      /const audioSilent = cloud && voiceMeterAlive && \(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS/.test(src) &&
+      /const audioSilent = cloud && voiceMeterAlive &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
       /if \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\{/.test(src);
     // ⑤ 目标接近时轻微补账；锚点确凿在前方时有界加速（二十五轮）
     const smoothCatch = /const VOICE_VAD_CATCHUP = 1\.15;/.test(src) &&
@@ -1163,11 +1163,11 @@ const round24 = (function () {
     const src = html;
     const gate = /const VOICE_VAD_ON_RMS = 0\.005;/.test(src) &&
       /const VOICE_VAD_OFF_RMS = 0\.003;/.test(src) &&
-      /voiceVadGateOn = Math\.max\(0\.002, voiceVadGateOn \* 0\.6\);/.test(src) &&
+      /voiceVadScale = Math\.max\(0\.4, voiceVadScale \* 0\.6\);/.test(src) &&
       /voiceVadGateOff = Math\.max\(0\.0012, voiceVadGateOn \* 0\.6\);/.test(src);
     const settle = /const settled = \(fresh && voiceAnchorCount > 0\) \? voiceAnchorY : -1;/.test(src) &&
       /if \(settled > readHeadContentY \+ 0\.5\)/.test(src) &&
-      /const quietNow = voiceMeterAlive/.test(src) &&
+      /const quietNow = !voiceMeterAlive \|\| atEndNow \|\| asrStaleNow/.test(src) &&
       /if \(quietNow && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(src) &&
       /readHeadContentY = voiceAnchorY;/.test(src) &&
       // 只消费「静音判定之后才回来」的锚点：朗读中 ASR 滞后的旧锚点不补钉
@@ -1198,6 +1198,26 @@ const round25 = (function () {
 })();
 console.log('53) 真机第二十五轮(到末尾即弹卡/落后锚点有界加速/语速下限1.0):', round25 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25;
+/* 54) 2026-12-03 真机第二十六轮：音轨转录实证后的三项根因修复。
+   证据：用户 80.9s 停读后光标仍从第 1 行走到第 5 行（95s 到末尾，97s 弹卡），
+   实际朗读 4.1~5.3 字/秒。根因是固定起声门限 0.005 被环境噪声持续越过，
+   voiceVoicedMs 被噪声充电；ASR 已读到末尾却被 quietNow 门挡住无法钉位。 */
+const round26 = (function () {
+  try {
+    const src = html;
+    const adaptive = /const VOICE_CPS_CJK = 4\.5;/.test(src) &&
+      /const VOICE_ASR_STALE_MS = 8000;/.test(src) &&
+      /voiceNoiseFloor = voiceNoiseFloor > 0 \? voiceNoiseFloor \* 0\.8 \+ low \* 0\.2 : low;/.test(src) &&
+      /const adaptiveOn = Math\.max\(0\.004, Math\.min\(0\.02, voiceNoiseFloor \* 2\.5\)\);/.test(src) &&
+      /voiceVadGateOn = Math\.max\(0\.002, adaptiveOn \* voiceVadScale\);/.test(src);
+    const stale = /const asrStaleNow = voiceAnchorCount > 0 && voiceLastResultAt > 0 &&/.test(src) &&
+      /const atEndNow = !!\(loc && loc\.progress >= 0\.985\);/.test(src) &&
+      /\(now - voiceLastResultAt\) > VOICE_ASR_STALE_MS\) targetY = baseY;/.test(src);
+    return adaptive && stale;
+  } catch (e) { return false; }
+})();
+console.log('54) 真机第二十六轮(自适应噪声底/ASR陈旧兜底/语速4.5):', round26 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

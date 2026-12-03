@@ -4619,10 +4619,18 @@ const VOICE_ANCHOR_CATCHUP = 1.5;
    ★ 二十五轮再校准（同日真机「启动后移动速度太慢」）：0.9 倍下限在 VAD 高估
    发声时长（降噪后字间停顿被计入）时会把实测压到 3.6 字/秒；直接抬到 1.0 倍，
    保证光标永不慢于资料支持的中位语速 240 字/分。 */
-const VOICE_CPS_CJK = 4.0;        // 中日文：字/秒（240 字/分，正式口播/演讲区间）
+/* ★ 二十六轮真机音轨转录校准：用户实际朗读 4.1~5.3 字/秒（246~318 字/分），
+   平均约 4.7。上一版 4.0 基准 + 1.0 下限仍慢于真人，故基准抬到 4.5（270 字/分），
+   上下限 1.0~1.25 → 270~338 字/分，正好覆盖实测区间。 */
+const VOICE_CPS_CJK = 4.5;        // 中日文：字/秒（270 字/分，真人朗读实测中位偏上）
 const VOICE_CPS_LATIN = 12.5;     // 拉丁/西里尔：字符/秒（≈2.4 词/秒，145 wpm）
-const VOICE_RATE_ADJ_MIN = 1.0;   // 实测语速下限（相对自然语速）：4.0 字/秒（240 字/分）
-const VOICE_RATE_ADJ_MAX = 1.25;  // 实测语速上限（相对自然语速）：5.0 字/秒
+const VOICE_RATE_ADJ_MIN = 1.0;   // 实测语速下限（相对自然语速）：4.5 字/秒
+const VOICE_RATE_ADJ_MAX = 1.25;  // 实测语速上限（相对自然语速）：5.625 字/秒
+/* ★ 二十六轮：ASR 陈旧兜底。用户停读后若环境噪声持续把 RMS 顶在门限上方，
+   voiceVoicedMs 会被噪声一路充电。此时若 ASR 已超过这个时间没有新结果，
+   就认定「没有在朗读」，冻结外推并允许迟到锚点钉位。常规切片 4s + 推理 2~3s，
+   8s 不会误伤正常朗读；网络偶发慢一片也只晚 8s 收口，比一路跑飞强。 */
+const VOICE_ASR_STALE_MS = 8000;
 /* 外推上限（秒）：锚点只到「上一片音频结束」，之后靠发声时长外推。正常切片 4s +
    推理往返 2~3s，跨两个锚点的发声时长不超过 ~7s。超过这个量说明【锚点没更新】
    （用户在脱稿发挥 / ASR 一直匹配不上 / 服务失败）——此时必须停住等重新锚定，
@@ -4658,6 +4666,15 @@ let voiceHeadFloor = 0;
    让文字到达当场就能推进。正常设备上 ASR 变化时 VAD 必然已响，这条分支永不进入。 */
 let voiceVadGateOn = VOICE_VAD_ON_RMS;
 let voiceVadGateOff = VOICE_VAD_OFF_RMS;
+/* ★ 二十六轮：自适应噪声底。
+   固定绝对门限（0.005）在真机上失效——环境噪声 RMS 就在这个量级，用户停读后
+   VAD 仍判「在发声」，voiceVoicedMs 被噪声充电，光标一路走飞。
+   改为滚动估计最近 ~5 秒 RMS 的低分位数作为噪声底，门限 = 噪声底 × 2.5，
+   并夹在 [0.004, 0.02]。噪声大时门限自动抬高，安静时自动降低。
+   增益兜底只调 voiceVadScale（乘数），不再直接改门限，避免与自适应互相覆盖。 */
+let voiceRmsHistory = [];         // 最近约 42 次采样（120ms × 42 ≈ 5 秒）
+let voiceNoiseFloor = 0;          // 估计的环境噪声底（RMS 低分位数）
+let voiceVadScale = 1.0;          // 增益兜底乘数：只降不升，会话重置回 1
 let voiceVadAsrMiss = 0;          // 连续「ASR 有新文字但 VAD 没响」次数
 let voiceVadEvidenceAt = 0;       // ASR 证明「刚说过话」的时刻（仅兜底路径使用）
 let voiceVadEverOn = false;       // 本会话是否成功触发过 VAD（决定要不要启用增益兜底）
@@ -5941,6 +5958,11 @@ function voiceVadStep(dt, vEnd){
     Math.max(0, voiceVoicedMs - voiceAnchorVoicedMs) / 1000);
   const baseY = voiceAnchorCount > 0 ? voiceAnchorY : 0;
   let targetY = baseY + voicedSec * rate;
+  /* ★ 二十六轮：ASR 陈旧兜底。环境噪声若持续把 voiceVoicedMs 顶上去，
+     >8s 没有新识别结果就认定没在朗读，目标退回最后一个锚点，不再外推。
+     自适应门限是主修法，这一条只防极端（噪声底估计也失灵）时一路跑飞。 */
+  if (voiceAnchorCount > 0 && voiceLastResultAt > 0 &&
+      (now - voiceLastResultAt) > VOICE_ASR_STALE_MS) targetY = baseY;
   /* 安全网：① 相对最新锚点的领先量不超过全文 35%（ASR 长时间不回来也不跑飞）；
      ② 绝不越过文末（越界会立刻触发完成卡）；③ ★ 目标只增不减。 */
   targetY = Math.min(vEnd, targetY, baseY + vEnd * VOICE_CLOUD_MAX_LEAD_RATIO);
@@ -6309,11 +6331,10 @@ function voiceOnResult(res){
          若 VAD 响过，这里只是临时续命，不动门限，避免正常设备被越降越灵敏。 */
       if (!voiceVadEverOn){
         voiceVadAsrMiss++;
-        /* ★ 二十四轮：起声门限已从 0.012 降到 0.005，兜底下限同步降到 0.002
-           （低于此值就与安静底噪/房间混响无法区分，光标会自走）。 */
-        if (voiceVadAsrMiss >= 2 && voiceVadGateOn > 0.002){
-          voiceVadGateOn = Math.max(0.002, voiceVadGateOn * 0.6);
-          voiceVadGateOff = Math.max(0.0012, voiceVadGateOn * 0.6);
+        /* ★ 二十六轮：只降乘数，不直接改门限——门限每 120ms 由自适应噪声底重算，
+           直接改门限会在下一次采样被覆盖（前两轮兜底在真机上无效的隐藏原因）。 */
+        if (voiceVadAsrMiss >= 2 && voiceVadScale > 0.4){
+          voiceVadScale = Math.max(0.4, voiceVadScale * 0.6);
           voiceVadAsrMiss = 0;
         }
       }
@@ -6390,9 +6411,16 @@ function voiceOnResult(res){
            不是我停顿的位置」）。现在：只要已判定静音且锚点向前更新了，就一次性
            把阅读头只向前钉到锚点。播放态已退出也要钉（否则完成卡判定整块不执行）。
            只向前、不越过锚点，正常朗读中（未静音）完全不走这条路径。 */
-        const quietNow = voiceMeterAlive
-          ? (Date.now() - voiceAudioLoudAt) > VOICE_AUDIO_QUIET_MS
-          : true;
+        /* ★ 二十六轮：两条额外的「可以收尾」证据。
+           ① 末句已识别到讲稿末尾（progress≥0.985）——既然 ASR 明确读到结尾，
+              无论电平此刻是否还在响都应钉到位并弹卡，这正是用户要的"到末尾即弹"；
+              真机上它还能绕开"环境噪声顶住 loudAt → quietNow 永远 false"的死结。
+           ② ASR 超过 8s 没有新结果——环境噪声误触发 VAD 时的兜底。 */
+        const asrStaleNow = voiceAnchorCount > 0 && voiceLastResultAt > 0 &&
+          (now - voiceLastResultAt) > VOICE_ASR_STALE_MS;
+        const atEndNow = !!(loc && loc.progress >= 0.985);
+        const quietNow = !voiceMeterAlive || atEndNow || asrStaleNow ||
+          (Date.now() - voiceAudioLoudAt) > VOICE_AUDIO_QUIET_MS;
         if (quietNow && voiceAnchorY > readHeadContentY + 0.5){
           readHeadContentY = voiceAnchorY;
           voicePlanTargetY = null;
@@ -6524,7 +6552,12 @@ function voiceSilenceCheck(){
   /* ★ 二十二轮：判「退出播放」用 2.6 秒，不用 900ms。
      900ms 只负责让光标停住（voiceVadStep 里 return 0），播放态继续挂着，
      人声一回来当帧就能继续，不必等 ASR 批次到达。 */
-  const audioSilent = cloud && voiceMeterAlive && (now - voiceAudioLoudAt) > VOICE_PAUSE_QUIET_MS;
+  /* ★ 二十六轮：ASR 陈旧也算静音。环境噪声把 loudAt 顶住时，电平判停永远不成立，
+     此时若 8s 没有新识别结果，就当用户已停读，让下面的收尾/完成逻辑照常执行。 */
+  const asrStaleSilence = voiceAnchorCount > 0 && voiceLastResultAt > 0 &&
+    (now - voiceLastResultAt) > VOICE_ASR_STALE_MS;
+  const audioSilent = cloud && voiceMeterAlive &&
+    ((now - voiceAudioLoudAt) > VOICE_PAUSE_QUIET_MS || asrStaleSilence);
   const asrSilent = (now - voiceLastSpeechAt) > asrSilenceMs;
   const silenceMs = asrSilenceMs;
   const vadMode = cloud && voiceMeterAlive;
@@ -6632,6 +6665,29 @@ function startVoiceAudioMeter(stream){
         const dtMs = Math.max(0, Math.min(300, t - (voiceMeterLastAt || t)));
         voiceMeterLastAt = t;
         voiceMeterAlive = true; // 采样链路通了：即使此刻还没开口，也走发声驱动模型（不动）
+        /* ★ 二十六轮：自适应噪声底 → 动态门限。
+           固定门限 0.005 会被环境噪声持续越过：用户停读后 VAD 不关，
+           voiceVoicedMs 被噪声充电，光标一路走飞（真机音轨转录实证）。
+           噪声底取最近 ~5 秒 RMS 的 20% 分位数；门限 = 噪声底 × 2.5。 */
+        voiceRmsHistory.push(rms);
+        if (voiceRmsHistory.length > 42) voiceRmsHistory.shift();
+        if (voiceRmsHistory.length >= 4){
+          const sorted = voiceRmsHistory.slice().sort((a, b) => a - b);
+          const low = sorted[Math.floor(sorted.length * 0.1)];
+          /* 只在静音时更新噪声底：否则连续朗读会把"人声电平"当成底噪，
+             门限被抬高到自己之上，VAD 反而关闭（真机长稿会表现为中途停跟）。 */
+          if (!voiceVadOn)
+            voiceNoiseFloor = voiceNoiseFloor > 0 ? voiceNoiseFloor * 0.8 + low * 0.2 : low;
+          const adaptiveOn = Math.max(0.004, Math.min(0.02, voiceNoiseFloor * 2.5));
+          voiceVadGateOn = Math.max(0.002, adaptiveOn * voiceVadScale);
+          voiceVadGateOff = Math.max(0.0012, voiceVadGateOn * 0.6);
+        } else {
+          /* 噪声底尚未建立（启动后前 ~0.5s）：宁可晚触发，也不能让环境噪声
+             先把 voiceVoicedMs 充上电——真机上这就是"还没开口光标已在走"。 */
+          voiceVadGateOn = 0.02;
+          voiceVadGateOff = 0.012;
+        }
+        window.__voiceNoiseFloor = voiceNoiseFloor;
         /* 滞回 VAD：起声用高门限、保持用低门限。
            字与字之间、换气瞬间电平会掉到门限下方几十毫秒，单门限会让阅读头
            一顿一顿；滞回区的采样仍算「在发声」，只是为了累计时长不断档。 */
@@ -6846,6 +6902,7 @@ async function startCloudVoice(session){
   voiceMeterAlive = false;
   voiceVadGateOn = VOICE_VAD_ON_RMS; voiceVadGateOff = VOICE_VAD_OFF_RMS;
   voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
+  voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceCloudPendingVoicedMs = 0;
   voiceVadTargetY = 0; voiceHeadFloor = 0;
@@ -7021,6 +7078,7 @@ function startVoiceFollow(){
   voiceMeterAlive = false; voiceAudioLoudAt = 0;
   voiceVadGateOn = VOICE_VAD_ON_RMS; voiceVadGateOff = VOICE_VAD_OFF_RMS;
   voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
+  voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceCloudPendingVoicedMs = 0;
   voiceVadTargetY = 0; voiceHeadFloor = 0;

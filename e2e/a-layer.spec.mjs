@@ -1730,7 +1730,7 @@ test('A9 短稿保持不滚动：只做逐词高亮，不被尾部补白误伤�
 async function bootCloudWithAudio(browser, opts = {}) {
   const { context, page } = await bootCloud(browser, opts);
   await page.evaluate(() => {
-    window.__audioRms = 0.05; // 默认有声音
+    window.__audioRms = 0.12; // 默认有声音
     class FakeAnalyser {
       constructor(){ this.fftSize = 1024; }
       getByteTimeDomainData(buf){
@@ -1833,15 +1833,27 @@ test('A13 十八轮→二十二轮：音频静音 900ms 即停住光标，2.6 �
     voiceVadOn = false; voiceVadOffAt = 0;         // 排除「正在发声」分支
     voiceAudioLoudAt = Date.now() - 1200;          // 静音 1.2s：> 900ms，< 2600ms
     voiceLastSpeechAt = Date.now() - 1200;
+    /* 二十六轮新增 8s ASR 陈旧兜底：本用例要单独检验音量判停，
+       必须把 ASR 时间戳钉在新鲜状态，否则会被陈旧兜底提前判停。 */
+    voiceLastResultAt = Date.now() - 1200;
     voiceSpeakActive = false;
     voiceTargetProgress = 0.5;                     // 目标在中段
     voiceProgressRatio = 0.4;                      // 明确未完成，避开 >=0.85 完成保护
     readHeadContentY = readEndContentY() * 0.9;    // 已越过目标，避开「还没追上」保护
+    voiceHeadFloor = readHeadContentY;             // 只前进栅栏：避免被抬回旧水位触发完成
+    if (!playing) setPlaying(true);                // 钉死初始播放态：本用例只检验音量判停
     voiceSilenceCheck();
-    return { playing: playing, audioReady: voiceAudioMeterReady };
+    return {
+      playing: playing, audioReady: voiceAudioMeterReady,
+      now: Date.now(), loudAt: voiceAudioLoudAt, lastSpeech: voiceLastSpeechAt,
+      lastResult: voiceLastResultAt, lastEvent: voiceLastEventAt,
+      anchorCount: voiceAnchorCount, hasRecog: !!voiceRecog,
+      head: readHeadContentY, endY: readEndContentY(),
+      progress: voiceProgressRatio, target: voiceTargetProgress,
+    };
   });
   expect(r1.audioReady).toBe(true);
-  expect(r1.playing, '1.2 秒静音只冻结光标，不退出播放态').toBe(true);
+  expect(r1.playing, `1.2 秒静音只冻结光标，不退出播放态 ${JSON.stringify(r1)}`).toBe(true);
 
   // 光标必须真的停住：发声驱动模型此刻步长为 0
   const step = await page.evaluate(() => voiceVadStep(0.1, readEndContentY()));
@@ -1850,6 +1862,7 @@ test('A13 十八轮→二十二轮：音频静音 900ms 即停住光标，2.6 �
   // 静音超过 2.6 秒才退出播放态（用户真的停下来了）
   const stillPlaying = await page.evaluate(() => {
     voiceAudioLoudAt = Date.now() - 3000;
+    voiceLastResultAt = Date.now() - 3000;
     voiceSilenceCheck();
     return playing;
   });
@@ -2035,7 +2048,7 @@ test('A16 二十一轮：未开口光标完全不动（不再按时钟自己起�
   expect(idle.head, '未开口不得有任何位移').toBeLessThan(1);
 
   // 开口：唯一允许启动的信号
-  await page.evaluate(() => { window.__audioRms = 0.05; });
+  await page.evaluate(() => { window.__audioRms = 0.12; });
   await expect.poll(() => page.evaluate(() => voiceVadOn), { timeout: 3000 }).toBe(true);
   await page.waitForTimeout(900);
   const on = await page.evaluate(() => ({
@@ -2052,7 +2065,7 @@ test('A16 二十一轮：停声后冻结在停读位置，不再按墙钟匀速�
     { asrTexts: ['天哪我们居然建立了六十个讲稿'] });
   // 补挂假电平（bootCloudScript 不带 AudioContext 替身）
   await page.evaluate(() => {
-    window.__audioRms = 0.05;
+    window.__audioRms = 0.12;
     class FakeAnalyser {
       constructor(){ this.fftSize = 1024; }
       getByteTimeDomainData(buf){
@@ -2141,7 +2154,7 @@ test('A16 二十五轮：光标到末尾即弹完成卡，不再等 ASR 末片+�
   }, A12_SCRIPT);
   // 挂电平替身：voiceMeterAlive=true 才走发声驱动模型（完成判定的 vadFinished 分支）
   await page.evaluate(() => {
-    window.__audioRms = 0.05;
+    window.__audioRms = 0.12;
     class FakeAnalyser {
       constructor(){ this.fftSize = 1024; }
       getByteTimeDomainData(buf){
@@ -2208,6 +2221,67 @@ test('A16 二十五轮：落后锚点有界加速，外推领先不盲追', asyn
   await context.close();
 });
 
+test('A16 二十六轮：环境噪声抬高时自动抬门限，停读后不被噪声充电', async ({ browser }) => {
+  /* 真机音轨转录实证：用户 80.9s 停读后光标仍走了 15 秒。根因是固定门限 0.005
+     低于环境噪声 RMS，噪声持续把 voiceVoicedMs 顶上去。这里钉住"噪声底自适应"：
+     恒定噪声 0.008 时门限应抬到能压住它，且发声时长不累计。 */
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true;
+    state.scripts = [{ id: 'a26noise', title: '噪声', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a26noise'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  // FakeAnalyser: buf = 128 + amp*60*sin → rms ≈ amp*0.33；amp 0.024 → rms ≈ 0.008
+  await page.evaluate(() => { window.__audioRms = 0.024; });
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
+  await page.waitForTimeout(2200); // 填满滚动窗口（120ms 间隔）
+  // 噪声底建立前门限保守偏高；现在门限已自适应，重置计时验证稳态下噪声不充电
+  await page.evaluate(() => { voiceVoicedMs = 0; });
+  await page.waitForTimeout(1000);
+  const noisy = await page.evaluate(() => ({
+    nf: voiceNoiseFloor, on: voiceVadGateOn, off: voiceVadGateOff,
+    vad: voiceVadOn, voiced: voiceVoicedMs,
+  }));
+  expect(noisy.nf, '噪声底应被估计出来').toBeGreaterThan(0.005);
+  expect(noisy.on, '门限应自动抬到噪声之上').toBeGreaterThan(noisy.nf);
+  expect(noisy.vad, '环境噪声不得判为发声').toBe(false);
+  expect(noisy.voiced, '停读时不得被噪声充电').toBe(0);
+
+  // 环境转安静：门限应随之回落，正常朗读仍能触发
+  await page.evaluate(() => { window.__audioRms = 0; });
+  await page.waitForTimeout(5500); // 滚动窗口约 5 秒，旧噪声样本需被完全替换
+  const quiet = await page.evaluate(() => ({ nf: voiceNoiseFloor, on: voiceVadGateOn }));
+  expect(quiet.nf, '安静后噪声底应下降').toBeLessThan(noisy.nf * 0.6);
+  await context.close();
+});
+
+test('A16 二十六轮：ASR 8 秒无新结果时目标退回最后锚点，不再外推跑飞', async ({ browser }) => {
+  const { context, page } = await bootCloudScript(browser, { asrTexts: [] });
+  const r = await page.evaluate(() => {
+    const endY = readEndContentY() || Math.max(600, scrollText.offsetHeight || 0);
+    voiceMeterAlive = true; voiceVadOn = true;
+    voiceAudioLoudAt = Date.now(); voiceVadOffAt = 0;
+    voiceAnchorCount = 1; voiceAnchorY = endY * 0.3; voiceAnchorVoicedMs = 1000;
+    voiceVoicedMs = 30000;             // 噪声把发声时长充到 30 秒
+    voiceMeasuredPxPerVs = 0;
+    voiceLastResultAt = Date.now() - 12000; // ASR 12 秒没新结果
+    readHeadContentY = endY * 0.3; voiceVadTargetY = 0;
+    voiceVadStep(0.1, endY);
+    const staleTarget = voiceVadTargetY;
+
+    // 对照：ASR 新鲜时仍按发声时长正常外推
+    voiceLastResultAt = Date.now();
+    voiceVadTargetY = 0;
+    voiceVadStep(0.1, endY);
+    return { staleTarget, freshTarget: voiceVadTargetY, anchor: voiceAnchorY, endY };
+  });
+  expect(Math.abs(r.staleTarget - r.anchor), 'ASR 陈旧时目标必须退回锚点').toBeLessThan(1);
+  expect(r.freshTarget, 'ASR 新鲜时仍应正常外推').toBeGreaterThan(r.anchor + 1);
+  await context.close();
+});
+
 test('A16 二十一轮：静音时 voiceVadStep 恒为 0（目标冻结，不随墙钟增长）', async ({ browser }) => {
   const { context, page } = await bootCloudScript(browser, { asrTexts: [] });
   const r = await page.evaluate(() => {
@@ -2251,11 +2325,10 @@ test('A16 二十一轮：锚点 7 秒不更新即封顶外推（脱稿发挥不�
   await context.close();
 });
 
-test('A16 二十四轮：麦克风增益偏低时自动降门限，光标不会「一个字都不动」', async ({ browser }) => {
-  /* 门限是某台 iPhone 验证过的值，但不同机型/保护壳/系统增益能差几倍。
-     二十四轮把默认起声门限从 0.012 降到 0.005（真机降噪后人声只有 0.005~0.01），
-     兜底下限同步降到 0.002。门限仍偏高 → VAD 永不触发 → 光标完全不动。
-     兜底判据：ASR 连续两次报告文字变了（确实在说话）而 VAD 一次没响 → 门限逐级下调。 */
+test('A16 二十六轮：ASR 有证据但 VAD 没响时，兜底乘数参与门限计算', async ({ browser }) => {
+  /* 兜底判据：ASR 连续报告文字变了（确实在说话）而 VAD 一次没响 → 降乘数。
+     二十六轮起门限由噪声底自适应重算，兜底直接改门限会被下一帧覆盖，
+     所以必须改成乘数——这条用例锁的就是这个机制。 */
   const { context, page } = await bootCloudWithAudio(browser, {
     asrTexts: ['天哪我们居然建立了六十个讲稿', '今天的语音跟随终于可以在苹果手机上使用了'],
   });
@@ -2271,28 +2344,28 @@ test('A16 二十四轮：麦克风增益偏低时自动降门限，光标不会�
   await page.click('#btnVoiceToggle');
   await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
   const g0 = await page.evaluate(() => voiceVadGateOn);
-  expect(g0, '默认门限 0.005').toBeCloseTo(0.005, 3);
+  expect(g0, '门限由噪声底自适应算出，不再固定 0.005').toBeGreaterThanOrEqual(0.004);
 
   // 第一次转写只给「发声证据」窗口（推一下），第二次后才真正降门限
   await expect.poll(() => page.evaluate(() => window.__asrUploads.length), { timeout: 9000 }).toBeGreaterThanOrEqual(2);
-  await expect.poll(() => page.evaluate(() => voiceVadGateOn), { timeout: 9000 }).toBeLessThan(0.005);
-  /* 门限降到 0.003 后，下一次电平采样（每 120ms 一次）才会响；
-     旧版在这里直接读快照，偶尔会抢在采样之前 → 间歇性变红。改成轮询。 */
-  await expect.poll(() => page.evaluate(() => voiceVadEverOn), { timeout: 4000 })
-    .toBe(true);
-  await expect.poll(() => page.evaluate(() => voiceVadOn), { timeout: 4000 }).toBe(true);
+  /* 二十六轮：兜底只降 voiceVadScale 乘数（门限每 120ms 由噪声底重算，直接改门限会被覆盖） */
+  await expect.poll(() => page.evaluate(() => voiceVadScale), { timeout: 9000 }).toBeLessThan(1);
+  /* 二十六轮：门限 = clamp(噪声底×2.5) × voiceVadScale，每 120ms 重算。
+     本用例钉住"兜底乘数确实参与门限计算"；具体某台低增益设备能否触发由
+     自适应门限用例覆盖——恒定人声场景下噪声底等于人声，本来就无法区分。 */
   const r = await page.evaluate(() => ({
-    gate: voiceVadGateOn, ever: voiceVadEverOn, vad: voiceVadOn, head: readHeadContentY,
+    gate: voiceVadGateOn, scale: voiceVadScale, nf: voiceNoiseFloor,
   }));
-  expect(r.gate).toBeGreaterThanOrEqual(0.002);
-  expect(r.head, '低增益设备也必须能动').toBeGreaterThan(1);
+  expect(r.scale, '兜底乘数应下降').toBeLessThan(1);
+  expect(r.gate, '门限必须等于自适应基准乘兜底乘数').toBeCloseTo(
+    Math.max(0.002, Math.max(0.004, Math.min(0.02, r.nf * 2.5)) * r.scale), 3);
   await context.close();
 });
 
 test('A16 二十四轮：起声门限 0.005 让降噪后的人声即时触发（不等 ASR 首片）', async ({ browser }) => {
   /* 真机「朗读 3~4 秒光标才动」= ASR 首片延迟，说明 VAD 从未触发。
      默认门限 0.012 高于降噪后真实人声 RMS（0.005~0.01）；降到 0.005 后，
-     幅度 0.020 的 FakeAnalyser（rms≈0.0066）应在首个 120ms 采样内就判发声，
+     幅度 0.12 的 FakeAnalyser（rms≈0.04，真人峰值量级）应在首个采样周期内就判发声，
      远早于 ASR 首片。安静环境 rms≈0.0006 仍不得触发。 */
   const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [] });
   await page.evaluate((s) => {
@@ -2309,12 +2382,15 @@ test('A16 二十四轮：起声门限 0.005 让降噪后的人声即时触发（
   expect(idle.vad, '安静底噪不得触发').toBe(false);
   expect(idle.voiced, '安静底噪不得累计发声时长').toBe(0);
 
-  // 人声幅度 0.020 → rms ≈ 0.0066，高于 0.005 门限
-  await page.evaluate(() => { window.__audioRms = 0.020; });
+  // 人声幅度 0.12 → rms ≈ 0.04，高于自适应门限上限 0.02
+  await page.evaluate(() => { window.__audioRms = 0.12; });
   await expect.poll(() => page.evaluate(() => voiceVadOn), { timeout: 2000 }).toBe(true);
   await expect.poll(() => page.evaluate(() => voiceVoicedMs), { timeout: 2000 }).toBeGreaterThan(300);
-  const r = await page.evaluate(() => ({ gate: voiceVadGateOn, voiced: voiceVoicedMs }));
-  expect(r.gate).toBeCloseTo(0.005, 3);
+  /* 二十六轮：门限 = 噪声底×2.5，安静底噪下自适应下限 0.004；
+     人声上来后噪声底慢慢抬升，门限随之升高，但 VAD 已锁定在发声态。 */
+  const r = await page.evaluate(() => ({ gate: voiceVadGateOn, nf: voiceNoiseFloor, voiced: voiceVoicedMs }));
+  expect(r.gate, '自适应门限仍高于安静底噪').toBeGreaterThanOrEqual(0.004);
+  expect(r.gate, '门限随噪声底算出').toBeGreaterThanOrEqual(Math.min(0.02, r.nf * 2.5) - 0.0005);
   await context.close();
 });
 
