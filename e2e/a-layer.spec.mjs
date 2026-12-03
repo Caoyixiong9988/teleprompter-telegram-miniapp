@@ -1816,12 +1816,22 @@ test('A13 十八轮：音频能量静音 900ms 即时停读，早于 ASR 的 7 �
   await expect.poll(() => page.evaluate(() => voiceFollowing && voiceAudioMeterReady), { timeout: 6000 }).toBe(true);
   await expect.poll(() => page.evaluate(() => voiceTargetProgress), { timeout: 8000 }).toBeGreaterThan(0);
 
-  // loudAt/文字时间都在 1.2 秒前（远小于 ASR 7 秒阈值），只有音频判停能解释此刻暂停
+  // loudAt/文字时间都在 1.2 秒前（远小于 ASR 7 秒阈值），只有音频判停能解释此刻暂停。
+  // ★ 2026-12-03 CI 回归：短稿 + ASR 返回全文时 voiceTargetProgress 会接近 1，
+  //   readHeadContentY 被设到几乎末尾，可能命中 voiceSilenceCheck 的「已读完」保护
+  //   (voiceProgressRatio >= 0.85 && readHeadContentY >= endY - 2 → return)，
+  //   playing 合法地保持 true，断言在 Linux runner 上偶发变红（Windows 字体度量不同侥幸通过）。
+  //   这里显式把三个相关状态钉在中段：目标 0.5 / 实际进度 0.4 / 光标在 90%，
+  //   既越过目标（不触发「还没追上」保护），又明确未完成（不触发「已读完」保护），
+  //   让本用例只检验「音频静音 → 停读」这一条路径，与字体/行高解耦。
   const r = await page.evaluate(() => {
     window.__audioRms = 0;
     voiceAudioLoudAt = Date.now() - 1200;
     voiceLastSpeechAt = Date.now() - 1200;
-    readHeadContentY = voiceTargetProgress * readEndContentY(); // 已追上目标，排除保护分支
+    voiceSpeakActive = false;                      // 排除「正在发声」分支
+    voiceTargetProgress = 0.5;                     // 目标在中段
+    voiceProgressRatio = 0.4;                      // 明确未完成，避开 >=0.85 完成保护
+    readHeadContentY = readEndContentY() * 0.9;    // 已越过目标，避开「还没追上」保护
     voiceSilenceCheck();
     return { playing: playing, audioReady: voiceAudioMeterReady };
   });
