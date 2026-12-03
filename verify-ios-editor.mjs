@@ -1234,7 +1234,7 @@ ev('setPlaying(false);');
   check('阅读点屏幕位置函数 readHeadScreenY + offset 反推函数 offsetForHead',
     /function readHeadScreenY\(\)/.test(html) && /function offsetForHead\(head\)/.test(html));
   check('loop 中 offset 由阅读点反推（不再与阅读点各自加 step 而恒等）',
-    /readHeadContentY \+= step;[\s\S]{0,200}offset = offsetForHead\(readHeadContentY\)/.test(html));
+    /readHeadContentY \+= step;[\s\S]{0,600}offset = offsetForHead\(readHeadContentY\)/.test(html));
   check('无 caret 且从头播时把阅读点锚到第一个词（不再停在 padding 里）',
     /else if \(!hadCaret\)[\s\S]{0,600}anchorReadHeadToToken\(0\)/.test(html));
   check('手动滚动同步阅读点（续播不闪回旧坐标）',

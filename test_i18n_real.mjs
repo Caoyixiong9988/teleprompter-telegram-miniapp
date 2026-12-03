@@ -876,7 +876,7 @@ const cloudVoice = (function () {
     // 云端静音阈值放宽（4s 切片不能被 2s 判停顿）+ 十八轮音频能量即时停读
     const silenceRelax = /Math\.max\(7000, VOICE_CLOUD_SLICE_MS \+ 3000\)/.test(src) &&
       /const noResultMs = voiceIsCloud\(\) \? 18000 : 6000;/.test(src) &&
-      /const audioSilent = cloud && voiceAudioMeterReady && \(now - voiceAudioLoudAt\) > VOICE_AUDIO_QUIET_MS/.test(src) &&
+      /const audioSilent = cloud && voiceMeterAlive && \(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS/.test(src) &&
       /if \(playing && \(audioSilent \|\| asrSilent\)\)/.test(src) &&
       /function startVoiceAudioMeter\(stream\)/.test(src) &&
       /function stopVoiceAudioMeter\(\)/.test(src);
@@ -919,7 +919,8 @@ const cloudTiming = (function () {
     // ② 停读位置：十九轮云端前瞻改为「滞后补偿 Δ + 距上批时间」，停读时归零；
     //    ≤6px 收尾仍在（降级路径贴锚点时无感收尾），但不再把光标拉回滞后锚点。
     const stopPosition = /const leadSec = isCloudFollow[\s\S]{0,220}VOICE_CLOUD_LAG_SEC/.test(src) &&
-      /Math\.abs\(wantY - readHeadContentY\) <= 6/.test(src) &&
+      // 二十二轮：只允许向前收尾，避免停读时把光标往回拉
+      /wantY >= readHeadContentY && wantY - readHeadContentY <= 6/.test(src) &&
       /voicePlanTargetY = null;/.test(src);
     // ③ 逐字不同步：局部模糊锚定 + 单调锚点下标；重复短语不再锚到全文第一次出现
     const fuzzyAnchor = /const from = cloud \? Math\.max\(0, Math\.min\(src\.length - 1, Math\.floor\(voiceCloudAnchorIdx\)\)\) : 0;/.test(src) &&
@@ -971,7 +972,8 @@ const round18 = (function () {
       /function stopVoiceAudioMeter\(\)/.test(src) &&
       /getByteTimeDomainData\(buf\)/.test(src) &&
       /const VOICE_AUDIO_QUIET_MS = 900;/.test(src) &&
-      /const audioSilent = cloud && voiceAudioMeterReady && \(now - voiceAudioLoudAt\) > VOICE_AUDIO_QUIET_MS;/.test(src) &&
+      /const VOICE_PAUSE_QUIET_MS = 2600;/.test(src) &&
+      /const audioSilent = cloud && voiceMeterAlive && \(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS;/.test(src) &&
       /if \(playing && \(audioSilent \|\| asrSilent\)\)/.test(src) &&
       /stopVoiceAudioMeter\(\); \/\/ 十八轮：释放音量监测的 AudioContext/.test(src) &&
       /startVoiceAudioMeter\(stream\); \/\/ 十八轮/.test(src);
@@ -1021,12 +1023,13 @@ const round20 = (function () {
   try {
     const src = html;
     const asrSrc = readFileSync(new URL('./shared/asr.js', import.meta.url), 'utf8');
-    // ① 速率基准：云端以用户设定播放速度为下限，不再被 ASR 估算/80px 上限压住
-    const rateFix = /const VOICE_CLOUD_RATE_MAX_PX = 260;/.test(src) &&
-      /const userRate = state\.speedUnit === 'px'/.test(src) &&
-      /const rate = voiceIsCloud\(\)\s*\?\s*Math\.max\(rate0, Math\.min\(VOICE_CLOUD_RATE_MAX_PX/.test(src) &&
-      /: rate0;/.test(src) &&
-      /const VOICE_CLOUD_LAG_SEC = 3\.0;/.test(src);
+    // ① 二十二轮：速率基准已改由【自然朗读语速】接管（见第 51 项）。
+    //    二十轮那套「以用户设定像素速度为下限」的逻辑已退役——正是它让短稿跑成 18 字/秒。
+    //    这里只守住降级路径的 Δ 补偿仍在，并确认用户像素速度不再参与云端速率。
+    const rateFix = /const VOICE_CLOUD_LAG_SEC = 3\.0;/.test(src) &&
+      !/const userRate = state\.speedUnit === 'px'/.test(src) &&
+      /const naturalRate = voiceIsCloud\(\) \? voiceNaturalRatePx\(vEnd\) : 0;/.test(src) &&
+      /const rate = voiceIsCloud\(\)\s*\n\s*\?\s*\(naturalRate > 0 \? naturalRate : rate0\)\s*\n\s*: rate0;/.test(src);
     // ② Δ 恒定 + 前瞻/停读窗口解耦：换气不再把补偿吐回滞后锚点
     const leadFix = /const VOICE_CLOUD_LOOKAHEAD_HOLD_MS = 2200;/.test(src) &&
       /const VOICE_CLOUD_MAX_LEAD_RATIO = 0\.35;/.test(src) &&
@@ -1082,7 +1085,8 @@ const round21 = (function () {
     // ④ 速度实测：锚点位移 / 锚点间发声时长（不是墙钟、不是用户设定值）
     const measured = /voiceMeasuredPxPerVs = voiceMeasuredPxPerVs > 0/.test(src) &&
       /const dPx = yNew - voiceAnchorY;/.test(src) &&
-      /const inst = Math\.max\(VOICE_MIN_PX, Math\.min\(VOICE_CLOUD_RATE_MAX_PX, dPx \/ dVoiced\)\);/.test(src) &&
+      /let inst = dPx \/ dVoiced;/.test(src) &&
+      /inst = Math\.max\(natural0 \* 0\.5, Math\.min\(natural0 \* 2, inst\)\);/.test(src) &&
       /voiceAnchorVoicedMs = atVoiced;/.test(src);
     // ⑤ 锚点时间轴取自「切片结束那一刻」，不能等转写回来再取
     const sliceClock = /voiceCloudPendingVoicedMs = voiceVoicedMs;/.test(src) &&
@@ -1095,14 +1099,58 @@ const round21 = (function () {
     //    「本会话 VAD 从未响过」，否则正常停顿后迟到的转写会伪造发声窗口（停不下来）
     const rescue = /let voiceVadEverOn = false;/.test(src) &&
       /voiceVadGateOn = Math\.max\(0\.005, voiceVadGateOn \* 0\.55\);/.test(src) &&
-      /!voiceVadEverOn && voiceVadEvidenceAt > 0/.test(src) &&
-      /!voiceVadOn && !voiceVadEverOn/.test(src);
+      // 二十二轮：evidence 窗口不再要求「VAD 从未响过」——VAD 偶尔漏检（音量变小、
+      // 距离变远）时若继续关闭它，光标会冻住 5~6 秒等下一片 ASR，然后猛追一段。
+      /const evidence = voiceVadEvidenceAt > 0 && \(now - voiceVadEvidenceAt\) < 900;/.test(src) &&
+      /if \(voiceIsCloud\(\) && voiceMeterAlive && !voiceVadOn\)\{/.test(src) &&
+      /if \(!voiceVadEverOn\)\{/.test(src);
     return vad && onset && model && measured && sliceClock && fallback && rescue;
   } catch (e) { return false; }
 })();
 console.log('50) 真机第二十一轮(发声驱动VAD/开口才启动/实测语速/停读冻结/降级保留):', round21 ? '✅' : '❌');
 
+/* 51) 2026-12-03 真机第二十二轮：五条反馈拆成五个可回归的契约。
+   真机现象：② 光标按自己的速度飞快走，不跟朗读；③ 停读位置差得多；
+   ④ 停读后反而往后飞快跑；⑤ 连续朗读却停五六秒再猛冲。
+   根因分别是：速率取界面像素值（短稿≈18 字/秒）/ 外推无上限 / 锚点与阅读头可回退 /
+   900ms 就退出播放态导致换气即断。 */
+const round22 = (function () {
+  try {
+    const src = html;
+    // ① 自然语速：按讲稿内容判语言，几何换算每字垂直像素；实测只 ±35% 微调
+    const natural = /const VOICE_CPS_CJK = 3\.4;/.test(src) &&
+      /const VOICE_CPS_LATIN = 12\.5;/.test(src) &&
+      /const VOICE_RATE_ADJ_MIN = 0\.75;/.test(src) &&
+      /const VOICE_RATE_ADJ_MAX = 1\.35;/.test(src) &&
+      /function voiceNaturalRatePx\(vEnd\)\{/.test(src) &&
+      /return cps \* \(vEnd \/ n\);/.test(src) &&
+      /rate = Math\.max\(natural \* VOICE_RATE_ADJ_MIN,\s*\n\s*Math\.min\(natural \* VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs\)\);/.test(src);
+    // ② 界面像素速度不再参与云端速率
+    const noPxBase = !/const userRate = state\.speedUnit === 'px'/.test(src) &&
+      /const rate = voiceIsCloud\(\)\s*\n\s*\?\s*\(naturalRate > 0 \? naturalRate : rate0\)/.test(src);
+    // ③ 三处「只前进」栅栏：目标 / 锚点 / 阅读头水位
+    const monotonic = /if \(targetY < voiceVadTargetY\) targetY = voiceVadTargetY;/.test(src) &&
+      /voiceVadTargetY = targetY;/.test(src) &&
+      /voiceAnchorY = Math\.max\(voiceAnchorY, yNew\);/.test(src) &&
+      /if \(readHeadContentY < voiceHeadFloor\) readHeadContentY = voiceHeadFloor;/.test(src) &&
+      /else voiceHeadFloor = readHeadContentY;/.test(src) &&
+      /wantY >= readHeadContentY && wantY - readHeadContentY <= 6/.test(src);
+    // ④ 停读 ≠ 暂停：900ms 冻结光标，2.6s 才退出播放
+    const splitSilence = /const VOICE_AUDIO_QUIET_MS = 900;/.test(src) &&
+      /const VOICE_PAUSE_QUIET_MS = 2600;/.test(src) &&
+      /const audioSilent = cloud && voiceMeterAlive && \(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS/.test(src) &&
+      /if \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\) return 0;/.test(src);
+    // ⑤ 欠账大不加速追；证据窗口不再被「VAD 曾响过」永久关闭
+    const smoothCatch = /const VOICE_VAD_CATCHUP = 1\.15;/.test(src) &&
+      /const mul = \(speaking && gap <= rate \* 2\) \? VOICE_VAD_CATCHUP : 1\.0;/.test(src) &&
+      /const evidence = voiceVadEvidenceAt > 0 && \(now - voiceVadEvidenceAt\) < 900;/.test(src) &&
+      !/const evidence = !voiceVadEverOn && voiceVadEvidenceAt > 0/.test(src);
+    return natural && noPxBase && monotonic && splitSilence && smoothCatch;
+  } catch (e) { return false; }
+})();
+console.log('51) 真机第二十二轮(自然语速/只前进栅栏/停读与暂停分离/不加速追):', round22 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21;
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

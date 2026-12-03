@@ -4563,6 +4563,12 @@ let voiceAudioCtx = null, voiceAudioAnalyser = null, voiceAudioMeterTimer = null
 let voiceAudioMeterReady = false;  // 读到过有效人声 → 才允许用音频判定停读
 let voiceAudioLoudAt = 0;          // 最近一次检测到人声的时刻
 const VOICE_AUDIO_QUIET_MS = 900;  // 音频静音多久判停读（远快于 ASR 的 7 秒）
+/* ★ 二十二轮：把「光标停住」和「退出播放态」拆成两个阈值。
+   旧版两者都用 900ms：用户读中文时每句之间换气 1~1.5 秒是常态，于是光标刚停就被
+   setPlaying(false) 关掉播放态；下一次新文字要等 ASR 4 秒后才到，这 4 秒里 loop
+   整块不执行 → 真机看到「连续朗读但光标在某个位置停五六秒，然后突然飞快动起来」。
+   现在：900ms 只让光标冻结（人声一起就继续），2.6 秒仍无任何声音才真正退出播放。 */
+const VOICE_PAUSE_QUIET_MS = 2600;
 /* ★ 2026-12-03 真机第二十一轮：把「时钟驱动」换成「发声驱动」。
    真机实测两个现象：① 点完按钮后光标按 110 像素/秒自己起跑，与人何时开口无关；
    ② 全程匀速，停顿时不跟手，与用户朗读速度差距大。
@@ -4582,7 +4588,20 @@ const VOICE_AUDIO_QUIET_MS = 900;  // 音频静音多久判停读（远快于 AS
 const VOICE_VAD_ON_RMS = 0.012;   // 起声门限（与十八轮真机验证过的电平阈值一致）
 const VOICE_VAD_OFF_RMS = 0.008;  // 保持门限：滞回，避免字间掉电平被判成停顿
 const VOICE_VAD_HOLD_MS = 320;    // 停声后仍朝「已冻结目标」收敛的窗口（保证落在停读处）
-const VOICE_VAD_CATCHUP = 1.6;    // 追赶锚点时的最大倍率（不改变匀速手感，只补欠账）
+const VOICE_VAD_CATCHUP = 1.15;   // 追赶锚点的倍率：只轻轻补欠账，绝不「飞过去」
+/* ★ 2026-12-03 真机第二十二轮：语速基准改成「正常朗读语速」（按字符几何换算），
+   彻底不用界面上的「像素/秒」。
+   证据：本轮录屏 67 字 / 6 行，界面速度 110 像素/秒 ≈ 每字 6px → 18 字/秒，
+   是正常朗读的 5 倍以上 —— 用户原话「移动得非常快」。
+   正常语速实测数据（中文）：日常口语 2.5~5 字/秒；讲课/演讲 2.5~3.3 字/秒
+   （150~200 字/分）；朗读 4.2~4.5 字/秒（央视 250~270 字/分）。
+   提词器是对着镜头讲话，取 3.4 字/秒（≈204 字/分）：比播音慢一点、比朗诵快，
+   多数人读散文/口播稿就是这个节奏。实测语速只允许在自然语速的 ±35% 内微调，
+   避免 ASR 批次噪声（某片多识别半句、发声时长又偏短）把速度顶飞。 */
+const VOICE_CPS_CJK = 3.4;        // 中日文：字/秒
+const VOICE_CPS_LATIN = 12.5;     // 拉丁/西里尔：字符/秒（≈2.4 词/秒，145 wpm）
+const VOICE_RATE_ADJ_MIN = 0.75;  // 实测语速下限（相对自然语速）
+const VOICE_RATE_ADJ_MAX = 1.35;  // 实测语速上限
 /* 外推上限（秒）：锚点只到「上一片音频结束」，之后靠发声时长外推。正常切片 4s +
    推理往返 2~3s，跨两个锚点的发声时长不超过 ~7s。超过这个量说明【锚点没更新】
    （用户在脱稿发挥 / ASR 一直匹配不上 / 服务失败）——此时必须停住等重新锚定，
@@ -4596,7 +4615,15 @@ let voiceMeterLastAt = 0;         // 上一次电平采样时刻（用于累计 
 let voiceAnchorY = 0;             // 最新 ASR 锚点在内容坐标里的位置（px）
 let voiceAnchorVoicedMs = 0;      // 该锚点对应音频结束时的累计发声时长
 let voiceAnchorCount = 0;         // 本会话已生效的锚点数
-let voiceMeasuredPxPerVs = 0;     // 实测语速：px / 发声秒（0 = 尚未测出，用设定速度当前验）
+let voiceMeasuredPxPerVs = 0;     // 实测语速：px / 发声秒（0 = 尚未测出，用自然语速当前验）
+/* ★ 二十二轮：两条「只前进」的栅栏。
+   - voiceVadTargetY：发声模型算出的目标位置只增不减。锚点被 ASR 噪声定位到前面时，
+     目标不回退，否则会凭空产生一段「往后跑」的需求。
+   - voiceHeadFloor：本会话阅读头到达过的最大位置。任何一条赋值路径漏掉方向检查
+     （停读收尾拉回、视口高度变化重算 offset、锚点回退）都会在这里被拦住。
+     真机第 4 条「不读了他反而往后飞快移动」就是这类回退造成的。 */
+let voiceVadTargetY = 0;
+let voiceHeadFloor = 0;
 /* 电平门限的「设备增益兜底」。
    0.012 是在一台 iPhone 上验证过的门限，但不同机型/保护壳/系统增益会差几倍：
    若门限偏高，VAD 永不触发 → 光标一个字都不动（比"跟着走但偏慢"严重得多）。
@@ -4773,6 +4800,7 @@ function seekByProgress(ratio){
   const max = maxOffset();
   offset = clampOffset((Number.isFinite(ratio) ? ratio : 0) * max);
   readHeadContentY = offset + readHeadScreenY();
+  voiceHeadFloor = readHeadContentY; // 二十二轮：拖进度条 = 新起点，水位重置
   lastTs = null;
   readCounted = false;
   reachedEnd = false;
@@ -4788,6 +4816,7 @@ function hideReadMark(){
 function resetReadHighlight(){
   hideReadMark();
   readHeadContentY = 0;
+  voiceHeadFloor = 0; // 二十二轮：内容换过，语音跟随的水位一并归零
   readTokensDirty = true;
   readTokensText = '';
   readTokens = null;
@@ -5392,6 +5421,7 @@ function seekAtClientY(clientY, clientX){
   // 阅读头锚点同步设为 headAt，于是高亮正好命中它——两者口径一致。
   offset = clampOffset(headAt - viewport.clientHeight * READ_HEAD_RATIO);
   readHeadContentY = headAt;
+  voiceHeadFloor = headAt; // 二十二轮：显式定位即新起点，水位跟着走
   readCounted = false;
   reachedEnd = false; // 显式定位后不再是"自然读完"，避免下次 ▶ 被误判回开头
   if (playing){
@@ -5479,18 +5509,16 @@ function loop(ts){
         const nowMs = Date.now();
         const safeDt = Math.min(0.1, Math.max(0, dt));
         const rate0 = voiceRatePx > 0 ? voiceRatePx : voiceDefaultRatePx(vEnd);
-        /* ★ 二十轮真机（仍落后三秒）：云端巡游速率改以【用户设定的播放速度】为下限。
-           voiceRatePx 由「识别文字增量 / 结果到达间隔」估算，分母混入 Whisper 推理+往返
-           （首片只 1.2s 音频却除以 ~4s 墙钟），voiceDefaultRatePx 又硬上限 80px/s；
-           真机用户设 110 像素/秒，光标却按 ~44px/s 走 → 速度差 2.5 倍，落后线性累积，
-           且 Δ×rate 的补偿量被同比稀释。用户设定速度是唯一已知可信基准；
-           ASR 估算仅在高于用户速度时保留（快速朗读者），上限 260px/s 防跑飞。
-           本地 Web Speech 完全不变（rate === rate0）。 */
-        const userRate = state.speedUnit === 'px'
-          ? state.speedPx
-          : (state.speedCpm / 60) * measureCharWidth(state.fontSize);
+        /* ★ 二十二轮：云端一律用【自然朗读语速】（按讲稿排版几何换算），
+           不再拿界面上的「像素/秒」当基准。
+           二十轮曾把 state.speedPx 当唯一可信基准，但那个数字是手动滚动的速度，
+           与「读多快」无关：本轮真机 67 字/6 行 + 110px/s ≈ 18 字/秒，快 5 倍，
+           表现就是「光标按它自己的速度飞，不跟我的朗读」。
+           这条 rate 现在只服务「读不到电平」的降级路径与预滚；有声驱动的
+           跟随段在 voiceVadStep 里还会再夹一次 ±35%。本地 Web Speech 不变。 */
+        const naturalRate = voiceIsCloud() ? voiceNaturalRatePx(vEnd) : 0;
         const rate = voiceIsCloud()
-          ? Math.max(rate0, Math.min(VOICE_CLOUD_RATE_MAX_PX, Math.max(VOICE_MIN_PX, userRate * (remoteSpeedMul || 1))))
+          ? (naturalRate > 0 ? naturalRate : rate0)
           : rate0;
         /* ★ 二十一轮：云端 + 电平可用 → 走发声驱动模型（见 voiceVadStep）。
            旧分支（预滚定时器 / Δ 补偿 / 用户设定速度巡航）保留给
@@ -5614,6 +5642,15 @@ function loop(ts){
       if (bg) step = Math.max(step, bg.nextTop - readHeadContentY); // 一步跨完空白带
     }
     readHeadContentY += step;                    // 阅读点先在内容坐标里前进（可越过 max）
+    /* ★ 二十二轮：语音跟随期间阅读头「只前进」的全局栅栏。
+       前面各分支虽然都做了方向检查，但赋值路径太多（停读收尾 / 锚点回退 / 视口高度
+       变化导致 offset 重算 / 末尾钳制），漏一条真机就表现为「突然往后飞快跑」。
+       这里用一条会话级水位兜底：本会话到达过的最大位置只增不减。
+       重播 / 重新定位由 seek 与 resetReadHighlight 把水位清零。 */
+    if (voiceFollowing){
+      if (readHeadContentY < voiceHeadFloor) readHeadContentY = voiceHeadFloor;
+      else voiceHeadFloor = readHeadContentY;
+    }
     offset = offsetForHead(readHeadContentY);    // 文稿位移由阅读点反推：高亮恒在视口 20% 处
     const endY = readEndContentY();
     // 读完条件：锚点扫过最后一个词（有词缓存）；无缓存则退回文稿到底
@@ -5827,6 +5864,19 @@ function voiceDefaultRatePx(vEnd){
   const perChar = vEnd / Math.max(1, srcLen); // 平均每归一化字符占的内容像素
   return Math.max(6, Math.min(80, voiceDefaultCps() * perChar));
 }
+/* ★ 二十二轮：自然朗读语速 → 内容 px/秒。
+   每字垂直像素 = 全文内容高 ÷ 全文有效字符数（排版变了速度自动跟着变）；
+   旧版用 state.speedPx 这个与排版无关的裸像素值，短稿小字号下就成了 18 字/秒。
+   语言按【讲稿内容】判定（界面语言可能是英文而稿子是中文，十五轮踩过）。 */
+function voiceNaturalRatePx(vEnd){
+  const n = voiceNorm(getActiveContent()).length;
+  if (!(vEnd > 0) || !(n > 0)) return 0;
+  const s = String(getActiveContent() || '').slice(0, 400);
+  const cjk = (s.match(/[一-鿿぀-ヿ]/g) || []).length;
+  const latin = (s.match(/[A-Za-zЀ-ӿ]/g) || []).length;
+  const cps = (cjk > 0 && cjk >= latin) ? VOICE_CPS_CJK : VOICE_CPS_LATIN;
+  return cps * (vEnd / n);
+}
 /* 2026-12-02 十四轮：语音模式阅读头的线性收敛步进。
    旧版每帧用「剩余距离 / 收敛时间」定速 = 指数逼近（越近越慢）：读到最后一句后光标
    冻结在距末尾十几像素处，完成条件 head >= endY 永远不成立 → 不弹完成卡。
@@ -5842,28 +5892,37 @@ let voicePlanTargetY = null, voicePlanSpeed = 0;
    所以「一开口就动」，而不是等定时器或等 ASR。 */
 function voiceVadStep(dt, vEnd){
   const now = Date.now();
-  const priorRate = state.speedUnit === 'px'
-    ? state.speedPx
-    : (state.speedCpm / 60) * measureCharWidth(state.fontSize);
-  const prior = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, priorRate * (remoteSpeedMul || 1)));
-  const rate = Math.max(VOICE_MIN_PX,
-    Math.min(VOICE_CLOUD_RATE_MAX_PX, voiceMeasuredPxPerVs > 0 ? voiceMeasuredPxPerVs : prior));
+  const natural = voiceNaturalRatePx(vEnd);
+  let rate = natural > 0 ? natural : voiceDefaultRatePx(vEnd);
+  /* ★ 二十二轮：实测语速只做 ±35% 微调，不再直接当速率、不再允许 260px/s。
+     上一版把 `dPx / dVoiced` 原样当速度，而 dVoiced 是「发声累计时长的差」——某片
+     VAD 只认到一半、文字却整段识别出来，比值就能翻两三倍；上限 260px/s 又等于放行，
+     真机于是「飞快」。现在有自然语速这个锚，实测只在它附近微调。 */
+  if (voiceMeasuredPxPerVs > 0 && natural > 0){
+    rate = Math.max(natural * VOICE_RATE_ADJ_MIN,
+      Math.min(natural * VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs));
+  }
   const voicedSec = Math.min(VOICE_CLOUD_EXTRAP_MAX_SEC,
     Math.max(0, voiceVoicedMs - voiceAnchorVoicedMs) / 1000);
   const baseY = voiceAnchorCount > 0 ? voiceAnchorY : 0;
   let targetY = baseY + voicedSec * rate;
   /* 安全网：① 相对最新锚点的领先量不超过全文 35%（ASR 长时间不回来也不跑飞）；
-     ② 绝不越过文末（越界会立刻触发完成卡）。 */
+     ② 绝不越过文末（越界会立刻触发完成卡）；③ ★ 目标只增不减。 */
   targetY = Math.min(vEnd, targetY, baseY + vEnd * VOICE_CLOUD_MAX_LEAD_RATIO);
+  if (targetY < voiceVadTargetY) targetY = voiceVadTargetY;
+  voiceVadTargetY = targetY;
   const sinceLoud = voiceAudioLoudAt > 0 ? (now - voiceAudioLoudAt) : Infinity;
-  const evidence = !voiceVadEverOn && voiceVadEvidenceAt > 0 && (now - voiceVadEvidenceAt) < 900;
+  const evidence = voiceVadEvidenceAt > 0 && (now - voiceVadEvidenceAt) < 900;
   const speaking = voiceVadOn || evidence || (voiceVadOffAt > 0 && now - voiceVadOffAt < VOICE_VAD_HOLD_MS);
   /* 静音：目标已经冻结，此刻只允许「收敛到冻结目标」这一种运动；
      超过停读阈值立即归零。旧版在这里仍按 rate 推进，就是「停顿处不跟手」的根因。 */
   if (!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS) return 0;
   const gap = targetY - readHeadContentY;
   if (gap <= 0.5) return 0;
-  const mul = speaking ? VOICE_VAD_CATCHUP : 1.0;
+  /* ★ 二十二轮：欠账大（超过约 2 行）时不加速追。
+     上一版无论欠多少都用 1.6 倍，锚点隔 5~6 秒才更新时就会「停一阵 → 突然飞一段」；
+     用户能接受慢一点补齐，不能接受忽快忽慢。 */
+  const mul = (speaking && gap <= rate * 2) ? VOICE_VAD_CATCHUP : 1.0;
   return Math.min(gap, rate * mul * Math.max(0, Math.min(0.1, dt)));
 }
 function voiceStepToward(targetY, rate0, dt, sec, mul){
@@ -6181,18 +6240,25 @@ function voiceOnResult(res){
     // ★ 二十一轮：只在【读不到电平】的降级路径这样做。电平可用时发声与否由 VAD 判定，
     //   再用「文字到达」续命会把静音期也算成发声，停顿处就不敢停。
     if (voiceIsCloud() && !voiceMeterAlive) voiceAudioLoudAt = now;
-    /* ★ 二十一轮增益兜底：ASR 明确「文字变了」= 确实有人在说话，而 VAD 没响
-       → 这台设备的麦克风增益低于 0.012 门限。逐级下调门限并给一个发声窗口，
-       否则表现是「光标一个字都不动」（比偏慢严重得多）。正常设备不会进入这条分支。
-       只在「本会话 VAD 从未响过」时启用 —— 否则用户正常停顿后，迟到的转写也会
-       伪造 900ms 发声窗口，变成「停下来了又往前溜一段」，正是本轮要修的病。 */
-    if (voiceIsCloud() && voiceMeterAlive && !voiceVadOn && !voiceVadEverOn){
-      voiceVadAsrMiss++;
+    /* ★ 二十二轮：VAD 漏检的续命窗口放宽到「任何时候」。
+       ASR 明确「文字变了」= 刚才确实有人说话，这是比电平更可靠的证据（电平会被
+       距离、保护壳、系统增益压低）。旧版把这条限定成「本会话 VAD 从未响过」，
+       结果一旦 VAD 触发过一次，后面用户嗓门变小/侧过头，电平掉到门限下就再没有
+       任何东西推动 `voiceVoicedMs` → 光标冻住 5~6 秒等下一片 ASR，然后猛追一段
+       （真机第 5 条反馈）。
+       为什么不会误伤停读：`changed` 只在识别文字真的变长时才成立，用户停下来后
+       ASR 不会再有新文字（重复结果被 voiceLastNorm 去重），窗口 900ms 后自然失效。 */
+    if (voiceIsCloud() && voiceMeterAlive && !voiceVadOn){
       voiceVadEvidenceAt = now;
-      if (voiceVadAsrMiss >= 2 && voiceVadGateOn > 0.005){
-        voiceVadGateOn = Math.max(0.005, voiceVadGateOn * 0.55);
-        voiceVadGateOff = Math.max(0.003, voiceVadGateOn * 0.65);
-        voiceVadAsrMiss = 0;
+      /* 门限下调仍只在「VAD 从未响过」时做：那是真的增益偏低，需要永久降门限；
+         若 VAD 响过，这里只是临时续命，不动门限，避免正常设备被越降越灵敏。 */
+      if (!voiceVadEverOn){
+        voiceVadAsrMiss++;
+        if (voiceVadAsrMiss >= 2 && voiceVadGateOn > 0.005){
+          voiceVadGateOn = Math.max(0.005, voiceVadGateOn * 0.55);
+          voiceVadGateOff = Math.max(0.003, voiceVadGateOn * 0.65);
+          voiceVadAsrMiss = 0;
+        }
       }
     }
   }
@@ -6223,28 +6289,40 @@ function voiceOnResult(res){
       const atVoiced = Number.isFinite(atV) && atV > 0 ? atV : voiceVoicedMs;
       const yNew = Math.min(1, loc.progress) * endY0;
       if (endY0 > 0 && (voiceAnchorCount === 0 || atVoiced > voiceAnchorVoicedMs + 150)){
+        const natural0 = voiceNaturalRatePx(endY0);
         if (voiceAnchorCount > 0){
           const dVoiced = (atVoiced - voiceAnchorVoicedMs) / 1000;
           const dPx = yNew - voiceAnchorY;
           if (dVoiced >= 0.6 && dPx > 0){
-            const inst = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, dPx / dVoiced));
+            /* ★ 二十二轮：实测值先夹在自然语速的 0.5~2 倍内。
+               批处理 ASR 的 dVoiced 是「VAD 认可的发声时长」，某片只认到一半、
+               文字却整段识别出来时，比值会翻两三倍；直接喂给速率就是「飞快」。 */
+            let inst = dPx / dVoiced;
+            if (natural0 > 0){
+              inst = Math.max(natural0 * 0.5, Math.min(natural0 * 2, inst));
+            } else {
+              inst = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, inst));
+            }
             voiceMeasuredPxPerVs = voiceMeasuredPxPerVs > 0
               ? voiceMeasuredPxPerVs * 0.45 + inst * 0.55
               : inst;
           }
         } else {
-          // 首锚点：直接用「已读位移 / 已发声时长」定初值，半权与设定速度混合，
-          // 避免 1.2 秒短片的噪声把语速带偏。
+          // 首锚点：用「已读位移 / 已发声时长」定初值，与自然语速半权混合，
+          // 避免 1.2 秒短片的噪声把语速带偏（旧版混的是界面设定速度，短稿下偏快几倍）。
           const dVoiced = atVoiced / 1000;
           if (dVoiced >= 0.6 && yNew > 0){
-            const inst = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, yNew / dVoiced));
-            const userRate = state.speedUnit === 'px'
-              ? state.speedPx
-              : (state.speedCpm / 60) * measureCharWidth(state.fontSize);
-            voiceMeasuredPxPerVs = inst * 0.5 + userRate * 0.5;
+            let inst = yNew / dVoiced;
+            const prior = natural0 > 0 ? natural0 : voiceDefaultRatePx(endY0);
+            inst = Math.max(prior * 0.5, Math.min(prior * 2, inst));
+            voiceMeasuredPxPerVs = inst * 0.5 + prior * 0.5;
           }
         }
-        voiceAnchorY = yNew;
+        /* ★ 二十二轮：锚点位置只增不减。
+           重复句/同义句可能把 progress 定位到前面，旧版直接赋值 → 目标回退 →
+           真机「不读了他反倒往后飞快跑」。位置不动、只推进发声时刻即可：
+           外推仍会继续，只是不会往回。 */
+        voiceAnchorY = Math.max(voiceAnchorY, yNew);
         voiceAnchorVoicedMs = atVoiced;
         voiceAnchorCount++;
       }
@@ -6369,7 +6447,10 @@ function voiceSilenceCheck(){
      两个信号取【先到者】：文字先到用文字，音量先静音用音量——任一都更快。 */
   const cloud = voiceIsCloud();
   const asrSilenceMs = cloud ? Math.max(7000, VOICE_CLOUD_SLICE_MS + 3000) : VOICE_SILENCE_VOICE_MS;
-  const audioSilent = cloud && voiceAudioMeterReady && (now - voiceAudioLoudAt) > VOICE_AUDIO_QUIET_MS;
+  /* ★ 二十二轮：判「退出播放」用 2.6 秒，不用 900ms。
+     900ms 只负责让光标停住（voiceVadStep 里 return 0），播放态继续挂着，
+     人声一回来当帧就能继续，不必等 ASR 批次到达。 */
+  const audioSilent = cloud && voiceMeterAlive && (now - voiceAudioLoudAt) > VOICE_PAUSE_QUIET_MS;
   const asrSilent = (now - voiceLastSpeechAt) > asrSilenceMs;
   const silenceMs = asrSilenceMs;
   const vadMode = cloud && voiceMeterAlive;
@@ -6387,7 +6468,10 @@ function voiceSilenceCheck(){
        保留此段：仅当光标恰好贴着锚点（如 meterReady=false 的降级路径）时做无感收尾。 */
     if (voiceIsCloud() && voiceTargetProgress > 0 && endY > 0){
       const wantY = Math.min(endY, voiceTargetProgress * endY);
-      if (Math.abs(wantY - readHeadContentY) <= 6){
+      /* ★ 二十二轮：只允许【向前】收尾。旧版用 Math.abs(差值)<=6，锚点比光标靠前时
+         也会把光标往回拉 6px —— 单看很小，但配合下面 vadMode 的 40px 钉位，
+         真机上就是「停读后光标往回跳一下」。 */
+      if (wantY >= readHeadContentY && wantY - readHeadContentY <= 6){
         readHeadContentY = wantY;
         voicePlanTargetY = null;
         offset = offsetForHead(readHeadContentY);
@@ -6499,7 +6583,10 @@ function startVoiceAudioMeter(stream){
            静音不累计 → loop 里的目标位置不再随墙钟增长，停顿处自然冻结；
            同时它也是实测语速的分母，换气/思考不会把语速算低。
            兜底：VAD 因增益偏低没响、但 ASR 刚证明说过话 → 这 900ms 也计入发声。 */
-        const evidence = !voiceVadEverOn && voiceVadEvidenceAt > 0 && (t - voiceVadEvidenceAt) < 900;
+        /* ★ 二十二轮：证据窗口不再限定「VAD 从未响过」。
+           理由与 voiceOnResult 里同处一致：VAD 会因音量变小而漏检，而 ASR 的新文字
+           是确凿的「刚说过话」证据。窗口 900ms 后自然失效，停读时不会拖尾。 */
+        const evidence = voiceVadEvidenceAt > 0 && (t - voiceVadEvidenceAt) < 900;
         if (voiceVadOn || evidence) voiceVoicedMs += dtMs;
       } catch (e){ /* 读失败：保持上一状态，靠 lookback 兜底 */ }
     }, 120);
@@ -6687,6 +6774,7 @@ async function startCloudVoice(session){
   voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceCloudPendingVoicedMs = 0;
+  voiceVadTargetY = 0; voiceHeadFloor = 0;
   startVoiceAudioMeter(stream); // 十八轮：实时音量 → 即时停读（失败自动降级）
 
   // 选一个 WKWebView 支持的 mime（Safari 系通常只支持 audio/mp4）；没有就走 PCM/WAV
@@ -6861,6 +6949,7 @@ function startVoiceFollow(){
   voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceCloudPendingVoicedMs = 0;
+  voiceVadTargetY = 0; voiceHeadFloor = 0;
   voicePlanTargetY = null;
   voicePlanSpeed = 0;
   const tip = document.getElementById('voiceTip');
