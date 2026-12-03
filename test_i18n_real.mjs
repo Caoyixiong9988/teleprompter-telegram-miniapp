@@ -1117,11 +1117,11 @@ console.log('50) 真机第二十一轮(发声驱动VAD/开口才启动/实测语
 const round22 = (function () {
   try {
     const src = html;
-    // ① 自然语速：按讲稿内容判语言，几何换算每字垂直像素；实测只 ±35% 微调
-    const natural = /const VOICE_CPS_CJK = 3\.4;/.test(src) &&
+    // ① 自然语速：按讲稿内容判语言，几何换算每字垂直像素；实测只小幅微调
+    const natural = /const VOICE_CPS_CJK = 4\.0;/.test(src) &&
       /const VOICE_CPS_LATIN = 12\.5;/.test(src) &&
-      /const VOICE_RATE_ADJ_MIN = 0\.75;/.test(src) &&
-      /const VOICE_RATE_ADJ_MAX = 1\.35;/.test(src) &&
+      /const VOICE_RATE_ADJ_MIN = 0\.9;/.test(src) &&
+      /const VOICE_RATE_ADJ_MAX = 1\.25;/.test(src) &&
       /function voiceNaturalRatePx\(vEnd\)\{/.test(src) &&
       /return cps \* \(vEnd \/ n\);/.test(src) &&
       /rate = Math\.max\(natural \* VOICE_RATE_ADJ_MIN,\s*\n\s*Math\.min\(natural \* VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs\)\);/.test(src);
@@ -1148,7 +1148,7 @@ const round22 = (function () {
     return natural && noPxBase && monotonic && splitSilence && smoothCatch;
   } catch (e) { return false; }
 })();
-console.log('51) 真机第二十二轮(自然语速/只前进栅栏/停读与暂停分离/不加速追):', round22 ? '\u2705' : '\u274c');
+console.log('51) 真机第二十二~二十三轮(自然语速4.0字/秒/只前进栅栏/停读与暂停分离/不加速追):', round22 ? '\u2705' : '\u274c');
 
 
 const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22;

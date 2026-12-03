@@ -1922,9 +1922,9 @@ test('A14 十九轮：批间隔中音频能量维持前瞻，静音后即时停�
    ② 第二三次突然中断、弹回「开启语音跟随」菜单：单片 429 被当成会话失败
    新增替身选项 asrFailTimes（前 N 片 429）/ asrHardFail（403 验签失败）。 */
 test('A15 二十轮→二十二轮：读不到电平的降级路径按自然朗读语速巡航（前 1.5 秒不推进）', async ({ browser }) => {
-  /* 二十二轮语义：云端速率一律取【自然朗读语速】= 3.4 字/秒 × 每字垂直像素，
-     不再用界面上那个「像素/秒」。理由见真机反馈：67 字/6 行的稿子设 110px/s
-     ≈ 18 字/秒，快 5 倍，光标像自己飞。
+  /* 二十二轮语义 + 二十三轮校准：云端速率一律取【自然朗读语速】= 4.0 字/秒
+     × 每字垂直像素，不再用界面上那个「像素/秒」。旧反馈是 67 字/6 行的稿子设
+     110px/s ≈ 18 字/秒，快 5 倍；新反馈是 3.4 字/秒偏低，故抬到 240 字/分。
      这里守住两件事：① 电平待定 1.5s 内未开口绝不推进；② 待定结束后回退墙钟模型，
      速率是自然语速，而不是界面像素速度。 */
   const { context, page } = await bootCloudScript(browser, {
@@ -2090,10 +2090,11 @@ test('A16 二十一轮：停声后冻结在停读位置，不再按墙钟匀速�
   await context.close();
 });
 
-test('A16 二十二轮：实测语速只在自然语速 ±35% 内生效，不会把光标带飞', async ({ browser }) => {
+test('A16 二十三轮：实测语速只在自然语速 0.9~1.25 倍内生效，不偏慢也不带飞', async ({ browser }) => {
   /* 二十一轮让「锚点位移 / 发声时长」直接当速率，上限 260px/s。真机上 ASR 批次噪声
      （某片只认到一半发声、文字却整段识别出来）能把比值顶到两三倍，表现就是「飞快」。
-     二十二轮把实测值夹在自然语速的 0.75~1.35 倍之间，这里钉住这条。 */
+     二十二轮把实测值夹在自然语速附近；二十三轮把窗口收成 0.9~1.25 倍：
+     上限继续防飞，下限抬到正常讲述速度，修「光标慢、跟不上」。 */
   const { context, page } = await bootCloudScript(browser, { asrTexts: [] });
   const r = await page.evaluate(() => {
     const endY = readEndContentY() || Math.max(600, scrollText.offsetHeight || 0);
@@ -2101,13 +2102,13 @@ test('A16 二十二轮：实测语速只在自然语速 ±35% 内生效，不会
     voiceVadOn = true; voiceAudioLoudAt = Date.now(); voiceVadOffAt = 0;
     const natural = voiceNaturalRatePx(endY);
 
-    // ① 实测 = 1.3 × 自然 → 应基本按 1.3× 走（不是界面 20px/s，更不是 150px/s）
+    // ① 实测 = 1.2 × 自然（在 0.9~1.25 窗口内）→ 按 1.2× 走
     voiceAnchorCount = 2; voiceAnchorY = endY * 0.3; voiceAnchorVoicedMs = 2000;
-    voiceVoicedMs = 3000; voiceMeasuredPxPerVs = natural * 1.3;
+    voiceVoicedMs = 3000; voiceMeasuredPxPerVs = natural * 1.2;
     readHeadContentY = endY * 0.3; voiceVadTargetY = 0;
     const fast = voiceVadStep(0.1, endY);
 
-    // ② 实测 = 5 × 自然（离谱）→ 必须被夹回 1.35×
+    // ② 实测 = 5 × 自然（离谱）→ 必须被夹回 1.25×
     voiceMeasuredPxPerVs = natural * 5;
     voiceAnchorY = readHeadContentY; voiceAnchorVoicedMs = 3000; voiceVoicedMs = 4000;
     voiceVadTargetY = 0;
@@ -2116,12 +2117,13 @@ test('A16 二十二轮：实测语速只在自然语速 ±35% 内生效，不会
     return { natural: natural, fast: fast, clamped: clamped };
   });
   expect(r.natural).toBeGreaterThan(0);
-  // 每帧位移 / 自然语速：正常应 ≈ 1.3×1.15×0.1 = 0.15；若夹紧失效，5× 会是 0.575
+  // 每帧位移 / 自然语速：窗口内 1.2× 应 ≈ 1.2×1.15×0.1 = 0.138；
+  // 离谱 5× 被夹回 1.25× 后应 ≈ 1.25×1.15×0.1 = 0.144，若夹紧失效会是 0.575。
   const f = r.fast / r.natural;
   const c = r.clamped / r.natural;
-  expect(f, '1.3× 实测应基本按 1.3× 走').toBeGreaterThan(0.13);
+  expect(f, '1.2× 实测应基本按 1.2× 走').toBeGreaterThan(0.13);
   expect(f, '不得按 150px/s 之类的绝对值走').toBeLessThan(0.18);
-  expect(c, '离谱实测必须被夹回 1.35×').toBeLessThan(0.18);
+  expect(c, '离谱实测必须被夹回 1.25×').toBeLessThan(0.18);
   expect(c, '夹紧后仍应照常推进').toBeGreaterThan(0.13);
   await context.close();
 });
