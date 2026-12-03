@@ -1071,6 +1071,32 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 **Play / iOS 线复用点**：① 原生线有词级时间戳，不需要 Δ；但用云端/离线整片 ASR 时同样要区分「识别速率」与「显示速率」，分母优先用用户设定速度或**音频实际时长**，绝不用「结果到达时间」（含推理延迟）。② 长会话的任何后端调用（ASR / 字幕 / 翻译）都需要「单片失败可恢复 + 硬错误白名单 + 连续失败上限」三件套。③ 限流是滑动窗口，多轮测试会累积；阈值按 `峰值 QPS × 窗口 × 1.3` 定。④ 换气/静音门限与「是否保持前瞻」要分开：停读判定要灵敏，前瞻保持要宽容，两者共用一个 900ms 必然互相伤害。⑤ 提高巡游速率后必须有「相对锚点的领先上限」+「完成态锚点保护」双保险，否则短稿会提前弹卡。
 
+### 8.45 「Test gate 失败」邮件 ≠ git push 失败：CI 红与部署的边界（2026-12-03）
+
+**现象**：用户连续收到两封 GitHub 邮件 `[Caoyixiong9988/teleprompter-telegram-miniapp] Test gate workflow run / All jobs have failed`（run 42、run 43，Job `Test gate / test` 各 2m25s / 2m46s、2 annotations），误以为「昨晚 debug 后推送」和「今早推送 GitHub」都失败了，担心代码没上去、线上版本不对。
+
+**诊断（不看邮件措辞，走证据链）**：
+1. `git ls-remote origin refs/heads/master` 与 `git ls-remote github refs/heads/master` 都返回 `1cb04bc22de…`，与本地 HEAD 逐字一致 → **三端同源，推送成功**。
+2. GitHub API `/actions/runs?per_page=100` 显示 run 43 的 `head_sha = 1cb04bc…`、`event = push`、`display_title` 就是二十轮提交标题 → **push 失败不可能触发 workflow**，工作流跑起来本身就反证代码已到 GitHub。
+3. 线上 `curl -s "https://teleprompter-49y.pages.dev/?r=$RANDOM"`（带随机 query 绕 WebFetch/边缘缓存）返回 533,539 字节，含 `VOICE_CLOUD_LAG_SEC = 3.0`、`VOICE_CLOUD_SOFT_FAIL_MAX = 12` → **二十轮最新版本已部署生效**；`POST /api/asr` 返回 `400 {"ok":false,"reason":"bad_body"}`（不是 502/404）说明 Pages 代理 → Worker 链路活着。注意 `teleprompter.pages.dev`（10KB、旧 TelePrompter 演示页）**不是**本项目生产地址，生产是 `teleprompter-49y.pages.dev`。
+4. `.github/workflows/test.yml` 只有 8 个测试步骤、**没有任何 deploy 步骤**；Cloudflare Worker / Pages 一直是本地 `wrangler` 手动部署的独立通道 → CI 红不会回滚、不会阻断、不会影响真机。
+
+**CI 红本身的根因范围**：run 43 的 job steps 显示前 9 步全绿（checkout / npm ci / playwright install / 单测 183 / i18n 49 / iOS 387 / Worker smoke 18），**唯一失败在步骤 10 `E2E A-layer (Chromium, real browser)`**。历史结论：run 39（`79b138f` 十七轮）及之前 39 次全绿，从 run 40（`9bf0ff5` 十八轮）起 run 40/41/42/43 连续 4 次失败且都在同一步 → 与十八轮新增的 A13/A14/A15 浏览器用例或同期 `index.html` 面板/音频改动相关。本地 Windows + Chromium 全量 `npm run test:e2e -- --output=test-results/ci-diag` **65/65 通过（3.1 分钟）** → 属于 **Linux runner 环境特异性**（字体度量 / 音频设备 / 时序容差），不是功能回归，也不是二十轮代码引入的新 bug。
+
+**定位阻碍（重要，别浪费时间）**：GitHub `actions/runs/{id}/logs` 与 `actions/artifacts/{id}/zip` 对匿名请求返回 **403 / 401「Must have admin rights to Repository.」**；`WebFetch` 抓 run 页面只能拿到 annotation「Process completed with exit code 1」和一条 Node 20 弃用警告，拿不到失败用例名。本机无 `gh` CLI、无 `GITHUB_TOKEN`、无 Docker、WSL 未安装 → **无法直接读 CI 日志、也无法本地模拟 Linux**。下次先让 E2E 步骤输出失败用例名，别盲猜。
+
+**修法 / 通用判据**：
+- **判定「推送成功」三连**：① `git ls-remote` 比对三端 HEAD；② 查 Actions run 的 `head_sha` + `event=push`；③ 查线上页面关键常量/版本号。三者任一缺失都不要下结论。
+- **区分三种通知**：`push 失败`（本地 git 报错、远端 HEAD 不变、无 workflow run）／`CI 失败`（代码已到远端、run 被触发、部分 step 红）／`部署失败`（wrangler/pages 报错或线上常量仍是旧值）。邮件标题带 `workflow run` 一律是第二种。
+- **先补可观测性再修**：给 workflow 的 E2E 步骤加 `--reporter=list,github`（或 `PLAYWRIGHT_HTML_REPORT` + upload-artifact），让失败用例名进 annotations；确认用例名后，若是字体/时序类断言就改成相对容差或固定字体栈，**不要改业务代码**。
+- **浏览器用例必须双环境跑**：Windows 本地全绿不代表 Linux CI 全绿；接入 CI 后每次加像素高度 / 音频设备 / 真实时间轮询类断言，都要在 CI 上先跑一遍。
+
+**影响边界（用户第 2 问的答案）**：当前 CI 红 → 源码不丢、Cloudflare 不回滚、真机可继续测 `Δ=3.0` 与 110px/s 拟合；但 master 显示红叉、每次 push 都会再收一封失败邮件、**云端门禁这道保险目前失效**，将来若配 Branch Protection 或改成「CI 通过才自动部署」会被阻断。假设真的 push 失败：则三端 HEAD 不一致、线上仍是旧版本、真机复验会测到旧参数（Δ=2.4 / 限流 12），且下次推送可能 non-fast-forward；处置是先 `git ls-remote` 定位落后哪一端，再补推，不要 `reset --hard`。
+
+**遗留**：具体失败用例名待 GitHub 页面日志或加 github reporter 后确认；Pro 月付 1⭐ 仍为临时实测价，实测结束后必须恢复 400⭐ 并重新部署 Pages + Worker（改 `shared/asr.js` 后必须同时部署两端）。
+
+**Play / iOS 线复用点**：① 迁仓到 GitHub 后任何仓库都会收到 Actions 通知，先教会「workflow 失败 ≠ 代码没上传」，避免误判回滚。② CI 只测不部署时，CI 红不影响 TestFlight / Play 内部轨道包；但一旦接「CI 通过才打包」就必须先修红。③ 云端 Linux runner 与本地 Windows/macOS 的字体、音频、时区、路径大小写都会让浏览器 E2E 分叉；跨端用例优先用相对量（比例、类名、状态位），少用绝对像素与固定等待。
+
 ---
 
 ## 9. 相关文档

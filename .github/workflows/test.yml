@@ -40,7 +40,9 @@ jobs:
         run: npm run smoke:worker
 
       - name: E2E A-layer (Chromium, real browser)
-        run: npm run test:e2e
+        # list 保留人读日志；github 把每个失败用例写成 annotation（标题=用例名、正文=错误），
+        # 这样即使匿名无法下载 job logs / artifact，也能在 run 页面直接看到是哪个用例红了。
+        run: npm run test:e2e -- --reporter=list,github
 
       - name: Upload Playwright report on failure
         if: failure()
