@@ -484,6 +484,7 @@
   <div id="editBar" class="edit-bar hidden">
     <div class="edit-hint" data-i18n="editHint">点一下上面的文字就能直接删改、粘贴、输入；内容较长时可在提词区内上下滚动。也可以从文件导入讲稿。</div>
     <button class="btn" type="button" id="btnQuickPaste" data-i18n="editPaste">📋 粘贴</button>
+    <button class="btn" type="button" id="btnQuickCopy" data-i18n="exportCopy">📋 复制全文</button>
     <button class="btn" type="button" id="btnQuickLib" data-i18n="scriptLibTitle">讲稿库</button>
     <button class="btn" type="button" id="btnQuickOpen" data-i18n="openFile">📂 打开文件</button>
     <button class="btn" type="button" id="btnQuickImport" data-i18n="importBtn">📂 从文件导入讲稿</button>
@@ -3884,10 +3885,32 @@ function importCaretValid(){
     return !!(scrollText === n || scrollText.contains(n));
   } catch (e) { return false; }
 }
+/* ★ 2026-12-04 真机第二十八轮：contenteditable 专用纯文本序列化（消除 iOS 幽灵空行）。
+   iOS WKWebView 手动输入时会在开头生成 <div><br></div> / 前导空 div，innerText 会把它
+   读成 "\n\n天哪…"（诊断脚本 output/diag-round28b.mjs 实证），保存进讲稿后 reload
+   就出现幽灵空行；buildReadTokens 又把空行当成第一个词元 → 起点黄块落在首字【上一行】
+   （用户截图 15bfe2d9…）。textContent 虽干净，却会丢掉块级元素之间的真实换行。
+   这里自己遍历：块级容器之间补一个 \n、<br> 补一个 \n、文本节点原样，
+   最后只剥离开头/结尾的幽灵空行，保留用户真正输入的段间换行。 */
+function serializeContentEditable(root){
+  if (!root) return '';
+  const BLOCK = /^(DIV|P|LI|H[1-6]|SECTION|ARTICLE|TR)$/;
+  let out = '';
+  function walk(node){
+    if (node.nodeType === 3){ out += node.nodeValue || ''; return; }
+    if (node.nodeType !== 1) return;
+    const tag = node.nodeName;
+    if (tag === 'BR'){ out += '\n'; return; }
+    const isBlock = BLOCK.test(tag);
+    if (isBlock && out && !out.endsWith('\n')) out += '\n';
+    for (let i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i]);
+    if (isBlock && !out.endsWith('\n')) out += '\n';
+  }
+  for (let i = 0; i < root.childNodes.length; i++) walk(root.childNodes[i]);
+  return out.replace(/\r\n/g, '\n').replace(/^\n+/, '').replace(/\n+$/, '');
+}
 function mainEditorTextDOM(){
-  if (!scrollText) return '';
-  const v = (typeof scrollText.innerText === 'string') ? scrollText.innerText : (scrollText.textContent || '');
-  return v.replace(/\r\n/g, '\n');
+  return serializeContentEditable(scrollText);
 }
 function commitImportedEdit(text){
   if (playing) setPlaying(false, false);
@@ -4604,6 +4627,22 @@ const VOICE_PAUSE_QUIET_MS = 2600;
 const VOICE_VAD_ON_RMS = 0.005;   // 起声门限（降噪后真实人声 0.005~0.01，仍能压住环境底噪）
 const VOICE_VAD_OFF_RMS = 0.003;  // 保持门限：滞回，避免字间掉电平被判成停顿
 const VOICE_VAD_HOLD_MS = 320;    // 停声后仍朝「已冻结目标」收敛的窗口（保证落在停读处）
+/* ★ 2026-12-04 真机第二十八轮（关机重启后复测）：打破「噪声底自举死锁」。
+   1b1d 视频转录 + 逐秒拼图：14.76s 开口、21.34s 读完 3~4 行，而 15~22s 黄色
+   高亮块全程钉在第一行 —— VAD 一次都没判「在发声」，voiceVoicedMs≈0，光标
+   只能靠每 4 秒一片 ASR 的 900ms 证据窗口挪一小步。用户原话「如果听到朗读者
+   的声音就很快启动，跟随速度问题可以大概解决」，诊断与代码完全吻合。
+   两条独立致命伤都在 startVoiceAudioMeter 采样回调：
+   ① 冷启动前 4 帧（480ms）门限硬设 0.02，是降噪后人声 0.005~0.01 的 2~4 倍，
+      开口瞬间必然不触发；
+   ② 噪声底更新判据写成 `if (!voiceVadOn)` —— 把「VAD 没响」当成「现在是静音」。
+      可 VAD 没响恰恰是门限被抬高的结果：人声 RMS 被当成安静样本喂进噪声底，
+      adaptiveOn = 底噪×2.5 顶到 0.02 上限，门限高过人声 → 更不可能触发，
+      形成正反馈闭环（人声把自己的门限抬到自己之上）。
+   修法：噪声底只从【确认安静帧】估计（rms < 当前门限）+ 钳制绝对上限；
+   再用「相对底噪跳变」作为第二独立起声信号，不受门限污染影响。 */
+const VOICE_VAD_RISE_RATIO = 2.2;   // 起声跳变：rms > 基线（上一帧与噪声底取大）× 此倍率即判开口
+const VOICE_VAD_RISE_FLOOR = 0.004; // 跳变判据的绝对地板；同时是「安静帧」的电平上限（降噪后人声 ≥0.005）
 const VOICE_VAD_CATCHUP = 1.15;   // 目标接近时的轻微补账倍率（gap 小时用，绝不「飞过去」）
 /* ★ 2026-12-03 真机第二十五轮：落后【已确认锚点】时的有界加速倍率。
    二十二轮为了防「停一阵突然飞一段」，把 gap > rate*2 的倍率从 1.6 压到 1.0，
@@ -4682,6 +4721,7 @@ let voiceVadGateOff = VOICE_VAD_OFF_RMS;
    增益兜底只调 voiceVadScale（乘数），不再直接改门限，避免与自适应互相覆盖。 */
 let voiceRmsHistory = [];         // 最近约 42 次采样（120ms × 42 ≈ 5 秒）
 let voiceNoiseFloor = 0;          // 估计的环境噪声底（RMS 低分位数）
+let voiceRmsPrev = 0;             // ★ 二十八轮：上一帧 RMS，起声跳变的基线（恒定噪声无跳变）
 let voiceVadScale = 1.0;          // 增益兜底乘数：只降不升，会话重置回 1
 let voiceVadAsrMiss = 0;          // 连续「ASR 有新文字但 VAD 没响」次数
 let voiceVadEvidenceAt = 0;       // ASR 证明「刚说过话」的时刻（仅兜底路径使用）
@@ -5985,6 +6025,14 @@ function voiceVadStep(dt, vEnd){
   const voicedSec = Math.min(VOICE_CLOUD_EXTRAP_MAX_SEC,
     Math.max(0, voiceVoicedMs - voiceAnchorVoicedMs) / 1000);
   const baseY = voiceAnchorCount > 0 ? voiceAnchorY : 0;
+  /* ★ 二十八轮（1b1d 视频）：用户原话「启动之后是按设定语速 × 这一段朗读时间把
+     光标驱动到算出来的位置，而不是朗读者停下来的地方」。这不是 rate 公式的错：
+     启动慢 → voiceVadOn 一次都没响 → voiceVoicedMs≈0 → voicedSec≈0，
+     targetY 长期贴着 baseY（第一行），只能靠每 4 秒一片 ASR 的 900ms evidence
+     窗口挪一小步；用户眼里就是「光标去了一个算出来的位置、和我停的地方无关」。
+     二十八轮把起声修到开口 120ms 内后，voicedSec 与真实发声同源，停读时下面
+     !speaking 分支又只消费【静音后才回来的锚点】、不再按 rate 外推，光标自然
+     落在停读处。★ 别再去调 rate / catchup —— 病因在起声门限，不在速度。 */
   let targetY = baseY + voicedSec * rate;
   /* ★ 二十六轮：ASR 陈旧兜底。环境噪声若持续把 voiceVoicedMs 顶上去，
      >8s 没有新识别结果就认定没在朗读，目标退回最后一个锚点，不再外推。
@@ -6709,27 +6757,58 @@ function startVoiceAudioMeter(stream){
            噪声底取最近 ~5 秒 RMS 的 20% 分位数；门限 = 噪声底 × 2.5。 */
         voiceRmsHistory.push(rms);
         if (voiceRmsHistory.length > 42) voiceRmsHistory.shift();
+        /* ★ 二十八轮：相对跳变 = 独立于「VAD 状态」与「绝对门限」的第二起声信号。
+           §8.51 已证明绝对门限在环境噪声与人声 RMS 重叠时无解，必须改相对量。
+           起声的本质是「从安静突然抬高」：基线取【上一帧电平】与【噪声底】的较大者，
+           噪声底尚未建立/被高估时钳在 0.004。于是：
+             ① 开口当帧（120ms 内）就能触发，不等 ASR 首片、不等噪声底收敛；
+             ② 恒定环境噪声（空调/风扇）没有这个跳变，不会被误判成人声给
+                voiceVoicedMs 充电；③ 停读 11s 后噪声底回落，再次开口同样即时。 */
+        const riseBase = Math.max(
+          Math.min(voiceNoiseFloor > 0 ? voiceNoiseFloor : VOICE_VAD_RISE_FLOOR, VOICE_VAD_RISE_FLOOR),
+          voiceRmsPrev
+        );
+        const riseOnset = rms >= VOICE_VAD_RISE_FLOOR && rms > riseBase * VOICE_VAD_RISE_RATIO;
         if (voiceRmsHistory.length >= 4){
           const sorted = voiceRmsHistory.slice().sort((a, b) => a - b);
           const low = sorted[Math.floor(sorted.length * 0.1)];
-          /* 只在静音时更新噪声底：否则连续朗读会把"人声电平"当成底噪，
-             门限被抬高到自己之上，VAD 反而关闭（真机长稿会表现为中途停跟）。 */
-          if (!voiceVadOn)
+          /* ★ 二十八轮：噪声帧判据修正，切断自举死锁（且不推翻二十六轮）。
+             旧判据 `if (!voiceVadOn)` 把「VAD 没响」当成「这一帧是静音」——
+             但 VAD 没响完全可能是门限太高造成的。于是开口后的人声帧被当成
+             安静样本喂进噪声底，adaptiveOn=底噪×2.5 顶到 0.02，门限反过来
+             高过人声 → 更不可能触发 → 正反馈闭环（1b1d 视频：开口 7 秒光标
+             钉在第一行的根因）。
+             判据改成【非起声跳变帧】：与 VAD 状态完全解耦，只排除「电平相对
+             上一帧/噪声底突然抬高」的开口帧。这样：
+               ① 人声开口帧 riseOnset=true → 绝不喂进噪声底，死锁被切断；
+               ② 恒定环境噪声（空调/风扇 rms 0.006~0.01）帧间无跳变 → 仍会
+                  进噪声底把门限抬到 0.02，二十六轮「噪声不充电」不回归；
+               ③ 喂进 EMA 的是窗口 10% 低分位 low（不是当前帧 rms），持续说话
+                  时取到的是换气低谷，不会把噪声底顶到人声峰值之上。
+             绝不能用「rms<0.004 绝对安静帧」——那会让恒定噪声环境永远建不起
+             噪声底，门限卡在 0.004 反被噪声持续越过，正好是二十六轮的老 bug。 */
+          if (!riseOnset)
             voiceNoiseFloor = voiceNoiseFloor > 0 ? voiceNoiseFloor * 0.8 + low * 0.2 : low;
           const adaptiveOn = Math.max(0.004, Math.min(0.02, voiceNoiseFloor * 2.5));
           voiceVadGateOn = Math.max(0.002, adaptiveOn * voiceVadScale);
           voiceVadGateOff = Math.max(0.0012, voiceVadGateOn * 0.6);
         } else {
-          /* 噪声底尚未建立（启动后前 ~0.5s）：宁可晚触发，也不能让环境噪声
-             先把 voiceVoicedMs 充上电——真机上这就是"还没开口光标已在走"。 */
-          voiceVadGateOn = 0.02;
-          voiceVadGateOff = 0.012;
+          /* ★ 二十八轮：冷启动门限不再硬设 0.02。
+             0.02 是降噪后真人声 RMS（0.005~0.01）的 2~4 倍，前 480ms 开口
+             必然判不到发声，正是用户说的「读了好几个字才启动」。
+             改为直接用已验证的起声门限 0.005，噪声底随安静帧自然建立。 */
+          voiceVadGateOn = Math.max(0.002, VOICE_VAD_ON_RMS * voiceVadScale);
+          voiceVadGateOff = Math.max(0.0012, voiceVadGateOn * 0.6);
         }
         window.__voiceNoiseFloor = voiceNoiseFloor;
+        window.__voiceRiseOnset = riseOnset;   // 诊断/测试可读
+        window.__voiceRmsPrev = voiceRmsPrev;  // 诊断/测试可读
         /* 滞回 VAD：起声用高门限、保持用低门限。
            字与字之间、换气瞬间电平会掉到门限下方几十毫秒，单门限会让阅读头
-           一顿一顿；滞回区的采样仍算「在发声」，只是为了累计时长不断档。 */
-        if (rms > voiceVadGateOn){
+           一顿一顿；滞回区的采样仍算「在发声」，只是为了累计时长不断档。
+           ★ 二十八轮：起声条件并入「相对跳变」——绝对门限万一被自适应抬到人声之上，
+           仍能靠开口那一帧的电平跳变即时启动，不再死锁在 !voiceVadOn。 */
+        if (rms > voiceVadGateOn || riseOnset){
           if (!voiceVadOn){
             voiceVadOn = true;
             voiceVadEverOn = true;
@@ -6766,6 +6845,7 @@ function startVoiceAudioMeter(stream){
         const evidence = voiceVadEvidenceAt > 0 && (t - voiceVadEvidenceAt) < 900;
         const inHold = voiceVadOffAt > 0 && (t - voiceVadOffAt) < VOICE_VAD_HOLD_MS;
         if (voiceVadOn || evidence || inHold) voiceVoicedMs += dtMs;
+        voiceRmsPrev = rms; // ★ 二十八轮：起声跳变基线只在帧末推进，保证判的是「这一帧相对上一帧」
       } catch (e){ /* 读失败：保持上一状态，靠 lookback 兜底 */ }
     }, 120);
     if (voiceAudioCtx.resume) { try { voiceAudioCtx.resume(); } catch(e){} }
@@ -6950,7 +7030,7 @@ async function startCloudVoice(session){
   voiceMeterAlive = false;
   voiceVadGateOn = VOICE_VAD_ON_RMS; voiceVadGateOff = VOICE_VAD_OFF_RMS;
   voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
-  voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0;
+  voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0; voiceRmsPrev = 0;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceCloudPendingVoicedMs = 0;
   voiceVadTargetY = 0; voiceHeadFloor = 0;
@@ -7126,7 +7206,7 @@ function startVoiceFollow(){
   voiceMeterAlive = false; voiceAudioLoudAt = 0;
   voiceVadGateOn = VOICE_VAD_ON_RMS; voiceVadGateOff = VOICE_VAD_OFF_RMS;
   voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
-  voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0;
+  voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0; voiceRmsPrev = 0;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceCloudPendingVoicedMs = 0;
   voiceVadTargetY = 0; voiceHeadFloor = 0;
@@ -8836,16 +8916,17 @@ function init(){
      3) 粘贴按钮在光标处「插入」而非覆盖，连续点可连续粘；失焦后靠保存的 Range 恢复位置。 */
   const editBar = document.getElementById('editBar');
   const quickPaste = document.getElementById('btnQuickPaste');
+  const quickCopy = document.getElementById('btnQuickCopy');
   const quickClear = document.getElementById('btnQuickClear');
   const quickDone = document.getElementById('btnQuickDone');
   let mainComposing = false;
   let savedRange = null;
 
-  // contenteditable 会把换行写成 <div>/<br>，用 innerText 才能还原成纯文本换行
+  // ★ 二十八轮：不再用 innerText —— iOS 会把它生成的前导空 <div><br></div> 读成
+  // "\n\n…"，污染讲稿内容并让起点黄块落在首字上一行。统一走 serializeContentEditable()，
+  // 既保留真实段间换行，又剥离开头/结尾的幽灵空行。
   function mainEditorText(){
-    if (!scrollText) return '';
-    const v = (typeof scrollText.innerText === 'string') ? scrollText.innerText : (scrollText.textContent || '');
-    return v.replace(/\r\n/g, '\n');
+    return serializeContentEditable(scrollText);
   }
   function refreshEmptyHint(){
     if (!scrollText) return;
@@ -8883,6 +8964,24 @@ function init(){
     if (typeof hideReadMark === 'function') hideReadMark();
   }
   function leaveEditMode(){
+    /* ★ 二十八轮：退出编辑态时把 contenteditable 的 DOM 压平成规范纯文本。
+       input 事件里绝不回写 DOM（iOS 中文输入法合成中光标会被打回开头），
+       但点「完成」时软键盘已收起、输入法已结束，此时回写是安全的。
+       不这么做的话，iOS 生成的前导空 <div><br></div> 会一直留在 DOM 里，
+       showCaretStartMark → buildReadTokens 把空行算成第一个词元，
+       起点黄块就落在首字【上一行】（用户截图 15bfe2d9…）。 */
+    if (scrollText){
+      const raw = (typeof scrollText.innerText === 'string') ? scrollText.innerText : (scrollText.textContent || '');
+      const lead = (raw.match(/^\n+/) || [''])[0].length;
+      const clean = serializeContentEditable(scrollText);
+      if ((scrollText.textContent || '') !== clean){
+        scrollText.textContent = clean;
+        readTokensDirty = true;
+        // 幽灵前导换行被剥掉后，字符偏移要同步减掉，否则下次 ▶ 起点偏后
+        if (lead > 0 && typeof caretSeekOffset === 'number' && caretSeekOffset >= 0)
+          caretSeekOffset = Math.max(0, caretSeekOffset - lead);
+      }
+    }
     exitMainEditModeDOM();
     // BUG4/5：删行/刷新后点完成，用 caret（或已记录的意图偏移）重画起点黄块
     if (typeof showCaretStartMark === 'function') showCaretStartMark();
@@ -9036,6 +9135,46 @@ function init(){
       });
     });
   }
+  /* ★ 二十八轮：台词区显式「复制全文」。
+     Telegram iOS WKWebView 的长按系统菜单常被宿主吞掉，用户反馈「台词区不能粘贴复制」。
+     给一个不依赖系统菜单的按钮：优先 navigator.clipboard.writeText（必须在用户手势内
+     同步发起），失败退回临时 textarea + execCommand('copy')，再失败把全文放进兜底
+     输入框让用户长按选中复制。复用既有 exportCopy/exportCopyOk/exportManualHint，
+     不新增 i18n 键（七语键集硬校验 283 键）。 */
+  if (quickCopy) quickCopy.addEventListener('click', function(){
+    const text = String(getActiveContent() || '');
+    if (!text){ toast(t('playEmpty')); return; }
+    const ok = function(){ toast(t('exportCopyOk')); };
+    const manual = function(){
+      if (pasteFallback && pasteFallbackInput){
+        pasteFallbackInput.value = text;
+        pasteFallback.classList.remove('hidden');
+        try { pasteFallbackInput.focus(); pasteFallbackInput.select(); } catch (e) {}
+      }
+      toast(t('exportManualHint'));
+    };
+    const legacy = function(){
+      let ta = null;
+      try {
+        ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;top:-1000px;left:0;opacity:0;font-size:16px;';
+        document.body.appendChild(ta);
+        ta.focus(); ta.select();
+        if (ta.setSelectionRange) ta.setSelectionRange(0, text.length);
+        const copied = document.execCommand('copy');
+        if (copied){ ok(); return; }
+      } catch (e) {}
+      finally { if (ta && ta.parentNode) ta.parentNode.removeChild(ta); }
+      manual();
+    };
+    try {
+      const cp = navigator.clipboard;
+      if (!cp || typeof cp.writeText !== 'function') throw new Error('clipboard unsupported');
+      Promise.resolve(cp.writeText(text)).then(ok).catch(legacy);
+    } catch (e) { legacy(); }
+  });
   if (quickClear) quickClear.addEventListener('click', function(){
     if (scrollText) scrollText.textContent = '';
     commitMainEdit('');

@@ -1071,7 +1071,8 @@ const round21 = (function () {
     // ① 滞回 VAD + 发声时长累计（唯一时间轴）
     const vad = /const VOICE_VAD_ON_RMS = 0\.005;/.test(src) &&
       /const VOICE_VAD_OFF_RMS = 0\.003;/.test(src) &&
-      /if \(rms > voiceVadGateOn\)\{/.test(src) &&
+      // 二十八轮：起声条件并入「相对底噪跳变」，绝对门限不再是唯一入口
+      /if \(rms > voiceVadGateOn \|\| riseOnset\)\{/.test(src) &&
       /if \(voiceVadOn \|\| evidence \|\| inHold\) voiceVoicedMs \+= dtMs;/.test(src) &&
       /let voiceVoicedMs = 0;/.test(src);
     // ② 开口即启动（唯一入口是人声，不是定时器）
@@ -1248,6 +1249,56 @@ const round27 = (function () {
 })();
 console.log('55) 真机第二十七轮(发声时长滞回补账/末句锚定窗口/ASR末句直达结算/单滚动条):', round27 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27;
+/* 56) 2026-12-04 真机第二十八轮（关机重启后复测 + 1b1d 带音轨视频）。
+   ① 启动慢 / 停读再起慢 → 「噪声底自举死锁」：冷启动前 4 帧门限硬设 0.02
+      （降噪后真人声 0.005~0.01 的 2~4 倍）；噪声底更新判据 `if (!voiceVadOn)`
+      把「VAD 没响」当成「这一帧静音」，开口的人声帧被喂进噪声底，
+      adaptiveOn=底噪×2.5 顶到 0.02，门限反过来高过人声 → 正反馈闭环。
+      修法 = 冷启动用 0.005、噪声底只从「非起声跳变帧」估计（不看 VAD 状态、
+      也不用绝对低电平下限，避免恒定环境噪声建不起底噪、把二十六轮修复推翻）、
+      再加「相对上一帧跳变」作为独立于 VAD 状态与绝对门限的第二起声信号。
+   ② 台词区不能粘贴复制 / 手动输入后起点黄块落在首字【上一行】→ innerText 把
+      iOS 前导空 <div><br></div> 读成 "\n\n…"。修法 = 自写 contenteditable 序列化
+      （块级补 \n + 剥离首尾幽灵空行）+ 退出编辑态时压平 DOM + 显式「复制全文」按钮。 */
+const round28 = (function () {
+  try {
+    const src = html;
+    // ① 相对跳变常量与上一帧基线（帧末推进、会话重置归零）
+    const rise = /const VOICE_VAD_RISE_RATIO = 2\.2;/.test(src) &&
+      /const VOICE_VAD_RISE_FLOOR = 0\.004;/.test(src) &&
+      /let voiceRmsPrev = 0;/.test(src) &&
+      /voiceRmsPrev = rms;/.test(src) &&
+      /; voiceRmsPrev = 0;/.test(src);
+    // ② 基线 = 钳制后的噪声底与上一帧取大；起声并入 VAD 触发条件
+    const onset = /const riseBase = Math\.max\(/.test(src) &&
+      /Math\.min\(voiceNoiseFloor > 0 \? voiceNoiseFloor : VOICE_VAD_RISE_FLOOR, VOICE_VAD_RISE_FLOOR\)/.test(src) &&
+      /const riseOnset = rms >= VOICE_VAD_RISE_FLOOR && rms > riseBase \* VOICE_VAD_RISE_RATIO;/.test(src) &&
+      /if \(rms > voiceVadGateOn \|\| riseOnset\)\{/.test(src);
+    // ③ 噪声帧判据 = 非起声跳变帧：不看 VAD 状态，也不用绝对低电平下限
+    //    （后者会让恒定环境噪声永远建不起噪声底 → 门限卡 0.004 → 噪声误判人声，
+    //     正好推翻二十六轮。用 !riseOnset 才能同时满足「人声不污染底噪」+「噪声能建底噪」）
+    const quiet = /if \(!riseOnset\)\s*\n\s*voiceNoiseFloor = voiceNoiseFloor > 0/.test(src) &&
+      !/if \(!voiceVadOn && rms < voiceVadGateOn\)/.test(src) &&
+      !/if \(rms < VOICE_VAD_RISE_FLOOR\)\s*\n\s*voiceNoiseFloor/.test(src);
+    // ④ 冷启动门限不再硬设 0.02
+    const cold = /voiceVadGateOn = Math\.max\(0\.002, VOICE_VAD_ON_RMS \* voiceVadScale\);/.test(src) &&
+      !/voiceVadGateOn = 0\.02/.test(src);
+    // ⑤ contenteditable 序列化 + 两处调用 + 退出时压平 DOM + 偏移补偿
+    const editor = /function serializeContentEditable\(root\)\{/.test(src) &&
+      /return serializeContentEditable\(scrollText\);/.test(src) &&
+      /scrollText\.textContent = clean;/.test(src) &&
+      /if \(lead > 0 && typeof caretSeekOffset === 'number'/.test(src);
+    // ⑥ 显式「复制全文」按钮：clipboard.writeText + execCommand 兜底（不新增 i18n 键）
+    const copy = /id="btnQuickCopy"/.test(src) &&
+      /cp\.writeText\(text\)/.test(src) &&
+      /document\.execCommand\('copy'\)/.test(src);
+    // ⑦ 「病因在起声门限，不在速度」固化进 voiceVadStep，防止后人乱调 rate
+    const doc = /病因在起声门限，不在速度/.test(src);
+    return rise && onset && quiet && cold && editor && copy && doc;
+  } catch (e) { return false; }
+})();
+console.log('56) 真机第二十八轮(噪声底自举死锁/相对跳变起声/冷启动门限/contenteditable幽灵空行/复制全文):', round28 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

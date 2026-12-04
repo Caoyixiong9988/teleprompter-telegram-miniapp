@@ -1540,7 +1540,10 @@ check('shareCompletion 只发 files，不传 text/url',
 check('存在 showCaretStartMark 且 leaveEditMode 调用它（删行/刷新后光标不消失）',
   /function showCaretStartMark\(\)/.test(html) &&
   /updateReadMark\(true, true\); \/\/ allowPaused/.test(html) &&
-  /function leaveEditMode\(\)\{[\s\S]{0,160}showCaretStartMark\(\)/.test(html));
+  // 二十八轮：leaveEditMode 里新增 DOM 压平，函数体变长，不能再限 160 字符
+  /function leaveEditMode\(\)\{[\s\S]{0,2000}showCaretStartMark\(\)/.test(html) &&
+  /scrollText\.textContent = clean;/.test(html) &&
+  /serializeContentEditable\(scrollText\)/.test(html));
 // 注：jsdom 无真实布局（viewport 尺寸为 0），updateReadMark 的视口边界检查会隐藏黄块，
 // 因此这里验证「状态与调用链」而非最终 display；真实渲染由 Playwright E2E 覆盖。
 // jsdom 无真实 Range 几何 → buildReadTokens 必返回空；这里只验证调用链安全（不抛错、
@@ -1581,6 +1584,43 @@ check('BUG4 保存弹窗链接是真实 <a>、点开直达 Mini App、卡面不�
   /#saveSheet \.save-link/.test(html));
 check('七语补齐保存/图片兜底新键（imageOpen/imageCopy/imageShare/imageCopyOk/imageCopyFail）',
   ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['imageOpen','imageCopy','imageShare','imageCopyOk','imageCopyFail'].every(k=>!!I18N[l][k]))`));
+
+// --- 26. 二十八轮：iOS 手动输入前导空 div 不污染讲稿 / 完成后 DOM 压平 / 复制全文 ---
+// jsdom 无 canvas：本组用例里「完成/复制」会触发 readMark 测量 → getContext，
+// 局部 stub 成 null 走安全降级（与主流程第 21 组同模式），避免 "Not implemented"
+// 告警被虚拟控制台收集器误判成「页面脚本运行时错误」。
+const proto28 = window.HTMLCanvasElement && window.HTMLCanvasElement.prototype;
+const origGetCtx28 = proto28 && proto28.getContext;
+if (proto28) proto28.getContext = function(){ return null; };
+// 构造 iOS WKWebView 手动输入后的典型 DOM：<div><br></div><div>天哪…</div>
+st.innerHTML = '<div><br></div><div>天哪，我们居然建立了60个讲稿</div>';
+st.dispatchEvent(new window.Event('input', { bubbles: true }));
+const r28Content = ev('activeScript().content');
+check('二十八轮 iOS 前导空 div 不再污染讲稿（innerText 幽灵空行已剥离）',
+  r28Content === '天哪，我们居然建立了60个讲稿', JSON.stringify(r28Content));
+// 点「完成」退出编辑态时把 DOM 压平成规范纯文本（起点黄块不再落在首字上一行）
+doc.getElementById('btnQuickDone').click();
+check('二十八轮 点完成后提词区已压平、无前导空行',
+  !/^\n/.test(st.textContent || '') &&
+  ev('serializeContentEditable(document.getElementById("scrollText"))') === '天哪，我们居然建立了60个讲稿',
+  JSON.stringify(st.innerHTML));
+// 多行讲稿：段间换行必须保留，首尾幽灵空行不保留
+st.innerHTML = '<div><br></div><div>第一行</div><div>第二行</div><div><br></div>';
+st.dispatchEvent(new window.Event('input', { bubbles: true }));
+check('二十八轮 多行讲稿保留段间换行、剥离首尾空行',
+  ev('activeScript().content') === '第一行\n第二行', JSON.stringify(ev('activeScript().content')));
+// 复制全文按钮：不依赖被 Telegram 宿主吞掉的系统长按菜单
+let copiedText = '';
+Object.defineProperty(window.navigator, 'clipboard', {
+  value: { writeText: (s) => { copiedText = s; return Promise.resolve(); } }, configurable: true
+});
+doc.getElementById('btnQuickCopy').click();
+await new Promise(r => setTimeout(r, 20));
+check('二十八轮 复制全文按钮写入剪贴板且有成功反馈',
+  copiedText === '第一行\n第二行' &&
+  doc.getElementById('toast').textContent === ev('t("exportCopyOk")'),
+  JSON.stringify(copiedText));
+if (proto28 && origGetCtx28) proto28.getContext = origGetCtx28;
 
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);

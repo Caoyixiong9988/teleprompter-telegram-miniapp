@@ -8,6 +8,16 @@
 
 ---
 
+## 2026-12-04 · fix — 云端语音真机第二十八轮：噪声底自举死锁 / 启动太慢 / iOS 编辑区幽灵空行（第七十八轮）
+
+- **改了什么**：① 冷启动 VAD 门限 `0.02` → `VOICE_VAD_ON_RMS × voiceVadScale`（0.005）；② 新增「相对底噪跳变」第二起声信号 `riseOnset`（基线取「钳在 0.004 的噪声底」与「上一帧电平」较大者，`rms ≥ 0.004` 且 `> 基线 × 2.2`），并入 `rms > voiceVadGateOn || riseOnset` 触发条件，开口当帧 120ms 内即 `setPlaying(true)`；③ 噪声底采样守卫从 `if (!voiceVadOn)` 改为 `if (!riseOnset)`——与 VAD 状态解耦，只排除开口帧；④ 新增 `serializeContentEditable()`（块级补换行 + 剥离首尾幽灵空行），两处 `mainEditorText` 统一改用，退出编辑态压平 DOM 并补偿 `caretSeekOffset`；⑤ 新增显式 `#btnQuickCopy`「复制全文」按钮（`clipboard.writeText` + `execCommand('copy')` 兜底，复用既有 `exportCopy` 键、不新增 i18n 键）；⑥ `voiceVadStep` 固化注释「病因在起声门限，不在速度」，不改运动模型。
+- **为什么**：iPhone 关机重启 + 清 Telegram 缓存后实测，用户明确判断「跟随速度没实现，主因是启动太慢，如果听到声音就很快启动，这个问题大概能解决」，且「朗读中途暂停再开始，启动依然很慢」。1b1d 带音轨视频（54.4s）转录 + `silencedetect` + 逐 0.5s RMS + 逐秒拼图三轴对齐，确认开口后 7 秒黄色高亮块仍钉在第一行、`21.4~32.7s` 长静音 11.275s。根因是噪声底守卫把「VAD 没响」当静音，人声帧被喂进噪声底 → 门限抬到人声之上 → 正反馈闭环；启动只能等 ASR 首片，光标退化成「设定语速 × 朗读时间」外推到计算位置。另 iOS `contenteditable` 的 `innerText` 把前导 `<div><br></div>` 读成 `"\n\n…"`，导致台词区不能粘贴复制、起点黄块落在首字上一行。
+- **怎么验证**：单测 **177/177**、i18n 静态契约 **56/56**（新增第 56 项）、iOS 编辑器校验 **391/391**（新增 4 条 jsdom 动态用例）、Worker smoke **18/18**、完整 E2E **83/83**（新增 2 条 A16 行为级用例：低增益人声开口不污染噪声底/门限不反压、停读 11s 后再开口即时起声）。E2E 里「恒定噪声抬门限不充电」「低增益兜底乘数」「起声即时触发」三条旧用例一并回归通过，证明本轮没推翻二十六轮修复。
+- **涉及文件**：`index.html`、`e2e/a-layer.spec.mjs`、`test_i18n_real.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.54。
+- **关键自查**：噪声底守卫中途曾改成 `if (rms < 0.004)`（只认绝对安静帧），发现会让恒定环境噪声永远建不起底噪、门限卡在 0.004 反被噪声越过，正好推翻二十六轮；最终改用 `if (!riseOnset)` 才同时满足「人声不污染底噪」+「噪声能建底噪」。
+
+---
+
 ## 2026-12-03 · fix — 修复 GitHub Actions 连续四次 Test gate 红灯（测试竞态，业务代码不改）（第七十七轮）
 
 - **改了什么**：① A13 静音用例显式清零 `voiceAnchorUpdatedAt`，避免上一阶段残留的「迟到 ASR 锚点」合法触发补钉；② A16 自适应门限用例先用 `expect.poll` 等 `voiceVadGateOn` 与 `voiceVadScale` 在同一采样帧收敛，再做精确相等断言。

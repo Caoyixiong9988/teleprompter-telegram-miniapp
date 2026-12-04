@@ -2557,3 +2557,68 @@ test('A16 二十七轮：语音跟随态只显示一条滚动条（隐藏播放�
   expect(r.vpOverflow, '台词区仍可原生滚动预览').toBe('auto');
   await context.close();
 });
+
+test('A16 二十八轮：开口帧不喂进噪声底，低增益人声即时起声且门限不反压（自举死锁回归）', async ({ browser }) => {
+  /* 1b1d 真机视频：开口 7 秒光标钉在第一行。根因 = 噪声底守卫 `if (!voiceVadOn)`
+     把「VAD 没响」当成静音，人声帧被喂进噪声底 → 门限抬到人声之上 → 正反馈闭环。
+     这里用 asrTexts:[] 切断 ASR 文字驱动，起声只能来自 VAD；人声幅度取 0.035
+     (rms≈0.0116)，正好落在「旧实现会把门限顶到 0.02 反压人声」的区间。 */
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a16r28a', title: '自举死锁', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a16r28a'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  await page.evaluate(() => { window.__audioRms = 0.0006; }); // 安静底噪 rms≈0.0002
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
+  await page.waitForTimeout(700); // 让安静噪声底建立（>=4 帧进自适应分支）
+  const before = await page.evaluate(() => ({ nf: voiceNoiseFloor, gate: voiceVadGateOn, vad: voiceVadOn }));
+  expect(before.vad, '开口前不得判发声').toBe(false);
+  expect(before.gate, '安静环境门限应落在低位').toBeLessThan(0.012);
+
+  await page.evaluate(() => { window.__audioRms = 0.035; }); // 开口 rms≈0.0116
+  await expect.poll(() => page.evaluate(() => voiceVadOn), { timeout: 1000 }).toBe(true);
+  expect(await page.evaluate(() => playing), '开口即进入播放态，不等 ASR 首片').toBe(true);
+  expect(await page.evaluate(() => voiceVadEverOn), '起声来自 VAD，不依赖任何转写结果').toBe(true);
+
+  await page.waitForTimeout(400); // 持续人声若干帧，检验噪声底是否被人声污染
+  const after = await page.evaluate(() => ({
+    nf: voiceNoiseFloor, gate: voiceVadGateOn, vad: voiceVadOn,
+  }));
+  expect(after.vad, '持续人声期间 VAD 保持发声态').toBe(true);
+  expect(after.nf, '噪声底不得被人声帧污染').toBeLessThan(0.012);
+  expect(after.gate, '门限不得被抬到人声之上（自举死锁）').toBeLessThan(0.012);
+  await context.close();
+});
+
+test('A16 二十八轮：停读长静音后再次开口，起声仍即时（不慢半拍）', async ({ browser }) => {
+  /* 用户反馈「朗读中途暂停朗读，再开始朗读，启动依然很慢」；1b1d 音轨实测长静音
+     11.275s。旧实现噪声底/门限闭环不会随时间自行解开，所以第二次开口同样要等 ASR。 */
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a16r28b', title: '停读再起', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a16r28b'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  await page.evaluate(() => { window.__audioRms = 0.0006; });
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
+  await page.evaluate(() => { window.__audioRms = 0.035; });
+  await expect.poll(() => page.evaluate(() => voiceVadOn), { timeout: 1500 }).toBe(true);
+
+  await page.evaluate(() => { window.__audioRms = 0.0006; }); // 停读：11.275s 长静音
+  await page.waitForTimeout(11000);
+  const quiet = await page.evaluate(() => ({ vad: voiceVadOn, nf: voiceNoiseFloor, gate: voiceVadGateOn }));
+  expect(quiet.vad, '停读后 VAD 必须退出').toBe(false);
+  expect(quiet.gate, '停读后门限不得被抬到人声之上').toBeLessThan(0.012);
+
+  await page.evaluate(() => { window.__audioRms = 0.035; }); // 再次开口
+  const t0 = Date.now();
+  await expect.poll(() => page.evaluate(() => voiceVadOn), { timeout: 1000 }).toBe(true);
+  expect(Date.now() - t0, '停读再起必须即时，不能等 ASR 首片 3~4 秒').toBeLessThan(1000);
+  expect(await page.evaluate(() => playing), '再开口应重新进入播放态').toBe(true);
+  await context.close();
+});
