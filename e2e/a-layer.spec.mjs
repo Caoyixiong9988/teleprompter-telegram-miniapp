@@ -2622,3 +2622,39 @@ test('A16 二十八轮：停读长静音后再次开口，起声仍即时（不�
   expect(await page.evaluate(() => playing), '再开口应重新进入播放态').toBe(true);
   await context.close();
 });
+
+test('A16 二十九轮：高 AGC 噪声底（≈人声电平）下开口仍即时起声，不被上一帧基线锁死', async ({ browser }) => {
+  /* 34893 真机视频：用户反馈「启动仍慢，但比上午改善」。对照实验 diag-r29-onset-b.mjs
+     复现：持续 AGC 噪声（rms≈0.011）把自适应门限顶到 0.017 > 人声，而二十八轮的
+     riseBase = max(钳位底噪, voiceRmsPrev) 里 voiceRmsPrev=当前噪声电平，跳变恒为 0
+     → riseOnset 永久 false，两条起声路径同时失效（FIRST_ON=never）。
+     修法：riseBase 只用钳位噪声底，与上一帧电平解耦。这里噪声 amp=0.030(rms≈0.010)、
+     人声 amp=0.048(rms≈0.016)，模拟「噪声底被 AGC 抬到接近人声」的真机链路。 */
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a16r29a', title: 'AGC噪声起声', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a16r29a'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  // 先安静建立噪声底，再切到持续 AGC 噪声 rms≈0.006（低于 FLOOR×2.2=0.0088，
+  // 能建底噪但把自适应门限顶到 0.015——高过随后的人声 0.0116，绝对门限过不去）。
+  await page.evaluate(() => { window.__audioRms = 0.0006; });
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
+  await page.evaluate(() => { window.__audioRms = 0.013; }); // 持续 AGC 噪声
+  await page.waitForTimeout(1400); // 让自适应门限收敛（噪声底抬高）
+  const before = await page.evaluate(() => ({ gate: voiceVadGateOn, nf: voiceNoiseFloor }));
+  expect(before.nf, '高 AGC 噪声应形成噪声底').toBeGreaterThan(0.004);
+  expect(before.gate, '自适应门限应被 AGC 噪声顶高（高过随后的人声）').toBeGreaterThan(0.010);
+
+  // 开口 rms≈0.0116：绝对门限 0.015 过不去，只能靠 riseOnset 起声。
+  // 二十八轮 riseBase=max(0.004, prev≈0.006)=0.006 → 需 0.0132 > 0.0116 → 失效；
+  // 二十九轮 riseBase=min(floor,0.004)=0.004 → 需 0.0088 < 0.0116 → 即时起声。
+  await page.evaluate(() => { window.__audioRms = 0.035; });
+  const t0 = Date.now();
+  await expect.poll(() => page.evaluate(() => voiceVadOn), { timeout: 1000 }).toBe(true);
+  expect(Date.now() - t0, '高 AGC 噪声下开口仍须即时起声').toBeLessThan(1000);
+  expect(await page.evaluate(() => voiceVadEverOn), '起声来自 VAD').toBe(true);
+  await context.close();
+});

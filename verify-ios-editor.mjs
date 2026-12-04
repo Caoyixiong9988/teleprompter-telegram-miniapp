@@ -874,7 +874,10 @@ const btnRM = doc.getElementById('btnReadMark');
 check('眼睛按钮在顶部 header 内', !!btnRM && !!btnRM.closest('header'));
 // 眼睛按钮+下方标签包在 #btnReadMarkWrap 里，wrap 与 A−/A+ 同属 quick controls 组
 const rmWrap = doc.getElementById('btnReadMarkWrap');
-check('眼睛按钮包在 #btnReadMarkWrap 且 wrap 紧邻字体缩放按钮（同一 quick controls 组）', !!rmWrap && btnRM.parentElement === rmWrap && rmWrap.parentElement === doc.getElementById('btnFontDown').parentElement && [...rmWrap.parentElement.children].map(e=>e.id).join(',') === 'btnReadMarkWrap,btnFontDown,btnFontUp');
+check('眼睛按钮包在 #btnReadMarkWrap 且 wrap 紧邻字体缩放按钮（同一 quick controls 组）', !!rmWrap && btnRM.parentElement === rmWrap && rmWrap.parentElement === doc.getElementById('btnFontDown').parentElement && [...rmWrap.parentElement.children].map(e=>e.id).join(',') === 'btnReadMarkWrap,btnFontDown,btnFontUp,btnCopyMain');
+// 二十九轮：顶部常驻复制全文按钮（Telegram iOS 吞长按菜单的显式兜底入口）
+const copyMain = doc.getElementById('btnCopyMain');
+check('二十九轮 顶部常驻复制全文按钮存在于 quick controls 组、复用 exportCopy 键', !!copyMain && copyMain.parentElement === rmWrap.parentElement && copyMain.getAttribute('data-i18n-title') === 'exportCopy' && /id="btnCopyMain"/.test(html) && /function copyActiveScriptText\(\)/.test(html));
 // 眼睛下方常驻状态标签：就在按钮所在 wrap 内、按钮之后
 const rmStatus = doc.getElementById('readMarkStatus');
 check('眼睛下方常驻档位标签存在且在按钮之后（同一 wrap）', !!rmStatus && rmStatus.parentElement === rmWrap && rmStatus.previousElementSibling === btnRM);

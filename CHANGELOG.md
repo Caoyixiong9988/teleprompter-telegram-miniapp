@@ -8,6 +8,15 @@
 
 ---
 
+## 2026-12-04 · fix — 云端语音真机第二十九轮：起声基线被信号自填 / WKWebView 吞长按菜单（第七十九轮）
+
+- **改了什么**：① `riseBase` 从 `Math.max(钳位噪声底, voiceRmsPrev)` 改为 `Math.min(voiceNoiseFloor || FLOOR, FLOOR)`——**只用长期噪声底的钳位值（≤0.004），彻底与上一帧电平、与 VAD 状态解耦**；`voiceRmsPrev` 保留仅供诊断、不再参与判据。② 复制逻辑提取为具名函数 `copyActiveScriptText()`，新增**顶部常驻「复制全文」按钮 `#btnCopyMain`**（任何状态可见，与编辑条按钮共用；复用既有 `exportCopy` 键、不新增 i18n 键）。
+- **为什么**：用户用 34893dd1 视频（61.8s）实测反馈「启动还是慢，但比上午有改善；台词区按住一个词想复制没反应」。行为级对照回放（`diag-r29-onset.mjs` / `-b.mjs`）证明：干净输入起声本就 123ms，问题只在 AGC 噪声场景——第 28 轮的 `voiceRmsPrev` 让相对跳变基线被信号自己填满（持续信号下上一帧≈当前帧、跳变恒为 0），叠加自适应门限被噪声顶到 0.017 > 人声 0.011，两条起声路径同时失效，`FIRST_ON: never`。这与第 28 轮修掉的 `!voiceVadOn` 守卫同属「判据依赖被判对象状态」家族。复制问题则是第 28 轮加的按钮只在编辑态 editBar 内，用户在播放/暂停态长按根本看不到，而系统长按菜单被 Telegram WKWebView 吞掉。
+- **怎么验证**：单测 **177/177**、i18n **57/57**（新增第 57 项）、iOS 编辑器校验 **392/392**、Worker smoke **18/18**、完整 E2E（新增 1 条 A16「高 AGC 噪声底开口仍即时起声」，精确复现门限 0.015 高过人声、只能靠 riseOnset 的真机条件）。对照回放：高 AGC 噪声场景 `FIRST_ON` 从 `never` 恢复 `121ms`，干净场景仍 `123ms`。
+- **涉及文件**：`index.html`、`e2e/a-layer.spec.mjs`、`test_i18n_real.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.55。
+
+---
+
 ## 2026-12-04 · fix — 云端语音真机第二十八轮：噪声底自举死锁 / 启动太慢 / iOS 编辑区幽灵空行（第七十八轮）
 
 - **改了什么**：① 冷启动 VAD 门限 `0.02` → `VOICE_VAD_ON_RMS × voiceVadScale`（0.005）；② 新增「相对底噪跳变」第二起声信号 `riseOnset`（基线取「钳在 0.004 的噪声底」与「上一帧电平」较大者，`rms ≥ 0.004` 且 `> 基线 × 2.2`），并入 `rms > voiceVadGateOn || riseOnset` 触发条件，开口当帧 120ms 内即 `setPlaying(true)`；③ 噪声底采样守卫从 `if (!voiceVadOn)` 改为 `if (!riseOnset)`——与 VAD 状态解耦，只排除开口帧；④ 新增 `serializeContentEditable()`（块级补换行 + 剥离首尾幽灵空行），两处 `mainEditorText` 统一改用，退出编辑态压平 DOM 并补偿 `caretSeekOffset`；⑤ 新增显式 `#btnQuickCopy`「复制全文」按钮（`clipboard.writeText` + `execCommand('copy')` 兜底，复用既有 `exportCopy` 键、不新增 i18n 键）；⑥ `voiceVadStep` 固化注释「病因在起声门限，不在速度」，不改运动模型。

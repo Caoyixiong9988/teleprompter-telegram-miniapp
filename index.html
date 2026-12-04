@@ -456,6 +456,9 @@
         </span>
         <button type="button" id="btnFontDown" aria-label="A− 缩小字号" title="A-" style="width:30px;height:30px;padding:0;border:1px solid #d8dde6;background:#fff;color:#222;border-radius:8px;font-size:15px;font-weight:700;line-height:1;">A−</button>
         <button type="button" id="btnFontUp" aria-label="A+ 放大字号" title="A+" style="width:30px;height:30px;padding:0;border:1px solid #d8dde6;background:#fff;color:#222;border-radius:8px;font-size:15px;font-weight:700;line-height:1;">A+</button>
+        <!-- 二十九轮：Telegram iOS WKWebView 吞掉系统长按「拷贝」菜单，用户按住词无反应。
+             顶部常驻复制入口（任何状态可见），复用编辑条 btnQuickCopy 的同一逻辑与 i18n 键。 -->
+        <button type="button" id="btnCopyMain" data-i18n-title="exportCopy" aria-label="复制全文" title="复制全文" style="width:30px;height:30px;padding:0;border:1px solid #d8dde6;background:#fff;color:#222;border-radius:8px;font-size:15px;line-height:1;">📋</button>
       </div>
       <select id="langSelect" aria-label="language" style="font-size:13px;padding:4px 6px;border-radius:8px;border:1px solid #d8dde6;background:#fff;color:#222;">
         <option value="en">EN</option>
@@ -6757,16 +6760,20 @@ function startVoiceAudioMeter(stream){
            噪声底取最近 ~5 秒 RMS 的 20% 分位数；门限 = 噪声底 × 2.5。 */
         voiceRmsHistory.push(rms);
         if (voiceRmsHistory.length > 42) voiceRmsHistory.shift();
-        /* ★ 二十八轮：相对跳变 = 独立于「VAD 状态」与「绝对门限」的第二起声信号。
-           §8.51 已证明绝对门限在环境噪声与人声 RMS 重叠时无解，必须改相对量。
-           起声的本质是「从安静突然抬高」：基线取【上一帧电平】与【噪声底】的较大者，
-           噪声底尚未建立/被高估时钳在 0.004。于是：
-             ① 开口当帧（120ms 内）就能触发，不等 ASR 首片、不等噪声底收敛；
-             ② 恒定环境噪声（空调/风扇）没有这个跳变，不会被误判成人声给
-                voiceVoicedMs 充电；③ 停读 11s 后噪声底回落，再次开口同样即时。 */
-        const riseBase = Math.max(
-          Math.min(voiceNoiseFloor > 0 ? voiceNoiseFloor : VOICE_VAD_RISE_FLOOR, VOICE_VAD_RISE_FLOOR),
-          voiceRmsPrev
+        /* ★ 二十九轮（34893 视频）：riseOnset 基线绝不能用「上一帧电平」。
+           二十八轮写成 `max(钳位噪声底, voiceRmsPrev)`，本意测「相对上一帧的跳变」；
+           但持续人声/持续 AGC 噪声里【上一帧≈当前帧】，跳变恒为 0，基线被信号自己
+           填满 → riseOnset 从第二帧起永久 false。叠加自适应门限被噪声底顶到
+           0.017 > 人声 0.011 → 两条起声路径同时失效，VAD 一次都不响（对照实验
+           diag-r29-onset-b.mjs：FIRST_ON=never），这就是「比上午改善但仍慢」的残余。
+           修法：基线只用【长期噪声底的钳位值】(≤0.004)，与瞬时电平、与 VAD 状态
+           全部解耦。于是：① 开口当帧 rms 远高于噪声底×2.2 → 120ms 内触发；
+           ② 恒定噪声（含 AGC 抬高到 0.008）rms≈floor，永远达不到 floor×2.2，
+           不误触发、不给 voiceVoicedMs 充电（第 26 轮不回归）；
+           ③ 停读再起：噪声底回落后再次跳变，同样即时。 */
+        const riseBase = Math.min(
+          voiceNoiseFloor > 0 ? voiceNoiseFloor : VOICE_VAD_RISE_FLOOR,
+          VOICE_VAD_RISE_FLOOR
         );
         const riseOnset = rms >= VOICE_VAD_RISE_FLOOR && rms > riseBase * VOICE_VAD_RISE_RATIO;
         if (voiceRmsHistory.length >= 4){
@@ -9141,7 +9148,9 @@ function init(){
      同步发起），失败退回临时 textarea + execCommand('copy')，再失败把全文放进兜底
      输入框让用户长按选中复制。复用既有 exportCopy/exportCopyOk/exportManualHint，
      不新增 i18n 键（七语键集硬校验 283 键）。 */
-  if (quickCopy) quickCopy.addEventListener('click', function(){
+  /* 二十九轮：提取为具名函数，供顶部常驻「复制全文」按钮与编辑条按钮共用。
+     Telegram iOS WKWebView 吞掉系统长按菜单，用户按住词无反应 —— 显式入口必须在任何状态可见。 */
+  function copyActiveScriptText(){
     const text = String(getActiveContent() || '');
     if (!text){ toast(t('playEmpty')); return; }
     const ok = function(){ toast(t('exportCopyOk')); };
@@ -9174,7 +9183,10 @@ function init(){
       if (!cp || typeof cp.writeText !== 'function') throw new Error('clipboard unsupported');
       Promise.resolve(cp.writeText(text)).then(ok).catch(legacy);
     } catch (e) { legacy(); }
-  });
+  }
+  if (quickCopy) quickCopy.addEventListener('click', copyActiveScriptText);
+  const copyMain = document.getElementById('btnCopyMain');
+  if (copyMain) copyMain.addEventListener('click', copyActiveScriptText);
   if (quickClear) quickClear.addEventListener('click', function(){
     if (scrollText) scrollText.textContent = '';
     commitMainEdit('');

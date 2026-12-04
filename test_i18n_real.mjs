@@ -1269,9 +1269,11 @@ const round28 = (function () {
       /let voiceRmsPrev = 0;/.test(src) &&
       /voiceRmsPrev = rms;/.test(src) &&
       /; voiceRmsPrev = 0;/.test(src);
-    // ② 基线 = 钳制后的噪声底与上一帧取大；起声并入 VAD 触发条件
-    const onset = /const riseBase = Math\.max\(/.test(src) &&
-      /Math\.min\(voiceNoiseFloor > 0 \? voiceNoiseFloor : VOICE_VAD_RISE_FLOOR, VOICE_VAD_RISE_FLOOR\)/.test(src) &&
+    // ② 基线 = 仅钳位噪声底（二十九轮：不再与 voiceRmsPrev 取大，避免持续信号自我锁死）；
+    //    起声并入 VAD 触发条件
+    const onset = /const riseBase = Math\.min\(/.test(src) &&
+      /voiceNoiseFloor > 0 \? voiceNoiseFloor : VOICE_VAD_RISE_FLOOR,\s*\n\s*VOICE_VAD_RISE_FLOOR\s*\n\s*\)/.test(src) &&
+      !/const riseBase = Math\.max\(/.test(src) &&
       /const riseOnset = rms >= VOICE_VAD_RISE_FLOOR && rms > riseBase \* VOICE_VAD_RISE_RATIO;/.test(src) &&
       /if \(rms > voiceVadGateOn \|\| riseOnset\)\{/.test(src);
     // ③ 噪声帧判据 = 非起声跳变帧：不看 VAD 状态，也不用绝对低电平下限
@@ -1299,6 +1301,31 @@ const round28 = (function () {
 })();
 console.log('56) 真机第二十八轮(噪声底自举死锁/相对跳变起声/冷启动门限/contenteditable幽灵空行/复制全文):', round28 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28;
+/* 57) 2026-12-04 真机第二十九轮（34893 视频，关机重启后再测）。
+   ① 启动「比上午改善但仍慢」→ 二十八轮的 riseBase 与 voiceRmsPrev（上一帧电平）取大，
+      持续人声 / AGC 噪声里上一帧≈当前帧 → 跳变恒为 0，riseOnset 从第二帧起永久 false；
+      叠加自适应门限被 AGC 噪声底顶到 0.017 > 人声 → 两条起声路径同时失效（VAD 从不响）。
+      修法 = riseBase 只用钳位噪声底，与瞬时电平 / VAD 状态彻底解耦。
+   ② 台词区长按词想复制仍无反应 → Telegram WKWebView 吞系统长按菜单，而「复制全文」
+      按钮只在编辑态 editBar 里、用户看不到 → 顶部常驻复制按钮，复用同一复制函数。 */
+const round29 = (function () {
+  try {
+    const src = html;
+    // ① riseBase 只用钳位噪声底，不含 voiceRmsPrev；voiceRmsPrev 保留但仅诊断可读
+    const onset = /const riseBase = Math\.min\(/.test(src) &&
+      !/const riseBase = Math\.max\(/.test(src) &&
+      /const riseBase = Math\.min\([\s\S]{0,120}?VOICE_VAD_RISE_FLOOR\s*\n\s*\)/.test(src) &&
+      !/const riseBase = Math\.max\([\s\S]{0,200}?voiceRmsPrev\s*\n\s*\)/.test(src);
+    // ② 顶部常驻复制按钮 + 具名共用函数 + 两处绑定
+    const copy = /id="btnCopyMain"/.test(src) &&
+      /function copyActiveScriptText\(\)/.test(src) &&
+      /quickCopy\.addEventListener\('click', copyActiveScriptText\)/.test(src) &&
+      /copyMain\.addEventListener\('click', copyActiveScriptText\)/.test(src);
+    return onset && copy;
+  } catch (e) { return false; }
+})();
+console.log('57) 真机第二十九轮(起声基线去prev解死锁/顶部常驻复制全文):', round29 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);
