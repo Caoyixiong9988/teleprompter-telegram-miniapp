@@ -1476,6 +1476,44 @@ node tools/lighthouse-audit.mjs https://teleprompter-49y.pages.dev/
 
 ---
 
+### 8.56 云端语音第三十轮：停读后光标乱跳 = 静音期虚高目标写进只增栅栏（2026-12-04）
+
+**现象**：用户用 3c680840 视频（104s）真机实测反馈两类偶发问题——①「朗读中途停止时，出现过一次光标丢失和一次光标突然跳到上方几行」；②「启动仍偏慢，但较改动前已有提升」；并明确补充「跳行是在点重播之后、我朗读停止的时候发生的」。视频取证：silencedetect 给出朗读/停顿时间线（8.6~15.3s、27.6~33s、49.5~61s 长静音），逐秒拼图确认 t=57.5~59.5 完成卡 91、t=64.5~66 重播回顶、黄块在首行正常；两次"黄块上跳"经放大核对是**文稿段落切换**（首行文案从"天哪"变"讲稿"），非同一稿内回跳，属检测器误报。
+
+**根因**（行为级回放 `tools/diag-r30b.mjs` 实证，非猜测）：`voiceVadStep()` 把 `targetY = baseY + voicedSec × rate` 无条件写入只增栅栏 `voiceVadTargetY`。停读时 `speaking=false`、head 冻结，但 `voicedSec` 仍随 hold 尾音（320ms 滞回）和残余电平增长 → targetY 持续外推。回放数据：读到锚点 1682px 后停读 1.2s，`voiceVadTargetY` 从 1682 涨到 **2072px（超锚点 390px ≈ 3 行）**，且被 `if (targetY < voiceVadTargetY) targetY = voiceVadTargetY` 永久锁死；停读 8s、重新开口后仍是 2072。用户停读时 head 停在正确处（1716），但【重新开口 / 重播】时 `gap = 2072 − head` 突然变成 3 行，光标猛冲过去 —— 这就是"停读/重播时光标跳到上方几行"。与第 28、29 轮同属"判据依赖被判对象状态"家族的变体：**只增栅栏在冻结期仍被外推量写入**，把暂态估值当成永久事实。
+
+**排除项（避免误修）**：
+- 「重播路径水位不同步」假设被否：`togglePlay()` 入口即 `if (voiceFollowing){ stopVoiceFollow(); return; }`，进入 `reachedEnd` 重播分支时 voiceFollowing 必为 false；重播回顶后下一次 `startVoiceFollow()` 会全量重置水位（voiceHeadFloor / voiceVadTargetY / voiceAnchorY / readHeadContentY / 发声时间轴）。曾据此写的水位同步代码经 A17 回放证明是**死代码**，已撤销。
+- 「迟到 ASR 锚点把光标拉回」被否：`voiceAnchorY = Math.max(voiceAnchorY, yNew)` 单调、`voiceTargetProgress = Math.max(...)` 单调、静音补钉 6513 与收尾 6665 均有"只向前"守卫。回放 `diag-r30c.mjs`：迟到锚 0.5→0.62 只向前补钉，旧锚 0.3 误锚 step=0 不回退。
+- 「光标丢失」= `setPlaying(false)`（非 keepMark）隐藏高亮的既有语义；停读收尾 6705 用的是 `setPlaying(false, true)` 保留高亮，主路径无回归。
+
+**修法**：`voiceVadStep()` 中把 speaking / sinceLoud 的计算**上移到栅栏更新之前**，并改为——
+```js
+if (!speaking || sinceLoud > VOICE_AUDIO_QUIET_MS){
+  targetY = voiceVadTargetY;              // 静音期只保留最后发声确认的目标，不外推、不写高
+} else {
+  if (targetY < voiceVadTargetY) targetY = voiceVadTargetY;
+  voiceVadTargetY = targetY;              // 发声态照旧只增推进（保住 26 轮以来行为）
+}
+```
+关键：**静音期任何按速度模型外推的目标都不可信，只有真实锚点是证据**（与下面静音补钉分支"只消费静音后新锚点"同源）。
+
+**验证**：
+- 行为级回放 `diag-r30b.mjs`：修复前停读 1.2s `voiceVadTargetY` 1682→2072；修复后 1682→**1682**（不外推），停读 8s、重新开口均稳定。
+- 回放 `diag-r30c.mjs`：迟到锚只向前补钉、旧锚不回退，守卫生效。
+- 门禁全绿：单测 **177**、i18n **58**（新增第 58 项锁静音不写栅栏）、iOS 编辑器 **392**、Worker **18**、完整 E2E（新增 1 条 A17 行为级用例「停读期栅栏不外推 / 重新开口不猛冲」）。
+
+**通用判据**：
+- **只增栅栏（monotonic latch）只能被"已确认的事实"写入，不能被"仍在增长的外推估值"写入**——冻结期继续写等于把暂态误差固化成永久水位，解冻瞬间以跳变形式爆发。
+- **冻结要冻结整条链**：冻结了 UI 输出（head）却没冻结其目标/栅栏（targetY），目标与显示脱节，迟早以跳变偿还。判据是"冻结时所有生产者都停"，不是"显示不动"。
+- **先证伪再修**：这次三个候选根因（重播水位 / 迟到锚 / 虚高栅栏）只有第三个经行为回放证实；写死代码前先跑回放排除，避免叠加无效修改（差点把死代码写进产品）。
+- **翻拍视频的像素检测会误报**：段落切换导致首行文案变化，看起来像"黄块上跳"，放大核对画面才能确认；不要把检测器报警直接当 bug 证据。
+- **入口守卫决定分支可达性**：改 `togglePlay` 的 `reachedEnd` 分支前，先看函数入口是否已 `if (voiceFollowing) return` —— 否则写进去的是永不执行的死代码。
+
+**Play / iOS 线复用点**：任何"只前进"进度条 / 阅读头 / 时间轴，只要存在"暂停期仍按速率外推目标"的代码，都有同类跳变风险。iOS 原生 SFSpeech 方案若用"已确认词位置 + 速率外推"驱动高亮，停读时必须冻结外推目标而非只冻结显示；单元测试要断言"静音 N 秒后目标栅栏不变"，而不是只断言"高亮词不变"。
+
+---
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。

@@ -6045,11 +6045,24 @@ function voiceVadStep(dt, vEnd){
   /* 安全网：① 相对最新锚点的领先量不超过全文 35%（ASR 长时间不回来也不跑飞）；
      ② 绝不越过文末（越界会立刻触发完成卡）；③ ★ 目标只增不减。 */
   targetY = Math.min(vEnd, targetY, baseY + vEnd * VOICE_CLOUD_MAX_LEAD_RATIO);
-  if (targetY < voiceVadTargetY) targetY = voiceVadTargetY;
-  voiceVadTargetY = targetY;
   const sinceLoud = voiceAudioLoudAt > 0 ? (now - voiceAudioLoudAt) : Infinity;
   const evidence = voiceVadEvidenceAt > 0 && (now - voiceVadEvidenceAt) < 900;
   const speaking = voiceVadOn || evidence || (voiceVadOffAt > 0 && now - voiceVadOffAt < VOICE_VAD_HOLD_MS);
+  /* ★ 第三十轮（3c680840 视频）：停读时【绝不】把外推目标写进只增栅栏。
+     行为级回放实证：停声 1.2s 后 head 冻结在锚点附近，而 voicedSec 仍随 hold 尾音
+     增长，targetY 被外推到超锚点 390px（≈3 行）；旧版无条件 `voiceVadTargetY=targetY`
+     把这个虚高值永久锁死。于是停读期间光标停在正确处，但【重新开口 / 重播】时
+     gap = 虚高 targetY − head 突然变成 3 行，光标猛冲过去 —— 用户体感就是
+     「停读时光标乱跳 / 跳到上方几行」。
+     修法：静音态只保留最后一次发声确认的栅栏值，不外推、不写高；
+     发声态才照旧只增推进。这与下面静音补钉分支「只消费静音后新锚点」同源：
+     静音期任何按速度模型的目标推进都不可信，只有真实锚点是证据。 */
+  if (!speaking || sinceLoud > VOICE_AUDIO_QUIET_MS){
+    targetY = voiceVadTargetY;
+  } else {
+    if (targetY < voiceVadTargetY) targetY = voiceVadTargetY;
+    voiceVadTargetY = targetY;
+  }
   /* 静音：目标已经冻结，此刻只允许「只向前收敛到已确认锚点」这一种运动；
      超过停读阈值也不再按 rate 外推（旧版那样做就是「停顿处不跟手」）。
      ★ 二十四轮：停读位置错的根因 —— 用户停声时，最后一片 ASR 往往还没回来，

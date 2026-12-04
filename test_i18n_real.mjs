@@ -1326,6 +1326,27 @@ const round29 = (function () {
 })();
 console.log('57) 真机第二十九轮(起声基线去prev解死锁/顶部常驻复制全文):', round29 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29;
+/* 58) 2026-12-04 真机第三十轮（3c680840 视频）。
+   ① 停读后光标乱跳 / 跳到上方几行 → voiceVadStep 静音期仍把外推虚高 targetY 写进
+      只增栅栏 voiceVadTargetY（回放实证 +390px≈3行且永久锁死），重新开口/重播时
+      gap 突然变大 → 光标猛冲。修法 = 静音期不写栅栏、只保留最后发声确认的目标。
+   ② 排查确认「重播跳行」并非重播路径水位问题：togglePlay 入口即
+      `if (voiceFollowing){ stopVoiceFollow(); return; }`，重播回顶后下一次 startVoiceFollow
+      会全量重置水位；且 6513/6665 补钉均有「只向前」守卫。故本轮唯一代码改动 = ①。 */
+const round30 = (function () {
+  try {
+    const src = html;
+    // 静音期不外推写栅栏：if (!speaking || sinceLoud > QUIET) targetY = voiceVadTargetY; 在栅栏更新之前
+    const freeze = /if \(!speaking \|\| sinceLoud > VOICE_AUDIO_QUIET_MS\)\{\s*targetY = voiceVadTargetY;/.test(src) &&
+      /把外推目标写进只增栅栏/.test(src);
+    // 发声态仍照旧只增推进（保护 26 轮以来的既有行为）
+    const monotonic = /if \(targetY < voiceVadTargetY\) targetY = voiceVadTargetY;/.test(src) &&
+      /voiceVadTargetY = targetY;/.test(src);
+    return freeze && monotonic;
+  } catch (e) { return false; }
+})();
+console.log('58) 真机第三十轮(停读虚高目标不锁死):', round30 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

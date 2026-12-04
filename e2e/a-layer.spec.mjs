@@ -2659,3 +2659,39 @@ test('A16 二十九轮：高 AGC 噪声底（≈人声电平）下开口仍即�
   expect(await page.evaluate(() => voiceVadEverOn), '起声来自 VAD').toBe(true);
   await context.close();
 });
+
+
+test('A17 三十轮：停读期不把外推虚高目标写进只增栅栏（重播/重新开口不跳行）', async ({ browser }) => {
+  /* 3c680840 视频：停读时/重播后光标跳到上方几行、偶发光标丢失。
+     根因：voiceVadStep 静音期 voicedSec 仍随尾音增长，targetY 被外推到超锚点 390px（≈3行），
+     旧版无条件写进 voiceVadTargetY 并永久锁死；重新开口/重播时 gap 突然变大 → 光标猛冲。
+     修法：静音期只保留最后发声确认的栅栏值，不外推、不写高。 */
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: [] });
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a17', title: '停读栅栏', content: s, updatedAt: Date.now() }];
+    state.activeId = 'a17'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  const r = await page.evaluate(() => {
+    ensureReadTokens();
+    const endY = readEndContentY();
+    voiceFollowing = true; voiceMeterAlive = true; playing = true; voiceAnchorCount = 3;
+    readHeadContentY = endY * 0.5; voiceHeadFloor = endY * 0.5; voiceVadTargetY = endY * 0.5;
+    voiceAnchorY = endY * 0.5; voiceVoicedMs = 10000; voiceAnchorVoicedMs = 0;
+    voiceAudioLoudAt = Date.now(); voiceVadOn = true; voiceLastResultAt = Date.now();
+    const lockedAt = Math.round(voiceVadTargetY);
+    voiceVadOn = false; voiceAudioLoudAt = Date.now() - 1200; voiceVadOffAt = 0;
+    for (let i = 0; i < 6; i++) readHeadContentY += voiceVadStep(0.1, endY);
+    const afterQuiet = Math.round(voiceVadTargetY);
+    const headQuiet = Math.round(readHeadContentY);
+    voiceVadOn = true; voiceAudioLoudAt = Date.now(); voiceVadEverOn = true;
+    for (let i = 0; i < 10; i++) readHeadContentY += voiceVadStep(0.1, endY);
+    const afterSpeak = Math.round(voiceVadTargetY);
+    const headSpeak = Math.round(readHeadContentY);
+    return { lockedAt, afterQuiet, headQuiet, afterSpeak, headSpeak, anchor: Math.round(voiceAnchorY), endY };
+  });
+  expect(r.afterQuiet, '静音期栅栏不得外推（虚高目标锁死）').toBeLessThanOrEqual(r.lockedAt + 2);
+  expect(r.headQuiet, '静音期光标基本冻结').toBeLessThanOrEqual(r.lockedAt + 60);
+  expect(r.headSpeak - r.headQuiet, '重新开口 10 帧位移须平滑，不猛冲 3 行').toBeLessThan(60);
+  await context.close();
+});
