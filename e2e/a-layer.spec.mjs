@@ -2636,16 +2636,17 @@ test('A16 二十九轮：高 AGC 噪声底（≈人声电平）下开口仍即�
     state.scripts = [{ id: 'a16r29a', title: 'AGC噪声起声', content: s, updatedAt: Date.now() }];
     state.activeId = 'a16r29a'; loadActiveIntoEditor();
   }, A12_SCRIPT);
-  // 先安静建立噪声底，再切到持续 AGC 噪声 rms≈0.006（低于 FLOOR×2.2=0.0088，
-  // 能建底噪但把自适应门限顶到 0.015——高过随后的人声 0.0116，绝对门限过不去）。
-  await page.evaluate(() => { window.__audioRms = 0.0006; });
+  // 真机麦克风链路从一开始就带 AGC 噪声（不是「安静→突然变吵」的突变）：
+  // 噪声 amp=0.013(rms≈0.0043)，低于 FLOOR×2.2=0.0088 能建底噪，但把自适应门限
+  // 顶到约 0.011——高过随后的人声 0.0116 时，绝对门限过不去，只能靠 riseOnset 起声。
+  // ★ CI 竞态教训（§8.53 同类）：不要用固定 waitForTimeout 等噪声底收敛（Linux runner
+  //   上采样定时器启动稍晚就会读到 nf=0），改用 expect.poll 等状态真正收敛。
+  await page.evaluate(() => { window.__audioRms = 0.013; }); // 从一开始就是持续 AGC 噪声
   await page.click('#btnVoice');
   await page.click('#btnVoiceToggle');
   await expect.poll(() => page.evaluate(() => voiceFollowing && voiceMeterAlive), { timeout: 6000 }).toBe(true);
-  await page.evaluate(() => { window.__audioRms = 0.013; }); // 持续 AGC 噪声
-  await page.waitForTimeout(1400); // 让自适应门限收敛（噪声底抬高）
+  await expect.poll(() => page.evaluate(() => voiceNoiseFloor), { timeout: 8000 }).toBeGreaterThan(0.004);
   const before = await page.evaluate(() => ({ gate: voiceVadGateOn, nf: voiceNoiseFloor }));
-  expect(before.nf, '高 AGC 噪声应形成噪声底').toBeGreaterThan(0.004);
   expect(before.gate, '自适应门限应被 AGC 噪声顶高（高过随后的人声）').toBeGreaterThan(0.010);
 
   // 开口 rms≈0.0116：绝对门限 0.015 过不去，只能靠 riseOnset 起声。
