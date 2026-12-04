@@ -6,6 +6,14 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-05 · chore(diag) — 语音启动「约两秒才动」取证：加可读诊断行，判定非麦克风问题（第八十一轮）
+
+- **类型**：`chore`（诊断埋点，不改任何业务判定与位移逻辑）
+- **为什么**：真机反馈「开始朗读后约两秒才开始移动光标」，需要判定是麦克风启动慢还是代码问题。读代码 + 行为回放 + 网络取证后确认：麦克风有 warm stream 复用、可排除；2 秒主要是「首片 1.2s 固定等待 + iOS 编码器 flush + Whisper 批处理推理」。另发现预滚兜底被 `voiceMeterAlive` 分支挡住，光标能否提前动全押 VAD 起声，而 `AudioContext` 在 `await getUserMedia` 之后创建，iOS 上可能 suspended 导致电平恒 0、VAD 静默全废。
+- **改了什么**：`CONFIG.VOICE_DIAG` 开关 + 语音面板状态行下方一行诊断：`AC 状态 · 首次采样耗时 · 首采 rms · 首片发出耗时 · 首个锚点耗时 · 光标首次起走耗时`。五处只读采集点（采样回调 / slice / voiceOnResult / loop 位移 / 会话重置），不参与任何判定。
+- **怎么验证**：`node test_i18n_real.mjs` 58/58；`npm test` 177/177；`npm run test:ios` 392/392；完整 E2E 85/85。另用三个回放脚本量化：`tools/diag-r31-onset.mjs`（速率 49.35px/s、0.72 行/秒）、`tools/diag-r31-vad-logic.mjs`（VAD 起声 120~240ms）、`tools/diag-r31-acdead.mjs`（AC 挂起时 0~1s 完全不动，精确复刻现象）。替身全链路验证诊断行输出正常。
+- **涉及文件**：`index.html`、`CHANGELOG.md`、`docs/Playwright测试矩阵与执行手册.md`（新增 §8.57）。
+
 ## 2026-12-04 · fix — 云端语音真机第三十轮：停读后光标乱跳/跳到上方几行（第八十轮）
 
 - **改了什么**：`voiceVadStep()` 把 speaking / sinceLoud 的计算上移到目标栅栏更新之前；**静音态只保留最后一次发声确认的 `voiceVadTargetY`（不外推、不写高）**，仅发声态照旧只增推进。这是本轮唯一业务代码改动。

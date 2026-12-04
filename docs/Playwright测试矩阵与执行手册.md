@@ -1514,6 +1514,35 @@ if (!speaking || sinceLoud > VOICE_AUDIO_QUIET_MS){
 
 ---
 
+### 8.57 云端语音第三十一轮：真机「朗读约两秒光标才动」= 先分清采集/锚点/位移三段（2026-12-05）
+
+**现象**：真机（Telegram iOS）点「开始语音跟随」后开口朗读，光标约 **2 秒**才出现明显移动。用户要求判定：是麦克风启动慢，还是代码问题。
+
+**结论（先给判定）**：不是麦克风启动慢。麦克风早已做成「显式授权 + warm stream 复用」（`voiceCloudWarmStream`），已授权后 `getUserMedia` 不弹窗、不走设备启动。真正吃掉 2 秒的是**首片批处理 + Whisper 推理**这条串行链，以及**VAD 起声可能整条失效**。分三层：
+
+1. **架构层（确定）**：`VOICE_CLOUD_FIRST_SLICE_MS = 1200`，录音满 1.2s 才切片上传；再叠加 iOS MediaRecorder 编码器 flush、上传、Whisper 推理，第一个锚点落在 2.0~2.5s。且 **Whisper 在 Cloudflare Workers AI 上是 Batch 模型（型号页标注 Batch: Yes），不是实时流式 STT**（Cloudflare 自己的实时路径用 Deepgram Nova-3/Flux）。流式方案"开口到首字 0.28s"，批处理方案天然不可能低于切片时长。这是选型代价。
+2. **实现层（可疑，需真机确认）**：代码里本来有"预滚"兜底（首片结果没回来时按语速先走），但 loop 的 `if (voiceIsCloud() && (voiceMeterAlive || meterPending))` 优先命中，直接进 `voiceVadStep`（发声驱动），**预滚分支永远轮不到**。光标能否提前动，全押 VAD 起声。而 `startVoiceAudioMeter()` 里的 `new AudioContext()` 是在 `await getUserMedia` **之后**执行的 —— iOS 15.4+ 要求 `resume()` 在用户手势同一调用栈内同步执行，跨 await 可能进 suspended，此时 `getByteTimeDomainData` 恒 0 → VAD 永不响 → 只能干等首片 ASR。
+3. **感知层（确定）**：自然语速实测 **49.35 px/s**、首行行高 **68.2px**，等于 **0.72 行/秒**。即使 VAD 完美即时起声，前 1 秒也只走 0.7 行，翻拍/肉眼几乎无法判断"它在动"。
+
+**取证方法（不靠猜）**：
+
+- 行为回放 A `tools/diag-r31-onset.mjs`：真实布局 + 真实 rate 常量，模拟 VAD 每 120ms 正常累计。结果：0.5s→0.36 行、1.0s→0.72 行、2.0s→1.45 行。**证明"前两秒位移不足一行半"是数学必然，与响应快慢无关**。
+- 行为回放 B `tools/diag-r31-vad-logic.mjs`：可控电平替身（安静 0.002 → 开口 0.012）。结果：开口 800ms → **VAD 1015ms 起声**（约 200ms 判定延迟）。**证明判定算法本身没问题，120~240ms 足够**。
+- 行为回放 C `tools/diag-r31-acdead.mjs`（对照实验）：把 AudioContext 置为 `suspended`、电平恒 0。结果：**0~1000ms 光标完全不动 → 1200ms 首片 ASR 回来直接跳到 209px → 之后又不动**。**这一条精确复刻了用户看到的现象**，是目前最可能的真机形态。
+- 常驻诊断行（本轮上线）：语音面板状态行下方新增一行 `AC running/suspended · 首采 151ms · rms 0.016 · 首片 1237ms · 锚点 1240ms · 起走 153ms`，开关 `CONFIG.VOICE_DIAG`。真机跑一次截图即可三选一定案：`AC=suspended`/`rms 恒 0` → 电平链路断（走修法 A）；`起走≈锚点≈2s` → 纯架构等待（走修法 B/C）；`起走远早于锚点` → 只是位移小（走修法 C）。
+
+**通用判据（本轮新增）**：
+
+- **"启动慢"必须拆成三段量化**：① 采集链路就绪（首采/AC 状态）② 第一个锚点到达（ASR 往返）③ 光标首次位移（速率 × 时长）。三段混在一起谈"慢"，永远调错参数。
+- **有兜底分支时要检查可达性**：预滚存在 ≠ 预滚生效。高优先级分支（`voiceMeterAlive`）一旦命中，低优先级兜底就是死代码。这与 8.56「入口守卫决定分支可达性」同源，但发生在分支选择而非函数入口。
+- **位移速率要换算成"行/秒"再判断观感**：49px/s 在像素上不慢，但行高 68px 时只有 0.72 行/秒，前 1.5 秒不足一行半 —— 用户说"没动"是合理的感官判断，不是错觉。
+- **AudioContext 在 iOS 上跨 await 创建是高风险动作**：suspended 时 analyser 不报错、只输出恒 0，VAD 会静默全废。判据是"看 `ctx.state` 和 rms 是否为 0"，不要看"有没有报错"。
+- **取证要可读，不要只靠 console**：iOS Telegram 内无法开控制台，把时间戳渲染进面板状态行（11px 辅助行）是真机取证的可行路径；配置开关控制，取证结束关掉。
+
+**Play / iOS 线复用点**：iOS 原生 SFSpeechRecognizer 是流式、首字远快于批处理 Whisper，不存在本轮的"首片 1.2s"；但"AudioContext/音频会话在异步链里创建导致静默失效"和"速率换算成行/秒再评估观感"两条判据通用。若 Play 线未来接云端 ASR，直接照搬本轮的三段量化法与可读诊断行做法。
+
+---
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。

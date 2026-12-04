@@ -989,7 +989,15 @@ const CONFIG = {
   // Pro 定价（Telegram Stars）：月付 1⭐ 为 2026-11-30 真机实测临时价；年付 4000⭐ 不变。
   // 实测结束须把 PRO_PRICE_MONTH_STARS 恢复为 400，并与服务端 STARS_PRODUCTS.pro_month.stars 对齐。
   PRO_PRICE_MONTH_STARS: 1,
-  PRO_PRICE_YEAR_STARS: 4000
+  PRO_PRICE_YEAR_STARS: 4000,
+  // ★ 第三十一轮（真机「朗读约两秒光标才动」取证）：诊断开关。
+  //   true 时语音面板状态行下方多一行数字：AC 状态 / 首次采样耗时 / 首采 rms /
+  //   首片发出耗时 / 首个锚点耗时 / 光标首次起走耗时。用于区分三种假设：
+  //   ① AudioContext 被 iOS 挂起（AC=suspended 或首采 rms 恒 0）→ VAD 永不响；
+  //   ② 一切正常但位移太小（起走很快但 49px/s≈0.7 行/秒）；
+  //   ③ 纯架构等待（起走≈锚点≈2.2s，说明在等首片 ASR）。
+  //   取证结束后置回 false，不影响任何业务逻辑。
+  VOICE_DIAG: true
 };
 
 // 由 API_BASE 派生任意后端路径；留空时返回相对路径（本地/浏览器测试用）
@@ -5749,6 +5757,12 @@ function loop(ts){
       else voiceHeadFloor = readHeadContentY;
     }
     offset = offsetForHead(readHeadContentY);    // 文稿位移由阅读点反推：高亮恒在视口 20% 处
+    /* ★ 第三十一轮诊断：光标首次「真的动起来」的时刻（阅读点前进了且已落到视口）。
+       放在 offset 反推之后，避免插在 readHeadContentY 与 offsetForHead 之间破坏既有断言。 */
+    if (CONFIG.VOICE_DIAG && voiceFollowing && step > 0 && !voiceDiag.moveMs){
+      voiceDiag.moveMs = Date.now() - (voiceDiag.t0 || Date.now());
+      renderVoiceDiag();
+    }
     const endY = readEndContentY();
     // 读完条件：锚点扫过最后一个词（有词缓存）；无缓存则退回文稿到底
     let finished = endY > 0 ? (readHeadContentY >= endY) : (offset >= maxOffset());
@@ -6207,6 +6221,44 @@ function createSpeechRecognition(opts){
   };
 }
 function setVoiceStatus(text){ const el = document.getElementById('voiceStatus'); if (el) el.textContent = text; }
+/* ★ 第三十一轮：启动延迟取证。只读时间戳，不改任何判定/位移逻辑。
+   采集点：首次电平采样（含 AC 状态与 rms）、首次进入 VAD、首片发出、首个锚点、光标首次起走。
+   把「约两秒才动」拆成可判定的三段：
+     - AC=suspended / rms 恒 0 → 电平链路没通，VAD 不可能响（环境/权限问题）
+     - 首采很快但起走≈锚点 → 架构等待（首片+Whisper），非麦克风
+     - 起走远早于锚点 → VAD 已起效，只是 49px/s 位移小，肉眼难察觉 */
+const voiceDiag = { t0: 0, acState: '', sampleMs: 0, rms: 0, sliceMs: 0, anchorMs: 0, moveMs: 0, vadMs: 0, vadOn: false };
+function voiceDiagReset(){
+  voiceDiag.t0 = voiceStartAt || 0;
+  voiceDiag.acState = ''; voiceDiag.sampleMs = 0; voiceDiag.rms = 0;
+  voiceDiag.sliceMs = 0; voiceDiag.anchorMs = 0; voiceDiag.moveMs = 0;
+  voiceDiag.vadMs = 0; voiceDiag.vadOn = false;
+  const old = document.getElementById('voiceDiagLine');
+  if (old && old.parentNode) old.parentNode.removeChild(old);
+}
+function renderVoiceDiag(){
+  if (!CONFIG.VOICE_DIAG) return;
+  let el = document.getElementById('voiceDiagLine');
+  if (!el){
+    const host = document.getElementById('voiceStatus');
+    if (!host || !host.parentNode) return;
+    el = document.createElement('div');
+    el.id = 'voiceDiagLine';
+    el.className = 'status-line';
+    el.style.fontSize = '11px';
+    el.style.opacity = '.7';
+    el.style.wordBreak = 'break-all';
+    host.parentNode.insertBefore(el, host.nextSibling);
+  }
+  const d = voiceDiag;
+  const ms = (v) => v > 0 ? Math.round(v) + 'ms' : '—';
+  el.textContent = 'AC ' + (d.acState || '?')
+    + ' · 首采 ' + ms(d.sampleMs)
+    + ' · rms ' + (d.rms > 0 ? d.rms.toFixed(3) : '0')
+    + ' · 首片 ' + ms(d.sliceMs)
+    + ' · 锚点 ' + ms(d.anchorMs)
+    + ' · 起走 ' + ms(d.moveMs);
+}
 /* ★ 2026-12-02 真机第十八轮：语音跟随启动后自动最小化面板，停止后恢复。
    分开封装是为了让 startVoiceFollow / stopVoiceFollow / 展开按钮共用同一套语义，
    避免某条路径漏掉导致「面板还全屏盖着台词」（录屏中两条启动路径都踩了这个坑）。 */
@@ -6409,6 +6461,10 @@ function voiceOnResult(res){
   const normNow = voiceNorm(snapshot);
   const changed = normNow !== voiceLastNorm;
   voiceHasResult = true; // 首次拿到识别结果：此前不判静音，避免启动慢/网络延迟被误暂停
+  if (CONFIG.VOICE_DIAG && !voiceDiag.anchorMs){
+    voiceDiag.anchorMs = now - (voiceDiag.t0 || now);
+    renderVoiceDiag();
+  }
   voiceStickyError = false;
   const tip = document.getElementById('voiceTip');
   if (tip) tip.textContent = '';
@@ -6866,6 +6922,17 @@ function startVoiceAudioMeter(stream){
         const inHold = voiceVadOffAt > 0 && (t - voiceVadOffAt) < VOICE_VAD_HOLD_MS;
         if (voiceVadOn || evidence || inHold) voiceVoicedMs += dtMs;
         voiceRmsPrev = rms; // ★ 二十八轮：起声跳变基线只在帧末推进，保证判的是「这一帧相对上一帧」
+        /* ★ 第三十一轮诊断：记录首次采样时刻（说明采样链路是否真跑起来）、
+           当前 rms（恒 0 说明 AudioContext 没出数据）、AudioContext 实时状态、
+           VAD 首次起声时刻。只读，不改判定。 */
+        if (CONFIG.VOICE_DIAG){
+          const d0 = voiceDiag.t0 || t;
+          if (!voiceDiag.sampleMs) voiceDiag.sampleMs = t - d0;
+          voiceDiag.rms = rms;
+          voiceDiag.acState = (voiceAudioCtx && voiceAudioCtx.state) || '?';
+          if (voiceVadOn && !voiceDiag.vadOn){ voiceDiag.vadOn = true; voiceDiag.vadMs = t - d0; }
+          renderVoiceDiag();
+        }
       } catch (e){ /* 读失败：保持上一状态，靠 lookback 兜底 */ }
     }, 120);
     if (voiceAudioCtx.resume) { try { voiceAudioCtx.resume(); } catch(e){} }
@@ -7151,6 +7218,10 @@ async function startCloudVoice(session){
      旧版第一片也要等满 4s，加上网络与 Whisper，用户读 5~7 秒光标才动。 */
   const slice = function(){
     if (session !== voiceSessionId || !voiceFollowing) return;
+    if (CONFIG.VOICE_DIAG && !voiceDiag.sliceMs){
+      voiceDiag.sliceMs = Date.now() - (voiceDiag.t0 || Date.now());
+      renderVoiceDiag();
+    }
     if (voiceCloudRecorder && voiceCloudRecorder.state === 'recording'){
       // 二十一轮：先记「本片结束时的发声时长」，再 stop —— onstop 是异步的，
       // 等它执行时下一次 slice 可能已经改了全局值（首片 1.2s 后紧跟常规 4s）。
@@ -7207,6 +7278,7 @@ function startVoiceFollow(){
   voiceLastUnits = 0;
   voiceLastResultAt = 0;
   voiceStartAt = Date.now();
+  voiceDiagReset(); // ★ 第三十一轮：每次会话重新计时（仅诊断）
   voiceLastEventAt = 0;
   voiceLastSpeechAt = voiceStartAt;
   voiceMicStartAt = 0;
