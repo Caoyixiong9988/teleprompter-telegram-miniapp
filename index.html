@@ -4592,6 +4592,24 @@ const VOICE_CLOUD_SLICE_MS = 4000; // 常规切片：兼顾延迟(<5s)与 Whispe
 const VOICE_CLOUD_FIRST_SLICE_MS = 1200;
 let voiceCloudFirstTimer = null;  // 首片短切定时器（与常规 chunkTimer 分开，便于清理）
 let voiceCloudWarmStream = null;  // 权限预授权拿到的麦克风流：复用它，避免二次弹窗
+/* ★ 2026-12-05 真机第三十三轮（第一次启动仍慢）：
+   截图诊断行实测「首采 260ms · 起声 381ms · 起走 394ms · 首片 1372ms · 锚点 2741ms」。
+   起走 394ms 证明三十二轮 analyser→destination 的修复已生效（光标 0.4 秒就动），
+   剩下的「还是慢一下」有两段，且**都只发生在第一次**：
+     ① 麦克风：getUserMedia 冷启动（iOS 音频会话建立）完全在诊断计时之外 ——
+        voiceStartAt 是在 voiceCloudEnsureMic() 成功之后才赋值的，所以这段隐形耗时
+        诊断行根本看不到，但它实实在在挡在「点按钮 → 光标动」之间。
+     ② ASR：首片 1372ms → 锚点 2741ms，Whisper 往返 1.37 秒，首次要付 Worker isolate
+        冷启动 + Whisper 模型加载的代价；第二次起同一 isolate 与模型都是热的。
+   两条的修法都是【把代价提前到打开语音面板那一刻付掉】：
+     - 打开面板（btnVoice 点击，本身就是用户手势，可弹权限框）即预授权麦克风，
+       warm stream 留住，点「开始」时 startCloudVoice 直接复用，getUserMedia 零等待；
+     - 同时发一个 warm 请求把 /api/asr 的 isolate 与模型跑热（走独立配额，不占转写额度）。
+   用户从「打开面板」到「点开始」通常有 1~3 秒操作时间，正好把两段冷启动吸收掉。 */
+let voiceAsrWarmedAt = 0;        // 最近一次预热成功时刻（0=未预热）
+let voiceAsrWarmPending = false;
+let voiceTapAt = 0;              // 用户点击「开始」的墙钟时刻：诊断「点按→起走」用
+const VOICE_ASR_WARM_TTL_MS = 45000; // 预热有效期：isolate 空闲约 30s 后回收，45s 内不重复预热
 let voiceCloudPerm = 'unknown';   // 'unknown' | 'granted' | 'denied'（仅本页有效）
 let voiceCloudPermPending = false;
 let voiceCloudAnchorIdx = 0;      // 上次确认的归一化讲稿下标：后续锚定只从这里向后找
@@ -6230,7 +6248,11 @@ function setVoiceStatus(text){ const el = document.getElementById('voiceStatus')
      - 起走远早于锚点 → VAD 已起效，只是 49px/s 位移小，肉眼难察觉 */
 const voiceDiag = { t0: 0, acState: '', sampleMs: 0, rms: 0, sliceMs: 0, anchorMs: 0, moveMs: 0, vadMs: 0, vadOn: false };
 function voiceDiagReset(){
-  voiceDiag.t0 = voiceStartAt || 0;
+  /* ★ 三十三轮：计时起点优先用【点按时刻】voiceTapAt，而不是 voiceStartAt。
+     voiceStartAt 是在 voiceCloudEnsureMic()（getUserMedia）成功之后才赋值的，
+     麦克风冷启动那段耗时因此完全落在计时之外 —— 用户感知的「点完按钮到光标动」
+     正是从点按算起。回放/测试直接调 startVoiceFollow() 时没有点按，退回 voiceStartAt。 */
+  voiceDiag.t0 = voiceTapAt || voiceStartAt || 0;
   voiceDiag.acState = ''; voiceDiag.sampleMs = 0; voiceDiag.rms = 0;
   voiceDiag.sliceMs = 0; voiceDiag.anchorMs = 0; voiceDiag.moveMs = 0;
   voiceDiag.vadMs = 0; voiceDiag.vadOn = false;
@@ -6254,7 +6276,14 @@ function renderVoiceDiag(){
   }
   const d = voiceDiag;
   const ms = (v) => v > 0 ? Math.round(v) + 'ms' : '—';
+  /* ★ 三十三轮：补两段此前看不见的信息 ——
+     · 预热：面板打开时是否已把 isolate/模型跑热（热=第一次也快，冷=仍有冷启动）
+     · 起走现在从【点按时刻】起算，覆盖麦克风 getUserMedia 那段隐形耗时 */
+  const warmTxt = voiceAsrWarmedAt > 0
+    ? (Date.now() - voiceAsrWarmedAt < VOICE_ASR_WARM_TTL_MS ? '热' : '过期')
+    : '冷';
   el.textContent = 'AC ' + (d.acState || '?')
+    + ' · 预热 ' + warmTxt
     + ' · 首采 ' + ms(d.sampleMs)
     + ' · rms ' + (d.rms > 0 ? d.rms.toFixed(3) : '0')
     + ' · 起声 ' + (d.vadOn ? ms(d.vadMs) : '从未')
@@ -7011,6 +7040,45 @@ function b64FromBlob(blob){
     fr.onerror = function(){ reject(new Error('fileread_failed')); };
     fr.readAsDataURL(blob);
   });
+}
+/* ★ 三十三轮：预热 /api/asr（Worker isolate + Whisper 模型）。
+   只需一个「够 Worker 通过长度校验」的最小静音 WAV —— Whisper 对静音返回空文本，
+   文本本身没有价值，价值在于把 isolate 与模型加载的冷启动代价提前付掉。
+   失败一律静默：预热是纯优化，绝不能影响正常跟读（不弹错、不改任何会话状态）。 */
+function voiceWarmAudioB64(){
+  // 0.25 秒 16kHz 单声道静音 WAV：44 字节头 + 4000 采样 × 2 字节 = 8044 字节
+  const n = 4000;
+  const bytes = new Uint8Array(44 + n * 2);
+  const dv = new DataView(bytes.buffer);
+  const put = function(o, s){ for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  put(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); put(8, 'WAVE');
+  put(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true);
+  dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  put(36, 'data'); dv.setUint32(40, n * 2, true);
+  // 采样区全 0（静音）——Uint8Array 默认即 0，无需填充
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s);
+}
+async function voiceAsrWarm(){
+  if (!voiceIsCloud() || !isPro()) return;
+  if (voiceAsrWarmPending) return;
+  const now = Date.now();
+  if (voiceAsrWarmedAt > 0 && now - voiceAsrWarmedAt < VOICE_ASR_WARM_TTL_MS) return;
+  const initData = (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || '';
+  if (!initData) return; // 非 Mini App 环境（本地/测试）没有 initData，跳过
+  voiceAsrWarmPending = true;
+  try {
+    const resp = await fetch('/api/asr', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ initData, audio: voiceWarmAudioB64(), lang: (window.__asrLang || ''), warm: true }),
+    });
+    // 2xx 与 429 都算「isolate 已经热了」：429 说明请求确实到了 Worker 并被处理
+    if (resp && (resp.ok || resp.status === 429)) voiceAsrWarmedAt = Date.now();
+  } catch (e){ /* 网络不可达：预热失败就照旧走冷启动，绝不报错 */ }
+  finally { voiceAsrWarmPending = false; }
 }
 // 上传一片音频；返回转写文本（失败抛错）
 async function voiceCloudTranscribe(session, blob, lang){
@@ -9333,6 +9401,11 @@ function init(){
     // 完成卡还开着时先收起它，避免两个 z-index 面板叠在一起互相挡关闭按钮
     if (finishOverlay && !finishOverlay.classList.contains('hidden')) closeFinishCard();
     voiceSheet.classList.remove('hidden'); renderVoiceUI();
+    /* ★ 三十三轮：打开面板就把 ASR 的冷启动代价提前付掉（预热 isolate + Whisper 模型）。
+       ★ 麦克风【不做】预授权：授权卡片是显式入口（十七轮契约，A12 回归守护）——
+       用户还没决定要不要录音就申请麦克风是隐私越界，也会在未授权时直接跳过授权卡片。
+       麦克风那段时间由「点开始 → 授权」的自然操作流程吸收，不在这里抢跑。 */
+    if (voiceIsCloud() && isPro()) voiceAsrWarm();
   });
   document.getElementById('btnCloseVoice').addEventListener('click', function(){ voiceSheet.classList.add('hidden'); });
   // 最小化/展开只切面板 class；台词区可滚动状态（voice-following）保持不变——
@@ -9343,6 +9416,12 @@ function init(){
   });
   document.getElementById('btnVoiceToggle').addEventListener('click', function(){
     if (voiceFollowing){ stopVoiceFollow(); return; }
+    /* ★ 三十三轮：记下点按时刻。诊断行的 t0 原本是 voiceStartAt（在 getUserMedia 之后才赋值），
+       麦克风冷启动那段隐形耗时因此完全不在计时内 —— 这里补上真实起点。 */
+    voiceTapAt = Date.now();
+    /* ★ 三十三轮：面板可能开了很久（预热已过 45s TTL），点开始时再补一次预热，
+       与首片 1.2s 的采集时间并行，不额外增加等待。 */
+    if (voiceIsCloud() && isPro()) voiceAsrWarm();
     /* ★ 十七轮：Telegram iOS 的云端 ASR 必须先拿到麦克风权限。
        把 getUserMedia 直接挂在这个用户点击回调里（不经其他 await），才有机会弹系统授权框。
        成功后再走原来的 Pro 门禁 / 状态机 / 录音链路。 */
@@ -9356,6 +9435,9 @@ function init(){
   const micPermitBtn = document.getElementById('btnMicPermit');
   if (micPermitBtn) micPermitBtn.addEventListener('click', function(){
     if (voiceFollowing || !voiceIsCloud() || !isPro()) return;
+    voiceTapAt = Date.now();
+    // ★ 三十三轮：用户已明确授权，此处顺带预热 ASR，与 getUserMedia 并行
+    voiceAsrWarm();
     voiceCloudEnsureMic().then(function(ok){ if (ok && !voiceFollowing) startVoiceFollow(); });
   });
   renderVoiceUI();

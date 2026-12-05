@@ -1334,6 +1334,13 @@ async function bootCloud(browser, opts = {}) {
     window.fetch = async (url, opts) => {
       if (String(url).indexOf('/api/asr') >= 0) {
         const body = JSON.parse(opts.body || '{}');
+        /* ★ 三十三轮：预热请求（body.warm）只把 isolate / 模型跑热，真实后端固定返回
+           { ok:true, warm:true, text:'' } 且不占用转写序号。替身必须复刻这个语义，
+           否则预热会挤掉第 1 片的预置文本 —— 正是本轮改动引入的回归。
+           预热也绝不计入 __asrUploads：它不是一次转写。 */
+        if (body.warm === true) {
+          return new Response(JSON.stringify({ ok: true, warm: true, text: '', lang: '' }), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
         window.__asrUploads.push({ audioLen: (body.audio || '').length, lang: body.lang, initData: body.initData });
         const seq = window.__asrUploads.length; // 第几次上传（1-based）
         // 二十轮：按序注入「可恢复失败」(429 限流) 与「硬错误」(403 验签失败)
@@ -2760,8 +2767,11 @@ test('A18 三十二轮：analyser 必须接 destination，否则 WebKit 下 VAD 
       stop(){ this.state = 'inactive'; if (this.ondataavailable) this.ondataavailable({ data: { size: 0 } }); if (this.onstop) setTimeout(() => this.onstop(), 0); }
     }
     window.MediaRecorder = FR;
-    window.fetch = async (u) => {
-      if (String(u).includes('/api/asr')) return { ok: true, json: async () => ({ text: '天哪我们居然建立了六十个讲稿' }) };
+    window.fetch = async (u, o) => {
+      // ★ 三十三轮：预热请求不产出文本（真实后端固定返回 text:''），替身必须复刻
+      let warm = false;
+      try { warm = JSON.parse((o && o.body) || '{}').warm === true; } catch (e) {}
+      if (String(u).includes('/api/asr')) return { ok: true, json: async () => (warm ? { ok: true, warm: true, text: '' } : { text: '天哪我们居然建立了六十个讲稿' }) };
       return { ok: true, json: async () => ({}) };
     };
   });

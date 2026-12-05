@@ -25,13 +25,20 @@ const RATE_WINDOW_MS = 60 * 1000;
    「未开始」菜单（真机录屏 72s 的「云端语音连接失败」）。这里放宽到 20 留 1.3× 余量，
    前端同时改为「可恢复失败不打断会话」双保险。 */
 const RATE_MAX = 20;                   // 每窗口最多请求数（对齐 4s 切片 ≈ 15 片/分钟）
+/* ★ 2026-12-05 真机第三十三轮（第一次启动仍慢）：
+   诊断行实测「首片 1372ms → 锚点 2741ms」，Whisper 往返约 1.37 秒，且**只有第一次**这么慢
+   —— 首次请求要付 Cloudflare Worker isolate 冷启动 + Workers AI Whisper 模型加载的代价，
+   第二次起同一 isolate 与模型都是热的。
+   前端在打开语音面板时就发一个 warm 请求把这层冷启动代价提前付掉；warm 走【独立配额】，
+   绝不占用正常转写的 20 次/60s 额度（否则预热会把真实切片挤进 429）。 */
+const WARM_MAX = 6;                    // 预热请求独立配额（每窗口）
 const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
 
 // 进程内滑动窗口限流（Worker 单实例有效；跨实例为软限制，足以防误刷）
 const rateBuckets = new Map();
-function rateCheck(key, now) {
+function rateCheck(key, now, max = RATE_MAX) {
   const arr = (rateBuckets.get(key) || []).filter(t => now - t < RATE_WINDOW_MS);
-  if (arr.length >= RATE_MAX) {
+  if (arr.length >= max) {
     rateBuckets.set(key, arr);
     return false;
   }
@@ -76,6 +83,9 @@ export async function handleAsr(request, env) {
   const initData = typeof body.initData === 'string' ? body.initData : '';
   const audio = typeof body.audio === 'string' ? body.audio : '';
   const lang = typeof body.lang === 'string' ? body.lang.slice(0, 16) : '';
+  /* ★ 三十三轮：warm 请求只为把 isolate + Whisper 模型跑热，文本一律丢弃不外泄。
+     仍然必须验签 + 限流（独立配额），否则匿名可借 warm 无限刷 AI 额度。 */
+  const warm = body.warm === true;
 
   if (!initData) return json({ ok: false, reason: 'initData_required' }, 401);
   if (!audio) return json({ ok: false, reason: 'audio_required' }, 400);
@@ -88,7 +98,11 @@ export async function handleAsr(request, env) {
   if (!v.valid) return json({ ok: false, reason: 'invalid_init_data' }, 403);
 
   const uid = getUserIdFromInitData(initData) || 'anon';
-  if (!rateCheck(uid, Date.now())) return json({ ok: false, reason: 'rate_limited' }, 429);
+  // warm 走独立桶：预热绝不能把真实切片的额度挤掉
+  const bucket = warm ? 'warm:' + uid : uid;
+  if (!rateCheck(bucket, Date.now(), warm ? WARM_MAX : RATE_MAX)) {
+    return json({ ok: false, reason: 'rate_limited' }, 429);
+  }
 
   // 解码后交给 Whisper。Whisper 接受 base64 字符串（AI binding 约定），
   // 这里仍解码一次做长度/格式基本校验，避免无效 payload 消耗 neurons。
@@ -101,12 +115,14 @@ export async function handleAsr(request, env) {
     const input = { audio };
     if (lang) input.language = lang;
     const result = await env.AI.run(WHISPER_MODEL, input);
+    if (warm) return json({ ok: true, warm: true, text: '', lang: '' });
     const text = String((result && (result.text || result.transcription)) || '').trim();
     const detected = String((result && result.transcription_info && result.transcription_info.language) || lang || '');
     return json({ ok: true, text, lang: detected });
   } catch (e) {
+    if (warm) return json({ ok: true, warm: true, text: '', lang: '' });
     return json({ ok: false, reason: 'asr_failed', detail: String((e && e.message) || e).slice(0, 200) }, 502);
   }
 }
 
-export const _internal = { rateCheck, decodeBase64, MAX_AUDIO_B64, WHISPER_MODEL, RATE_MAX, RATE_WINDOW_MS };
+export const _internal = { rateCheck, decodeBase64, MAX_AUDIO_B64, WHISPER_MODEL, RATE_MAX, WARM_MAX, RATE_WINDOW_MS };

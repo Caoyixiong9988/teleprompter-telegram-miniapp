@@ -894,7 +894,9 @@ const cloudVoice = (function () {
       /\[ai\]/.test(toml) && /binding = "AI"/.test(toml) &&
       /await verifyInitData\(initData, env\.BOT_TOKEN\)/.test(asrSrc) &&
       /getUserIdFromInitData\(initData\)/.test(asrSrc) &&
-      /rateCheck\(uid, Date\.now\(\)\)/.test(asrSrc) &&
+      // 三十三轮：限流改为「warm 走独立桶、正常转写走 uid 桶」，这里锁住两者都必须过 rateCheck
+      /const bucket = warm \? 'warm:' \+ uid : uid;/.test(asrSrc) &&
+      /rateCheck\(bucket, Date\.now\(\), warm \? WARM_MAX : RATE_MAX\)/.test(asrSrc) &&
       /audio\.length > MAX_AUDIO_B64/.test(asrSrc) &&
       /env\.AI\.run\(WHISPER_MODEL/.test(asrSrc);
     return envCloud && capture && noFakeAlive && silenceRelax && i18n && backend;
@@ -1052,8 +1054,11 @@ const round20 = (function () {
     const noResultFix = /setVoiceStatus\(voiceIsCloud\(\) \? t\('voiceCloudConnecting'\) : t\('voiceStatusNoResult'\)\);/.test(src) &&
       !/setVoiceStatus\(voiceIsCloud\(\) \? t\('voiceCloudErr'\) : t\('voiceStatusNoResult'\)\);\s*if \(voiceIsCloud\(\)\) stopVoiceFollow\(true\);/.test(src);
     // ⑤ 后端限流对齐 4s 切片（≈15 片/分钟），阈值留余量
+    //    三十三轮在 RATE_MAX 与 RATE_WINDOW_MS 之间插入了 WARM_MAX（预热独立配额），
+    //    这里只要求 RATE_MAX / RATE_WINDOW_MS 仍然被导出，不再锁死相邻顺序。
     const rateLimitFix = /const RATE_MAX = 20;/.test(asrSrc) &&
-      /_internal = \{[^}]*RATE_MAX, RATE_WINDOW_MS/.test(asrSrc);
+      /_internal = \{[^}]*RATE_MAX/.test(asrSrc) &&
+      /_internal = \{[^}]*RATE_WINDOW_MS/.test(asrSrc);
     return rateFix && leadFix && softFail && noResultFix && rateLimitFix;
   } catch (e) { return false; }
 })();
@@ -1373,6 +1378,44 @@ const round32 = (function () {
 })();
 console.log('59) 真机第三十二轮(analyser接destination激活VAD/采样前resume/诊断行常驻):', round32 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32;
+/* ★ 第三十三轮（82213fa6 截图）：三十二轮修复已生效（起走 394ms），但用户仍觉得
+   「第一次启动还是慢一下」。截图诊断行：首采 260ms · 起声 381ms · 起走 394ms ·
+   首片 1372ms · 锚点 2741ms —— 剩下的慢只发生在【第一次】，两段冷启动：
+     ① 麦克风 getUserMedia 冷启动：voiceStartAt 在 voiceCloudEnsureMic() 之后才赋值，
+        这段隐形耗时完全不在诊断计时内，却实打实挡在「点按钮 → 光标动」之间；
+     ② 首次 /api/asr 要付 Worker isolate + Whisper 模型加载的冷启动代价（往返 1.37s）。
+   修法：把两段代价提前到【打开语音面板】那一刻付掉（预授权麦克风 + warm 预热），
+   并把诊断计时起点改成点按时刻，让隐形耗时可见。 */
+const round33 = (function () {
+  try {
+    const src = html;
+    const asrSrc = readFileSync(new URL('./shared/asr.js', import.meta.url), 'utf8');
+    // ① 打开面板即预热 ASR（纯网络请求）；★ 麦克风绝不预授权 —— 授权卡片是显式入口
+    //    （十七轮契约，A12 回归守护），用户未决定就申请麦克风属隐私越界。
+    const panelWarm = /getElementById\('btnVoice'\)\.addEventListener\('click', function\(\)\{[\s\S]{0,700}if \(voiceIsCloud\(\) && isPro\(\)\) voiceAsrWarm\(\);/.test(src) &&
+      !/getElementById\('btnVoice'\)\.addEventListener\('click', function\(\)\{[\s\S]{0,700}voiceCloudEnsureMic\(\)/.test(src) &&
+      /if \(voiceIsCloud\(\) && isPro\(\)\) voiceAsrWarm\(\);/.test(src);
+    // ② 预热函数存在，且只服务 cloud + Pro、失败静默不报错
+    const warmFn = /async function voiceAsrWarm\(\)\{/.test(src) &&
+      /if \(!voiceIsCloud\(\) \|\| !isPro\(\)\) return;/.test(src) &&
+      /warm: true/.test(src) &&
+      /预热失败就照旧走冷启动，绝不报错/.test(src);
+    // ③ 诊断计时起点 = 点按时刻（覆盖 getUserMedia 那段隐形耗时）
+    const tapClock = /voiceDiag\.t0 = voiceTapAt \|\| voiceStartAt \|\| 0;/.test(src) &&
+      /voiceTapAt = Date\.now\(\);/.test(src);
+    // ④ 诊断行暴露「预热」状态
+    const diagWarm = /' · 预热 ' \+ warmTxt/.test(src);
+    // ⑤ 后端：warm 走独立配额，绝不占用正常转写的 RATE_MAX
+    const warmQuota = /const WARM_MAX = 6;/.test(asrSrc) &&
+      /function rateCheck\(key, now, max = RATE_MAX\)/.test(asrSrc) &&
+      /const bucket = warm \? 'warm:' \+ uid : uid;/.test(asrSrc) &&
+      /warm \? WARM_MAX : RATE_MAX/.test(asrSrc) &&
+      /if \(warm\) return json\(\{ ok: true, warm: true, text: '', lang: '' \}\);/.test(asrSrc);
+    return panelWarm && warmFn && tapClock && diagWarm && warmQuota;
+  } catch (e) { return false; }
+})();
+console.log('60) 真机第三十三轮(面板预热ASR不预授权麦克风/预热独立配额/点按起算诊断):', round33 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);
