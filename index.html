@@ -4463,51 +4463,118 @@ async function shareImageFile(dataUrl, filename){
    ② 取消/不支持时退回「长按原图」面板并 toast 明确提示；
    ③ 只有桌面 Chrome/Edge（有 showSaveFilePicker）才走真正的选择目录对话框。
    判据不再只依赖 isTelegramWebApp()——SDK 未就绪时 initData 为空会误判，
-   用 !window.showSaveFilePicker 兜住所有移动端 WebView。 */
+   用 !window.showSaveFilePicker 兜住所有移动端 WebView。
+   ★ 2026-12-05 三十五轮修正：Telegram **iOS** 不再走 ①（实测每次存两张），
+   改为「全屏看图 + 长按保存」，见下方三十五轮注释。 */
+/* ★ 2026-12-05 真机第三十五轮：点「保存卡片」相册里每次出现**两张**（用户实测）。
+   代码侧只有一处调用点（btnFinishSave），init() 也只跑一次 → 不是重复绑定。
+   因此双写只可能来自两个来源：① 一次点击触发了两次保存动作（事件重复/连点）；
+   ② 平台层在一次 navigator.share({files}) 里写了两次（Telegram iOS 桥接自动落盘 +
+   系统分享面板「存储图像」各一次）。两者都无法从代码里证伪，但**有一个与成因无关的
+   修法：在这条路径上彻底不做任何自动写入** —— 没有自动写，就不可能写两张。
+   全屏 img 上长按更容易弹出「存储图像」（2026-11-25 已实测），所以改为
+   「全屏看图 + 明确提示长按保存」：保存动作 100% 由用户手势触发，且只有一次。
+   同时补三道护栏：重入锁 + 2 秒冷却（挡重复触发）、share 一旦发起就绝不再走第二个
+   写入路径（挡 share + a.download 双写）、保存路径 trace（下次实测可直接判成因）。 */
+let cardSaveBusy = false;
+let cardSaveLastAt = 0;
+const CARD_SAVE_COOLDOWN_MS = 2000;
+const saveTrace = { calls: 0, path: '', share: '', note: '' };
+function renderSaveDiag(){
+  if (!CONFIG.VOICE_DIAG) return;
+  let el = document.getElementById('saveDiagLine');
+  if (!el){
+    if (!document.body) return;
+    el = document.createElement('div');
+    el.id = 'saveDiagLine';
+    el.style.cssText = 'position:fixed;left:6px;right:6px;bottom:26px;z-index:99999;'
+      + 'font:11px/1.35 -apple-system,monospace;color:#fff;background:rgba(0,0,0,.78);'
+      + 'padding:4px 6px;border-radius:6px;pointer-events:none;word-break:break-all;';
+    document.body.appendChild(el);
+  }
+  el.textContent = '保存 #' + saveTrace.calls + ' · ' + (saveTrace.path || '—')
+    + (saveTrace.share ? ' · share ' + saveTrace.share : '')
+    + (saveTrace.note ? ' · ' + saveTrace.note : '');
+}
 async function saveCardImage(dataUrl, filename){
   if (!dataUrl){ toast(t('importFailEmpty')); return; }
-  // 移动端 WebView 判据：Telegram SDK 在（含 initData/platform），或 UA 是移动设备。
-  // 普通桌面浏览器即使没有 showSaveFilePicker（如 Firefox）仍走 a.download，保持原契约。
-  const mobileWebView = isTelegramWebApp() || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
-  if (mobileWebView){
-    if (navigator.share && window.File && typeof fetch === 'function'){
-      try {
-        const blob = await (await fetch(dataUrl)).blob();
-        const file = new File([blob], filename, { type: 'image/png' });
-        if (!navigator.canShare || navigator.canShare({ files: [file] })){
-          await navigator.share({ files: [file] });
-          return; // 用户已通过系统面板选择「存储图像」或分享，任务完成
-        }
-      } catch (e){
-        if (e && e.name === 'AbortError') return; // 主动取消，不再弹面板打扰
-      }
-    }
-    if (showSaveSheet(dataUrl)){ toast(t('saveImageHint')); return; }
+  /* 护栏①：重入锁 + 冷却 —— 任何成因的「一次点击触发两次」都在这里被挡掉。 */
+  const now = Date.now();
+  if (cardSaveBusy || (cardSaveLastAt > 0 && now - cardSaveLastAt < CARD_SAVE_COOLDOWN_MS)){
+    saveTrace.note = '重复触发已忽略';
+    renderSaveDiag();
+    return;
   }
-  if (window.showSaveFilePicker){
+  cardSaveBusy = true; cardSaveLastAt = now;
+  saveTrace.calls++; saveTrace.path = ''; saveTrace.share = ''; saveTrace.note = '';
+  try {
+    /* ★ 三十五轮：Telegram iOS 不做任何自动写入 —— 改为全屏看图 + 长按保存提示。 */
+    if (isTelegramWebApp() && isIOS()){
+      saveTrace.path = 'tg-ios 长按';
+      openImageViewer(dataUrl);
+      toast(t('saveImageHint'));
+      return;
+    }
+    // 移动端 WebView 判据：Telegram SDK 在（含 initData/platform），或 UA 是移动设备。
+    // 普通桌面浏览器即使没有 showSaveFilePicker（如 Firefox）仍走 a.download，保持原契约。
+    const mobileWebView = isTelegramWebApp() || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    let shareInvoked = false;
+    if (mobileWebView){
+      if (navigator.share && window.File && typeof fetch === 'function'){
+        try {
+          const blob = await (await fetch(dataUrl)).blob();
+          const file = new File([blob], filename, { type: 'image/png' });
+          if (!navigator.canShare || navigator.canShare({ files: [file] })){
+            shareInvoked = true;
+            await navigator.share({ files: [file] });
+            saveTrace.share = 'ok'; saveTrace.path = 'share';
+            return; // 用户已通过系统面板选择「存储图像」或分享，任务完成
+          }
+        } catch (e){
+          saveTrace.share = (e && e.name) || 'err';
+          saveTrace.path = 'share';
+          if (e && e.name === 'AbortError') return; // 主动取消，不再弹面板打扰
+        }
+      }
+      if (showSaveSheet(dataUrl)){ saveTrace.path = saveTrace.path || 'sheet'; toast(t('saveImageHint')); return; }
+    }
+    /* 护栏②：share 已经发起过，就**绝不**再走第二个写入路径（showSaveFilePicker / a.download）。
+       否则一次点击可能「分享面板存一张 + a.download 再存一张」。 */
+    if (shareInvoked){
+      saveTrace.note = 'share 已发起，放弃后续写入';
+      toast(t('saveImageHint'));
+      return;
+    }
+    if (window.showSaveFilePicker){
+      try {
+        const h = await window.showSaveFilePicker({
+          suggestedName: filename,
+          types: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }]
+        });
+        const w = await h.createWritable();
+        const blob = await (await fetch(dataUrl)).blob();
+        await w.write(blob); await w.close();
+        saveTrace.path = 'picker';
+        toast(t('saveAlbum'));
+        return;
+      } catch (e){ if (e && e.name === 'AbortError'){ saveTrace.path = 'picker'; return; } }
+    }
+    // 普通浏览器（桌面 Firefox 等）没有 showSaveFilePicker：走原生 a.download
     try {
-      const h = await window.showSaveFilePicker({
-        suggestedName: filename,
-        types: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }]
-      });
-      const w = await h.createWritable();
-      const blob = await (await fetch(dataUrl)).blob();
-      await w.write(blob); await w.close();
+      const a = document.createElement('a');
+      a.href = dataUrl; a.download = filename;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      saveTrace.path = 'a.download';
       toast(t('saveAlbum'));
       return;
-    } catch (e){ if (e && e.name === 'AbortError') return; }
-  }
-  // 普通浏览器（桌面 Firefox 等）没有 showSaveFilePicker：走原生 a.download
-  try {
-    const a = document.createElement('a');
-    a.href = dataUrl; a.download = filename;
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    } catch (e){}
+    // 最后兜底：任何环境都不要让「保存」静默无反馈
+    if (showSaveSheet(dataUrl)){ saveTrace.path = 'sheet'; toast(t('saveImageHint')); return; }
     toast(t('saveAlbum'));
-    return;
-  } catch (e){}
-  // 最后兜底：任何环境都不要让「保存」静默无反馈
-  if (showSaveSheet(dataUrl)){ toast(t('saveImageHint')); return; }
-  toast(t('saveAlbum'));
+  } finally {
+    cardSaveBusy = false;
+    renderSaveDiag();
+  }
 }
 
 /* ---------- 滚动引擎 ---------- */

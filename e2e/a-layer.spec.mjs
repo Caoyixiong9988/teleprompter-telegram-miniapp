@@ -2822,3 +2822,57 @@ test('A18 三十二轮：analyser 必须接 destination，否则 WebKit 下 VAD 
 
   await context.close();
 });
+
+/* ================= A19. 真机第三十五轮：点「保存卡片」相册存两张（2026-12-05） =================
+   用户实测：每次点保存卡片，相册里出现两张。代码侧只有一处调用点、init() 只跑一次，
+   所以不是重复绑定；双写只可能来自「一次点击触发两次」或「平台在一次 share 里写两次」。
+   修法取与成因无关的那条：Telegram iOS 上【不做任何自动写入】，改为全屏看图 + 长按保存。
+   判据：share 调用 0 次、a.download 0 次、只开看图器；连点两次也只算一次保存动作。 */
+test('A19 三十五轮：Telegram iOS 保存卡片不做任何自动写入（防相册双写）', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 393, height: 852 }, userAgent: IPHONE_UA });
+  const page = await context.newPage();
+  await boot(page, { speech: false, telegram: true });
+  await page.evaluate(() => {
+    window.__shareCalls = [];
+    Object.defineProperty(navigator, 'share', {
+      configurable: true,
+      value: async (d) => { window.__shareCalls.push(d); },
+    });
+    Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+    window.showSaveFilePicker = undefined;
+    state.displayName = '测试用户'; state.reads = 3;
+  });
+  await page.click('#btnSettings');
+  await page.click('#btnPreviewFinish');
+  await expect(page.locator('#finishOverlay')).not.toHaveClass(/hidden/);
+
+  await page.click('#btnFinishSave');
+  const r = await page.evaluate(() => ({
+    share: window.__shareCalls.length,
+    downloads: window.__downloads.length,
+    viewerOpen: !document.getElementById('imageViewer').classList.contains('hidden'),
+    viewerSrc: String(document.getElementById('imageViewerImg').src || '').slice(0, 22),
+    path: saveTrace.path,
+    calls: saveTrace.calls,
+  }));
+  // 核心判据：一个自动写入都没有 → 不可能存两张
+  expect(r.share, '绝不调用 navigator.share').toBe(0);
+  expect(r.downloads, '绝不触发 a.download').toBe(0);
+  expect(r.viewerOpen, '改为全屏看图（长按可存）').toBe(true);
+  expect(r.viewerSrc).toContain('data:image/png');
+  expect(r.path).toBe('tg-ios 长按');
+  expect(r.calls).toBe(1);
+
+  // 连点/重复触发：重入锁 + 2s 冷却必须挡住，保存动作计数仍为 1。
+  // （此时全屏看图器盖住了按钮 —— 这是正确行为；这里直接调函数验证锁本身。）
+  const again = await page.evaluate(async () => {
+    await saveCardImage(finishCardDataUrl, 'scriptdeck-finish.png');
+    await saveCardImage(finishCardDataUrl, 'scriptdeck-finish.png');
+    return { calls: saveTrace.calls, note: saveTrace.note, share: window.__shareCalls.length };
+  });
+  expect(again.calls, '重复触发必须被冷却挡住').toBe(1);
+  expect(again.note).toContain('重复触发');
+  expect(again.share, '被挡下的重复触发同样不得写入').toBe(0);
+
+  await context.close();
+});

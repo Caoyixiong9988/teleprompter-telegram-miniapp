@@ -695,7 +695,9 @@ const cardShareSave = await (async function () {
     const hrefWritten = /urlLink\.href = dl; urlLink\.textContent = dl;/.test(src);
     const urlBound = /finishUrlLink[^\}]{0,160}openMiniAppLink\(\)/s.test(src);
     const saveBound = /saveSheetLink[^\}]{0,160}openMiniAppLink\(\)/s.test(src);
-    const saveNoSilent = /if \(showSaveSheet\(dataUrl\)\)\{ toast\(t\('saveImageHint'\)\); return; \}/.test(src);
+    // 锁意图而非字面：任何走到 showSaveSheet 的分支都必须紧跟 toast 反馈并 return（不静默）。
+    // 三十五轮在中间插了 saveTrace 记录，字面串随之变化，但契约不变。
+    const saveNoSilent = /if \(showSaveSheet\(dataUrl\)\)\{[^}]{0,160}toast\(t\('saveImageHint'\)\); return; \}/.test(src);
     const watermarkGate = /noWatermark:\s*pro/.test(src) && /scale:\s*pro\s*\?\s*2\s*:\s*1/.test(src);
     return linksExist && deepLinkOk && hrefWritten && urlBound && saveBound && saveNoSilent && watermarkGate;
   } catch (e) { return false; }
@@ -1443,6 +1445,33 @@ const round34 = (function () {
 })();
 console.log('61) 真机第三十四轮(关键路径不预热/面板预热延迟900ms/会话开始即让位/诊断记首片时预热状态):', round34 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33 && round34;
+/* ★ 真机第三十五轮（点保存卡片相册存两张）：代码侧只有一处调用点、init() 只跑一次，
+   所以不是重复绑定；双写只能来自「一次点击触发两次」或「平台在一次 share 里写两次」。
+   修法取与成因无关的那条：Telegram iOS 上彻底不做自动写入（改为全屏看图 + 长按保存），
+   再加三道护栏：重入锁 + 2s 冷却、share 发起后不再走第二个写入路径、保存路径 trace。 */
+const round35 = (function () {
+  try {
+    const src = html;
+    // ① Telegram iOS 走确定性单路径：全屏看图 + 提示，绝不调用 navigator.share / a.download
+    const tgIosNoWrite = /if \(isTelegramWebApp\(\) && isIOS\(\)\)\{[\s\S]{0,300}openImageViewer\(dataUrl\);[\s\S]{0,120}toast\(t\('saveImageHint'\)\);[\s\S]{0,40}return;/.test(src) &&
+      /saveTrace\.path = 'tg-ios 长按';/.test(src);
+    // ② 重入锁 + 冷却：任何成因的重复触发都被挡掉
+    const reentryLock = /let cardSaveBusy = false;/.test(src) &&
+      /const CARD_SAVE_COOLDOWN_MS = 2000;/.test(src) &&
+      /if \(cardSaveBusy \|\| \(cardSaveLastAt > 0 && now - cardSaveLastAt < CARD_SAVE_COOLDOWN_MS\)\)\{/.test(src) &&
+      /cardSaveBusy = false;[\s\S]{0,60}renderSaveDiag\(\);/.test(src);
+    // ③ share 一旦发起，绝不再走第二个写入路径（防 share + a.download 双写）
+    const noDoubleWrite = /let shareInvoked = false;/.test(src) &&
+      /shareInvoked = true;[\s\S]{0,120}await navigator\.share\(\{ files: \[file\] \}\);/.test(src) &&
+      /if \(shareInvoked\)\{[\s\S]{0,200}return;/.test(src);
+    // ④ 保存路径 trace（下次实测可直接判成因）
+    const trace = /const saveTrace = \{ calls: 0, path: '', share: '', note: '' \};/.test(src) &&
+      /function renderSaveDiag\(\)\{/.test(src);
+    return tgIosNoWrite && reentryLock && noDoubleWrite && trace;
+  } catch (e) { return false; }
+})();
+console.log('62) 真机第三十五轮(Telegram iOS保存不走share改长按/重入锁+冷却/share后不双写/保存路径trace):', round35 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33 && round34 && round35;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);
