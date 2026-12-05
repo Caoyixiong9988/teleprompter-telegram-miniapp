@@ -2695,3 +2695,120 @@ test('A17 三十轮：停读期不把外推虚高目标写进只增栅栏（重�
   expect(r.headSpeak - r.headQuiet, '重新开口 10 帧位移须平滑，不猛冲 3 行').toBeLessThan(60);
   await context.close();
 });
+
+
+/* ★ 第三十二轮（c7910a82 视频）：真机「开口约两秒光标才动」根因 = analyser 未接 destination。
+   Web Audio 要求分析节点必须位于 source→…→destination 的活跃路径上才会被 pull。
+   Chrome 会自动 pull（所以桌面/旧替身全绿），WebKit / iOS WKWebView 不会 →
+   getByteTimeDomainData 恒返回 128（rms=0）→ VAD 一次都不响 → 只能干等 1.2s 首片 ASR。
+   视频实测佐证：底部速率显示 110 像素/秒，若 VAD 工作 1 秒该走 1.6 行，实际 3.5 秒只走 0.25 行。
+   这里用「只有连到 destination 才出数据」的严格替身复刻 WebKit 语义，锁住修复。 */
+test('A18 三十二轮：analyser 必须接 destination，否则 WebKit 下 VAD 永不响', async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 393, height: 852 },
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148',
+  });
+  const page = await context.newPage();
+  await page.addInitScript(() => {
+    window.Telegram = { WebApp: {
+      initData: 'user=%7B%22id%22%3A1%7D', initDataUnsafe: { user: { id: 1 } },
+      platform: 'ios', ready(){}, expand(){}, onEvent(){}, offEvent(){},
+      HapticFeedback: { impactOccurred(){}, notificationOccurred(){} },
+      MainButton: { show(){}, hide(){}, setText(){} }, BackButton: { show(){}, hide(){} },
+    }};
+    window.__rms = 0.02;
+    window.__muteConnect = false;
+    class FakeNode {
+      constructor(c, kind){ this.ctx = c; this.kind = kind; this._outs = []; this.fftSize = 1024; }
+      connect(next){ this._outs.push(next); return next; }
+    }
+    class FakeAnalyser extends FakeNode {
+      constructor(c){ super(c, 'analyser'); }
+      getByteTimeDomainData(buf){
+        let reaches = false;
+        const walk = (n, seen) => {
+          if (!n || seen.has(n)) return; seen.add(n);
+          if (n._isDest){ reaches = true; return; }
+          (n._outs || []).forEach(o => walk(o, seen));
+        };
+        walk(this.ctx._src, new Set());
+        const rms = reaches ? window.__rms : 0;   // WebKit 语义：没连 destination 就不出数据
+        const amp = Math.max(-1, Math.min(1, rms * 4));
+        for (let i = 0; i < buf.length; i++) buf[i] = Math.round(128 + 127 * amp * Math.sin(i * 0.37));
+      }
+    }
+    class FakeGain extends FakeNode {
+      constructor(c){ super(c, 'gain'); this.gain = { value: 1 }; }
+      connect(next){ if (window.__muteConnect) return next; return super.connect(next); }
+    }
+    class StrictCtx {
+      constructor(){ this.state = 'running'; this.destination = { _isDest: true, _outs: [] }; }
+      createMediaStreamSource(){ const n = new FakeNode(this, 'src'); this._src = n; return n; }
+      createAnalyser(){ const n = new FakeAnalyser(this); this._an = n; return n; }
+      createGain(){ return new FakeGain(this); }
+      resume(){ this.state = 'running'; return Promise.resolve(); }
+      close(){ this.state = 'closed'; }
+    }
+    window.AudioContext = StrictCtx; window.webkitAudioContext = StrictCtx;
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {
+      getUserMedia: async () => ({ getTracks: () => [{ stop(){} }], getAudioTracks: () => [{ stop(){} }] }),
+    }});
+    class FR {
+      constructor(){ this.state = 'inactive'; this.mimeType = 'audio/mp4'; }
+      static isTypeSupported(t){ return t === 'audio/mp4'; }
+      start(){ this.state = 'recording'; }
+      stop(){ this.state = 'inactive'; if (this.ondataavailable) this.ondataavailable({ data: { size: 0 } }); if (this.onstop) setTimeout(() => this.onstop(), 0); }
+    }
+    window.MediaRecorder = FR;
+    window.fetch = async (u) => {
+      if (String(u).includes('/api/asr')) return { ok: true, json: async () => ({ text: '天哪我们居然建立了六十个讲稿' }) };
+      return { ok: true, json: async () => ({}) };
+    };
+  });
+  await page.goto(PAGE_URL);
+  await page.waitForTimeout(250);
+  await page.evaluate((s) => {
+    curLang = 'zh'; state.isPro = true; state.finishCard = false;
+    state.scripts = [{ id: 'a18', title: 'a18', content: Array(8).fill(s).join('\n'), updatedAt: Date.now() }];
+    state.activeId = 'a18'; loadActiveIntoEditor();
+  }, A12_SCRIPT);
+  await page.waitForTimeout(150);
+
+  const run = async (muteConnect) => page.evaluate(async ({ muteConnect }) => {
+    stopVoiceFollow(true);
+    await new Promise(r => setTimeout(r, 150));
+    window.__muteConnect = muteConnect;
+    voiceDiagReset();
+    startVoiceFollow();
+    let everVadOn = false, maxRms = 0, firstMoveMs = 0;
+    const t0 = Date.now();
+    for (let i = 0; i < 16; i++){
+      await new Promise(r => setTimeout(r, 120));
+      if (voiceVadOn) everVadOn = true;
+      maxRms = Math.max(maxRms, window.__voiceAudioRms || 0);
+      if (!firstMoveMs && readHeadContentY > 0) firstMoveMs = Date.now() - t0;
+    }
+    return {
+      everVadOn, maxRms: +maxRms.toFixed(4), firstMoveMs,
+      head: Math.round(readHeadContentY), voiced: Math.round(voiceVoicedMs),
+      acState: voiceAudioCtx ? voiceAudioCtx.state : '?',
+    };
+  }, { muteConnect });
+
+  const broken = await run(true);   // 模拟旧版：analyser 没接 destination
+  const fixed = await run(false);   // 修复后
+
+  // 旧链路在 WebKit 语义下：采样链路通、AC 正常，但 rms 恒 0、VAD 从不响、光标不动
+  expect(broken.acState, 'AC 应为 running（证明不是挂起问题）').toBe('running');
+  expect(broken.maxRms, '未接 destination 时 rms 恒 0').toBe(0);
+  expect(broken.everVadOn, '未接 destination 时 VAD 永不响').toBe(false);
+  expect(broken.head, '未接 destination 时光标不前进').toBe(0);
+
+  // 修复链路：rms 有值、VAD 起声、光标 1 秒内起走
+  expect(fixed.maxRms, '接 destination 后 rms 有真实数据').toBeGreaterThan(0.01);
+  expect(fixed.everVadOn, '接 destination 后 VAD 正常起声').toBe(true);
+  expect(fixed.firstMoveMs, '接 destination 后光标 1 秒内起走（原为约 2 秒）').toBeLessThan(1000);
+  expect(fixed.voiced, '发声时间轴正常累计').toBeGreaterThan(1200);
+
+  await context.close();
+});

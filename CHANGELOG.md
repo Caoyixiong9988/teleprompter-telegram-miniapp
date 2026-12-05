@@ -6,6 +6,15 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-05 · fix — 云端语音真机第三十二轮：开口约两秒光标才动 = analyser 未接 destination，VAD 在 iOS 上从未起声（第八十二轮）
+
+- **类型**：`fix`（主修 1 处 + 兜底 1 处 + 取证修正 1 处）
+- **改了什么**：① `startVoiceAudioMeter()` 经一个 `gain = 0` 的 GainNode 把 analyser 接到 `destination`（节点存为 `voiceAudioMuteNode`，`stopVoiceAudioMeter()` 一并清空）；② 采样回调每次先检查 `voiceAudioCtx.state !== 'running'` 就 `resume()`；③ 诊断行改挂 `document.body` 顶层（`position:fixed`），面板折叠时也可见，并补「起声」字段。
+- **为什么**：用户用 c7910a82 视频（52s）复测反馈「听到声音启动还是慢，大概两秒左右」。逐帧取证：12.98s 开口，13.0~15.5s 黄块一直钉在首词，17s 才挪到第二行；视频底部速率显示 **110 像素/秒**（行高约 68px ⇒ VAD 正常时 1 秒应走 1.6 行），实际 **3.5 秒只走 0.25 行** —— 反推出 VAD 100% 没在工作。根因是旧代码只做 `src.connect(analyser)`，analyser **从未接到 destination**：Web Audio 要求分析节点位于 source→…→destination 活跃路径才会被 pull，Chrome 会自动 pull（桌面与替身测试一直全绿），**WebKit / iOS WKWebView 不会** ⇒ `getByteTimeDomainData()` 恒返回 128（rms=0）⇒ VAD 一次都不响 ⇒ 光标只能干等 1.2s 首片 ASR。
+- **证伪上一轮推断**：第三十一轮（§8.57）怀疑「`new AudioContext()` 跨 `await getUserMedia` 导致 iOS suspended」。本轮核调用栈确认 `startVoiceFollow()` 是同步函数、warm stream 存在时中间无 await，AC 创建在用户手势栈内，回放也显示 `AC=running` —— **不是挂起问题，是图连通性问题**。
+- **怎么验证**：单测 **177/177**、i18n **59/59**（新增第 59 项锁 destination 连接 + resume 兜底 + 诊断行常驻）、iOS 编辑器校验 **392/392**、完整 E2E（含新增 `A18`）。对照实验 `tools/diag-r32-dest.mjs` 用「只有连到 destination 才出数据」的严格替身复刻 WebKit 语义：旧链路 `rms 恒 0 / 起声从未 / 1.92s 光标 0px`（精确复刻视频现象），修复后 `起声 124ms / 起走 140ms / 1.92s 光标 102px`。
+- **涉及文件**：`index.html`、`e2e/a-layer.spec.mjs`（新增 A18）、`test_i18n_real.mjs`（新增第 59 项）、`docs/Playwright测试矩阵与执行手册.md`（新增 §8.58）。诊断脚本 `tools/diag-r32-dest.mjs`（不进交付）。
+
 ## 2026-12-05 · chore(diag) — 语音启动「约两秒才动」取证：加可读诊断行，判定非麦克风问题（第八十一轮）
 
 - **类型**：`chore`（诊断埋点，不改任何业务判定与位移逻辑）

@@ -1543,6 +1543,49 @@ if (!speaking || sinceLoud > VOICE_AUDIO_QUIET_MS){
 
 ---
 
+### 8.58 云端语音第三十二轮：真机「开口约两秒才动」真凶 = analyser 未接 destination（2026-12-05）
+
+**现象**：第三十一轮上线诊断版后真机复测（视频 `c7910a82`，52s），用户反馈「听到声音启动还是慢，大概两秒左右」。要求再次定位并修复。
+
+**取证（视频逐帧 + 速率反推）**：
+- 音轨 `silencedetect`：`0~12.98s` 全静音（准备阶段），`12.98s` 开口。
+- 逐帧拼图：`12.5s` 手指点「语音跟随」按钮 → `13.0s~15.5s` 黄块**一直钉在首词「天哪」** → `17s` 才挪到第二行「我们居」。
+- **关键反推**：视频底部速率显示 **`110 像素/秒`**，行高约 68px ⇒ 若 VAD 在工作，1 秒该走 1.6 行。实际 **3.5 秒只走了约 0.25 行**。结论：**VAD 100% 没在工作**，光标完全靠 ASR 锚点驱动。这不是「位移太小看不出」，是「压根没驱动」——直接排除了 8.57 的「感知层」解释。
+- 诊断行没拿到数字：**语音面板处于「折叠」态**，而 8.57 把诊断行插在 `#voiceStatus` 后面，整行被一起收起来了。这本身是个取证设计缺陷。
+
+**根因**：`startVoiceAudioMeter()` 只做了 `src.connect(analyser)` 就结束，**analyser 从未接到 `destination`**。
+
+> Web Audio 规范要求分析节点必须位于 **source → … → destination 的活跃信号路径**上才会被 pull。Chrome 会自动 pull 这条图（所以桌面 Chrome 与全部替身测试一直全绿），**WebKit / iOS WKWebView 不会 pull** —— analyser 内部缓冲区永远为空，`getByteTimeDomainData()` 恒返回 128 ⇒ `rms = 0` ⇒ 噪声底/门限/起声判据全部失效 ⇒ VAD 一次都不响 ⇒ `voiceVoicedMs` 不增长 ⇒ 光标只能干等 1.2s 首片 ASR 锚点。
+
+**证伪 8.57 的推断**：8.57 第 2 条怀疑「`new AudioContext()` 跨 `await getUserMedia` 执行 → iOS 上 suspended」。本轮核代码确认：`startVoiceFollow()` 是**同步**函数，warm stream 存在时 `startCloudVoice()` 开头同步执行到 `startVoiceAudioMeter(stream)`，**中间没有 await**，所以 AC 确实创建在用户手势栈内，**不是挂起问题**。诊断版回放也显示 `AC=running`。真凶是图连通性，不是上下文状态。**教训：把「可疑」写成结论前，必须先核调用栈是否真的跨了 await。**
+
+**修法（三处）**：
+1. **主修**：在 `startVoiceAudioMeter()` 里经一个 `gain = 0` 的 GainNode 把 analyser 接到 destination —— 满足活跃路径要求，同时不出声（不啸叫）。节点存为 `voiceAudioMuteNode`，`stopVoiceAudioMeter()` 一并清空防句柄泄漏。
+2. **兜底**：采样回调每次先检查 `voiceAudioCtx.state !== 'running'` 就调 `resume()`（防 iOS 其他原因挂起导致静默全废）。只兜底，不改任何判定。
+3. **取证修正**：诊断行改挂 `document.body` 顶层（`position:fixed`），面板折叠时也可见；并补上「起声」字段。
+
+**验证（对照实验 `tools/diag-r32-dest.mjs`）**：用「只有存在 source→…→destination 路由才出数据」的严格替身 Context 复刻 WebKit 语义，同一电平输入跑两遍：
+
+| 链路 | AC | 首采 | rms | 起声 | 起走 | 1.92s 光标 |
+|---|---|---|---|---|---|---|
+| A 旧（未接 destination） | running | 151ms | **恒 0** | **从未** | — | **0px** |
+| B 修复后 | running | 124ms | 0.056 | **124ms** | **140ms** | 102px |
+
+A 组**精确复刻视频现象**（采样链路通、AC 正常，但 VAD 从不响、光标不动）。已固化为 E2E `A18`（同时断言旧链路 rms=0/VAD 不响/head=0，修复链路 1 秒内起走）+ i18n 第 59 项锁。
+
+**通用判据（本轮新增）**：
+
+- **Chrome 全绿 ≠ WebKit 正确**。凡涉及「节点连到哪儿」而非「调用了什么 API」的语义差异，Chrome 的自动 pull 会掩盖问题。**测试替身必须显式复刻目标引擎的严格语义**，否则整套门禁对着错误模型验证。本轮做法：替身 Context 在 `getByteTimeDomainData` 里做一次图遍历，只有能走到 destination 才吐数据。
+- **Web Audio 分析节点必须接到 destination**（可经 `gain=0` 中转）。`source → analyser` 就结束是 WebKit 上的静默陷阱：不报错、只输出恒 0。所有电平/VAD/波形类功能都适用。
+- **「静默失效」要用数据判据而非错误判据**：`rms 恒 0` / `VAD 从未起声` / `AC=running 但无数据` 是三个可读信号；「有没有抛异常」永远看不出这类问题。
+- **把「现象 + 显示数值」放一起做反推**：视频里底部 `110 像素/秒` 与实测位移 0.25 行/3.5s 直接矛盾 —— 用界面上已有的速率读数反推内部判据是否在工作，比逐帧放大看黄块更可靠。
+- **可读诊断要挂在永远可见的位置**：把取证埋点插在可折叠面板里，等于没埋。判据：埋点元素必须在「用户最可能保持的界面状态」下可见（body 顶层 fixed > 面板内 > 控制台）。
+- **前一轮的「可疑」必须被后一轮显式证伪或证实**：8.57 留下的三条分支（AC 挂起 / 纯架构等待 / 位移太小）本轮全部有了答案——挂起被否、位移太小被否、真凶是图连通性。**未闭环的可疑项要写进文档，否则会一直误导下一轮。**
+
+**Play / iOS 线复用点**：iOS 原生走 `SFSpeechRecognizer` + `AVAudioEngine`，不涉及 Web Audio 图，但如果 Play 线未来在 WKWebView 里做电平/VAD，**「分析节点必须接 destination」这条直接适用**。更通用的是前两条判据：跨引擎语义差异必须用严格替身建模；静默失效用数据判据而非异常判据。
+
+---
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。

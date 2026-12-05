@@ -1347,6 +1347,32 @@ const round30 = (function () {
 })();
 console.log('58) 真机第三十轮(停读虚高目标不锁死):', round30 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30;
+/* ★ 第三十二轮（c7910a82 视频）：真机「开口约两秒光标才动」的真凶 =
+   startVoiceAudioMeter 只做了 src.connect(analyser)，analyser 从未接到 destination。
+   Chrome 会自动 pull 这条图（桌面/替身全绿），WebKit/iOS WKWebView 不会 pull →
+   analyser 恒输出 128（rms=0）→ VAD 一次都不响 → 光标只能干等 1.2s 首片 ASR。
+   修法：analyser → gain(0) → destination（满足 Web Audio「分析节点必须位于
+   source→destination 活跃路径」的要求，同时不出声）；另加采样前 resume 兜底。 */
+const round32 = (function () {
+  try {
+    const src = html;
+    // ① analyser 必须经静音 GainNode 接到 destination
+    const destLink = /an\.connect\(mute\);\s*mute\.connect\(voiceAudioCtx\.destination\)/.test(src) &&
+      /const mute = voiceAudioCtx\.createGain\(\);/.test(src) &&
+      /mute\.gain\.value = 0;/.test(src);
+    // ② 采样前 resume 兜底（AC 被 iOS 挂起时自愈）
+    const resumeGuard = /if \(voiceAudioCtx && voiceAudioCtx\.state !== 'running' && voiceAudioCtx\.resume\)\{\s*voiceAudioCtx\.resume\(\);/.test(src);
+    // ③ 静音中继节点有声明、且 stop 时一并清空（防句柄泄漏）
+    const nodeLifecycle = /let voiceAudioMuteNode = null;/.test(src) &&
+      /voiceAudioAnalyser = null; voiceAudioMuteNode = null;/.test(src);
+    // ④ 诊断行挂 body 顶层（面板折叠时也可见，否则取证失效）
+    const diagTop = /el\.style\.cssText = 'position:fixed;/.test(src) &&
+      /document\.body\.appendChild\(el\);/.test(src);
+    return destLink && resumeGuard && nodeLifecycle && diagTop;
+  } catch (e) { return false; }
+})();
+console.log('59) 真机第三十二轮(analyser接destination激活VAD/采样前resume/诊断行常驻):', round32 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

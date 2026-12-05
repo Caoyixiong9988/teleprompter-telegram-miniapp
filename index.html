@@ -4602,6 +4602,7 @@ const VOICE_CLOUD_MAX_SEC = 180;   // 单次跟随上限 3 分钟（成本/额�
    安全降级：只有【确实读到过有效人声能量】(meterReady) 才启用音频判停；
    WKWebView 读数异常/权限受限时 meterReady 保持 false，回退到原 ASR 判停，绝不更差。 */
 let voiceAudioCtx = null, voiceAudioAnalyser = null, voiceAudioMeterTimer = null;
+let voiceAudioMuteNode = null;   // ★ 三十二轮：analyser → gain(0) → destination 的静音中继
 let voiceAudioMeterReady = false;  // 读到过有效人声 → 才允许用音频判定停读
 let voiceAudioLoudAt = 0;          // 最近一次检测到人声的时刻
 const VOICE_AUDIO_QUIET_MS = 900;  // 音频静音多久判停读（远快于 ASR 的 7 秒）
@@ -6240,21 +6241,23 @@ function renderVoiceDiag(){
   if (!CONFIG.VOICE_DIAG) return;
   let el = document.getElementById('voiceDiagLine');
   if (!el){
-    const host = document.getElementById('voiceStatus');
-    if (!host || !host.parentNode) return;
+    /* ★ 第三十二轮：诊断行挂到 body 顶层（fixed），不再挂在语音面板里。
+       旧版插在 #voiceStatus 后面，面板一最小化整行被收起来 —— c7910a82 视频里
+       面板正是折叠态，诊断数字一个都看不到，取证直接失效。 */
+    if (!document.body) return;
     el = document.createElement('div');
     el.id = 'voiceDiagLine';
-    el.className = 'status-line';
-    el.style.fontSize = '11px';
-    el.style.opacity = '.7';
-    el.style.wordBreak = 'break-all';
-    host.parentNode.insertBefore(el, host.nextSibling);
+    el.style.cssText = 'position:fixed;left:6px;right:6px;bottom:4px;z-index:99999;'
+      + 'font:11px/1.35 -apple-system,monospace;color:#fff;background:rgba(0,0,0,.78);'
+      + 'padding:4px 6px;border-radius:6px;pointer-events:none;word-break:break-all;';
+    document.body.appendChild(el);
   }
   const d = voiceDiag;
   const ms = (v) => v > 0 ? Math.round(v) + 'ms' : '—';
   el.textContent = 'AC ' + (d.acState || '?')
     + ' · 首采 ' + ms(d.sampleMs)
     + ' · rms ' + (d.rms > 0 ? d.rms.toFixed(3) : '0')
+    + ' · 起声 ' + (d.vadOn ? ms(d.vadMs) : '从未')
     + ' · 首片 ' + ms(d.sliceMs)
     + ' · 锚点 ' + ms(d.anchorMs)
     + ' · 起走 ' + ms(d.moveMs);
@@ -6806,6 +6809,22 @@ function startVoiceAudioMeter(stream){
     const an = voiceAudioCtx.createAnalyser();
     an.fftSize = 1024;
     src.connect(an);
+    /* ★ 第三十二轮（c7910a82 视频）：必须把 analyser 接到 destination，VAD 才会出数据。
+       旧版只有 src → analyser 就结束，没有到 destination 的路由。Chrome 会自动 pull
+       这条图（所以桌面与替身测试全绿），但 WebKit / iOS WKWebView 不会 pull ——
+       analyser 内部缓冲区永远是空的，getByteTimeDomainData() 恒返回 128（rms=0）。
+       后果：VAD 一次都不响，voiceVoicedMs 不增长，光标只能干等 1.2s 首片 ASR 锚点，
+       这就是真机「开口约两秒光标才动」的真凶（视频实测：底部速率显示 110 像素/秒，
+       若 VAD 工作 1 秒就该走 1.6 行，实际 3.5 秒只走了 0.25 行）。
+       修法：经一个 gain=0 的 GainNode 把 analyser 接到 destination —— 满足 Web Audio
+       「分析节点必须位于 source→destination 活跃路径上」的要求，同时不出声（不啸叫）。 */
+    try {
+      const mute = voiceAudioCtx.createGain();
+      mute.gain.value = 0;
+      an.connect(mute);
+      mute.connect(voiceAudioCtx.destination);
+      voiceAudioMuteNode = mute;
+    } catch (e){ /* 极老 WebKit 没有 createGain：保持旧链路，由下面 resume 兜底 */ }
     voiceAudioAnalyser = an;
     voiceAudioMeterReady = false;
     voiceAudioLoudAt = Date.now();
@@ -6813,6 +6832,14 @@ function startVoiceAudioMeter(stream){
     voiceMeterLastAt = Date.now();
     voiceAudioMeterTimer = setInterval(function(){
       if (!voiceAudioAnalyser || !voiceFollowing) return;
+      /* ★ 第三十二轮：iOS 上 AudioContext 可能被系统挂起（state=suspended），
+         此时 analyser 不报错、只是恒输出 0，VAD 静默全废。每次采样前先确认 running，
+         挂起就立刻 resume —— 这条只兜底，不改变任何判定逻辑。 */
+      try {
+        if (voiceAudioCtx && voiceAudioCtx.state !== 'running' && voiceAudioCtx.resume){
+          voiceAudioCtx.resume();
+        }
+      } catch (e){}
       try {
         voiceAudioAnalyser.getByteTimeDomainData(buf);
         let sum = 0;
@@ -6941,7 +6968,7 @@ function startVoiceAudioMeter(stream){
 function stopVoiceAudioMeter(){
   if (voiceAudioMeterTimer){ clearInterval(voiceAudioMeterTimer); voiceAudioMeterTimer = null; }
   try { if (voiceAudioCtx) voiceAudioCtx.close(); } catch(e){}
-  voiceAudioCtx = null; voiceAudioAnalyser = null;
+  voiceAudioCtx = null; voiceAudioAnalyser = null; voiceAudioMuteNode = null;
   voiceAudioMeterReady = false;
   voiceMeterAlive = false;
   voiceVadOn = false;
