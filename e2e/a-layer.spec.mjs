@@ -245,6 +245,9 @@ test('A2 成片卡保存：Telegram 内无系统分享时弹原图长按面板 +
   await expect(page.locator('#btnSaveSheetShare')).toBeVisible();
   await page.click('#btnSaveSheetZoom');
   await expect(page.locator('#imageViewer')).not.toHaveClass(/hidden/);
+  // ★ 三十六轮：看图器打开后 450ms 内的关闭会被幽灵点击保护忽略（防 iOS 合成 click 秒关大图），
+  //   测试里点「关闭」前必须等过保护窗口。
+  await page.waitForTimeout(500);
   await page.click('#btnImageViewerClose');
   await expect(page.locator('#imageViewer')).toHaveClass(/hidden/);
   await page.click('#btnSaveSheetClose');
@@ -894,6 +897,9 @@ test('A7 语音跟随：首启即见高亮、按真实语速推进；「完成�
   await expect.poll(() => page.evaluate(() => (window.__shareCalls || []).length)).toBe(1);
   await page.evaluate(() => { showSaveSheet(finishCardDataUrl); });
   await page.click('#btnSaveSheetZoom');
+  // ★ 三十六轮：看图器打开后 450ms 内的关闭会被幽灵点击保护忽略（防 iOS 合成 click 秒关大图），
+  //   测试里点「关闭」前必须等过保护窗口。
+  await page.waitForTimeout(500);
   await page.click('#btnImageViewerClose');
   await page.click('#btnSaveSheetClose');
   await page.click('#btnFinishClose');
@@ -1291,6 +1297,7 @@ async function bootCloud(browser, opts = {}) {
   const page = await context.newPage();
   await page.addInitScript((o) => {
     window.__asrUploads = [];
+    window.__warmCount = 0;
     window.__recStarts = 0;
     window.__recStops = 0;
     window.__micStops = 0;
@@ -1339,6 +1346,7 @@ async function bootCloud(browser, opts = {}) {
            否则预热会挤掉第 1 片的预置文本 —— 正是本轮改动引入的回归。
            预热也绝不计入 __asrUploads：它不是一次转写。 */
         if (body.warm === true) {
+          window.__warmCount = (window.__warmCount || 0) + 1;
           return new Response(JSON.stringify({ ok: true, warm: true, text: '', lang: '' }), { status: 200, headers: { 'content-type': 'application/json' } });
         }
         window.__asrUploads.push({ audioLen: (body.audio || '').length, lang: body.lang, initData: body.initData });
@@ -2874,5 +2882,69 @@ test('A19 三十五轮：Telegram iOS 保存卡片不做任何自动写入（防
   expect(again.note).toContain('重复触发');
   expect(again.share, '被挡下的重复触发同样不得写入').toBe(0);
 
+  await context.close();
+});
+
+/* ================= A20. 真机第三十六轮（2026-12-05） =================
+   ① 保存卡片「没有弹出全屏大图」：看图器其实开了，但 iOS 在 DOM 变化后会在原坐标补发
+      一次合成 click；保存卡片按钮在屏幕下部，看图器打开后该坐标落在遮罩空白处
+      → 命中 closeImageViewer → 大图瞬间消失。修法：打开后 450ms 内的关闭一律忽略。
+   ② 启动仍慢：两次实测「预热 冷」，ASR 往返 3.0~3.1s —— 预热一次都没发。
+      修法：空闲预热（页面加载 + 空闲每 40s，force 绕过 TTL），关键路径护栏不变。 */
+test('A20 三十六轮：看图器打开后 450ms 内的幽灵点击不得关闭它', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 393, height: 852 }, userAgent: IPHONE_UA });
+  const page = await context.newPage();
+  await boot(page, { speech: false, telegram: true });
+  await page.evaluate(() => { state.displayName = '测试用户'; state.reads = 3; });
+  await page.click('#btnSettings');
+  await page.click('#btnPreviewFinish');
+  await page.click('#btnFinishSave');
+
+  // 打开瞬间：看图器必须是可见的（Telegram iOS 保存路径 = 全屏看图 + 长按提示）
+  expect(await page.evaluate(() => !document.getElementById('imageViewer').classList.contains('hidden'))).toBe(true);
+
+  // 模拟 iOS 幽灵点击：同步派发一次落在遮罩上的 click（e.target === imageViewer）
+  const stillOpen = await page.evaluate(() => {
+    const v = document.getElementById('imageViewer');
+    v.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return !v.classList.contains('hidden');
+  });
+  expect(stillOpen, '450ms 内的幽灵点击必须被忽略').toBe(true);
+
+  // 等过保护窗口后，真实点击仍应正常关闭（不能把看图器锁死）
+  await page.waitForTimeout(600);
+  const closed = await page.evaluate(() => {
+    const v = document.getElementById('imageViewer');
+    v.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return v.classList.contains('hidden');
+  });
+  expect(closed, '保护窗口过后必须能正常关闭').toBe(true);
+  await context.close();
+});
+
+test('A20 三十六轮：空闲预热只在无会话时发，会话一开始立刻让位', async ({ browser }) => {
+  const { context, page } = await bootCloud(browser, { asrTexts: ['天哪我们居然建立了六十个讲稿'] });
+  await page.evaluate(() => { curLang = 'zh'; state.isPro = true; });
+  // 空闲预热：发一个 warm 请求（不计入转写序号）
+  await page.evaluate(() => { voiceAsrWarm(true); });
+  await expect.poll(() => page.evaluate(() => window.__warmCount || 0), { timeout: 8000 }).toBeGreaterThanOrEqual(1);
+  expect(await page.evaluate(() => window.__asrUploads.length), '预热绝不计入转写').toBe(0);
+
+  // 让预热重新在途，然后立刻开始会话 —— 会话必须把它 abort 掉
+  await page.evaluate(() => { voiceAsrWarm(true); });
+  await page.click('#btnVoice');
+  await page.click('#btnVoiceToggle');
+  const r = await page.evaluate(() => ({
+    following: voiceFollowing,
+    warmPending: voiceAsrWarmPending,
+    abortCleared: voiceAsrWarmAbort === null,
+  }));
+  expect(r.following).toBe(true);
+  expect(r.warmPending, '会话一开始不得再有在途预热').toBe(false);
+  expect(r.abortCleared, '在途预热必须已被 abort').toBe(true);
+
+  // 真实转写照常工作，且不受预热影响
+  await expect.poll(() => page.evaluate(() => window.__asrUploads.length), { timeout: 8000 }).toBeGreaterThanOrEqual(1);
+  await expect.poll(() => page.evaluate(() => voiceCloudText), { timeout: 8000 }).toContain('六十个讲稿');
   await context.close();
 });

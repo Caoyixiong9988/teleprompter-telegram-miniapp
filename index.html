@@ -4397,8 +4397,7 @@ async function shareCompletion(text, url, dataUrl, filename){
   telegramShare(text, url);
   toast(t('shareImageFallback'));
 }
-function showSaveSheet(dataUrl){
-  const sheet = document.getElementById('saveSheet');
+function showSaveSheet(dataUrl){  const sheet = document.getElementById('saveSheet');
   const img = document.getElementById('saveSheetPreview');
   if (!sheet || !img) return false;
   img.src = dataUrl;
@@ -4411,19 +4410,25 @@ function showSaveSheet(dataUrl){
  * ② 复制图片 → ClipboardItem，可在聊天框直接粘贴；
  * ③ 分享图片 → Web Share API 带 File（不支持时回到长按指引）。
  * 三条路径都不依赖 a[download]（Telegram WebView 会静默忽略）。 */
+/* ★ 三十六轮：看图器打开时刻 —— 用来挡 iOS 的幽灵点击（见 openImageViewer / 关闭逻辑）。 */
+let imageViewerOpenedAt = 0;
 function openImageViewer(dataUrl){
   const viewer = document.getElementById('imageViewer');
   const img = document.getElementById('imageViewerImg');
   if (!viewer || !img || !dataUrl) return false;
   img.src = dataUrl;
   viewer.classList.remove('hidden');
+  /* ★ 三十六轮：记下打开时刻，挡掉 iOS 的「幽灵点击」。
+     iOS 在 DOM 变化后会在原坐标补发一次合成 click。保存卡片按钮在屏幕下部，
+     看图器一开，那个坐标正好落在遮罩空白处 → 命中 closeImageViewer → 大图瞬间消失。
+     用户实测「没有弹出全屏大图」正是这个：看图器开了又被同一次点击关掉。 */
+  imageViewerOpenedAt = Date.now();
   return true;
 }
 function closeImageViewer(){
   const viewer = document.getElementById('imageViewer');
   if (viewer) viewer.classList.add('hidden');
-}
-async function copyImageToClipboard(dataUrl){
+}async function copyImageToClipboard(dataUrl){
   try {
     if (!dataUrl || !navigator.clipboard || !window.ClipboardItem || typeof fetch !== 'function') {
       throw new Error('clipboard_unavailable');
@@ -4689,6 +4694,9 @@ const VOICE_ASR_WARM_TTL_MS = 45000; // 预热有效期：isolate 空闲约 30s 
    修法：① 关键路径上（点开始 / 点授权）**绝不**发预热；② 面板预热改为延迟 900ms 发射，
    用户在 900ms 内点开始则预热根本不会发出；③ 会话一开始立刻 abort 在途预热。 */
 const VOICE_ASR_WARM_DELAY_MS = 900;
+/* ★ 三十六轮：空闲预热周期。45s 一次、且只在「无会话 + 页面可见」时发，
+   远小于 60s 窗口内的 WARM_MAX = 6 配额（实际约 1.3 次/分钟）。 */
+const VOICE_ASR_WARM_IDLE_MS = 40000;
 let voiceCloudPerm = 'unknown';   // 'unknown' | 'granted' | 'denied'（仅本页有效）
 let voiceCloudPermPending = false;
 let voiceCloudAnchorIdx = 0;      // 上次确认的归一化讲稿下标：后续锚定只从这里向后找
@@ -6374,6 +6382,9 @@ function renderVoiceDiag(){
     + ' · 起声 ' + (d.vadOn ? ms(d.vadMs) : '从未')
     + ' · 首片 ' + ms(d.sliceMs)
     + ' · 锚点 ' + ms(d.anchorMs)
+    /* ★ 三十六轮：把「ASR 往返」单独拎出来 —— 它是唯一一段我们控制不了的耗时
+       （Workers AI 排队 + 模型推理）。客户端能优化的只有它之前的那段。 */
+    + ' · 往返 ' + (d.sliceMs > 0 && d.anchorMs > d.sliceMs ? Math.round(d.anchorMs - d.sliceMs) + 'ms' : '—')
     + ' · 起走 ' + ms(d.moveMs);
 }
 /* ★ 2026-12-02 真机第十八轮：语音跟随启动后自动最小化面板，停止后恢复。
@@ -7146,14 +7157,16 @@ function voiceWarmAudioB64(){
   for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
   return btoa(s);
 }
-async function voiceAsrWarm(){
+async function voiceAsrWarm(force){
   if (!voiceIsCloud() || !isPro()) return;
   if (voiceAsrWarmPending) return;
   /* ★ 三十四轮：预热绝不能与真实转写抢同一个 AI 槽位。
      会话已在跑 / 正在上传切片时一律不预热 —— 预热是纯优化，让位给真实请求。 */
   if (voiceFollowing || voiceCloudBusy) return;
   const now = Date.now();
-  if (voiceAsrWarmedAt > 0 && now - voiceAsrWarmedAt < VOICE_ASR_WARM_TTL_MS) return;
+  /* force：空闲预热要绕过 TTL —— 空闲周期（40s）本身就小于 TTL（45s），
+     不绕过的话每次都会被 TTL 挡掉，预热等于没发。 */
+  if (!force && voiceAsrWarmedAt > 0 && now - voiceAsrWarmedAt < VOICE_ASR_WARM_TTL_MS) return;
   const initData = (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || '';
   if (!initData) return; // 非 Mini App 环境（本地/测试）没有 initData，跳过
   voiceAsrWarmPending = true;
@@ -7193,6 +7206,22 @@ function voiceAsrWarmCancel(){
   if (voiceAsrWarmTimer){ clearTimeout(voiceAsrWarmTimer); voiceAsrWarmTimer = null; }
   if (voiceAsrWarmAbort){ try { voiceAsrWarmAbort.abort(); } catch (e){} voiceAsrWarmAbort = null; }
   voiceAsrWarmPending = false;
+}
+/* ★ 三十六轮：空闲预热。
+   三十四轮把预热挪出关键路径后，用户实测两次都是「预热 冷」—— 打开面板立刻点开始，
+   900ms 延迟预热根本没机会发，于是**每次都付冷启动**（ASR 往返 3.0~3.1s）。
+   空闲预热把预热挪到「根本不可能有真实请求」的时段：页面加载后 + 空闲每 45s 一次。
+   它仍然受三十四轮全部护栏约束（会话一开始立刻 cancel、voiceAsrWarm 自身拒绝并发），
+   所以绝不会重现三十四轮「预热排在真实首片前面」的问题。 */
+let voiceAsrIdleTimer = null;
+function voiceAsrWarmIdleStart(){
+  if (voiceAsrIdleTimer) return;
+  voiceAsrWarm(true);
+  voiceAsrIdleTimer = setInterval(function(){
+    if (voiceFollowing) return;        // 会话中：让位，什么都不做
+    if (document.hidden) return;       // 页面在后台：预热没意义，等用户回来
+    voiceAsrWarm(true);
+  }, VOICE_ASR_WARM_IDLE_MS);
 }
 // 上传一片音频；返回转写文本（失败抛错）
 async function voiceCloudTranscribe(session, blob, lang){
@@ -8837,10 +8866,16 @@ const btnSaveSheetShare = document.getElementById('btnSaveSheetShare');
 if (btnSaveSheetShare && savePreview) btnSaveSheetShare.addEventListener('click', function(){ shareImageFile(savePreview.src, 'scriptdeck-card.png'); });
 const btnImageViewerClose = document.getElementById('btnImageViewerClose');
 const imageViewer = document.getElementById('imageViewer');
-if (btnImageViewerClose) btnImageViewerClose.addEventListener('click', closeImageViewer);
+if (btnImageViewerClose) btnImageViewerClose.addEventListener('click', function(){
+  // ★ 三十六轮：打开后 450ms 内的关闭一律忽略（iOS 幽灵点击），见 openImageViewer 注释。
+  if (Date.now() - imageViewerOpenedAt < 450) return;
+  closeImageViewer();
+});
 if (imageViewer) imageViewer.addEventListener('click', function (e){
   // 图片本身不关闭：iOS 长按结束后常会补发一次 click，提前关闭会让「存储图像」菜单消失。
-  if (e.target === imageViewer) closeImageViewer();
+  // ★ 三十六轮：遮罩点击同样要过 450ms 幽灵点击保护 —— 否则「保存卡片」打开的大图会被
+  //   同一次点击的合成事件立刻关掉（用户实测「没有弹出全屏大图」）。
+  if (e.target === imageViewer && Date.now() - imageViewerOpenedAt >= 450) closeImageViewer();
 });
 // 点遮罩空白处也关闭完成卡
 if (finishOverlay) finishOverlay.addEventListener('click', function(e){ if (e.target === finishOverlay) closeFinishCard(); });
@@ -9567,6 +9602,9 @@ function init(){
   verifyInitData();
   checkProStatus();
   renderProState();
+  /* ★ 三十六轮：空闲预热 —— 页面一加载就把 isolate / 模型跑热，之后空闲每 45s 补一次。
+     预热是纯网络请求（静音 WAV + initData），不碰麦克风、无隐私越界；会话一开始立刻让位。 */
+  voiceAsrWarmIdleStart();
 }
 init();
 

@@ -1398,7 +1398,8 @@ const round33 = (function () {
       !/getElementById\('btnVoice'\)\.addEventListener\('click', function\(\)\{[\s\S]{0,700}voiceCloudEnsureMic\(\)/.test(src) &&
       /if \(voiceIsCloud\(\) && isPro\(\)\) voiceAsrWarm(Schedule)?\(\);/.test(src);
     // ② 预热函数存在，且只服务 cloud + Pro、失败静默不报错
-    const warmFn = /async function voiceAsrWarm\(\)\{/.test(src) &&
+    //    （三十六轮加了可选 force 参数用于空闲预热，签名断言放宽为「有一个可选参数」）
+    const warmFn = /async function voiceAsrWarm\((force)?\)\{/.test(src) &&
       /if \(!voiceIsCloud\(\) \|\| !isPro\(\)\) return;/.test(src) &&
       /warm: true/.test(src) &&
       /预热失败就照旧走冷启动，绝不报错/.test(src);
@@ -1472,6 +1473,39 @@ const round35 = (function () {
 })();
 console.log('62) 真机第三十五轮(Telegram iOS保存不走share改长按/重入锁+冷却/share后不双写/保存路径trace):', round35 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33 && round34 && round35;
+/* ★ 真机第三十六轮（两次实测）：
+   ① 保存卡片「没有弹出全屏大图」= 看图器开了又被同一次点击的 iOS 幽灵点击关掉
+      （按钮在屏幕下部，看图器打开后该坐标落在遮罩空白处 → 命中 closeImageViewer）。
+      修法：打开后 450ms 内的关闭一律忽略。
+   ② 启动仍慢：两次实测「预热 冷」，ASR 往返 3038ms / 3137ms —— 预热一次都没发，
+      每次都付冷启动。修法：空闲预热（页面加载 + 空闲每 40s，force 绕过 TTL），
+      关键路径护栏不变。诊断行新增「往返」把不可控的服务端耗时单独量化。 */
+const round36 = (function () {
+  try {
+    const src = html;
+    // ① 看图器幽灵点击保护
+    const ghostGuard = /let imageViewerOpenedAt = 0;/.test(src) &&
+      /imageViewerOpenedAt = Date\.now\(\);/.test(src) &&
+      /if \(Date\.now\(\) - imageViewerOpenedAt < 450\) return;/.test(src) &&
+      /e\.target === imageViewer && Date\.now\(\) - imageViewerOpenedAt >= 450/.test(src);
+    // ② 空闲预热：加载即发 + 空闲周期 + 会话中/后台不发 + force 绕过 TTL
+    const idleWarm = /const VOICE_ASR_WARM_IDLE_MS = 40000;/.test(src) &&
+      /function voiceAsrWarmIdleStart\(\)\{/.test(src) &&
+      /voiceAsrWarm\(true\);/.test(src) &&
+      /if \(voiceFollowing\) return;[\s\S]{0,120}if \(document\.hidden\) return;/.test(src) &&
+      /async function voiceAsrWarm\(force\)\{/.test(src) &&
+      /if \(!force && voiceAsrWarmedAt > 0/.test(src) &&
+      /voiceAsrWarmIdleStart\(\);/.test(src);
+    // ③ 三十四轮护栏未被破坏：关键路径仍不预热、会话开始仍让位
+    const guardsKept = /voiceAsrWarmCancel\(\);/.test(src) &&
+      /if \(voiceFollowing \|\| voiceCloudBusy\) return;/.test(src);
+    // ④ 诊断行量化「往返」
+    const diagRoundTrip = /' · 往返 ' \+/.test(src);
+    return ghostGuard && idleWarm && guardsKept && diagRoundTrip;
+  } catch (e) { return false; }
+})();
+console.log('63) 真机第三十六轮(看图器幽灵点击保护/空闲预热force/护栏未破/诊断量化往返):', round36 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33 && round34 && round35 && round36;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);
