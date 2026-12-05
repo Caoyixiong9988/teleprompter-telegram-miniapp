@@ -1392,9 +1392,9 @@ const round33 = (function () {
     const asrSrc = readFileSync(new URL('./shared/asr.js', import.meta.url), 'utf8');
     // ① 打开面板即预热 ASR（纯网络请求）；★ 麦克风绝不预授权 —— 授权卡片是显式入口
     //    （十七轮契约，A12 回归守护），用户未决定就申请麦克风属隐私越界。
-    const panelWarm = /getElementById\('btnVoice'\)\.addEventListener\('click', function\(\)\{[\s\S]{0,700}if \(voiceIsCloud\(\) && isPro\(\)\) voiceAsrWarm\(\);/.test(src) &&
+    const panelWarm = /getElementById\('btnVoice'\)\.addEventListener\('click', function\(\)\{[\s\S]{0,700}if \(voiceIsCloud\(\) && isPro\(\)\) voiceAsrWarm(Schedule)?\(\);/.test(src) &&
       !/getElementById\('btnVoice'\)\.addEventListener\('click', function\(\)\{[\s\S]{0,700}voiceCloudEnsureMic\(\)/.test(src) &&
-      /if \(voiceIsCloud\(\) && isPro\(\)\) voiceAsrWarm\(\);/.test(src);
+      /if \(voiceIsCloud\(\) && isPro\(\)\) voiceAsrWarm(Schedule)?\(\);/.test(src);
     // ② 预热函数存在，且只服务 cloud + Pro、失败静默不报错
     const warmFn = /async function voiceAsrWarm\(\)\{/.test(src) &&
       /if \(!voiceIsCloud\(\) \|\| !isPro\(\)\) return;/.test(src) &&
@@ -1416,6 +1416,33 @@ const round33 = (function () {
 })();
 console.log('60) 真机第三十三轮(面板预热ASR不预授权麦克风/预热独立配额/点按起算诊断):', round33 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33;
+/* ★ 真机第三十四轮（预热反而更慢）：三十三轮在「打开面板」和「点开始」两处都发预热，
+   锚点从 2741ms 涨到 4922ms。诊断行显示前四项只多出同一个常数 +377ms（麦克风冷启动
+   本轮才纳入计时），只有锚点多 1.8s —— 预热与真实首片抢同一个 Workers AI 槽位。
+   修法：关键路径不发预热 + 面板预热延迟 900ms + 会话开始即 abort 在途预热。 */
+const round34 = (function () {
+  try {
+    const src = html;
+    // ① 关键路径（点开始 / 点授权）绝不调用预热，只调用「让位」
+    const noWarmOnTap = !/voiceTapAt = Date\.now\(\);[\s\S]{0,400}voiceAsrWarm\(\)/.test(src) &&
+      /voiceTapAt = Date\.now\(\);[\s\S]{0,400}voiceAsrWarmCancel\(\)/.test(src);
+    // ② 面板预热改为延迟发射 + 发射前再确认会话未开始
+    const delayed = /const VOICE_ASR_WARM_DELAY_MS = 900;/.test(src) &&
+      /function voiceAsrWarmSchedule\(\)\{/.test(src) &&
+      /if \(voiceFollowing\) return; \/\/ 会话已开始：让位给真实切片/.test(src) &&
+      /voiceAsrWarmSchedule\(\);/.test(src);
+    // ③ 会话启动统一让位（放在 startVoiceFollow 内，不漏任何启动路径）
+    const cancelOnStart = /voiceFollowing = true;[\s\S]{0,300}voiceAsrWarmCancel\(\);/.test(src);
+    // ④ 预热函数自身也拒绝与会话/上传并发
+    const guardInWarm = /if \(voiceFollowing \|\| voiceCloudBusy\) return;/.test(src);
+    // ⑤ 诊断行记录「首片发出那一刻」的预热状态 —— 判定预热是否挡路的唯一证据
+    const diagAtSlice = /voiceDiag\.warmAtSlice = voiceAsrWarmPending \? '在途'/.test(src) &&
+      /' · 预热 ' \+ warmTxt/.test(src);
+    return noWarmOnTap && delayed && cancelOnStart && guardInWarm && diagAtSlice;
+  } catch (e) { return false; }
+})();
+console.log('61) 真机第三十四轮(关键路径不预热/面板预热延迟900ms/会话开始即让位/诊断记首片时预热状态):', round34 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33 && round34;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

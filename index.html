@@ -4608,8 +4608,20 @@ let voiceCloudWarmStream = null;  // 权限预授权拿到的麦克风流：复�
    用户从「打开面板」到「点开始」通常有 1~3 秒操作时间，正好把两段冷启动吸收掉。 */
 let voiceAsrWarmedAt = 0;        // 最近一次预热成功时刻（0=未预热）
 let voiceAsrWarmPending = false;
+let voiceAsrWarmTimer = null;    // 延迟预热定时器（三十四轮：延迟发射，避开「打开面板立刻点开始」）
+let voiceAsrWarmAbort = null;    // 在途预热的 AbortController：会话一开始就让位给真实切片
+let voiceAsrWarmLastMs = 0;      // 最近一次预热自身往返耗时（诊断用）
 let voiceTapAt = 0;              // 用户点击「开始」的墙钟时刻：诊断「点按→起走」用
 const VOICE_ASR_WARM_TTL_MS = 45000; // 预热有效期：isolate 空闲约 30s 后回收，45s 内不重复预热
+/* ★ 2026-12-05 真机第三十四轮（预热反而更慢）：
+   三十三轮在「打开面板」和「点开始」两处都发预热，结果锚点从 2741ms 涨到 4922ms。
+   诊断行实测：前四项（首采/起声/起走/首片）全部只多出同一个常数 +377ms（= 麦克风冷启动，
+   本轮才纳入计时），**只有锚点多出 1.8 秒** —— 恰好等于一次冷启动预热的时长。
+   即：预热请求与真实首片抢同一个 Workers AI 槽位，真实请求排在预热后面，
+   往返 = 预热冷启动 + 真实转写 ≈ 3.17s，比不预热的 1.37s 还慢一倍多。
+   修法：① 关键路径上（点开始 / 点授权）**绝不**发预热；② 面板预热改为延迟 900ms 发射，
+   用户在 900ms 内点开始则预热根本不会发出；③ 会话一开始立刻 abort 在途预热。 */
+const VOICE_ASR_WARM_DELAY_MS = 900;
 let voiceCloudPerm = 'unknown';   // 'unknown' | 'granted' | 'denied'（仅本页有效）
 let voiceCloudPermPending = false;
 let voiceCloudAnchorIdx = 0;      // 上次确认的归一化讲稿下标：后续锚定只从这里向后找
@@ -6246,7 +6258,7 @@ function setVoiceStatus(text){ const el = document.getElementById('voiceStatus')
      - AC=suspended / rms 恒 0 → 电平链路没通，VAD 不可能响（环境/权限问题）
      - 首采很快但起走≈锚点 → 架构等待（首片+Whisper），非麦克风
      - 起走远早于锚点 → VAD 已起效，只是 49px/s 位移小，肉眼难察觉 */
-const voiceDiag = { t0: 0, acState: '', sampleMs: 0, rms: 0, sliceMs: 0, anchorMs: 0, moveMs: 0, vadMs: 0, vadOn: false };
+const voiceDiag = { t0: 0, acState: '', sampleMs: 0, rms: 0, sliceMs: 0, anchorMs: 0, moveMs: 0, vadMs: 0, vadOn: false, warmAtSlice: '', warmMs: 0 };
 function voiceDiagReset(){
   /* ★ 三十三轮：计时起点优先用【点按时刻】voiceTapAt，而不是 voiceStartAt。
      voiceStartAt 是在 voiceCloudEnsureMic()（getUserMedia）成功之后才赋值的，
@@ -6256,6 +6268,7 @@ function voiceDiagReset(){
   voiceDiag.acState = ''; voiceDiag.sampleMs = 0; voiceDiag.rms = 0;
   voiceDiag.sliceMs = 0; voiceDiag.anchorMs = 0; voiceDiag.moveMs = 0;
   voiceDiag.vadMs = 0; voiceDiag.vadOn = false;
+  voiceDiag.warmAtSlice = ''; voiceDiag.warmMs = 0;
   const old = document.getElementById('voiceDiagLine');
   if (old && old.parentNode) old.parentNode.removeChild(old);
 }
@@ -6278,12 +6291,17 @@ function renderVoiceDiag(){
   const ms = (v) => v > 0 ? Math.round(v) + 'ms' : '—';
   /* ★ 三十三轮：补两段此前看不见的信息 ——
      · 预热：面板打开时是否已把 isolate/模型跑热（热=第一次也快，冷=仍有冷启动）
-     · 起走现在从【点按时刻】起算，覆盖麦克风 getUserMedia 那段隐形耗时 */
-  const warmTxt = voiceAsrWarmedAt > 0
-    ? (Date.now() - voiceAsrWarmedAt < VOICE_ASR_WARM_TTL_MS ? '热' : '过期')
-    : '冷';
+     · 起走现在从【点按时刻】起算，覆盖麦克风 getUserMedia 那段隐形耗时
+     ★ 三十四轮：「预热」改报【首片发出那一刻】的状态 —— 只有那一刻的状态才决定
+     预热有没有挡在真实首片前面。在途=抢槽位（坏），热=已就绪（好），冷=没预热。 */
+  const warmTxt = d.warmAtSlice
+    ? d.warmAtSlice
+    : (voiceAsrWarmPending ? '在途'
+      : (voiceAsrWarmedAt > 0
+        ? (Date.now() - voiceAsrWarmedAt < VOICE_ASR_WARM_TTL_MS ? '热' : '过期')
+        : '冷'));
   el.textContent = 'AC ' + (d.acState || '?')
-    + ' · 预热 ' + warmTxt
+    + ' · 预热 ' + warmTxt + (d.warmMs > 0 ? '(' + Math.round(d.warmMs) + 'ms)' : '')
     + ' · 首采 ' + ms(d.sampleMs)
     + ' · rms ' + (d.rms > 0 ? d.rms.toFixed(3) : '0')
     + ' · 起声 ' + (d.vadOn ? ms(d.vadMs) : '从未')
@@ -7064,21 +7082,50 @@ function voiceWarmAudioB64(){
 async function voiceAsrWarm(){
   if (!voiceIsCloud() || !isPro()) return;
   if (voiceAsrWarmPending) return;
+  /* ★ 三十四轮：预热绝不能与真实转写抢同一个 AI 槽位。
+     会话已在跑 / 正在上传切片时一律不预热 —— 预热是纯优化，让位给真实请求。 */
+  if (voiceFollowing || voiceCloudBusy) return;
   const now = Date.now();
   if (voiceAsrWarmedAt > 0 && now - voiceAsrWarmedAt < VOICE_ASR_WARM_TTL_MS) return;
   const initData = (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) || '';
   if (!initData) return; // 非 Mini App 环境（本地/测试）没有 initData，跳过
   voiceAsrWarmPending = true;
+  const t0 = Date.now();
+  let ac = null;
+  try { ac = (typeof AbortController === 'function') ? new AbortController() : null; } catch (e){ ac = null; }
+  voiceAsrWarmAbort = ac;
   try {
     const resp = await fetch('/api/asr', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ initData, audio: voiceWarmAudioB64(), lang: (window.__asrLang || ''), warm: true }),
+      signal: ac ? ac.signal : undefined,
     });
     // 2xx 与 429 都算「isolate 已经热了」：429 说明请求确实到了 Worker 并被处理
-    if (resp && (resp.ok || resp.status === 429)) voiceAsrWarmedAt = Date.now();
-  } catch (e){ /* 网络不可达：预热失败就照旧走冷启动，绝不报错 */ }
-  finally { voiceAsrWarmPending = false; }
+    if (resp && (resp.ok || resp.status === 429)) {
+      voiceAsrWarmedAt = Date.now();
+      voiceAsrWarmLastMs = Date.now() - t0;
+    }
+  } catch (e){ /* 网络不可达 / 被 abort：预热失败就照旧走冷启动，绝不报错 */ }
+  finally { voiceAsrWarmPending = false; if (voiceAsrWarmAbort === ac) voiceAsrWarmAbort = null; }
+}
+/* ★ 三十四轮：面板预热改为【延迟发射】。
+   三十三轮实测证明「打开面板立刻发预热」在最常见的操作路径上（打开面板 → 立刻点开始）
+   会让预热与真实首片在 Workers AI 排队，锚点反而慢 1.8 秒。延迟 900ms：用户手快就根本不
+   发预热，手慢才发 —— 预热只在「真的有空档」时才存在。 */
+function voiceAsrWarmSchedule(){
+  if (voiceAsrWarmTimer) clearTimeout(voiceAsrWarmTimer);
+  voiceAsrWarmTimer = setTimeout(function(){
+    voiceAsrWarmTimer = null;
+    if (voiceFollowing) return; // 会话已开始：让位给真实切片
+    voiceAsrWarm();
+  }, VOICE_ASR_WARM_DELAY_MS);
+}
+/* 会话开始时调用：取消尚未发出的预热 + abort 在途预热，把 AI 槽位让给真实首片。 */
+function voiceAsrWarmCancel(){
+  if (voiceAsrWarmTimer){ clearTimeout(voiceAsrWarmTimer); voiceAsrWarmTimer = null; }
+  if (voiceAsrWarmAbort){ try { voiceAsrWarmAbort.abort(); } catch (e){} voiceAsrWarmAbort = null; }
+  voiceAsrWarmPending = false;
 }
 // 上传一片音频；返回转写文本（失败抛错）
 async function voiceCloudTranscribe(session, blob, lang){
@@ -7315,6 +7362,10 @@ async function startCloudVoice(session){
     if (session !== voiceSessionId || !voiceFollowing) return;
     if (CONFIG.VOICE_DIAG && !voiceDiag.sliceMs){
       voiceDiag.sliceMs = Date.now() - (voiceDiag.t0 || Date.now());
+      /* ★ 三十四轮：记下首片发出那一刻的预热状态 —— 这是判定「预热有没有抢槽位」的唯一证据。 */
+      voiceDiag.warmAtSlice = voiceAsrWarmPending ? '在途'
+        : (voiceAsrWarmedAt > 0 && Date.now() - voiceAsrWarmedAt < VOICE_ASR_WARM_TTL_MS ? '热' : '冷');
+      voiceDiag.warmMs = voiceAsrWarmLastMs;
       renderVoiceDiag();
     }
     if (voiceCloudRecorder && voiceCloudRecorder.state === 'recording'){
@@ -7361,6 +7412,9 @@ function startVoiceFollow(){
   const session = ++voiceSessionId;
   if (voiceRecog){ try { voiceRecog.abort(); } catch(e){} voiceRecog = null; }
   voiceFollowing = true;
+  /* ★ 三十四轮：任何入口启动会话都先把预热让位 —— 预热与真实首片抢同一个 AI 槽位，
+     放在一起只会让锚点更慢。放在这里（而非各点击回调）是为了不漏任何启动路径。 */
+  voiceAsrWarmCancel();
   voiceScrollPx = null;
   voiceWindow = [];
   voiceHasResult = false;
@@ -9405,7 +9459,7 @@ function init(){
        ★ 麦克风【不做】预授权：授权卡片是显式入口（十七轮契约，A12 回归守护）——
        用户还没决定要不要录音就申请麦克风是隐私越界，也会在未授权时直接跳过授权卡片。
        麦克风那段时间由「点开始 → 授权」的自然操作流程吸收，不在这里抢跑。 */
-    if (voiceIsCloud() && isPro()) voiceAsrWarm();
+    if (voiceIsCloud() && isPro()) voiceAsrWarmSchedule();
   });
   document.getElementById('btnCloseVoice').addEventListener('click', function(){ voiceSheet.classList.add('hidden'); });
   // 最小化/展开只切面板 class；台词区可滚动状态（voice-following）保持不变——
@@ -9419,9 +9473,9 @@ function init(){
     /* ★ 三十三轮：记下点按时刻。诊断行的 t0 原本是 voiceStartAt（在 getUserMedia 之后才赋值），
        麦克风冷启动那段隐形耗时因此完全不在计时内 —— 这里补上真实起点。 */
     voiceTapAt = Date.now();
-    /* ★ 三十三轮：面板可能开了很久（预热已过 45s TTL），点开始时再补一次预热，
-       与首片 1.2s 的采集时间并行，不额外增加等待。 */
-    if (voiceIsCloud() && isPro()) voiceAsrWarm();
+    /* ★ 三十四轮：点开始【绝不】发预热（三十三轮实测：预热与真实首片抢 AI 槽位，
+       锚点 2741ms → 4922ms）。这里只负责把尚未发出/在途的预热让位。 */
+    voiceAsrWarmCancel();
     /* ★ 十七轮：Telegram iOS 的云端 ASR 必须先拿到麦克风权限。
        把 getUserMedia 直接挂在这个用户点击回调里（不经其他 await），才有机会弹系统授权框。
        成功后再走原来的 Pro 门禁 / 状态机 / 录音链路。 */
@@ -9436,8 +9490,8 @@ function init(){
   if (micPermitBtn) micPermitBtn.addEventListener('click', function(){
     if (voiceFollowing || !voiceIsCloud() || !isPro()) return;
     voiceTapAt = Date.now();
-    // ★ 三十三轮：用户已明确授权，此处顺带预热 ASR，与 getUserMedia 并行
-    voiceAsrWarm();
+    // ★ 三十四轮：授权卡片同样【不】发预热（关键路径），只让位在途预热
+    voiceAsrWarmCancel();
     voiceCloudEnsureMic().then(function(ok){ if (ok && !voiceFollowing) startVoiceFollow(); });
   });
   renderVoiceUI();
