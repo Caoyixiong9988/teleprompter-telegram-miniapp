@@ -25,13 +25,12 @@ const RATE_WINDOW_MS = 60 * 1000;
    「未开始」菜单（真机录屏 72s 的「云端语音连接失败」）。这里放宽到 20 留 1.3× 余量，
    前端同时改为「可恢复失败不打断会话」双保险。 */
 const RATE_MAX = 20;                   // 每窗口最多请求数（对齐 4s 切片 ≈ 15 片/分钟）
-/* ★ 2026-12-05 真机第三十三轮（第一次启动仍慢）：
-   诊断行实测「首片 1372ms → 锚点 2741ms」，Whisper 往返约 1.37 秒，且**只有第一次**这么慢
-   —— 首次请求要付 Cloudflare Worker isolate 冷启动 + Workers AI Whisper 模型加载的代价，
-   第二次起同一 isolate 与模型都是热的。
-   前端在打开语音面板时就发一个 warm 请求把这层冷启动代价提前付掉；warm 走【独立配额】，
-   绝不占用正常转写的 20 次/60s 额度（否则预热会把真实切片挤进 429）。 */
-const WARM_MAX = 6;                    // 预热请求独立配额（每窗口）
+/* ★ 2026-12-05 真机第三十七轮：【warm 预热整体删除】。
+   三十三轮加入的 warm 分支（独立预热配额 = 6）经过四轮真机实测全部证伪：
+   预热请求从未成功过（前端诊断行「预热」字段始终没有 warmMs 耗时），
+   ASR 往返却从无预热的 1369ms 恶化到 5726ms。
+   根因：客户端 abort() 无法取消服务端已在排队的推理，预热一旦发出就在抢真实首片的槽位。
+   删除后本文件不再有任何 warm 相关分支 —— 保留它只会诱导下一轮继续在预热上加码。 */
 const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
 
 // 进程内滑动窗口限流（Worker 单实例有效；跨实例为软限制，足以防误刷）
@@ -83,9 +82,6 @@ export async function handleAsr(request, env) {
   const initData = typeof body.initData === 'string' ? body.initData : '';
   const audio = typeof body.audio === 'string' ? body.audio : '';
   const lang = typeof body.lang === 'string' ? body.lang.slice(0, 16) : '';
-  /* ★ 三十三轮：warm 请求只为把 isolate + Whisper 模型跑热，文本一律丢弃不外泄。
-     仍然必须验签 + 限流（独立配额），否则匿名可借 warm 无限刷 AI 额度。 */
-  const warm = body.warm === true;
 
   if (!initData) return json({ ok: false, reason: 'initData_required' }, 401);
   if (!audio) return json({ ok: false, reason: 'audio_required' }, 400);
@@ -98,9 +94,7 @@ export async function handleAsr(request, env) {
   if (!v.valid) return json({ ok: false, reason: 'invalid_init_data' }, 403);
 
   const uid = getUserIdFromInitData(initData) || 'anon';
-  // warm 走独立桶：预热绝不能把真实切片的额度挤掉
-  const bucket = warm ? 'warm:' + uid : uid;
-  if (!rateCheck(bucket, Date.now(), warm ? WARM_MAX : RATE_MAX)) {
+  if (!rateCheck(uid, Date.now())) {
     return json({ ok: false, reason: 'rate_limited' }, 429);
   }
 
@@ -115,14 +109,12 @@ export async function handleAsr(request, env) {
     const input = { audio };
     if (lang) input.language = lang;
     const result = await env.AI.run(WHISPER_MODEL, input);
-    if (warm) return json({ ok: true, warm: true, text: '', lang: '' });
     const text = String((result && (result.text || result.transcription)) || '').trim();
     const detected = String((result && result.transcription_info && result.transcription_info.language) || lang || '');
     return json({ ok: true, text, lang: detected });
   } catch (e) {
-    if (warm) return json({ ok: true, warm: true, text: '', lang: '' });
     return json({ ok: false, reason: 'asr_failed', detail: String((e && e.message) || e).slice(0, 200) }, 502);
   }
 }
 
-export const _internal = { rateCheck, decodeBase64, MAX_AUDIO_B64, WHISPER_MODEL, RATE_MAX, WARM_MAX, RATE_WINDOW_MS };
+export const _internal = { rateCheck, decodeBase64, MAX_AUDIO_B64, WHISPER_MODEL, RATE_MAX, RATE_WINDOW_MS };

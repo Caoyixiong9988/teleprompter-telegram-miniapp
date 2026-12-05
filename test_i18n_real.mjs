@@ -896,9 +896,9 @@ const cloudVoice = (function () {
       /\[ai\]/.test(toml) && /binding = "AI"/.test(toml) &&
       /await verifyInitData\(initData, env\.BOT_TOKEN\)/.test(asrSrc) &&
       /getUserIdFromInitData\(initData\)/.test(asrSrc) &&
-      // 三十三轮：限流改为「warm 走独立桶、正常转写走 uid 桶」，这里锁住两者都必须过 rateCheck
-      /const bucket = warm \? 'warm:' \+ uid : uid;/.test(asrSrc) &&
-      /rateCheck\(bucket, Date\.now\(\), warm \? WARM_MAX : RATE_MAX\)/.test(asrSrc) &&
+      // 三十七轮：预热已整体删除，限流回到单一 uid 桶；这里锁住「转写请求必须过 rateCheck」
+      /const uid = getUserIdFromInitData\(initData\) \|\| 'anon';/.test(asrSrc) &&
+      /rateCheck\(uid, Date\.now\(\)\)/.test(asrSrc) &&
       /audio\.length > MAX_AUDIO_B64/.test(asrSrc) &&
       /env\.AI\.run\(WHISPER_MODEL/.test(asrSrc);
     return envCloud && capture && noFakeAlive && silenceRelax && i18n && backend;
@@ -1392,59 +1392,46 @@ const round33 = (function () {
   try {
     const src = html;
     const asrSrc = readFileSync(new URL('./shared/asr.js', import.meta.url), 'utf8');
-    // ① 打开面板即预热 ASR（纯网络请求）；★ 麦克风绝不预授权 —— 授权卡片是显式入口
-    //    （十七轮契约，A12 回归守护），用户未决定就申请麦克风属隐私越界。
-    const panelWarm = /getElementById\('btnVoice'\)\.addEventListener\('click', function\(\)\{[\s\S]{0,700}if \(voiceIsCloud\(\) && isPro\(\)\) voiceAsrWarm(Schedule)?\(\);/.test(src) &&
-      !/getElementById\('btnVoice'\)\.addEventListener\('click', function\(\)\{[\s\S]{0,700}voiceCloudEnsureMic\(\)/.test(src) &&
-      /if \(voiceIsCloud\(\) && isPro\(\)\) voiceAsrWarm(Schedule)?\(\);/.test(src);
-    // ② 预热函数存在，且只服务 cloud + Pro、失败静默不报错
-    //    （三十六轮加了可选 force 参数用于空闲预热，签名断言放宽为「有一个可选参数」）
-    const warmFn = /async function voiceAsrWarm\((force)?\)\{/.test(src) &&
-      /if \(!voiceIsCloud\(\) \|\| !isPro\(\)\) return;/.test(src) &&
-      /warm: true/.test(src) &&
-      /预热失败就照旧走冷启动，绝不报错/.test(src);
-    // ③ 诊断计时起点 = 点按时刻（覆盖 getUserMedia 那段隐形耗时）
+    // ① 诊断计时起点 = 点按时刻（覆盖 getUserMedia 那段隐形耗时）—— 这条是三十三轮唯一
+    //    留存下来的有效修复，预热部分已在三十七轮整体删除。
     const tapClock = /voiceDiag\.t0 = voiceTapAt \|\| voiceStartAt \|\| 0;/.test(src) &&
       /voiceTapAt = Date\.now\(\);/.test(src);
-    // ④ 诊断行暴露「预热」状态
-    const diagWarm = /' · 预热 ' \+ warmTxt/.test(src);
-    // ⑤ 后端：warm 走独立配额，绝不占用正常转写的 RATE_MAX
-    const warmQuota = /const WARM_MAX = 6;/.test(asrSrc) &&
-      /function rateCheck\(key, now, max = RATE_MAX\)/.test(asrSrc) &&
-      /const bucket = warm \? 'warm:' \+ uid : uid;/.test(asrSrc) &&
-      /warm \? WARM_MAX : RATE_MAX/.test(asrSrc) &&
-      /if \(warm\) return json\(\{ ok: true, warm: true, text: '', lang: '' \}\);/.test(asrSrc);
-    return panelWarm && warmFn && tapClock && diagWarm && warmQuota;
+    // ② ★ 三十七轮反转：预热必须【彻底不存在】—— 前后端都不留任何 warm 分支。
+    //    四轮实测证明预热从未成功（诊断行始终无 warmMs），却让往返从 1369ms 恶化到 5726ms。
+    //    客户端 abort() 无法取消服务端已排队的推理，所以「让位」是假的。
+    const noWarmFront = !/voiceAsrWarm/.test(src) &&
+      !/voiceWarmAudioB64/.test(src) &&
+      !/VOICE_ASR_WARM_/.test(src) &&
+      !/warm: true/.test(src) &&
+      !/' · 预热 '/.test(src);
+    const noWarmBack = !/WARM_MAX/.test(asrSrc) &&
+      !/body\.warm/.test(asrSrc) &&
+      !/warm: true/.test(asrSrc) &&
+      !/'warm:' \+ uid/.test(asrSrc);
+    return tapClock && noWarmFront && noWarmBack;
   } catch (e) { return false; }
 })();
-console.log('60) 真机第三十三轮(面板预热ASR不预授权麦克风/预热独立配额/点按起算诊断):', round33 ? '\u2705' : '\u274c');
+console.log('60) 真机第三十三轮(点按起算诊断) + 三十七轮反转(前后端预热彻底删除):', round33 ? '\u2705' : '\u274c');
 
-/* ★ 真机第三十四轮（预热反而更慢）：三十三轮在「打开面板」和「点开始」两处都发预热，
-   锚点从 2741ms 涨到 4922ms。诊断行显示前四项只多出同一个常数 +377ms（麦克风冷启动
-   本轮才纳入计时），只有锚点多 1.8s —— 预热与真实首片抢同一个 Workers AI 槽位。
-   修法：关键路径不发预热 + 面板预热延迟 900ms + 会话开始即 abort 在途预热。 */
+/* ★ 真机第三十四轮（预热反而更慢）—— 三十七轮已整体删除预热，本条断言随之反转为
+   「延迟发射 / 让位 / 护栏」这些机制都必须【不存在】。
+   关键教训：三十四轮起我在会话开始时调 voiceAsrWarmCancel() 以为「让位」了，
+   但客户端 abort() 只能断开连接，**无法取消服务端已在排队的 Whisper 推理** ——
+   真实首片仍排在预热后面。护栏给了虚假的安全感，这是本轮最贵的教训。 */
 const round34 = (function () {
   try {
     const src = html;
-    // ① 关键路径（点开始 / 点授权）绝不调用预热，只调用「让位」
-    const noWarmOnTap = !/voiceTapAt = Date\.now\(\);[\s\S]{0,400}voiceAsrWarm\(\)/.test(src) &&
-      /voiceTapAt = Date\.now\(\);[\s\S]{0,400}voiceAsrWarmCancel\(\)/.test(src);
-    // ② 面板预热改为延迟发射 + 发射前再确认会话未开始
-    const delayed = /const VOICE_ASR_WARM_DELAY_MS = 900;/.test(src) &&
-      /function voiceAsrWarmSchedule\(\)\{/.test(src) &&
-      /if \(voiceFollowing\) return; \/\/ 会话已开始：让位给真实切片/.test(src) &&
-      /voiceAsrWarmSchedule\(\);/.test(src);
-    // ③ 会话启动统一让位（放在 startVoiceFollow 内，不漏任何启动路径）
-    const cancelOnStart = /voiceFollowing = true;[\s\S]{0,300}voiceAsrWarmCancel\(\);/.test(src);
-    // ④ 预热函数自身也拒绝与会话/上传并发
-    const guardInWarm = /if \(voiceFollowing \|\| voiceCloudBusy\) return;/.test(src);
-    // ⑤ 诊断行记录「首片发出那一刻」的预热状态 —— 判定预热是否挡路的唯一证据
-    const diagAtSlice = /voiceDiag\.warmAtSlice = voiceAsrWarmPending \? '在途'/.test(src) &&
-      /' · 预热 ' \+ warmTxt/.test(src);
-    return noWarmOnTap && delayed && cancelOnStart && guardInWarm && diagAtSlice;
+    const noDelay = !/VOICE_ASR_WARM_DELAY_MS/.test(src) &&
+      !/voiceAsrWarmSchedule/.test(src);
+    const noCancel = !/voiceAsrWarmCancel/.test(src);
+    const noGuard = !/voiceAsrWarmPending/.test(src) &&
+      !/voiceAsrWarmedAt/.test(src);
+    const noDiag = !/warmAtSlice/.test(src) &&
+      !/' · 预热 '/.test(src);
+    return noDelay && noCancel && noGuard && noDiag;
   } catch (e) { return false; }
 })();
-console.log('61) 真机第三十四轮(关键路径不预热/面板预热延迟900ms/会话开始即让位/诊断记首片时预热状态):', round34 ? '\u2705' : '\u274c');
+console.log('61) 真机第三十四轮 + 三十七轮反转(延迟发射/让位/护栏/预热诊断全部不存在):', round34 ? '\u2705' : '\u274c');
 
 /* ★ 真机第三十五轮（点保存卡片相册存两张）：代码侧只有一处调用点、init() 只跑一次，
    所以不是重复绑定；双写只能来自「一次点击触发两次」或「平台在一次 share 里写两次」。
@@ -1476,35 +1463,28 @@ console.log('62) 真机第三十五轮(Telegram iOS保存不走share改长按/�
 /* ★ 真机第三十六轮（两次实测）：
    ① 保存卡片「没有弹出全屏大图」= 看图器开了又被同一次点击的 iOS 幽灵点击关掉
       （按钮在屏幕下部，看图器打开后该坐标落在遮罩空白处 → 命中 closeImageViewer）。
-      修法：打开后 450ms 内的关闭一律忽略。
-   ② 启动仍慢：两次实测「预热 冷」，ASR 往返 3038ms / 3137ms —— 预热一次都没发，
-      每次都付冷启动。修法：空闲预热（页面加载 + 空闲每 40s，force 绕过 TTL），
-      关键路径护栏不变。诊断行新增「往返」把不可控的服务端耗时单独量化。 */
+      修法：打开后 450ms 内的关闭一律忽略。★ 这条有效，保留。
+   ② 启动仍慢：两次实测「预热 冷」，ASR 往返 3038ms / 3137ms。当时误判为「预热没发」，
+      于是加了空闲预热 —— ★ 三十七轮证伪：预热从未成功过，加了只会更慢（5726ms）。
+      本条断言随之反转：空闲预热必须【不存在】；「往返」诊断字段保留（它是有用的量化）。 */
 const round36 = (function () {
   try {
     const src = html;
-    // ① 看图器幽灵点击保护
+    // ① 看图器幽灵点击保护（有效修复，保留）
     const ghostGuard = /let imageViewerOpenedAt = 0;/.test(src) &&
       /imageViewerOpenedAt = Date\.now\(\);/.test(src) &&
       /if \(Date\.now\(\) - imageViewerOpenedAt < 450\) return;/.test(src) &&
       /e\.target === imageViewer && Date\.now\(\) - imageViewerOpenedAt >= 450/.test(src);
-    // ② 空闲预热：加载即发 + 空闲周期 + 会话中/后台不发 + force 绕过 TTL
-    const idleWarm = /const VOICE_ASR_WARM_IDLE_MS = 40000;/.test(src) &&
-      /function voiceAsrWarmIdleStart\(\)\{/.test(src) &&
-      /voiceAsrWarm\(true\);/.test(src) &&
-      /if \(voiceFollowing\) return;[\s\S]{0,120}if \(document\.hidden\) return;/.test(src) &&
-      /async function voiceAsrWarm\(force\)\{/.test(src) &&
-      /if \(!force && voiceAsrWarmedAt > 0/.test(src) &&
-      /voiceAsrWarmIdleStart\(\);/.test(src);
-    // ③ 三十四轮护栏未被破坏：关键路径仍不预热、会话开始仍让位
-    const guardsKept = /voiceAsrWarmCancel\(\);/.test(src) &&
-      /if \(voiceFollowing \|\| voiceCloudBusy\) return;/.test(src);
-    // ④ 诊断行量化「往返」
+    // ② ★ 三十七轮反转：空闲预热必须彻底不存在
+    const noIdleWarm = !/VOICE_ASR_WARM_IDLE_MS/.test(src) &&
+      !/voiceAsrWarmIdleStart/.test(src) &&
+      !/voiceAsrIdleTimer/.test(src);
+    // ③ 诊断行量化「往返」（有效，保留）
     const diagRoundTrip = /' · 往返 ' \+/.test(src);
-    return ghostGuard && idleWarm && guardsKept && diagRoundTrip;
+    return ghostGuard && noIdleWarm && diagRoundTrip;
   } catch (e) { return false; }
 })();
-console.log('63) 真机第三十六轮(看图器幽灵点击保护/空闲预热force/护栏未破/诊断量化往返):', round36 ? '\u2705' : '\u274c');
+console.log('63) 真机第三十六轮(看图器幽灵点击保护/诊断量化往返) + 三十七轮反转(空闲预热不存在):', round36 ? '\u2705' : '\u274c');
 
 const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33 && round34 && round35 && round36;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');

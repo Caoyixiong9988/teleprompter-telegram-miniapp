@@ -1298,6 +1298,10 @@ async function bootCloud(browser, opts = {}) {
   await page.addInitScript((o) => {
     window.__asrUploads = [];
     window.__warmCount = 0;
+    /* ★ 三十七轮：预热已整体删除，但保留一个「违规检测器」—— 任何带 warm 标记的请求
+       都记一次违规。判据：__warmCount 必须恒为 0。若替身把 warm 分支直接删掉而不留
+       检测器，这条断言会因「计数器永远不动」而假通过。 */
+    window.__warmViolations = [];
     window.__recStarts = 0;
     window.__recStops = 0;
     window.__micStops = 0;
@@ -1341,13 +1345,14 @@ async function bootCloud(browser, opts = {}) {
     window.fetch = async (url, opts) => {
       if (String(url).indexOf('/api/asr') >= 0) {
         const body = JSON.parse(opts.body || '{}');
-        /* ★ 三十三轮：预热请求（body.warm）只把 isolate / 模型跑热，真实后端固定返回
-           { ok:true, warm:true, text:'' } 且不占用转写序号。替身必须复刻这个语义，
-           否则预热会挤掉第 1 片的预置文本 —— 正是本轮改动引入的回归。
-           预热也绝不计入 __asrUploads：它不是一次转写。 */
+        /* ★ 三十七轮：warm 分支已随预热机制整体删除 —— 替身必须同步删掉。
+           判据：若替身仍保留 body.warm 分支，则「预热已不存在」这条断言在 E2E 层
+           永远测不出来（删了前端调用，替身还在等它）。
+           但保留【违规检测】：真有 warm 请求进来就记一笔，让 A20 的判据真实有效。 */
         if (body.warm === true) {
           window.__warmCount = (window.__warmCount || 0) + 1;
-          return new Response(JSON.stringify({ ok: true, warm: true, text: '', lang: '' }), { status: 200, headers: { 'content-type': 'application/json' } });
+          window.__warmViolations.push(String(url));
+          return new Response(JSON.stringify({ ok: true, text: '', lang: '' }), { status: 200, headers: { 'content-type': 'application/json' } });
         }
         window.__asrUploads.push({ audioLen: (body.audio || '').length, lang: body.lang, initData: body.initData });
         const seq = window.__asrUploads.length; // 第几次上传（1-based）
@@ -2776,10 +2781,8 @@ test('A18 三十二轮：analyser 必须接 destination，否则 WebKit 下 VAD 
     }
     window.MediaRecorder = FR;
     window.fetch = async (u, o) => {
-      // ★ 三十三轮：预热请求不产出文本（真实后端固定返回 text:''），替身必须复刻
-      let warm = false;
-      try { warm = JSON.parse((o && o.body) || '{}').warm === true; } catch (e) {}
-      if (String(u).includes('/api/asr')) return { ok: true, json: async () => (warm ? { ok: true, warm: true, text: '' } : { text: '天哪我们居然建立了六十个讲稿' }) };
+      // ★ 三十七轮：warm 分支已随预热机制整体删除，替身同步删除
+      if (String(u).includes('/api/asr')) return { ok: true, json: async () => ({ text: '天哪我们居然建立了六十个讲稿' }) };
       return { ok: true, json: async () => ({}) };
     };
   });
@@ -2922,29 +2925,24 @@ test('A20 三十六轮：看图器打开后 450ms 内的幽灵点击不得关闭
   await context.close();
 });
 
-test('A20 三十六轮：空闲预热只在无会话时发，会话一开始立刻让位', async ({ browser }) => {
+test('A20 三十七轮：预热机制必须彻底不存在（任何路径都不得发 warm 请求）', async ({ browser }) => {
   const { context, page } = await bootCloud(browser, { asrTexts: ['天哪我们居然建立了六十个讲稿'] });
   await page.evaluate(() => { curLang = 'zh'; state.isPro = true; });
-  // 空闲预热：发一个 warm 请求（不计入转写序号）
-  await page.evaluate(() => { voiceAsrWarm(true); });
-  await expect.poll(() => page.evaluate(() => window.__warmCount || 0), { timeout: 8000 }).toBeGreaterThanOrEqual(1);
-  expect(await page.evaluate(() => window.__asrUploads.length), '预热绝不计入转写').toBe(0);
 
-  // 让预热重新在途，然后立刻开始会话 —— 会话必须把它 abort 掉
-  await page.evaluate(() => { voiceAsrWarm(true); });
+  // 判据一：页面加载 + 空闲期不得发出任何 warm 请求（三十六轮的空闲预热已删）
+  await page.waitForTimeout(1500);
+  expect(await page.evaluate(() => window.__warmViolations.length), '加载/空闲期不得发预热').toBe(0);
+  expect(await page.evaluate(() => typeof voiceAsrWarm), '预热函数必须不存在').toBe('undefined');
+  expect(await page.evaluate(() => typeof voiceAsrWarmIdleStart), '空闲预热必须不存在').toBe('undefined');
+  expect(await page.evaluate(() => typeof voiceAsrWarmCancel), '让位函数必须不存在').toBe('undefined');
+
+  // 判据二：打开面板 + 点开始，全程不得出现 warm 请求
   await page.click('#btnVoice');
   await page.click('#btnVoiceToggle');
-  const r = await page.evaluate(() => ({
-    following: voiceFollowing,
-    warmPending: voiceAsrWarmPending,
-    abortCleared: voiceAsrWarmAbort === null,
-  }));
-  expect(r.following).toBe(true);
-  expect(r.warmPending, '会话一开始不得再有在途预热').toBe(false);
-  expect(r.abortCleared, '在途预热必须已被 abort').toBe(true);
-
-  // 真实转写照常工作，且不受预热影响
   await expect.poll(() => page.evaluate(() => window.__asrUploads.length), { timeout: 8000 }).toBeGreaterThanOrEqual(1);
+  expect(await page.evaluate(() => window.__warmViolations.length), '关键路径不得发预热').toBe(0);
+
+  // 判据三：真实转写照常工作（删预热不能伤到正常跟读）
   await expect.poll(() => page.evaluate(() => voiceCloudText), { timeout: 8000 }).toContain('六十个讲稿');
   await context.close();
 });
