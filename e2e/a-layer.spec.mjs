@@ -1656,6 +1656,9 @@ test('A8 遥控：建会话 → 轮询应用指令 → 控制端发指令 → �
   await expect.poll(() => page.evaluate(() => playing), { timeout: 6000 }).toBe(false);
 
   // 控制端：切页 → 输入令牌 → 连接 → 发播放指令
+  // ★ 八十九轮：play 指令会让播放端面板自动最小化（遮罩透明、tab-row 隐藏），
+  //   用户路径必须先点「展开」才能切 tab —— 这正是最小化态的恢复入口。
+  await page.click('#btnRemoteMiniExpand');
   await page.click('#remoteControllerTab');
   await page.fill('#remoteTokenInput', 'remote_abc12345');
   await page.click('#btnRemoteConnect');
@@ -2870,7 +2873,10 @@ test('A19 三十五轮：Telegram iOS 保存卡片不做任何自动写入（防
   expect(r.share, '绝不调用 navigator.share').toBe(0);
   expect(r.downloads, '绝不触发 a.download').toBe(0);
   expect(r.viewerOpen, '改为全屏看图（长按可存）').toBe(true);
-  expect(r.viewerSrc).toContain('data:image/png');
+  // ★ 八十九轮：img.src 改用 blob: URL（data: 资源长按没有「存储图像」），
+  //   原始 data URL 保存在 imageViewerDataUrl 供「保存图片」按钮使用。
+  expect(r.viewerSrc).toContain('blob:');
+  expect(await page.evaluate(() => imageViewerDataUrl.startsWith('data:image/png'))).toBe(true);
   expect(r.path).toBe('tg-ios 长按');
   expect(r.calls).toBe(1);
 
@@ -3018,4 +3024,100 @@ test('A23 八十八轮：看图器图片允许长按 callout + 有可点保存�
   expect(await page.locator('#btnImageViewerSave').count(), '必须有可点保存兜底按钮').toBe(1);
   await page.evaluate(() => openImageViewer('data:image/png;base64,iVBORw0KGgo='));
   await expect(page.locator('#btnImageViewerSave')).toBeVisible();
+});
+
+/* ================= R89 四修复回归 ================= */
+test('A24 八十九轮：遥控 play 后播放端面板自动最小化（遮罩透明、不再遮挡台词与高亮）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    scrollText.textContent = Array.from({ length: 60 }, (_, i) => '第' + (i + 1) + '行台词内容用于测试遥控播放面板遮挡。').join('\n');
+    readTokensDirty = true;
+    await new Promise(r => setTimeout(r, 200));
+    document.getElementById('btnRemote').click();
+    await new Promise(r => setTimeout(r, 80));
+    const sheet = document.getElementById('remoteSheet');
+    const inner = sheet.querySelector('.sheet-inner');
+    const vr = viewport.getBoundingClientRect();
+    const before = {
+      minimized: sheet.classList.contains('minimized'),
+      covered: Math.max(0, Math.round(vr.bottom - inner.getBoundingClientRect().top)),
+      bg: getComputedStyle(sheet).backgroundColor,
+    };
+    applyRemoteCommand({ cmd: 'play' });
+    await new Promise(r => setTimeout(r, 200));
+    const ir = inner.getBoundingClientRect();
+    const after = {
+      minimized: sheet.classList.contains('minimized'),
+      covered: Math.max(0, Math.round(vr.bottom - ir.top)),
+      bg: getComputedStyle(sheet).backgroundColor,
+      expandVisible: getComputedStyle(document.getElementById('btnRemoteMiniExpand')).display !== 'none',
+      stopVisible: getComputedStyle(document.getElementById('btnRemoteStop')).display !== 'none',
+      playing,
+    };
+    // 高亮所在点最顶层元素不能是 sheet（遮罩会压暗高亮 → 用户看不到光标移动）
+    const mark = document.getElementById('readMark');
+    const mr = mark.getBoundingClientRect();
+    const top = document.elementFromPoint(mr.left + mr.width / 2, mr.top + mr.height / 2);
+    return { before, after, markDisplay: mark.style.display, topEl: top ? (top.id || top.tagName) : null };
+  });
+  expect(r.before.minimized, 'play 前面板应完整展开').toBe(false);
+  expect(r.after.minimized, 'play 后必须自动最小化').toBe(true);
+  expect(r.after.bg, '最小化后遮罩必须透明').toBe('rgba(0, 0, 0, 0)');
+  expect(r.after.covered, '最小化后遮挡应远小于展开态').toBeLessThan(r.before.covered / 2);
+  expect(r.after.expandVisible, '必须留「展开」入口').toBe(true);
+  expect(r.after.stopVisible, '必须留「停止遥控」入口').toBe(true);
+  expect(r.after.playing, 'play 指令必须真的开始播放').toBe(true);
+  expect(r.markDisplay, '播放中高亮必须显示').toBe('block');
+  expect(r.topEl, '高亮不得被遥控面板遮罩盖住').not.toBe('remoteSheet');
+});
+
+test('A25 八十九轮：看图器用 blob URL + 「保存图片」按钮走 navigator.share', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    openImageViewer(png);
+    await new Promise(r => setTimeout(r, 80));
+    const img = document.getElementById('imageViewerImg');
+    const before = { src: img.src.slice(0, 5), dataKept: imageViewerDataUrl.startsWith('data:image/png') };
+    document.getElementById('btnImageViewerSave').click();
+    await new Promise(r => setTimeout(r, 350));
+    const calls = (window.__shareCalls || []).map(c => (c.files || []).map(f => f.name).join(','));
+    closeImageViewer();
+    return { before, calls, blobRevoked: imageViewerBlobUrl === '', dataCleared: imageViewerDataUrl === '' };
+  });
+  expect(r.before.src, 'img 必须用 blob: URL（data URL 长按没有「存储图像」）').toBe('blob:');
+  expect(r.before.dataKept, '必须保留原始 data URL 供按钮使用').toBe(true);
+  expect(r.calls.length, '点「保存图片」必须触发系统分享面板').toBeGreaterThan(0);
+  expect(r.calls[0], '分享必须带图片文件').toContain('scriptdeck-card.png');
+  expect(r.blobRevoked, '关闭后必须 revoke blob URL').toBe(true);
+  expect(r.dataCleared, '关闭后必须清空 data URL').toBe(true);
+});
+
+test('A26 八十九轮：控制端「停止遥控」发 stop，播放端收到后收面板停轮询', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    // 播放端：先建一个假会话，再收 stop 指令
+    remoteToken = 'fake-token-r89';
+    document.getElementById('btnRemote').click();
+    await new Promise(r => setTimeout(r, 80));
+    const sheet = document.getElementById('remoteSheet');
+    const hiddenBefore = sheet.classList.contains('hidden');
+    applyRemoteCommand({ cmd: 'stop' });
+    await new Promise(r => setTimeout(r, 150));
+    return {
+      hiddenBefore,
+      tokenCleared: remoteToken === null,
+      sheetHidden: sheet.classList.contains('hidden'),
+      minimized: sheet.classList.contains('minimized'),
+      playing,
+      hasCtrlStopBtn: !!document.getElementById('btnRemoteCtrlStop'),
+      hasDisconnectBtn: !!document.getElementById('btnRemoteDisconnect'),
+    };
+  });
+  expect(r.hiddenBefore, 'stop 前面板应是打开的').toBe(false);
+  expect(r.tokenCleared, 'stop 必须清掉播放端会话令牌').toBe(true);
+  expect(r.sheetHidden, 'stop 必须收起播放端面板').toBe(true);
+  expect(r.playing, 'stop 必须停止播放').toBe(false);
+  expect(r.hasCtrlStopBtn, '控制端必须有「停止遥控」入口').toBe(true);
+  expect(r.hasDisconnectBtn, '控制端必须保留「断开」（仅清本机）').toBe(true);
 });

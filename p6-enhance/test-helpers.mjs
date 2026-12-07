@@ -70,6 +70,13 @@ export function makeMockDB() {
       const [userId, now] = p;
       const row = pro.find((x) => x.user_id === userId && x.expires_at > now);
       r.row = row || null;
+    } else if (sql.includes('DELETE FROM remote_sessions')) {
+      // ★ 八十九轮：会话清理（/remote/delete）。
+      // 必须排在下面的 SELECT 分支之前 —— DELETE 语句同样包含
+      // 「FROM remote_sessions WHERE session_token」，否则会被误判成查询。
+      const [token] = p;
+      const i = remote.findIndex((x) => x.session_token === token);
+      if (i >= 0) { remote.splice(i, 1); r.changes = 1; }
     } else if (sql.includes('INSERT INTO remote_sessions')) {
       const [ownerUserId, token, lastCommand, createdAt, updatedAt] = p;
       const id = ++rid;

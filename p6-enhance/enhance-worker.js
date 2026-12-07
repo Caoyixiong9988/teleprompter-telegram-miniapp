@@ -23,7 +23,7 @@
 import { verifyInitData, getUserIdFromInitData } from '../shared/verify.js';
 import { TEMPLATES } from './templates.js';
 
-const ALLOWED_CMDS = ['play', 'pause', 'speed'];
+const ALLOWED_CMDS = ['play', 'pause', 'speed', 'stop'];
 
 // ── /scripts 写入配额（防撑爆 D1 免费额度 / 恶意刷量）──
 // 按 UTF-8 字节而非 JS 字符数计算：中文 3 字节/字，与 D1 实际占用一致。
@@ -148,6 +148,19 @@ class D1EnhanceStore {
       .bind(lastCommand, updatedAt, token)
       .run();
     return this.getSession(token);
+  }
+  /* ★ 八十九轮：真正结束遥控会话（旧版两端「停止/断开」都只清本机，D1 行永久留存）。
+     只由播放端（会话所有者）在消费完 stop 指令后调用，避免与 700ms 轮询竞争：
+     若控制端先删，播放端就读不到 stop 指令、面板不会收。 */
+  async deleteSession(token) {
+    await this.db
+      .prepare('DELETE FROM remote_sessions WHERE session_token = ?')
+      .bind(token)
+      .run();
+    /* 以「删后查不到」为成功判据，不依赖 run() 返回的 meta.changes ——
+       不同 D1 驱动/本地 mock 的 run() 返回形状不一致，meta 可能缺失。 */
+    const still = await this.getSession(token);
+    return !still;
   }
 }
 
@@ -301,6 +314,20 @@ async function handle(request, env) {
     const lastCommand = JSON.stringify({ cmd, value: value ?? null, updated_at: now });
     await store.updateCommand({ token, lastCommand, updatedAt: now });
     return json({ ok: true, command: { cmd, value: value ?? null } });
+  }
+
+  /* ★ 八十九轮：结束遥控会话。凭 token 删除（与 command/state 同级鉴权：token 为
+     122 位熵 UUID，不可枚举）。前端只让播放端调用 —— 控制端发 stop 指令，
+     播放端消费后再删，避免删早了播放端读不到 stop。 */
+  if (path === '/remote/delete') {
+    if (request.method !== 'POST') return json({ error: 'method_not_post' }, 405);
+    const token = url.searchParams.get('token');
+    if (!token) return json({ error: 'missing_token' }, 401);
+    const store = new D1EnhanceStore(env.DB);
+    const session = await store.getSession(token);
+    if (!session) return json({ error: 'invalid_token' }, 401);
+    const deleted = await store.deleteSession(token);
+    return json({ ok: true, deleted });
   }
 
   if (path === '/remote/state') {

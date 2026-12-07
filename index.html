@@ -326,6 +326,25 @@
     display:flex; margin-bottom:6px; font-size:13px; min-height:34px;
   }
 
+  /* ★ 八十九轮：遥控面板最小化。
+     真机实测：控制端点播放后，播放端遥控面板全屏展开（半透明遮罩 rgba(20,24,33,.45)
+     + 底部 sheet-inner 占掉一半屏），台词区只剩顶部一行；且 #readMark(z-index:5)
+     被遮罩(z-index:50)压暗 45%，黄色高亮几乎看不见 —— 用户报「播放端未看到高亮光标移动」。
+     收到 play 指令即自动最小化：遮罩透明（台词可看可滚、高亮不再被压暗），
+     只留底部一条「状态 + 展开 + 停止遥控」。 */
+  #btnRemoteMiniExpand{display:none;}
+  #remoteSheet.minimized #btnRemoteMiniExpand{display:flex; margin-bottom:6px; font-size:13px; min-height:34px;}
+  #remoteSheet.minimized .sheet-inner > h3,
+  #remoteSheet.minimized .tab-row,
+  #remoteSheet.minimized #remoteNeed,
+  #remoteSheet.minimized #btnRemoteCreate,
+  #remoteSheet.minimized #remotePlayerBox,
+  #remoteSheet.minimized #remoteTokenHintText,
+  #remoteSheet.minimized #remoteCtrlSection,
+  #remoteSheet.minimized #btnCloseRemote{display:none !important;}
+  #remoteSheet.minimized #remotePlayerStatus{font-size:12px; margin:0 0 6px;}
+  #remoteSheet.minimized #btnRemoteStop{margin-top:0;}
+
   /* Card overlay */
   #cardOverlay .sheet-inner{text-align:center;}
   #cardPreview{width:100%; max-width:300px; border-radius:14px; box-shadow:0 8px 24px rgba(0,0,0,.12);}
@@ -815,7 +834,7 @@
     <img id="imageViewerImg" alt="放大预览" />
     <!-- R88：长按 callout 在部分 WKWebView 版本仍不稳定，增加可点的保存兜底（走系统分享面板） -->
     <div class="save-actions" style="display:flex;gap:10px;">
-      <button class="btn" id="btnImageViewerSave" data-i18n="imageShare">分享图片</button>
+      <button class="btn" id="btnImageViewerSave" data-i18n="imageSave">保存图片</button>
       <button class="btn" id="btnImageViewerClose" data-i18n="close">关闭</button>
     </div>
   </div>
@@ -897,6 +916,9 @@
     <div class="sheet-inner">
       <h3 data-i18n="remoteTitle">远程控制</h3>
 
+      <!-- ★ 八十九轮：最小化态的「展开」入口（收到 play 自动收起后恢复面板用） -->
+      <button class="btn" id="btnRemoteMiniExpand" title="展开遥控面板" aria-label="展开遥控面板">⌃ 展开</button>
+
       <div class="tab-row">
         <button class="btn active" id="remotePlayerTab" data-i18n="remotePlayer">我是播放端（被控）</button>
         <button class="btn" id="remoteControllerTab" data-i18n="remoteController">我是控制端（操控）</button>
@@ -941,7 +963,13 @@
               <button class="btn" id="btnRemoteSendSpeed" data-i18n="remoteSendSpeed">发送速度</button>
             </div>
           </div>
-          <button class="btn" id="btnRemoteDisconnect" data-i18n="remoteDisconnect" style="width:100%;margin-top:10px;">断开</button>
+          <!-- ★ 八十九轮：控制端补「停止遥控」。原逻辑只有播放端能停，控制端只能「断开」
+               （仅清本机，播放端仍在轮询、面板还开着）。「停止遥控」= 发 stop 指令，
+               播放端收到后真正收面板 + 停轮询。两者语义不同，故并列提供。 -->
+          <div class="row" style="margin-top:10px;">
+            <button class="btn" id="btnRemoteDisconnect" data-i18n="remoteDisconnect" style="flex:1;">断开</button>
+            <button class="btn" id="btnRemoteCtrlStop" data-i18n="remoteStop" style="flex:1;">停止遥控</button>
+          </div>
         </div>
         <div class="hint" id="remoteCtrlHintText" data-i18n="remoteCtrlHint" style="margin-top:8px;"></div>
       </div>
@@ -1041,6 +1069,8 @@ const I18N = {
   imageOpen:"点图放大",
   imageCopy:"复制图片",
   imageShare:"分享图片",
+  imageSave:"保存图片",
+  imageSaveGuide:"点下方「保存图片」，在弹出的系统面板里选「存储图像」",
   shareImageFallback:"当前环境不支持直接分享图片，已改为分享链接；想要大图请先保存到相册。",
   imageCopyOk:"图片已复制，可直接粘贴发送",
   imageCopyFail:"复制失败，请点图放大后长按保存",
@@ -1144,6 +1174,8 @@ const I18N = {
   remoteShare:"分享给控制端",
   remoteActive:"遥控进行中 · 等待控制指令",
   remoteStop:"停止遥控",
+  remoteStoppedByCtrl:"控制端已停止遥控",
+  remoteStopSent:"已通知播放端停止遥控",
   remoteTokenHint:"把令牌发给另一台设备，对方即可遥控本机提词。",
   remoteConnect:"连接",
   remoteDisconnect:"断开",
@@ -1317,6 +1349,8 @@ const I18N = {
   imageOpen:"Tap to zoom",
   imageCopy:"Copy image",
   imageShare:"Share image",
+  imageSave:"Save image",
+  imageSaveGuide:"Tap 'Save image' below, then pick 'Save Image' in the system sheet",
   shareImageFallback:"Direct image sharing is unavailable here, so a link was shared instead. Save the image to your album if you want the full-size card.",
   imageCopyOk:"Image copied - paste it to send",
   imageCopyFail:"Copy failed - tap to zoom, then long-press to save",
@@ -1420,6 +1454,8 @@ const I18N = {
   remoteShare:"Share with Controller",
   remoteActive:"Remote active · waiting for commands",
   remoteStop:"Stop Remote",
+  remoteStoppedByCtrl:"The controller stopped the remote session",
+  remoteStopSent:"Stop command sent to the player",
   remoteTokenHint:"Send this token to another device; it can then control this prompter.",
   remoteConnect:"Connect",
   remoteDisconnect:"Disconnect",
@@ -1605,6 +1641,8 @@ const I18N = {
   imageOpen:'Bild vergrößern',
   imageCopy:'Bild kopieren',
   imageShare:'Bild teilen',
+  imageSave:'Bild speichern',
+  imageSaveGuide:'Tippe unten auf „Bild speichern“ und wähle im Systemdialog „Bild speichern“',
   shareImageFallback:'Direktes Teilen des Bildes ist hier nicht möglich, daher wurde ein Link geteilt. Speichere das Bild für die volle Auflösung.',
   imageCopyOk:'Bild kopiert - zum Senden einfügen',
   imageCopyFail:'Kopieren fehlgeschlagen - Bild vergrößern und lange drücken',
@@ -1708,6 +1746,8 @@ const I18N = {
   remoteShare:'An Steuerung senden',
   remoteActive:'Fernsteuerung aktiv · warte auf Befehle',
   remoteStop:'Fernsteuerung beenden',
+  remoteStoppedByCtrl:'Die Steuerung hat die Fernsteuerung beendet',
+  remoteStopSent:'Stopp-Befehl an den Abspielenden gesendet',
   remoteTokenHint:'Sende das Token an ein anderes Gerät – dieses kann dann deine Vorlesung steuern.',
   remoteConnect:'Verbinden',
   remoteDisconnect:'Trennen',
@@ -1894,6 +1934,8 @@ const I18N = {
   imageOpen:'Agrandir l’image',
   imageCopy:'Copier l’image',
   imageShare:'Partager l’image',
+  imageSave:"Enregistrer l’image",
+  imageSaveGuide:"Touchez « Enregistrer l’image » ci-dessous, puis choisissez « Enregistrer l’image » dans le panneau système",
   shareImageFallback:'Le partage direct de l’image n’est pas disponible ici : un lien a été partagé. Enregistrez l’image pour l’afficher en grand.',
   imageCopyOk:'Image copiée - collez-la pour l’envoyer',
   imageCopyFail:'Copie impossible - agrandissez puis maintenez appuyé',
@@ -1997,6 +2039,8 @@ const I18N = {
   remoteShare:'Envoyer à la télécommande',
   remoteActive:'Télécommande active · en attente des commandes',
   remoteStop:'Arrêter la télécommande',
+  remoteStoppedByCtrl:"La télécommande a arrêté la session",
+  remoteStopSent:"Commande d’arrêt envoyée",
   remoteTokenHint:'Envoyez le jeton à un autre appareil pour qu’il puisse piloter votre lecture.',
   remoteConnect:'Connecter',
   remoteDisconnect:'Déconnecter',
@@ -2169,6 +2213,8 @@ const I18N = {
   imageOpen:"画像を拡大",
   imageCopy:"画像をコピー",
   imageShare:"画像を共有",
+  imageSave:"画像を保存",
+  imageSaveGuide:"下の「画像を保存」をタップし、システム画面で「画像を保存」を選択してください",
   shareImageFallback:"この環境では画像を直接共有できないため、リンクを共有しました。大きい画像を見たい場合は保存してください。",
   imageCopyOk:"画像をコピーしました。貼り付けて送信できます",
   imageCopyFail:"コピーできません。画像を拡大して長押ししてください",
@@ -2272,6 +2318,8 @@ const I18N = {
   remoteShare:"操作側に共有",
   remoteActive:"リモート稼働中・コマンド待ち",
   remoteStop:"リモート停止",
+  remoteStoppedByCtrl:"操作側がリモートを停止しました",
+  remoteStopSent:"停止コマンドを送信しました",
   remoteTokenHint:"このトークンを別の端末に送ると、そちらから本機の提詞を操作できます。",
   remoteConnect:"接続",
   remoteDisconnect:"切断",
@@ -2445,6 +2493,8 @@ const I18N = {
   imageOpen:"이미지 확대",
   imageCopy:"이미지 복사",
   imageShare:"이미지 공유",
+  imageSave:"이미지 저장",
+  imageSaveGuide:"아래 '이미지 저장'을 탭한 뒤 시스템 패널에서 '이미지 저장'을 선택하세요",
   shareImageFallback:"현재 환경에서는 이미지를 직접 공유할 수 없어 링크를 공유했습니다. 큰 이미지가 필요하면 저장하세요.",
   imageCopyOk:"이미지가 복사되었습니다. 붙여 넣어 보낼 수 있습니다",
   imageCopyFail:"복사 실패 - 이미지를 확대한 뒤 길게 눌러 저장하세요",
@@ -2548,6 +2598,8 @@ const I18N = {
   remoteShare:"제어 측에 공유",
   remoteActive:"원격 활성 · 명령 대기 중",
   remoteStop:"원격 중지",
+  remoteStoppedByCtrl:"제어 측이 원격을 중지했습니다",
+  remoteStopSent:"중지 명령을 보냈습니다",
   remoteTokenHint:"이 토큰을 다른 기기에 보내면 그 기기에서 본 기기의 스크립트를 조종할 수 있습니다.",
   remoteConnect:"연결",
   remoteDisconnect:"연결 해제",
@@ -2721,6 +2773,8 @@ const I18N = {
   imageOpen:"Увеличить изображение",
   imageCopy:"Копировать изображение",
   imageShare:"Поделиться изображением",
+  imageSave:"Сохранить изображение",
+  imageSaveGuide:"Нажмите «Сохранить изображение» ниже и выберите «Сохранить изображение» в системной панели",
   shareImageFallback:"Прямой отправки изображения здесь нет, поэтому отправлена ссылка. Сохраните изображение, чтобы открыть его в полном размере.",
   imageCopyOk:"Изображение скопировано - вставьте его для отправки",
   imageCopyFail:"Не удалось скопировать - увеличьте и удерживайте для сохранения",
@@ -2824,6 +2878,8 @@ const I18N = {
   remoteShare:"Отправить пульту",
   remoteActive:"Удалённое активно · ожидание команд",
   remoteStop:"Остановить",
+  remoteStoppedByCtrl:"Управляющая сторона остановила пульт",
+  remoteStopSent:"Команда остановки отправлена",
   remoteTokenHint:"Отправьте этот токен другому устройству — оно сможет управлять подсказкой на этом устройстве.",
   remoteConnect:"Подключить",
   remoteDisconnect:"Отключить",
@@ -4425,22 +4481,49 @@ function showSaveSheet(dataUrl){  const sheet = document.getElementById('saveShe
  * 三条路径都不依赖 a[download]（Telegram WebView 会静默忽略）。 */
 /* ★ 三十六轮：看图器打开时刻 —— 用来挡 iOS 的幽灵点击（见 openImageViewer / 关闭逻辑）。 */
 let imageViewerOpenedAt = 0;
+/* ★ 八十九轮：看图器当前图的原始 data URL（按钮保存用，比 fetch(blob:) 更稳）
+   与已创建的 blob URL（关闭时 revoke，避免泄漏）。 */
+let imageViewerDataUrl = '';
+let imageViewerBlobUrl = '';
 function openImageViewer(dataUrl){
   const viewer = document.getElementById('imageViewer');
   const img = document.getElementById('imageViewerImg');
   if (!viewer || !img || !dataUrl) return false;
-  img.src = dataUrl;
+  imageViewerDataUrl = dataUrl;
+  /* ★ 八十九轮：优先用 blob: URL 赋给 img.src。
+     真机实测（c41796b5 视频）：长按 data URL 图片，iOS 只给「拷贝 / 查询 / 翻译 / 搜索网页」，
+     没有「存储图像」—— WebKit 对 data: 资源不提供保存项（社区共识：多数移动端 WebView
+     不支持保存 data URL 图片）。改用 blob: URL 让长按有机会出现「存储图像」；
+     失败/不支持则回退 data URL。真正的兜底是下方「保存图片」按钮（navigator.share）。 */
+  try {
+    if (imageViewerBlobUrl){ URL.revokeObjectURL(imageViewerBlobUrl); imageViewerBlobUrl = ''; }
+    const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl);
+    if (m && typeof URL !== 'undefined' && URL.createObjectURL){
+      const bin = atob(m[2]);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      imageViewerBlobUrl = URL.createObjectURL(new Blob([arr], { type: m[1] }));
+      img.src = imageViewerBlobUrl;
+    } else {
+      img.src = dataUrl;
+    }
+  } catch (e){ imageViewerBlobUrl = ''; img.src = dataUrl; }
   viewer.classList.remove('hidden');
   /* ★ 三十六轮：记下打开时刻，挡掉 iOS 的「幽灵点击」。
      iOS 在 DOM 变化后会在原坐标补发一次合成 click。保存卡片按钮在屏幕下部，
      看图器一开，那个坐标正好落在遮罩空白处 → 命中 closeImageViewer → 大图瞬间消失。
      用户实测「没有弹出全屏大图」正是这个：看图器开了又被同一次点击关掉。 */
   imageViewerOpenedAt = Date.now();
+  /* ★ 八十九轮：明确告诉用户保存入口在哪 —— 长按 data URL 图没有「存储图像」，
+     不少用户以为"只能复制"。给出可点的确定路径。 */
+  try { toast(t('imageSaveGuide')); } catch (e){}
   return true;
 }
 function closeImageViewer(){
   const viewer = document.getElementById('imageViewer');
   if (viewer) viewer.classList.add('hidden');
+  if (imageViewerBlobUrl){ try { URL.revokeObjectURL(imageViewerBlobUrl); } catch (e){} imageViewerBlobUrl = ''; }
+  imageViewerDataUrl = '';
 }async function copyImageToClipboard(dataUrl){
   try {
     if (!dataUrl || !navigator.clipboard || !window.ClipboardItem || typeof fetch !== 'function') {
@@ -8796,9 +8879,11 @@ const btnSaveSheetShare = document.getElementById('btnSaveSheetShare');
 if (btnSaveSheetShare && savePreview) btnSaveSheetShare.addEventListener('click', function(){ shareImageFile(savePreview.src, 'scriptdeck-card.png'); });
 const btnImageViewerSave = document.getElementById('btnImageViewerSave');
 if (btnImageViewerSave) btnImageViewerSave.addEventListener('click', async function(){
-  // R88：可点兜底——系统分享面板里选择「存储图像」即可保存，不依赖不稳定的长按 callout。
-  // 用图片自身的 data URL，不重复触发 saveCardImage（避免 saveTrace 计数/双写）。
-  const src = document.getElementById('imageViewerImg') ? document.getElementById('imageViewerImg').src : '';
+  /* ★ 八十九轮：保存图片主路径 —— navigator.share({files}) 弹系统面板，用户选「存储图像」。
+     真机实测长按 data URL 图只有「拷贝/查询/翻译/搜索网页」，没有「存储图像」，
+     所以可点按钮才是确定路径。用 imageViewerDataUrl（原始 data URL），不重复触发
+     saveCardImage（避免 saveTrace 计数/双写）。 */
+  const src = imageViewerDataUrl || (document.getElementById('imageViewerImg') ? document.getElementById('imageViewerImg').src : '');
   if (!src) return;
   try {
     if (navigator.share && window.File && typeof fetch === 'function'){
@@ -8810,7 +8895,8 @@ if (btnImageViewerSave) btnImageViewerSave.addEventListener('click', async funct
       }
     }
   } catch (e){ if (e && e.name === 'AbortError') return; }
-  // 带图分享不可用：提示长按已放开的图片（此时 CSS 已允许 callout）
+  // 带图分享不可用：先复制到剪贴板，再提示长按（此时 img 已是 blob URL，callout 已放开）
+  try { await copyImageToClipboard(src); } catch (e){}
   toast(t('saveImageHint'));
 });
 const btnImageViewerClose = document.getElementById('btnImageViewerClose');
@@ -8914,12 +9000,33 @@ let remoteConnectToken = null; // 控制端已连接的令牌
 // 把一条指令应用到本机提词器（播放端调用）
 function applyRemoteCommand(cmdObj){
   if (!cmdObj || !cmdObj.cmd) return;
-  if (cmdObj.cmd === 'play'){ setPlaying(true); }
+  if (cmdObj.cmd === 'play'){
+    setPlaying(true);
+    /* ★ 八十九轮：收到播放就把遥控面板最小化。全屏 sheet 的半透明遮罩会压暗
+       #readMark（z-index 5 < 50），且底部 sheet-inner 占掉一半屏 → 台词只剩一行、
+       高亮看不见。最小化后遮罩透明，台词可看可滚、高亮正常显示。 */
+    setRemoteSheetMinimized(true);
+  }
   else if (cmdObj.cmd === 'pause'){ setPlaying(false, true); }
   else if (cmdObj.cmd === 'speed'){
     const v = Number(cmdObj.value);
     if (!isNaN(v)) remoteSpeedMul = Math.max(0.25, Math.min(4, v));
   }
+  /* ★ 八十九轮：控制端「停止遥控」。原逻辑只有播放端能停，控制端「断开」只清本机，
+     播放端仍在轮询、面板还开着。stop 让控制端也能真正结束本次遥控。 */
+  else if (cmdObj.cmd === 'stop'){
+    setPlaying(false, true);
+    stopRemoteSession();
+    setRemoteSheetMinimized(false);
+    const sheet = document.getElementById('remoteSheet');
+    if (sheet) sheet.classList.add('hidden');
+    toast(t('remoteStoppedByCtrl'));
+  }
+}
+/* ★ 八十九轮：遥控面板最小化开关（复用语音面板第十八轮的 .sheet.minimized 机制）。 */
+function setRemoteSheetMinimized(on){
+  const sheet = document.getElementById('remoteSheet');
+  if (sheet) sheet.classList.toggle('minimized', !!on);
 }
 // 遥控需要：Pro 订阅 + 联网后端 + Telegram initData
 function canRemote(){
@@ -8981,10 +9088,20 @@ async function createRemoteSession(){
   } catch(e){ statusEl.textContent = t('remoteFail') + (e.message || ''); }
 }
 function stopRemoteSession(){
+  const tok = remoteToken;
   stopRemotePoll();
   remoteToken = null; remoteLastCmdAt = 0; remoteSpeedMul = 1;
   const box = document.getElementById('remotePlayerBox'); if (box) box.hidden = true;
   const st = document.getElementById('remotePlayerStatus'); if (st) st.textContent = '';
+  /* ★ 八十九轮：真正结束会话 —— 通知后端删掉 D1 行。
+     旧版两端「停止/断开」都只清本机，会话与 token 永久留存（且无 TTL）。
+     只由播放端发起：控制端先发 stop 指令，播放端消费后再删，避免删早了读不到指令。 */
+  if (tok && CONFIG.API_BASE){
+    try {
+      fetch(apiUrl('/remote/delete') + '?token=' + encodeURIComponent(tok), { method: 'POST' })
+        .catch(function(){});
+    } catch (e){}
+  }
 }
 function copyRemoteToken(){
   if (!remoteToken) return;
@@ -9482,8 +9599,22 @@ function init(){
 
   // 遥控（Pro）：打开/关闭/角色切换/创建/停止/复制/分享/连接/断开/播放/暂停/调速
   const remoteSheet = document.getElementById('remoteSheet');
-  document.getElementById('btnRemote').addEventListener('click', function(){ remoteSheet.classList.remove('hidden'); renderRemoteUI(); });
-  document.getElementById('btnCloseRemote').addEventListener('click', function(){ remoteSheet.classList.add('hidden'); });
+  document.getElementById('btnRemote').addEventListener('click', function(){
+    remoteSheet.classList.remove('hidden');
+    setRemoteSheetMinimized(false); // ★ 八十九轮：每次打开都回到完整面板
+    renderRemoteUI();
+  });
+  document.getElementById('btnCloseRemote').addEventListener('click', function(){ remoteSheet.classList.add('hidden'); setRemoteSheetMinimized(false); });
+  /* ★ 八十九轮：最小化态「展开」按钮 + 控制端「停止遥控」。 */
+  const btnRemoteMiniExpand = document.getElementById('btnRemoteMiniExpand');
+  if (btnRemoteMiniExpand) btnRemoteMiniExpand.addEventListener('click', function(){ setRemoteSheetMinimized(false); });
+  const btnRemoteCtrlStop = document.getElementById('btnRemoteCtrlStop');
+  if (btnRemoteCtrlStop) btnRemoteCtrlStop.addEventListener('click', async function(){
+    // 先让播放端真正收面板停轮询，再清本机连接态
+    await sendRemoteCmd('stop');
+    disconnectRemote();
+    toast(t('remoteStopSent'));
+  });
   document.getElementById('remotePlayerTab').addEventListener('click', function(){ switchRemoteTab('player'); });
   document.getElementById('remoteControllerTab').addEventListener('click', function(){ switchRemoteTab('controller'); });
   document.getElementById('btnRemoteCreate').addEventListener('click', createRemoteSession);

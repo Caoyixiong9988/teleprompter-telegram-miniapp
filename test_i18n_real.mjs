@@ -1509,6 +1509,36 @@ const round88 = (() => {
 })();
 console.log('64) 真机第八十八轮(遥控tab active可见/暂停高亮定位/看图器长按callout+保存兜底):', round88 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33 && round34 && round35 && round36 && round88;
+/* 第65项：真机第八十九轮四修复
+   ① 遥控面板收到 play 自动最小化（遮罩透明 + 只留底部一条）：修「台词只剩一行」+「高亮被遮罩压暗看不见」；
+   ② 看图器 img 改用 blob: URL（data URL 长按没有「存储图像」）+ 按钮文案改「保存图片」+ 打开时给保存指引；
+   ③ 控制端补「停止遥控」入口（发 stop 指令，播放端消费后收面板停轮询）；
+   ④ 后端 ALLOWED_CMDS 加 stop + /remote/delete 真正清理 D1 会话（旧版两端都只清本机）。 */
+const round89 = (() => {
+  try {
+    const src = html;
+    const mini = /#remoteSheet\.minimized #btnRemoteMiniExpand\{display:flex/.test(src) &&
+      /#remoteSheet\.minimized \.sheet-inner > h3,/.test(src) &&
+      /function setRemoteSheetMinimized\(on\)/.test(src) &&
+      /setRemoteSheetMinimized\(true\);/.test(src) &&
+      /id="btnRemoteMiniExpand"/.test(src);
+    const blob = /let imageViewerDataUrl = '';/.test(src) &&
+      /let imageViewerBlobUrl = '';/.test(src) &&
+      /URL\.createObjectURL\(new Blob\(\[arr\], \{ type: m\[1\] \}\)\)/.test(src) &&
+      /URL\.revokeObjectURL\(imageViewerBlobUrl\)/.test(src) &&
+      /data-i18n="imageSave"/.test(src) &&
+      /toast\(t\('imageSaveGuide'\)\)/.test(src);
+    const ctrlStop = /id="btnRemoteCtrlStop"/.test(src) &&
+      /await sendRemoteCmd\('stop'\)/.test(src) &&
+      /else if \(cmdObj\.cmd === 'stop'\)\{/.test(src) &&
+      /fetch\(apiUrl\('\/remote\/delete'\)/.test(src);
+    const i18nKeys = ['imageSave', 'imageSaveGuide', 'remoteStoppedByCtrl', 'remoteStopSent']
+      .every(k => new RegExp('\\b' + k + ':').test(src));
+    return mini && blob && ctrlStop && i18nKeys;
+  } catch (e) { return false; }
+})();
+console.log('65) 真机第八十九轮(面板自动最小化/blob保存+保存图片按钮/控制端停止遥控/后端stop+delete):', round89 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33 && round34 && round35 && round36 && round88 && round89;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

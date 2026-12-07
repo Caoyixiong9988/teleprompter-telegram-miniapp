@@ -6,6 +6,14 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-07 · fix — 第八十九轮：遥控播放四问题（面板遮挡 / 高亮被遮罩压暗 / 长按无「存储图像」/ 控制端无法停止）
+
+- **类型**：`fix`（遥控播放体验 + 保存路径 + 跨端停止；含一处 Worker 改动）
+- **改了什么**：① 播放端收到 `play` 自动把遥控面板最小化（遮罩透明、只留底部「状态 + 展开 + 停止遥控」）；② 看图器 `img.src` 改用 `blob:` URL（关闭时 revoke），按钮文案由「分享图片」改为「保存图片」，打开时给保存指引；③ 控制端新增「停止遥控」（发 `stop` 指令），播放端消费后收面板 + 停轮询 + 清 token；④ 后端 `ALLOWED_CMDS` 加 `stop`、新增 `POST /remote/delete` 真正清理 D1 会话。
+- **为什么**：真机视频实测四个问题。①③ 同一根因——`.sheet` 是全屏半透明遮罩（z-index 50）盖住 `#readMark`（z-index 5），高亮其实一直在画但被压暗 45% 看不见，同时底部面板遮住 50% 视口；② WebKit 对 `data:` 资源不提供「存储图像」菜单项（上轮放开 `user-select` 只让菜单能弹出）；把卡片上传后端换 https URL 虽可解决，但卡片含讲稿内容、违反「不上传讲稿」宪法，故走前端 blob + 可点按钮；④ 旧版两端「停止/断开」都只清本机，D1 会话永久留存。
+- **怎么验证**：单测 177/177（i18n 键数 283→287，同步更新 4 个测试断言）；i18n 65/65（新增第 65 项）；iOS 编辑器校验 392/392；E2E 新增 A24（最小化后遮挡 <展开态一半、遮罩透明、高亮不被遮）/A25（blob URL + 带文件 share + revoke）/A26（stop 后清 token 收面板）。实测遮挡 **50% → 6%**。
+- **涉及文件**：`index.html`、`p6-enhance/enhance-worker.js`、`e2e/a-layer.spec.mjs`、`test_i18n_real.mjs`、`p3-payments/test-checkout.mjs`、`p8-import/test-import.mjs`、`p9-quota/test-quota.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md`（§8.65）。
+
 ## 2026-12-07 · fix — 第八十八轮：遥控三处真机假象（tab 看不见 / 暂停跳位丢高亮 / 看图器长按无反应）
 
 - **类型**：`fix`（三个 CSS/事件层修复；不改遥控业务逻辑、不改跟随判定）

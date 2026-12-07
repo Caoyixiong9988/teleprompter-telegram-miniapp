@@ -89,3 +89,34 @@ test('5) 非法 cmd → 400；未授权 create → 401', async () => {
   const badInit = await req('POST', '/remote/create', { initData: (await signInitData(BOT_TOKEN, 'x')) + 'X' });
   assert.equal(badInit.status, 401, '坏 initData 的 create 应被拒');
 });
+
+/* ★ 八十九轮：stop 指令 + /remote/delete 会话清理 */
+test('6) stop 指令被接受并可被播放端读到', async () => {
+  ENV.DB.grantPro('u_remote_4');
+  const init = await signInitData(BOT_TOKEN, 'u_remote_4');
+  const { sessionToken: token } = (await req('POST', '/remote/create', { initData: init }).then((r) => r.json()));
+
+  const r = await req('POST', '/remote/command', { cmd: 'stop' }, 'token=' + encodeURIComponent(token));
+  assert.equal(r.status, 200, 'stop 必须在白名单内（控制端「停止遥控」依赖它）');
+
+  const st = await req('GET', '/remote/state', null, 'token=' + encodeURIComponent(token)).then((x) => x.json());
+  assert.equal(st.command.cmd, 'stop', '播放端必须能读到 stop 指令');
+});
+
+test('7) /remote/delete 真正删除会话，删除后 token 失效', async () => {
+  ENV.DB.grantPro('u_remote_5');
+  const init = await signInitData(BOT_TOKEN, 'u_remote_5');
+  const { sessionToken: token } = (await req('POST', '/remote/create', { initData: init }).then((r) => r.json()));
+
+  const del = await req('POST', '/remote/delete', null, 'token=' + encodeURIComponent(token));
+  assert.equal(del.status, 200, 'delete 应成功');
+  const dj = await del.json();
+  assert.equal(dj.ok, true);
+  assert.equal(dj.deleted, true, '必须真的删掉 D1 行');
+
+  const after = await req('GET', '/remote/state', null, 'token=' + encodeURIComponent(token));
+  assert.equal(after.status, 401, '删除后 token 必须失效');
+
+  const again = await req('POST', '/remote/delete', null, 'token=' + encodeURIComponent(token));
+  assert.equal(again.status, 401, '重复删除应 401（会话已不存在）');
+});
