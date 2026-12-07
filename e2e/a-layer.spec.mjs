@@ -1649,7 +1649,8 @@ test('A8 遥控：建会话 → 轮询应用指令 → 控制端发指令 → �
 
   await page.click('#btnRemote');
   await page.click('#btnRemoteCreate');
-  await expect(page.locator('#remoteTokenValue')).toHaveText('remote_abc12345');
+  // ★ 九十轮：令牌框改为直接显示完整网页链接（用户只需拷贝一次）
+  await expect(page.locator('#remoteTokenValue')).toHaveText(/^https:\/\/.+\?remote=remote_abc12345$/);
   expect(await page.evaluate(() => remotePollTimer !== null)).toBe(true);
 
   await expect.poll(() => page.evaluate(() => playing), { timeout: 6000 }).toBe(true);
@@ -3120,4 +3121,123 @@ test('A26 八十九轮：控制端「停止遥控」发 stop，播放端收到�
   expect(r.playing, 'stop 必须停止播放').toBe(false);
   expect(r.hasCtrlStopBtn, '控制端必须有「停止遥控」入口').toBe(true);
   expect(r.hasDisconnectBtn, '控制端必须保留「断开」（仅清本机）').toBe(true);
+});
+
+/* ★ 九十轮：真机两段视频暴露的四问题回归 */
+
+test('A27 九十轮：播放端会话持久化 —— 重载后自动恢复轮询（修「按暂停光标继续走」）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    const calls = [];
+    const orig = window.fetch;
+    window.fetch = async function (u, opt) {
+      const url = String(u);
+      calls.push(url);
+      if (url.includes('/remote/state')) {
+        return new Response(JSON.stringify({ token: 'tok_r90', command: null, updated_at: 999, player_seen_at: 0 }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      if (url.includes('/remote/ping')) {
+        return new Response(JSON.stringify({ ok: true, player_seen_at: 1 }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return orig.apply(this, arguments);
+    };
+    CONFIG.API_BASE = '/api';
+    remoteToken = 'tok_r90';
+    saveRemoteSession(remoteToken);
+    renderRemotePlayerUI();
+    // 模拟「页面重载」：清掉内存态，只留 localStorage
+    stopRemotePoll(); remoteToken = null;
+    const savedBefore = loadRemoteSession();
+    await restoreRemoteSession();
+    await new Promise(res => setTimeout(res, 60));
+    return {
+      savedBefore: savedBefore && savedBefore.token,
+      token: remoteToken,
+      polling: !!remotePollTimer,
+      lastCmdAt: remoteLastCmdAt,
+      stopDisabled: document.getElementById('btnRemoteStop').disabled,
+      stopDanger: document.getElementById('btnRemoteStop').classList.contains('danger'),
+      liveBarShown: !document.getElementById('remoteLiveBar').classList.contains('hidden'),
+      tokenBox: document.getElementById('remoteTokenValue').textContent,
+      pingCalled: calls.some(u => u.includes('/remote/ping')),
+    };
+  });
+  expect(r.savedBefore, '令牌必须落 localStorage').toBe('tok_r90');
+  expect(r.token, '重载后必须恢复会话令牌').toBe('tok_r90');
+  expect(r.polling, '重载后必须恢复轮询（否则 pause 永远没人消费）').toBe(true);
+  expect(r.lastCmdAt, '恢复时不得重放旧指令').toBe(999);
+  expect(r.stopDisabled, '有会话时「停止遥控」必须可点').toBe(false);
+  expect(r.stopDanger, '有会话时「停止遥控」必须是 danger 样式').toBe(true);
+  expect(r.liveBarShown, '面板关闭时常驻条必须显示').toBe(true);
+  expect(r.tokenBox, '令牌框必须显示完整网页链接').toContain('?remote=tok_r90');
+  expect(r.pingCalled, '恢复后必须上报心跳').toBe(true);
+
+  const after = await page.evaluate(() => {
+    stopRemoteSession();
+    return { ls: localStorage.getItem('sd_remote_session'), token: remoteToken, polling: !!remotePollTimer };
+  });
+  expect(after.ls, '停止遥控必须清掉持久化').toBe(null);
+  expect(after.token).toBe(null);
+  expect(after.polling).toBe(false);
+});
+
+test('A28 九十轮：无会话时「停止遥控」禁用；令牌框与复制都是完整链接', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    remoteToken = null;
+    renderRemotePlayerUI();
+    const noSession = {
+      disabled: document.getElementById('btnRemoteStop').disabled,
+      danger: document.getElementById('btnRemoteStop').classList.contains('danger'),
+      liveBarHidden: document.getElementById('remoteLiveBar').classList.contains('hidden'),
+    };
+    let copied = null;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (s) => { copied = s; } },
+    });
+    remoteToken = 'abc12345';
+    renderRemotePlayerUI();
+    copyRemoteToken();
+    return {
+      noSession,
+      copied,
+      box: document.getElementById('remoteTokenValue').textContent,
+      parsedFromLink: parseRemoteToken('https://teleprompter-49y.pages.dev/?remote=abc12345'),
+      parsedFromBare: parseRemoteToken('abc12345'),
+    };
+  });
+  expect(r.noSession.disabled, '无会话时「停止遥控」必须真的禁用').toBe(true);
+  expect(r.noSession.danger, '无会话时不应是 danger 样式').toBe(false);
+  expect(r.noSession.liveBarHidden, '无会话时不应显示常驻条').toBe(true);
+  expect(r.copied, '复制按钮必须复制完整链接（一次拷贝即可打开）').toContain('?remote=abc12345');
+  expect(r.copied.startsWith('http'), '复制内容必须是完整 URL').toBe(true);
+  expect(r.box).toContain('?remote=abc12345');
+  expect(r.parsedFromLink, '控制端必须能从完整链接解析出令牌').toBe('abc12345');
+  expect(r.parsedFromBare).toBe('abc12345');
+});
+
+test('A29 九十轮：诊断条默认不渲染（曾压住「关闭」按钮）；控制端可见播放端在线/离线', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const diagDefault = CONFIG.VOICE_DIAG;
+    renderSaveDiag();
+    const bar = document.getElementById('saveDiagLine');
+    renderCtrlPeer({ player_seen_at: 0, player_state: null });
+    const offlineText = document.getElementById('remoteCtrlPeer').textContent;
+    const offlineColor = document.getElementById('remoteCtrlPeer').style.color;
+    const aliveWhenOffline = remotePeerAlive();
+    renderCtrlPeer({ player_seen_at: Date.now(), player_state: JSON.stringify({ playing: true, offset: 10 }) });
+    const onlineText = document.getElementById('remoteCtrlPeer').textContent;
+    return { diagDefault, barExists: !!bar, offlineText, offlineColor, onlineText, aliveWhenOffline, peerAlive: remotePeerAlive() };
+  });
+  const offlineKey = await txt(page, 'remotePeerOffline');
+  const onlineKey = await txt(page, 'remotePeerOnline');
+  expect(r.diagDefault, '生产必须默认关闭诊断').toBe(false);
+  expect(r.barExists, '诊断条不得在生产渲染（它曾压在「关闭」按钮上）').toBe(false);
+  expect(r.offlineText, '播放端无心跳时必须明确显示离线').toBe(offlineKey);
+  expect(r.offlineColor).toBe('rgb(198, 40, 40)');
+  expect(r.aliveWhenOffline, '无心跳必须判离线').toBe(false);
+  expect(r.onlineText, '有心跳必须显示在线').toContain(onlineKey);
+  expect(r.peerAlive).toBe(true);
 });

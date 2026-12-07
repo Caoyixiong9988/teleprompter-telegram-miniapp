@@ -6,6 +6,14 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-07 · fix — 第九十轮：遥控「关闭/停止失灵」+「按暂停光标继续走」+ 令牌改完整链接
+
+- **类型**：`fix`（遥控可用性 + 会话可靠性；含 Worker 改动与 D1 加列）
+- **改了什么**：① 诊断开关 `VOICE_DIAG` 生产默认改为关闭（仅 `?diag=1` 开启），诊断条从屏幕底部移到顶部——它原本以 `z-index:99999` 压住所有面板的「关闭/停止遥控」；② **播放端会话持久化**：令牌存 `localStorage`，页面重载后自动验活并恢复轮询与心跳，另加屏幕顶部「遥控进行中 + 停止遥控」常驻条；③ 新增播放端心跳 `POST /remote/ping` 与 D1 两列（`player_seen_at`/`player_state`，worker 惰性加列），控制端实时显示「播放端在线/离线」，对端离线时发指令给警告；④ 令牌框与「复制/分享」改为**完整网页链接** `https://<host>/?remote=<token>`，复制一次即可在另一台设备打开；⑤ 「停止遥控」无会话真禁用、有会话红色 danger。
+- **为什么**：两段真机视频。①「关闭」按钮上压着一排黑底小字「保存 #1 · tg-ios 长按」——那是常开的保存诊断条；②「按暂停光标继续走」的根因是**播放端会话只存在内存里**：页面一重载轮询就停，但 D1 会话还在，控制端仍显示「已连接」，pause 写进去永远没人消费。本地实证：未重载时注入 pause → `playing=false` 且 offset 定格；`reload()` 后 `remoteToken=null / polling=false / localStorage 无 remote 键`。
+- **怎么验证**：单测 180/180（新增第 8 项锁 ping 与心跳不覆盖指令；i18n 键数 287→295 同步 4 个测试文件）；i18n 65/65；iOS 编辑器校验 392/392；E2E 新增 A27/A28/A29，A8 断言同步改为完整链接。**本轮改了 Worker，Pages + Worker 都要部署。**
+- **涉及文件**：`index.html`、`p6-enhance/enhance-worker.js`、`p6-enhance/test-remote.mjs`、`p6-enhance/test-helpers.mjs`、`schema.sql`、`e2e/a-layer.spec.mjs`、`verify-ios-editor.mjs`、`p3-payments/test-checkout.mjs`、`p8-import/test-import.mjs`、`p9-quota/test-quota.mjs`、`docs/Playwright测试矩阵与执行手册.md`（§8.66）。
+
 ## 2026-12-07 · fix — 第八十九轮：遥控播放四问题（面板遮挡 / 高亮被遮罩压暗 / 长按无「存储图像」/ 控制端无法停止）
 
 - **类型**：`fix`（遥控播放体验 + 保存路径 + 跨端停止；含一处 Worker 改动）

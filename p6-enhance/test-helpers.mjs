@@ -36,6 +36,11 @@ export function makeMockDB() {
 
   function exec(sql, p) {
     const r = { changes: 0, row: null, results: [], lastRowId: undefined };
+    // ★ 九十轮：worker 会对 remote_sessions 惰性 ADD COLUMN，mock 直接忽略
+    //   （行是普通对象，字段可动态扩展）。
+    if (sql.includes('ALTER TABLE')) {
+      return r;
+    }
     if (sql.includes('INSERT INTO scripts')) {
       const [userId, title, content, updated_at] = p;
       const id = ++sid;
@@ -85,6 +90,11 @@ export function makeMockDB() {
     } else if (sql.includes('FROM remote_sessions WHERE session_token')) {
       const [token] = p;
       r.row = remote.find((x) => x.session_token === token) || null;
+    } else if (sql.includes('UPDATE remote_sessions SET player_seen_at')) {
+      // ★ 九十轮：播放端心跳。必须排在下面通用 UPDATE 分支之前。
+      const [at, state, token] = p;
+      const s = remote.find((x) => x.session_token === token);
+      if (s) { s.player_seen_at = at; s.player_state = state; r.changes = 1; }
     } else if (sql.includes('UPDATE remote_sessions SET')) {
       const [lastCommand, updatedAt, token] = p;
       const s = remote.find((x) => x.session_token === token);

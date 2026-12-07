@@ -138,7 +138,7 @@ class D1EnhanceStore {
   }
   async getSession(token) {
     return this.db
-      .prepare('SELECT id, owner_user_id, session_token, last_command, created_at, updated_at FROM remote_sessions WHERE session_token = ?')
+      .prepare('SELECT id, owner_user_id, session_token, last_command, created_at, updated_at, player_seen_at, player_state FROM remote_sessions WHERE session_token = ?')
       .bind(token)
       .first();
   }
@@ -146,6 +146,16 @@ class D1EnhanceStore {
     await this.db
       .prepare('UPDATE remote_sessions SET last_command = ?, updated_at = ? WHERE session_token = ?')
       .bind(lastCommand, updatedAt, token)
+      .run();
+    return this.getSession(token);
+  }
+  /* ★ 九十轮：播放端心跳。控制端据此判断「指令有没有人在消费」——
+     真机根因：播放端页面重载后会话丢失、轮询停止，D1 行还在，控制端仍显示「已连接」，
+     pause 写进去永远没人执行。现在播放端每 ~2.8s 上报一次，控制端能看见「播放端离线」。 */
+  async updatePlayerSeen({ token, state, at }) {
+    await this.db
+      .prepare('UPDATE remote_sessions SET player_seen_at = ?, player_state = ? WHERE session_token = ?')
+      .bind(at, state, token)
       .run();
     return this.getSession(token);
   }
@@ -210,11 +220,26 @@ function mintToken() {
 }
 
 // ── 路由 ───────────────────────────────────────────────────
+/* ★ 九十轮：remote_sessions 惰性加列（player_seen_at / player_state）。
+   生产 D1 已建表，不能要求每次发版都手动跑迁移；这里在首次命中 /remote/* 时
+   尝试 ADD COLUMN，已存在则忽略异常。模块级标记避免每个请求都跑 DDL。 */
+let remoteColsReady = false;
+async function ensureRemoteCols(db) {
+  if (remoteColsReady) return;
+  try { await db.prepare('ALTER TABLE remote_sessions ADD COLUMN player_seen_at INTEGER').run(); } catch (e) {}
+  try { await db.prepare('ALTER TABLE remote_sessions ADD COLUMN player_state TEXT').run(); } catch (e) {}
+  remoteColsReady = true;
+}
+
 async function handle(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
 
   if (request.method === 'OPTIONS') return corsPreflight();
+
+  if (path.startsWith('/remote')) {
+    try { await ensureRemoteCols(env.DB); } catch (e) {}
+  }
 
   // ── D) 模板库（PUBLIC，无鉴权）──
   if (path === '/templates') {
@@ -341,7 +366,30 @@ async function handle(request, env) {
     if (session.last_command) {
       try { command = JSON.parse(session.last_command); } catch { command = null; }
     }
-    return json({ token, command, updated_at: session.updated_at });
+    /* ★ 九十轮：带上播放端心跳，控制端据此显示在线/离线。 */
+    return json({
+      token, command, updated_at: session.updated_at,
+      player_seen_at: session.player_seen_at || 0,
+      player_state: session.player_state || null,
+    });
+  }
+
+  /* ★ 九十轮：播放端心跳上报（凭 token，与 command/state 同级鉴权）。
+     只写「最近一次心跳时间 + 当前播放态」，不写 last_command，不影响指令去重。 */
+  if (path === '/remote/ping') {
+    if (request.method !== 'POST') return json({ error: 'method_not_post' }, 405);
+    const token = url.searchParams.get('token');
+    if (!token) return json({ error: 'missing_token' }, 401);
+    const store = new D1EnhanceStore(env.DB);
+    const session = await store.getSession(token);
+    if (!session) return json({ error: 'invalid_token' }, 401);
+    const body = await readJson(request).catch(() => ({}));
+    const playing = !!(body && body.playing);
+    const offset = Number(body && body.offset);
+    const state = JSON.stringify({ playing, offset: Number.isFinite(offset) ? offset : 0 });
+    const now = Date.now();
+    await store.updatePlayerSeen({ token, state, at: now });
+    return json({ ok: true, player_seen_at: now });
   }
 
   return json({ error: 'not_found' }, 404);

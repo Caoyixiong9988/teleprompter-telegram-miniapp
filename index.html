@@ -224,6 +224,13 @@
   .btn:active{transform:scale(.96);}
   .btn.primary{background:var(--primary); color:#fff;}
   .btn.primary:active{background:var(--primary-press);}
+  /* ★ 九十轮：危险操作（停止遥控）与真正的 disabled。
+     真机实测「播放端停止遥控按钮是灰色的、点不动」——旧版它只是普通灰 .btn，
+     无论有没有会话都长一个样，用户分不清「不可点」还是「点了没反应」。
+     现在：无会话 → 真 disabled（灰字 + 不可点）；有会话 → 红色 danger。 */
+  .btn.danger{background:#fdecec; color:#c62828; border:1px solid #f3b9b9;}
+  .btn.danger:active{background:#f9d7d7;}
+  .btn:disabled, .btn[disabled]{background:#eef1f7; color:#a6adbb; cursor:not-allowed; opacity:.75; transform:none;}
   .btn.icon{font-size:20px;}
   /* 速度区独占整行：标签 / 滑块 / 数值三段互不压缩，数值强制单行显示 */
   #speedWrap{
@@ -344,6 +351,22 @@
   #remoteSheet.minimized #btnCloseRemote{display:none !important;}
   #remoteSheet.minimized #remotePlayerStatus{font-size:12px; margin:0 0 6px;}
   #remoteSheet.minimized #btnRemoteStop{margin-top:0;}
+
+  /* ★ 九十轮：遥控会话常驻状态条（面板关闭时也显示）。
+     真机根因：播放端会话是纯内存态，页面一重载（切 app 回来 / 内存回收）remoteToken
+     就丢了，D1 里的会话还在 → 控制端显示「已连接」，但没有任何人在轮询，
+     暂停/停止指令永远没人消费 = 用户实测「按暂停光标继续走」。
+     修法：令牌持久化 + 重载自动恢复轮询 + 这条常驻条 —— 只要本机在遥控中，
+     屏幕上就必须看得见，且能一键停止。 */
+  #remoteLiveBar{
+    position:fixed; left:8px; right:8px; top:calc(6px + env(safe-area-inset-top));
+    z-index:60; display:flex; gap:8px; align-items:center;
+    background:rgba(20,24,33,.88); color:#fff; border-radius:12px; padding:6px 8px;
+    font-size:12px; line-height:1.35; box-shadow:0 6px 18px rgba(0,0,0,.18);
+  }
+  #remoteLiveBar.hidden{display:none;}
+  #remoteLiveBar .live-text{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  #remoteLiveBar .btn{min-height:32px; padding:4px 10px; font-size:12px; border-radius:9px;}
 
   /* Card overlay */
   #cardOverlay .sheet-inner{text-align:center;}
@@ -911,6 +934,12 @@
   <div id="toast"></div>
 </div>
 
+  <!-- ★ 九十轮：遥控进行中常驻条（面板关闭时显示，一键停止） -->
+  <div id="remoteLiveBar" class="hidden">
+    <span class="live-text" id="remoteLiveText"></span>
+    <button class="btn danger" id="btnRemoteLiveStop" data-i18n="remoteStop">停止遥控</button>
+  </div>
+
   <!-- Remote Control sheet (Pro) -->
   <div class="sheet hidden" id="remoteSheet">
     <div class="sheet-inner">
@@ -937,8 +966,7 @@
               <button class="btn" id="btnRemoteCopyToken" data-i18n="remoteCopyToken">复制令牌</button>
               <button class="btn" id="btnRemoteShare" data-i18n="remoteShare">分享给控制端</button>
             </div>
-          </div>
-        </div>
+          </div>        </div>
         <div class="status-line" id="remotePlayerStatus"></div>
         <button class="btn" id="btnRemoteStop" data-i18n="remoteStop" style="width:100%;margin-top:8px;">停止遥控</button>
         <div class="hint" id="remoteTokenHintText" data-i18n="remoteTokenHint" style="margin-top:8px;"></div>
@@ -948,10 +976,12 @@
       <div id="remoteCtrlSection" hidden>
         <div class="field">
           <label data-i18n="remoteEnterToken">输入会话令牌</label>
-          <input type="text" id="remoteTokenInput" placeholder="remote_..." style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;font-size:15px;font-family:monospace;" />
+          <input type="text" id="remoteTokenInput" placeholder="粘贴完整链接或令牌" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px;font-size:15px;font-family:monospace;" />
         </div>
         <button class="btn primary" id="btnRemoteConnect" data-i18n="remoteConnect" style="width:100%;">连接</button>
         <div class="status-line" id="remoteCtrlStatus"></div>
+        <!-- ★ 九十轮：播放端在线状态。旧版只有「已连接」，播放端掉线也看不出来 -->
+        <div class="status-line" id="remoteCtrlPeer" style="font-weight:600;"></div>
 
         <div id="remoteCtrlPanel" hidden>
           <div class="remote-ctrl">
@@ -1038,8 +1068,23 @@ const CONFIG = {
   //   ② 一切正常但位移太小（起走很快但 49px/s≈0.7 行/秒）；
   //   ③ 纯架构等待（起走≈锚点≈2.2s，说明在等首片 ASR）。
   //   取证结束后置回 false，不影响任何业务逻辑。
-  VOICE_DIAG: true
+  // ★ 九十轮：生产必须为 false。true 时 renderSaveDiag() 会在屏幕底部固定一条
+  //   z-index:99999 的黑底诊断条（"保存 #1 · tg-ios 长按"），正好压在遥控面板的
+  //   「关闭」按钮上 —— 真机实测「关闭/停止遥控点不动」。诊断改为显式开启：
+  //   URL 带 ?diag=1（或 localStorage sd_diag=1）才渲染。
+  VOICE_DIAG: false
 };
+/* ★ 九十轮：诊断显式开关。?diag=1 开启并记住，?diag=0 关闭。生产默认关闭。 */
+try {
+  if (typeof location !== 'undefined'){
+    const dq = new URLSearchParams(location.search).get('diag');
+    if (dq === '1'){ try { localStorage.setItem('sd_diag', '1'); } catch (e) {} }
+    else if (dq === '0'){ try { localStorage.removeItem('sd_diag'); } catch (e) {} }
+    let on = false;
+    try { on = localStorage.getItem('sd_diag') === '1'; } catch (e) {}
+    if (on) CONFIG.VOICE_DIAG = true;
+  }
+} catch (e) {}
 
 // 由 API_BASE 派生任意后端路径；留空时返回相对路径（本地/浏览器测试用）
 function apiUrl(path) {
@@ -1176,7 +1221,15 @@ const I18N = {
   remoteStop:"停止遥控",
   remoteStoppedByCtrl:"控制端已停止遥控",
   remoteStopSent:"已通知播放端停止遥控",
-  remoteTokenHint:"把令牌发给另一台设备，对方即可遥控本机提词。",
+  remoteLive:"遥控进行中 · 另一台设备正在控制本机",
+  remotePeerOnline:"播放端在线",
+  remotePeerOffline:"播放端离线 · 指令不会被执行",
+  remotePeerPlaying:" · 播放中",
+  remotePeerPaused:" · 已暂停",
+  remotePeerOfflineWarn:"播放端不在线，指令暂时没人执行",
+  remoteNoSession:"当前没有遥控会话",
+  remoteStopped:"遥控已停止",
+  remoteTokenHint:"复制上面的链接，在另一台设备的浏览器里打开即可遥控本机。",
   remoteConnect:"连接",
   remoteDisconnect:"断开",
   remoteEnterToken:"输入会话令牌",
@@ -1456,7 +1509,15 @@ const I18N = {
   remoteStop:"Stop Remote",
   remoteStoppedByCtrl:"The controller stopped the remote session",
   remoteStopSent:"Stop command sent to the player",
-  remoteTokenHint:"Send this token to another device; it can then control this prompter.",
+  remoteLive:"Remote active · another device controls this prompter",
+  remotePeerOnline:"Player online",
+  remotePeerOffline:"Player offline · commands will not run",
+  remotePeerPlaying:" · playing",
+  remotePeerPaused:" · paused",
+  remotePeerOfflineWarn:"The player is offline, so the command was not applied",
+  remoteNoSession:"No remote session",
+  remoteStopped:"Remote stopped",
+  remoteTokenHint:"Copy the link above and open it in a browser on the other device to control this prompter.",
   remoteConnect:"Connect",
   remoteDisconnect:"Disconnect",
   remoteEnterToken:"Enter session token",
@@ -1748,7 +1809,15 @@ const I18N = {
   remoteStop:'Fernsteuerung beenden',
   remoteStoppedByCtrl:'Die Steuerung hat die Fernsteuerung beendet',
   remoteStopSent:'Stopp-Befehl an den Abspielenden gesendet',
-  remoteTokenHint:'Sende das Token an ein anderes Gerät – dieses kann dann deine Vorlesung steuern.',
+  remoteLive:'Fernsteuerung aktiv · ein anderes Gerät steuert diese Vorlesung',
+  remotePeerOnline:'Abspielender online',
+  remotePeerOffline:'Abspielender offline · Befehle werden nicht ausgeführt',
+  remotePeerPlaying:' · spielt',
+  remotePeerPaused:' · pausiert',
+  remotePeerOfflineWarn:'Der Abspielende ist offline, der Befehl wurde nicht ausgeführt',
+  remoteNoSession:'Keine Fernsteuerungssitzung',
+  remoteStopped:'Fernsteuerung beendet',
+  remoteTokenHint:'Kopiere den Link oben und öffne ihn im Browser des anderen Geräts, um diese Vorlesung zu steuern.',
   remoteConnect:'Verbinden',
   remoteDisconnect:'Trennen',
   remoteEnterToken:'Sitzungstoken eingeben',
@@ -2041,7 +2110,15 @@ const I18N = {
   remoteStop:'Arrêter la télécommande',
   remoteStoppedByCtrl:"La télécommande a arrêté la session",
   remoteStopSent:"Commande d’arrêt envoyée",
-  remoteTokenHint:'Envoyez le jeton à un autre appareil pour qu’il puisse piloter votre lecture.',
+  remoteLive:"Télécommande active · un autre appareil pilote cette lecture",
+  remotePeerOnline:"Lecteur en ligne",
+  remotePeerOffline:"Lecteur hors ligne · les commandes ne seront pas exécutées",
+  remotePeerPlaying:" · en lecture",
+  remotePeerPaused:" · en pause",
+  remotePeerOfflineWarn:"Le lecteur est hors ligne, la commande n'a pas été appliquée",
+  remoteNoSession:"Aucune session de télécommande",
+  remoteStopped:"Télécommande arrêtée",
+  remoteTokenHint:"Copiez le lien ci-dessus et ouvrez-le dans le navigateur de l'autre appareil pour piloter cette lecture.",
   remoteConnect:'Connecter',
   remoteDisconnect:'Déconnecter',
   remoteEnterToken:'Saisir le jeton de session',
@@ -2320,7 +2397,15 @@ const I18N = {
   remoteStop:"リモート停止",
   remoteStoppedByCtrl:"操作側がリモートを停止しました",
   remoteStopSent:"停止コマンドを送信しました",
-  remoteTokenHint:"このトークンを別の端末に送ると、そちらから本機の提詞を操作できます。",
+  remoteLive:"リモート稼働中・別の端末が本機を操作しています",
+  remotePeerOnline:"再生側がオンライン",
+  remotePeerOffline:"再生側がオフライン・コマンドは実行されません",
+  remotePeerPlaying:"・再生中",
+  remotePeerPaused:"・一時停止中",
+  remotePeerOfflineWarn:"再生側がオフラインのため、コマンドは実行されていません",
+  remoteNoSession:"リモートセッションがありません",
+  remoteStopped:"リモートを停止しました",
+  remoteTokenHint:"上のリンクをコピーして、別の端末のブラウザで開くと本機を操作できます。",
   remoteConnect:"接続",
   remoteDisconnect:"切断",
   remoteEnterToken:"セッション・トークンを入力",
@@ -2600,7 +2685,15 @@ const I18N = {
   remoteStop:"원격 중지",
   remoteStoppedByCtrl:"제어 측이 원격을 중지했습니다",
   remoteStopSent:"중지 명령을 보냈습니다",
-  remoteTokenHint:"이 토큰을 다른 기기에 보내면 그 기기에서 본 기기의 스크립트를 조종할 수 있습니다.",
+  remoteLive:"원격 활성 · 다른 기기가 본 기기를 조종 중",
+  remotePeerOnline:"재생 기기 온라인",
+  remotePeerOffline:"재생 기기 오프라인 · 명령이 실행되지 않습니다",
+  remotePeerPlaying:" · 재생 중",
+  remotePeerPaused:" · 일시정지",
+  remotePeerOfflineWarn:"재생 기기가 오프라인이라 명령이 실행되지 않았습니다",
+  remoteNoSession:"원격 세션이 없습니다",
+  remoteStopped:"원격을 중지했습니다",
+  remoteTokenHint:"위 링크를 복사해 다른 기기의 브라우저에서 열면 본 기기를 조종할 수 있습니다.",
   remoteConnect:"연결",
   remoteDisconnect:"연결 해제",
   remoteEnterToken:"세션 토큰 입력",
@@ -2880,7 +2973,15 @@ const I18N = {
   remoteStop:"Остановить",
   remoteStoppedByCtrl:"Управляющая сторона остановила пульт",
   remoteStopSent:"Команда остановки отправлена",
-  remoteTokenHint:"Отправьте этот токен другому устройству — оно сможет управлять подсказкой на этом устройстве.",
+  remoteLive:"Удалённое активно · другое устройство управляет этой подсказкой",
+  remotePeerOnline:"Проигрыватель в сети",
+  remotePeerOffline:"Проигрыватель не в сети · команды не выполняются",
+  remotePeerPlaying:" · воспроизведение",
+  remotePeerPaused:" · пауза",
+  remotePeerOfflineWarn:"Проигрыватель не в сети, команда не выполнена",
+  remoteNoSession:"Нет сеанса удалённого управления",
+  remoteStopped:"Удалённое управление остановлено",
+  remoteTokenHint:"Скопируйте ссылку выше и откройте её в браузере другого устройства, чтобы управлять этой подсказкой.",
   remoteConnect:"Подключить",
   remoteDisconnect:"Отключить",
   remoteEnterToken:"Введите токен сеанса",
@@ -4588,7 +4689,9 @@ function renderSaveDiag(){
     if (!document.body) return;
     el = document.createElement('div');
     el.id = 'saveDiagLine';
-    el.style.cssText = 'position:fixed;left:6px;right:6px;bottom:26px;z-index:99999;'
+    /* ★ 九十轮：从 bottom:26px 改到 top:6px。底部是所有 sheet 的「关闭/停止」按钮区，
+       诊断条压在那里既挡视线又可能吞点击（真机实测）。顶部只压状态栏下方一行。 */
+    el.style.cssText = 'position:fixed;left:6px;right:6px;top:6px;z-index:99999;'
       + 'font:11px/1.35 -apple-system,monospace;color:#fff;background:rgba(0,0,0,.78);'
       + 'padding:4px 6px;border-radius:6px;pointer-events:none;word-break:break-all;';
     document.body.appendChild(el);
@@ -8991,11 +9094,90 @@ function buildRemoteDeepLink(token){
   const bot = (state.botUser || CONFIG.BOT_USERNAME || 'Dfb9988bot');
   return 'https://t.me/' + bot + '?startapp=remote_' + encodeURIComponent(token);
 }
+/* ★ 九十轮：播放端展示/复制的不再是裸令牌，而是【完整网页链接】。
+   真机实测：用户要先拷地址、再拷 token，两次操作才能在电脑浏览器打开。
+   现在令牌框直接显示 https://<host>/?remote=<token>，复制一次即可打开；
+   控制端 parseRemoteToken 本来就能从 URL 里取 ?remote=，无需改动。 */
+const REMOTE_FALLBACK_ORIGIN = 'https://teleprompter-49y.pages.dev';
+function buildRemoteWebLink(token){
+  let origin = '';
+  try {
+    if (typeof location !== 'undefined' && /^https?:$/.test(location.protocol || '')) origin = location.origin;
+  } catch (e) {}
+  if (!origin) origin = REMOTE_FALLBACK_ORIGIN;
+  return origin + '/?remote=' + encodeURIComponent(token);
+}
 
 let remoteToken = null;        // 播放端持有的会话令牌
 let remotePollTimer = null;    // 播放端轮询定时器
 let remoteLastCmdAt = 0;       // 已应用指令的 updated_at，避免重复应用
 let remoteConnectToken = null; // 控制端已连接的令牌
+let remotePingTick = 0;        // 播放端心跳计数（每 4 次轮询发一次 ≈ 2.8s）
+let remoteCtrlTimer = null;    // 控制端状态轮询定时器
+let remotePeerSeenAt = 0;      // 控制端：播放端最近一次心跳（后端返回）
+const REMOTE_PEER_ALIVE_MS = 8000;
+
+/* ★ 九十轮：播放端会话持久化。
+   真机根因（第二段视频「按暂停光标继续走」）：会话令牌只存在内存变量里，
+   页面一重载（切 app 回来 / WKWebView 内存回收 / 手动刷新）remoteToken 就变 null，
+   轮询不再启动 —— 但 D1 里的会话还在，控制端照样显示「已连接」。
+   结果：控制端发的 pause 写进 D1 后永远没人消费，播放端按手动播放一路滚到读完。
+   修法：令牌存 localStorage，重载后向后端验活并自动恢复轮询 + 常驻状态条。 */
+const REMOTE_LS_KEY = 'sd_remote_session';
+function saveRemoteSession(token){
+  try { localStorage.setItem(REMOTE_LS_KEY, JSON.stringify({ token: token, at: Date.now() })); } catch (e) {}
+}
+function loadRemoteSession(){
+  try {
+    const s = localStorage.getItem(REMOTE_LS_KEY);
+    if (!s) return null;
+    const j = JSON.parse(s);
+    return (j && typeof j.token === 'string' && j.token) ? j : null;
+  } catch (e) { return null; }
+}
+function clearRemoteSession(){ try { localStorage.removeItem(REMOTE_LS_KEY); } catch (e) {} }
+
+/* 播放端 UI 统一渲染：令牌框 / 状态行 / 停止按钮可用性 / 常驻条。 */
+function renderRemotePlayerUI(){
+  const box = document.getElementById('remotePlayerBox');
+  const val = document.getElementById('remoteTokenValue');
+  const st = document.getElementById('remotePlayerStatus');
+  const btnStop = document.getElementById('btnRemoteStop');
+  if (box) box.hidden = !remoteToken;
+  if (val) val.textContent = remoteToken ? buildRemoteWebLink(remoteToken) : '';
+  if (st) st.textContent = remoteToken ? t('remoteActive') : '';
+  /* ★ 九十轮：停止按钮「有会话 / 无会话」必须长得不一样。
+     旧版恒为普通灰 .btn，用户实测「灰色的、点不动」——其实当时有会话、点了有效，
+     但外观和 disabled 一模一样。 */
+  if (btnStop){
+    btnStop.disabled = !remoteToken;
+    btnStop.classList.toggle('danger', !!remoteToken);
+  }
+  syncRemoteLiveBar();
+}
+/* 常驻条：只要本机在遥控中、且面板没打开，就必须看得见，并给一键停止。 */
+function syncRemoteLiveBar(){
+  const bar = document.getElementById('remoteLiveBar');
+  if (!bar) return;
+  const sheet = document.getElementById('remoteSheet');
+  const sheetOpen = !!sheet && !sheet.classList.contains('hidden');
+  bar.classList.toggle('hidden', !(remoteToken && !sheetOpen));
+  const txt = document.getElementById('remoteLiveText');
+  if (txt) txt.textContent = t('remoteLive');
+}
+/* 播放端心跳：让控制端能判断「指令有没有人在消费」。 */
+async function pingRemote(){
+  if (!remoteToken || !CONFIG.API_BASE) return;
+  try {
+    await fetch(apiUrl('/remote/ping') + '?token=' + encodeURIComponent(remoteToken), {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ playing: !!playing, offset: Math.round(offset || 0) })
+    });
+  } catch (e) {}
+}
+function remotePeerAlive(){
+  return remotePeerSeenAt > 0 && (Date.now() - remotePeerSeenAt) < REMOTE_PEER_ALIVE_MS;
+}
 
 // 把一条指令应用到本机提词器（播放端调用）
 function applyRemoteCommand(cmdObj){
@@ -9020,6 +9202,7 @@ function applyRemoteCommand(cmdObj){
     setRemoteSheetMinimized(false);
     const sheet = document.getElementById('remoteSheet');
     if (sheet) sheet.classList.add('hidden');
+    syncRemoteLiveBar();
     toast(t('remoteStoppedByCtrl'));
   }
 }
@@ -9039,6 +9222,7 @@ function renderRemoteUI(){
     else if (!isPro()) need.textContent = t('remoteNeedPro');
     else need.textContent = '';
   }
+  renderRemotePlayerUI();
 }
 function switchRemoteTab(which){
   const p = document.getElementById('remotePlayerSection');
@@ -9052,10 +9236,12 @@ function switchRemoteTab(which){
 }
 function startRemotePoll(){
   stopRemotePoll();
+  remotePingTick = 0;
   remotePollTimer = setInterval(async function(){
     if (!remoteToken) return;
     try {
       const r = await fetch(apiUrl('/remote/state') + '?token=' + encodeURIComponent(remoteToken));
+      if (r.status === 401){ stopRemoteSession(); syncRemoteLiveBar(); return; } // 会话已被结束
       if (!r.ok) return;
       const j = await r.json();
       if (j.command && j.updated_at && j.updated_at !== remoteLastCmdAt){
@@ -9063,6 +9249,8 @@ function startRemotePoll(){
         applyRemoteCommand(j.command);
       }
     } catch(e){}
+    // ★ 九十轮：心跳（每 4 轮一次 ≈ 2.8s），后端据此判断播放端是否在线
+    if ((++remotePingTick % 4) === 0) pingRemote();
   }, 700);
 }
 function stopRemotePoll(){ if (remotePollTimer){ clearInterval(remotePollTimer); remotePollTimer = null; } }
@@ -9079,20 +9267,37 @@ async function createRemoteSession(){
     if (!r.ok) throw new Error((await r.json().catch(function(){return{};})).error || ('http_' + r.status));
     const j = await r.json();
     remoteToken = j.sessionToken;
-    const box = document.getElementById('remotePlayerBox');
-    const val = document.getElementById('remoteTokenValue');
-    if (box) box.hidden = false;
-    if (val) val.textContent = remoteToken;
-    statusEl.textContent = t('remoteActive');
+    remoteLastCmdAt = 0;
+    saveRemoteSession(remoteToken);   // ★ 九十轮：持久化，重载可恢复
+    renderRemotePlayerUI();
     startRemotePoll();
+    pingRemote();
   } catch(e){ statusEl.textContent = t('remoteFail') + (e.message || ''); }
+}
+/* ★ 九十轮：页面重载后恢复遥控会话（本次真机「暂停无效」的正解）。 */
+async function restoreRemoteSession(){
+  const saved = loadRemoteSession();
+  if (!saved || !CONFIG.API_BASE) return;
+  try {
+    const r = await fetch(apiUrl('/remote/state') + '?token=' + encodeURIComponent(saved.token));
+    if (r.status === 401){ clearRemoteSession(); return; }   // 会话已被结束
+    if (!r.ok) return;                                        // 网络异常：保留，下次再试
+    const j = await r.json().catch(function(){ return {}; });
+    remoteToken = saved.token;
+    /* 不重放 D1 里的旧指令：否则重载后会被上一条 play 自动唤醒播放。
+       只消费恢复之后新发的指令。 */
+    remoteLastCmdAt = j.updated_at || 0;
+    renderRemotePlayerUI();
+    startRemotePoll();
+    pingRemote();
+  } catch (e) {}
 }
 function stopRemoteSession(){
   const tok = remoteToken;
   stopRemotePoll();
   remoteToken = null; remoteLastCmdAt = 0; remoteSpeedMul = 1;
-  const box = document.getElementById('remotePlayerBox'); if (box) box.hidden = true;
-  const st = document.getElementById('remotePlayerStatus'); if (st) st.textContent = '';
+  clearRemoteSession();   // ★ 九十轮：停止即清持久化，避免下次重载又「复活」
+  renderRemotePlayerUI();
   /* ★ 八十九轮：真正结束会话 —— 通知后端删掉 D1 行。
      旧版两端「停止/断开」都只清本机，会话与 token 永久留存（且无 TTL）。
      只由播放端发起：控制端先发 stop 指令，播放端消费后再删，避免删早了读不到指令。 */
@@ -9103,15 +9308,16 @@ function stopRemoteSession(){
     } catch (e){}
   }
 }
+/* ★ 九十轮：复制/分享的都是完整网页链接（复制一次即可在另一台设备的浏览器打开）。 */
 function copyRemoteToken(){
   if (!remoteToken) return;
-  try { navigator.clipboard.writeText(remoteToken); toast(t('remoteCopyToken') + ' ✓'); } catch(e){}
+  const link = buildRemoteWebLink(remoteToken);
+  try { navigator.clipboard.writeText(link); toast(t('remoteCopyToken') + ' ✓'); } catch(e){}
 }
 function shareRemoteToken(){
   if (!remoteToken) return;
-  const url = buildRemoteDeepLink(remoteToken);
-  const text = t('remoteShare') + '：' + remoteToken;
-  telegramShare(text, url);
+  const link = buildRemoteWebLink(remoteToken);
+  telegramShare(t('remoteShare') + '：' + link, link);
 }
 async function connectRemote(){
   const input = document.getElementById('remoteTokenInput');
@@ -9123,11 +9329,44 @@ async function connectRemote(){
     const r = await fetch(apiUrl('/remote/state') + '?token=' + encodeURIComponent(token));
     if (r.status === 401){ statusEl.textContent = t('remoteFail') + t('remoteToken'); return; }
     if (!r.ok) throw new Error('http_' + r.status);
+    const j = await r.json().catch(function(){ return {}; });
     remoteConnectToken = token;
     const panel = document.getElementById('remoteCtrlPanel'); if (panel) panel.hidden = false;
     statusEl.textContent = t('remoteConnected');
+    renderCtrlPeer(j);
+    startCtrlWatch();
   } catch(e){ statusEl.textContent = t('remoteFail') + (e.message || ''); }
 }
+/* ★ 九十轮：控制端显示「播放端在线/离线」——本次真机问题最缺的一块可观测性。
+   旧版控制端永远显示「已连接」，播放端其实早就没在轮询了，用户完全看不出来。 */
+function renderCtrlPeer(j){
+  remotePeerSeenAt = (j && j.player_seen_at) ? Number(j.player_seen_at) : 0;
+  const el = document.getElementById('remoteCtrlPeer');
+  if (!el) return;
+  const alive = remotePeerAlive();
+  let playing = null;
+  try {
+    const st = j && j.player_state;
+    playing = st ? (typeof st === 'string' ? JSON.parse(st) : st).playing : null;
+  } catch (e) {}
+  el.textContent = alive
+    ? t('remotePeerOnline') + (playing === true ? t('remotePeerPlaying') : (playing === false ? t('remotePeerPaused') : ''))
+    : t('remotePeerOffline');
+  el.style.color = alive ? '#1b7f3b' : '#c62828';
+}
+function startCtrlWatch(){
+  stopCtrlWatch();
+  remoteCtrlTimer = setInterval(async function(){
+    if (!remoteConnectToken) return;
+    try {
+      const r = await fetch(apiUrl('/remote/state') + '?token=' + encodeURIComponent(remoteConnectToken));
+      if (r.status === 401){ disconnectRemote(); return; }
+      if (!r.ok) return;
+      renderCtrlPeer(await r.json().catch(function(){ return {}; }));
+    } catch (e) {}
+  }, 2000);
+}
+function stopCtrlWatch(){ if (remoteCtrlTimer){ clearInterval(remoteCtrlTimer); remoteCtrlTimer = null; } }
 async function sendRemoteCmd(cmd, value){
   if (!remoteConnectToken) return;
   try {
@@ -9136,12 +9375,18 @@ async function sendRemoteCmd(cmd, value){
       body: JSON.stringify({ cmd: cmd, value: value == null ? null : value })
     });
     if (!r.ok) throw new Error((await r.json().catch(function(){return{};})).error || ('http_' + r.status));
+    /* ★ 九十轮：播放端不在线时明确告知。旧版指令写进 D1 就算成功，
+       用户看到的却是「按了暂停、光标继续走」——实际是没人消费。 */
+    if (cmd !== 'speed' && !remotePeerAlive()) toast(t('remotePeerOfflineWarn'), 3200);
   } catch(e){ toast(t('remoteFail') + (e.message || '')); }
 }
 function disconnectRemote(){
   remoteConnectToken = null;
+  remotePeerSeenAt = 0;
+  stopCtrlWatch();
   const p = document.getElementById('remoteCtrlPanel'); if (p) p.hidden = true;
   const st = document.getElementById('remoteCtrlStatus'); if (st) st.textContent = '';
+  const peer = document.getElementById('remoteCtrlPeer'); if (peer) peer.textContent = '';
 }
 // 启动检测：若通过 Telegram 深链（startapp=remote_<token>）或 URL ?remote= 打开，自动进入控制端并预填
 function initRemoteStartup(){
@@ -9603,8 +9848,19 @@ function init(){
     remoteSheet.classList.remove('hidden');
     setRemoteSheetMinimized(false); // ★ 八十九轮：每次打开都回到完整面板
     renderRemoteUI();
+    syncRemoteLiveBar();            // ★ 九十轮：面板打开时常驻条让位
   });
-  document.getElementById('btnCloseRemote').addEventListener('click', function(){ remoteSheet.classList.add('hidden'); setRemoteSheetMinimized(false); });
+  document.getElementById('btnCloseRemote').addEventListener('click', function(){
+    remoteSheet.classList.add('hidden'); setRemoteSheetMinimized(false);
+    syncRemoteLiveBar();            // ★ 九十轮：关面板不等于停遥控，常驻条必须补上
+  });
+  /* ★ 九十轮：常驻条上的「停止遥控」。 */
+  const btnRemoteLiveStop = document.getElementById('btnRemoteLiveStop');
+  if (btnRemoteLiveStop) btnRemoteLiveStop.addEventListener('click', function(){
+    if (!remoteToken) return;
+    stopRemoteSession();
+    toast(t('remoteStopped'));
+  });
   /* ★ 八十九轮：最小化态「展开」按钮 + 控制端「停止遥控」。 */
   const btnRemoteMiniExpand = document.getElementById('btnRemoteMiniExpand');
   if (btnRemoteMiniExpand) btnRemoteMiniExpand.addEventListener('click', function(){ setRemoteSheetMinimized(false); });
@@ -9618,7 +9874,12 @@ function init(){
   document.getElementById('remotePlayerTab').addEventListener('click', function(){ switchRemoteTab('player'); });
   document.getElementById('remoteControllerTab').addEventListener('click', function(){ switchRemoteTab('controller'); });
   document.getElementById('btnRemoteCreate').addEventListener('click', createRemoteSession);
-  document.getElementById('btnRemoteStop').addEventListener('click', stopRemoteSession);
+  /* ★ 九十轮：播放端「停止遥控」——有会话才可点；点了给明确反馈。 */
+  document.getElementById('btnRemoteStop').addEventListener('click', function(){
+    if (!remoteToken){ toast(t('remoteNoSession')); return; }
+    stopRemoteSession();
+    toast(t('remoteStopped'));
+  });
   document.getElementById('btnRemoteCopyToken').addEventListener('click', copyRemoteToken);
   document.getElementById('btnRemoteShare').addEventListener('click', shareRemoteToken);
   document.getElementById('btnRemoteConnect').addEventListener('click', connectRemote);
@@ -9630,6 +9891,8 @@ function init(){
   if (remoteSpeedRange) remoteSpeedRange.addEventListener('change', function(){ sendRemoteCmd('speed', (+remoteSpeedRange.value) / 100); });
   renderRemoteUI();
   initRemoteStartup();
+  /* ★ 九十轮：重载后恢复播放端会话（本次真机「按暂停光标继续走」的根因修复）。 */
+  restoreRemoteSession();
 
   // 语音跟随（Pro）：打开/关闭面板 + 开始/停止
   const voiceSheet = document.getElementById('voiceSheet');

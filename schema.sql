@@ -148,9 +148,12 @@ CREATE TABLE IF NOT EXISTS remote_sessions (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   owner_user_id TEXT    NOT NULL,
   session_token TEXT    NOT NULL,
-  last_command  TEXT,            -- JSON: {"cmd":"play"|"pause"|"speed","value":<number|null>,"updated_at":<ms>}
+  last_command  TEXT,            -- JSON: {"cmd":"play"|"pause"|"speed"|"stop","value":<number|null>,"updated_at":<ms>}
   created_at    INTEGER NOT NULL,
-  updated_at    INTEGER NOT NULL
+  updated_at    INTEGER NOT NULL,
+  -- ★ 九十轮：播放端心跳（控制端据此显示在线/离线；生产库由 worker 惰性 ADD COLUMN 补齐）
+  player_seen_at INTEGER,
+  player_state   TEXT            -- JSON: {"playing":<bool>,"offset":<px>}
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_remote_token ON remote_sessions(session_token);
 

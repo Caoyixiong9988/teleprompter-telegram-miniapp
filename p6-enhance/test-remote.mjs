@@ -120,3 +120,35 @@ test('7) /remote/delete 真正删除会话，删除后 token 失效', async () =
   const again = await req('POST', '/remote/delete', null, 'token=' + encodeURIComponent(token));
   assert.equal(again.status, 401, '重复删除应 401（会话已不存在）');
 });
+
+/* ★ 九十轮：播放端心跳 —— 控制端据此判断「指令有没有人在消费」。
+   真机根因：播放端重载后会话丢失、轮询停止，D1 行还在，控制端仍显示「已连接」，
+   pause 写进去永远没人执行。 */
+test('8) /remote/ping 记录播放端心跳，state 返回 player_seen_at / player_state', async () => {
+  ENV.DB.grantPro('u_remote_6');
+  const init = await signInitData(BOT_TOKEN, 'u_remote_6');
+  const { sessionToken: token } = (await req('POST', '/remote/create', { initData: init }).then((r) => r.json()));
+
+  // 未上报过心跳：player_seen_at 为 0（控制端据此判离线）
+  let st = await req('GET', '/remote/state', null, 'token=' + encodeURIComponent(token)).then((r) => r.json());
+  assert.equal(st.player_seen_at, 0, '未上报心跳时必须为 0');
+  assert.equal(st.player_state, null);
+
+  const p = await req('POST', '/remote/ping', { playing: true, offset: 120 }, 'token=' + encodeURIComponent(token));
+  assert.equal(p.status, 200);
+
+  st = await req('GET', '/remote/state', null, 'token=' + encodeURIComponent(token)).then((r) => r.json());
+  assert.ok(st.player_seen_at > 0, '心跳时间必须写进 D1');
+  assert.equal(JSON.parse(st.player_state).playing, true);
+  assert.equal(JSON.parse(st.player_state).offset, 120);
+
+  // 心跳绝不能覆盖指令（否则控制端的 pause 会被心跳冲掉）
+  await req('POST', '/remote/command', { cmd: 'pause' }, 'token=' + encodeURIComponent(token));
+  await req('POST', '/remote/ping', { playing: false, offset: 130 }, 'token=' + encodeURIComponent(token));
+  st = await req('GET', '/remote/state', null, 'token=' + encodeURIComponent(token)).then((r) => r.json());
+  assert.equal(st.command.cmd, 'pause', '心跳不得覆盖 last_command');
+
+  // 无效 token 的心跳必须 401
+  const bad = await req('POST', '/remote/ping', { playing: true }, 'token=nope');
+  assert.equal(bad.status, 401);
+});
