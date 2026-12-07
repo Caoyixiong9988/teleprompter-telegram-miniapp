@@ -2946,3 +2946,76 @@ test('A20 三十七轮：预热机制必须彻底不存在（任何路径都不�
   await expect.poll(() => page.evaluate(() => voiceCloudText), { timeout: 8000 }).toContain('六十个讲稿');
   await context.close();
 });
+
+/* ================= R88 三修复回归 ================= */
+test('A21 八十八轮：遥控 tab active 用 --primary（未定义 --accent 会白字不可见）', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => { document.getElementById('btnRemote').click(); });
+  await page.evaluate(() => document.getElementById('remoteControllerTab').click());
+  const r = await page.evaluate(() => {
+    const ct = document.getElementById('remoteControllerTab');
+    const cs = getComputedStyle(ct);
+    const pt = document.getElementById('remotePlayerTab');
+    return {
+      ctrlActive: ct.classList.contains('active'),
+      playerActive: pt.classList.contains('active'),
+      bg: cs.backgroundColor,
+      ctrlSectionShown: !document.getElementById('remoteCtrlSection').hidden,
+      playerSectionHidden: document.getElementById('remotePlayerSection').hidden,
+    };
+  });
+  expect(r.ctrlActive, '控制端 tab 必须 active').toBe(true);
+  expect(r.playerActive, '播放端 tab 必须非 active').toBe(false);
+  expect(r.ctrlSectionShown, '控制端视图必须显示').toBe(true);
+  expect(r.playerSectionHidden, '播放端视图必须隐藏').toBe(true);
+  expect(r.bg, 'active tab 背景必须是 --primary 实色').toBe('rgb(47, 111, 237)');
+});
+
+test('A22 八十八轮：遥控暂停后高亮保留、阅读点不跳', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    scrollText.textContent = Array.from({length: 40}, (_,i) => '第'+(i+1)+'行台词内容用于测试暂停时光标定位。').join('\n');
+    readTokensDirty = true;
+    await new Promise(r => setTimeout(r, 150));
+    setPlaying(true);
+    await new Promise(r => setTimeout(r, 80));
+    // 停掉 RAF，避免 loop 每帧把手动构造的 offset/readHead 覆盖回去
+    cancelAnimationFrame(rafId); rafId = null;
+    offset = 1000.9; readHeadContentY = offset + readHeadScreenY();
+    // 直接构造"暂停前高亮正显示"的状态，聚焦测 pause 还原 scrollTop 是否会误 hide。
+    // 不用 updateReadMark 算坐标（测试替身视口几何与真机不同，可能被判滚出视口而 hide）。
+    const mark = document.getElementById('readMark');
+    mark.style.display = 'block'; mark.style.top = '120px';
+    const headBefore = readHeadContentY;
+    const markBefore = mark.style.top;
+    const markWasShown = mark.style.display;
+    applyRemoteCommand({ cmd: 'pause' });
+    await new Promise(r => setTimeout(r, 250));
+    return {
+      markDisplay: document.getElementById('readMark').style.display,
+      markTop: document.getElementById('readMark').style.top,
+      markBefore, markWasShown, headBefore, headAfter: readHeadContentY,
+      offset, scrollTop: viewport.scrollTop,
+    };
+  });
+  expect(r.markWasShown, '构造时高亮应显示').toBe('block');
+  expect(r.markDisplay, '暂停后高亮必须保留').toBe('block');
+  expect(Math.abs(r.headAfter - r.headBefore), '阅读点不得跳位').toBeLessThan(1.5);
+  expect(Math.abs(parseFloat(r.markTop) - parseFloat(r.markBefore)), '高亮坐标不得跳变').toBeLessThan(2);
+  expect(Math.abs(r.offset - r.scrollTop), 'offset 必须与浏览器实际 scrollTop 对齐').toBeLessThan(0.01);
+});
+
+test('A23 八十八轮：看图器图片允许长按 callout + 有可点保存兜底按钮', async ({ page }) => {
+  await boot(page);
+  const css = await page.evaluate(() => {
+    const img = document.getElementById('imageViewerImg');
+    return { userSelect: getComputedStyle(img).userSelect, callout: getComputedStyle(img).webkitTouchCallout };
+  });
+  expect(css.userSelect, 'user-select 不能是 none（会压制 iOS 长按菜单）').not.toBe('none');
+  // -webkit-touch-callout 是 WebKit 专属，Chromium 的 getComputedStyle 不暴露，用源码断言
+  const src = await page.evaluate(() => document.documentElement.outerHTML);
+  expect(/-webkit-touch-callout:default/.test(src), 'CSS 必须显式开启 touch-callout').toBe(true);
+  expect(await page.locator('#btnImageViewerSave').count(), '必须有可点保存兜底按钮').toBe(1);
+  await page.evaluate(() => openImageViewer('data:image/png;base64,iVBORw0KGgo='));
+  await expect(page.locator('#btnImageViewerSave')).toBeVisible();
+});

@@ -6,6 +6,14 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-07 · fix — 第八十八轮：遥控三处真机假象（tab 看不见 / 暂停跳位丢高亮 / 看图器长按无反应）
+
+- **类型**：`fix`（三个 CSS/事件层修复；不改遥控业务逻辑、不改跟随判定）
+- **改了什么**：① 遥控 tab active 用未定义的 `var(--accent)`（白字透明底看不见）→ 改用 `--primary`；② 遥控暂停：程序化还原 `scrollTop` 被 scroll 监听误判为用户滚动 → 加 `programmaticScrollTarget` 值匹配守卫 + offset 回读对齐，暂停后高亮保留、光标不跳；③ 看图器图片 `-webkit-user-select:none` 压制了长按 callout → 改 `auto`，并加可点的「分享图片」兜底按钮走 `navigator.share({files})`。
+- **为什么**：用户桌面 Edge + iPhone 真机实测三个问题，全部是"看起来坏了"的假象——Playwright 复现证明 tab 其实切了、业务逻辑没错。①未定义 CSS 变量静默降级；②异步 scroll 事件 + 浮点取整差越过 0.5 阈值；③两个 CSS 属性互斥。三处都是肉眼难查、逻辑层测不出的浏览器层问题。
+- **怎么验证**：单测 177/177；i18n 64/64（新增第 64 项）；iOS 编辑器校验 392/392；E2E 新增 A21/A22/A23（active tab 计算样式、暂停高亮与阅读点、看图器 CSS + 保存兜底按钮）。
+- **涉及文件**：`index.html`、`e2e/a-layer.spec.mjs`、`test_i18n_real.mjs`、`docs/Playwright测试矩阵与执行手册.md`（§8.64）。本轮未改 `shared/asr.js`，**只需部署 Pages，Worker 不用动**。
+
 ## 2026-12-05 · fix — 第三十七轮：ASR 预热被彻底证伪并整体删除 —— 客户端 abort() 无法让出服务端槽位（第八十七轮）
 
 - **类型**：`fix`（**删除**一套已被证伪的优化；不改跟随/判定逻辑）

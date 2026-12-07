@@ -1799,6 +1799,34 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 
 ---
 
+### 8.64 第八十八轮：遥控 tab 看不见 / 暂停跳位丢高亮 / 看图器长按无反应 —— 三个 CSS/事件层假象（2026-12-07）
+
+**背景**：用户桌面 Edge（控制端）+ iPhone（播放端）真机测双设备遥控，一次视频反馈三个问题。三个都不是业务逻辑错，全是 CSS 变量 / 事件时序 / CSS 属性互斥造成的"看起来坏了"。
+
+**问题①：选「我是控制端」后没有连接按钮、角色始终显示播放端**
+- **现象**：Edge 打开 `?remote=<token>`，截图里遥控面板只看到一个"我是控制端"灰按钮，下面还是"创建遥控会话/停止遥控"，以为 tab 没切。
+- **取证**：Playwright 真浏览器（本地 + 线上 pages.dev）实测 `initRemoteStartup()` **确实**把 tab 切到了 controller（`ctrlHidden:false, ctrlTabActive:true`）——逻辑没错。线上页面份遥控函数齐全，排除旧版本。
+- **根因**：`.tab-row .btn.active{background:var(--accent);color:#fff;border-color:var(--accent);}`，而 `:root` **从未定义 `--accent`**（全文件仅此一处出现）。未定义 `var()` 让 background/border 计算为**透明**、`color:#fff` 保留 → active tab 成了"白字透明底"，在浅色面板上几乎看不见。用户以为"没切过去/没有连接按钮"，其实是 active 高亮看不见的视觉假象。
+- **修法**：`--accent` → 已定义的 `--primary`。**通用判据：`var(--x)` 的 `--x` 必须在 `:root` 有定义；CSS 门禁要断言"所有引用的自定义属性都有定义"，否则未定义变量静默降级成透明/无效值，肉眼难查。**
+
+**问题②：遥控暂停后光标跳到上方、停止后没有高亮**
+- **现象**：点暂停，光标未在瞬间定格，反而挪动；高亮消失。
+- **取证**：`setPlaying(false,true)` 暂停时 `viewport.scrollTop = clampOffset(offset)`——把播放态的 transform 位移还原成原生滚动。这会**异步触发 scroll 事件**；scroll handler 里 `if(!playing)` 分支用 `Math.abs(st - offset) > 0.5` 判定用户滚动，成立就 `hideReadMark()` + `readHeadContentY = offset + readHeadScreenY()`（阅读点被重置到视口 20%）。浏览器把 scrollTop 取整，`clampOffset(offset)` 与浮点 `offset` 差可达 0.5+，**概率性越过阈值** → 高亮被隐藏 + 阅读点跳位。
+- **修法**：① `programmaticScrollTarget` 记录程序化赋值的期望 scrollTop，scroll handler 用「当前值是否等于期望」判定（相等=程序化，跳过；不等=用户滚动，正常处理），**用值匹配而非时间窗口**（时间窗口会误吞紧随其后的真实用户滚动，实测让 3 条 iOS 用例失败）；② 暂停后回读 `viewport.scrollTop` 对齐 `offset`，消除浮点差。
+- **通用判据**：**程序化改变一个会触发事件的状态（scrollTop/input.value/checked）时，必须给事件处理器一个"这是我自己改的"的识别信号，否则会被误判成用户输入**。信号要用"值匹配"而非"时间窗口"——时间窗口是概率性的，且会误伤紧随的真实事件。
+
+**问题③：完成卡「保存卡片」弹出全屏图后，长按没有任何反应**
+- **现象**：点保存卡片 → 全屏看图器打开 → 长按图片无"存储图像"菜单。
+- **根因**：`#imageViewer img` 同时写了 `-webkit-touch-callout:default`（想开长按菜单）和 `-webkit-user-select:none; user-select:none`。**WebKit 里这两者互斥**：`user-select:none` 让图片失去长按交互，系统 callout 永不弹。手册 §8.21 只加了 callout，没意识到同行的 `user-select:none` 把它压制了。
+- **修法**：① 看图器图片（及 saveSheet 预览图）`-webkit-user-select` / `user-select` 改 `auto`，保留 `touch-action:manipulation` 与 `touch-callout:default`；② 看图器增加可点的「分享图片」兜底按钮（`btnImageViewerSave` → `navigator.share({files})`），不依赖不稳定的系统长按——Telegram iOS 上系统分享面板同样能存相册，且是明确用户手势。
+- **通用判据**：**iOS 长按菜单要同时满足 `-webkit-touch-callout:default` 且 `-webkit-user-select` 非 none**；只设前者会被后者压制。任何"依赖系统长按"的交互都必须配一个可点兜底，因为 WKWebView 对 data URL 图片的 callout 本就不稳定（§8.21）。
+
+**验证**：单测 177/177；i18n **64/64**（第 64 项锁三修复）；iOS 编辑器校验 **392/392**；E2E 新增 A21（active tab 计算样式=`rgb(47,111,237)`）/A22（暂停高亮保留+阅读点不跳+offset 对齐）/A23（user-select≠none + callout=default + 保存兜底按钮可见）。
+
+**Play / iOS 线复用点**：① CSS 自定义属性要建"引用即定义"门禁；② 程序化状态变更配值匹配守卫，别用时间窗口；③ iOS 长按保存必须 `callout:default + user-select:auto` 双条件，且永远有可点分享兜底。三条都与平台无关，原生线自定义 WebView 桥同样适用。
+
+---
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。

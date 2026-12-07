@@ -351,7 +351,7 @@
   #saveSheet #saveSheetPreview{
     width:100%; max-width:340px; max-height:55vh; object-fit:contain; border-radius:12px;
     margin:6px auto; display:block; cursor:zoom-in;
-    -webkit-touch-callout:default; -webkit-user-select:none; user-select:none; touch-action:manipulation;
+    -webkit-touch-callout:default; -webkit-user-select:auto; user-select:auto; touch-action:manipulation;
   }
   #saveSheet .save-link{display:block; color:var(--primary); font-size:12px; text-decoration:underline; word-break:break-all; margin-top:8px;}
   #saveSheet .save-actions{display:flex; gap:8px; margin-top:10px;}
@@ -359,7 +359,12 @@
   /* 点图放大后的全屏看图页：只保留图片与关闭按钮，长按这里更容易触发系统「存储图像」。 */
   #imageViewer{position:fixed; inset:0; z-index:90; background:rgba(8,10,15,.94); display:flex; align-items:center; justify-content:center; flex-direction:column; gap:12px;}
   #imageViewer.hidden{display:none;}
-  #imageViewer img{max-width:94vw; max-height:78vh; object-fit:contain; -webkit-touch-callout:default; -webkit-user-select:none; user-select:none; touch-action:manipulation;}
+  /* R88：长按「存储图像」无反应的真凶 = -webkit-user-select:none 压制了 iOS 的
+     touch callout。WebKit 里 -webkit-user-select:none 与 -webkit-touch-callout:default
+     互斥——前者让图片失去长按交互，系统菜单永不弹。改回 user-select:auto，
+     并保留 touch-action:manipulation（允许长按、禁双击缩放）。
+     同时看图器增加「保存图片」按钮走 navigator.share({files}) 作可靠兜底。 */
+  #imageViewer img{max-width:94vw; max-height:78vh; object-fit:contain; -webkit-touch-callout:default; -webkit-user-select:auto; user-select:auto; touch-action:manipulation;}
   #imageViewer .btn{background:rgba(255,255,255,.16); color:#fff;}
   .req-label::after{content:' ★'; color:#e02424;}
   .finish-id{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; letter-spacing:1px;}
@@ -404,7 +409,11 @@
   /* 双设备遥控 */
   .tab-row{display:flex;gap:8px;margin-bottom:12px;}
   .tab-row .btn{flex:1;}
-  .tab-row .btn.active{background:var(--accent);color:#fff;border-color:var(--accent);}
+  /* R88 修复：--accent 从未在 :root 定义，未定义 var() 让 background/border 计算为透明、
+     color:#fff 保留白色 → active tab 变成「白字透明底」，浅色面板上几乎看不见。
+     用户实测「选了控制端却没有连接按钮 / 角色始终显示播放端」正是这个视觉假象：
+     tab 其实切了，但 active 高亮看不见。改用已定义的 --primary。 */
+  .tab-row .btn.active{background:var(--primary);color:#fff;border-color:var(--primary);}
   .token-box{display:flex;gap:8px;align-items:center;background:var(--bg);border:1px dashed var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;word-break:break-all;font-family:monospace;font-size:13px;}
   .remote-ctrl{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;}
   .remote-ctrl .btn{padding:16px 0;font-size:17px;}
@@ -804,7 +813,11 @@
   <!-- 放大看图：长按这里触发系统「存储图像」，点任意处关闭 -->
   <div id="imageViewer" class="hidden" role="dialog" aria-label="图片预览">
     <img id="imageViewerImg" alt="放大预览" />
-    <button class="btn" id="btnImageViewerClose" data-i18n="close">关闭</button>
+    <!-- R88：长按 callout 在部分 WKWebView 版本仍不稳定，增加可点的保存兜底（走系统分享面板） -->
+    <div class="save-actions" style="display:flex;gap:10px;">
+      <button class="btn" id="btnImageViewerSave" data-i18n="imageShare">分享图片</button>
+      <button class="btn" id="btnImageViewerClose" data-i18n="close">关闭</button>
+    </div>
   </div>
 
   <!-- About / 完整免责声明（P7） -->
@@ -4584,6 +4597,12 @@ async function saveCardImage(dataUrl, filename){
 
 /* ---------- 滚动引擎 ---------- */
 let rafId = null, lastTs = null, offset = 0, playing = false;
+/* R88：程序化写 viewport.scrollTop 后的「期望值」。暂停时把 transform 位移还原成原生
+   滚动会【异步】触发 scroll 事件；若被当成"用户滚动"处理，就会 hideReadMark 并把阅读点
+   重算到视口 20% 处——表现为遥控暂停后光标跳位 + 高亮消失。
+   scroll handler 用「当前 scrollTop 是否等于期望值」判定是不是程序化滚动：相等就跳过，
+   不等（用户真的滚了）照常处理。不用时间窗口，避免误吞紧随其后的真实用户滚动。 */
+let programmaticScrollTarget = null;
 let remoteSpeedMul = 1; // 控制端发来的速度倍率（1 = 不调整；Pro 遥控时生效）
 let readCounted = false; // 本次滚动是否已计入"读完一次"，避免反复到底重复计数
 /* 是否"自然滚到末尾"。旧代码用 offset >= max-1 推断，但用户暂停后点击末尾附近
@@ -5524,10 +5543,20 @@ function setPlaying(on, keepMark){
   const ap = document.getElementById('app');
   if (ap) ap.classList.toggle('playing', playing);
   if (playing){
+    programmaticScrollTarget = 0;           // R88：下面赋值会异步触发 scroll，记录期望值
     viewport.scrollTop = 0;                 // 位移交给 transform
+    programmaticScrollTarget = viewport.scrollTop; // 用浏览器实际采用值校准
     lastTs = null;
   } else {
-    viewport.scrollTop = clampOffset(offset); // 把播放位置还原成原生滚动位置
+    /* R88：把播放位置还原成原生滚动。浏览器会把 scrollTop 取整/钳制，
+       必须把 offset 同步成实际采用值，否则 scroll handler 看到 st≠offset（差可达 0.5+）
+       会判定为"用户滚动"→ 隐藏高亮 + 阅读点跳到视口 20%。回读对齐 offset，
+       保证暂停瞬间光标定格、高亮保留。 */
+    programmaticScrollTarget = clampOffset(offset);
+    viewport.scrollTop = programmaticScrollTarget;
+    const landed = clampOffset(viewport.scrollTop);
+    programmaticScrollTarget = landed;
+    if (Math.abs(landed - offset) > 0.001) offset = landed;
   }
   applyPrompterStyle();
   updatePlayBtn();
@@ -8486,7 +8515,15 @@ document.addEventListener('keydown', function (e) {
    只在"滚动位置与已知 offset 不一致"时才同步——程序化赋值（暂停还原位置、
    点击定位、导入归零）都会写 scrollTop = offset，二者相等，不能把精心对齐好的
    阅读点（例如点击定位命中的那一行）覆盖成视口 20% 处。 */
+/* R88：程序化 scrollTop 会异步触发 scroll；值等于期望就跳过，被用户改过才同步。 */
+function skipProgrammaticScroll(){
+  if (programmaticScrollTarget === null) return false;
+  const hit = Math.abs(viewport.scrollTop - programmaticScrollTarget) <= 1;
+  programmaticScrollTarget = null;
+  return hit;
+}
 viewport.addEventListener('scroll', function(){
+  if (skipProgrammaticScroll()) return;
   if (!playing){
     const st = clampOffset(viewport.scrollTop);
     if (Math.abs(st - offset) > 0.5){
@@ -8757,6 +8794,25 @@ const btnSaveSheetCopy = document.getElementById('btnSaveSheetCopy');
 if (btnSaveSheetCopy && savePreview) btnSaveSheetCopy.addEventListener('click', function(){ copyImageToClipboard(savePreview.src); });
 const btnSaveSheetShare = document.getElementById('btnSaveSheetShare');
 if (btnSaveSheetShare && savePreview) btnSaveSheetShare.addEventListener('click', function(){ shareImageFile(savePreview.src, 'scriptdeck-card.png'); });
+const btnImageViewerSave = document.getElementById('btnImageViewerSave');
+if (btnImageViewerSave) btnImageViewerSave.addEventListener('click', async function(){
+  // R88：可点兜底——系统分享面板里选择「存储图像」即可保存，不依赖不稳定的长按 callout。
+  // 用图片自身的 data URL，不重复触发 saveCardImage（避免 saveTrace 计数/双写）。
+  const src = document.getElementById('imageViewerImg') ? document.getElementById('imageViewerImg').src : '';
+  if (!src) return;
+  try {
+    if (navigator.share && window.File && typeof fetch === 'function'){
+      const blob = await (await fetch(src)).blob();
+      const file = new File([blob], 'scriptdeck-card.png', { type: 'image/png' });
+      if (!navigator.canShare || navigator.canShare({ files: [file] })){
+        await navigator.share({ files: [file], text: t('shareText') });
+        return;
+      }
+    }
+  } catch (e){ if (e && e.name === 'AbortError') return; }
+  // 带图分享不可用：提示长按已放开的图片（此时 CSS 已允许 callout）
+  toast(t('saveImageHint'));
+});
 const btnImageViewerClose = document.getElementById('btnImageViewerClose');
 const imageViewer = document.getElementById('imageViewer');
 if (btnImageViewerClose) btnImageViewerClose.addEventListener('click', function(){

@@ -1486,6 +1486,29 @@ const round36 = (function () {
 })();
 console.log('63) 真机第三十六轮(看图器幽灵点击保护/诊断量化往返) + 三十七轮反转(空闲预热不存在):', round36 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33 && round34 && round35 && round36;
+/* 第64项：真机第八十八轮三修复
+   ① 遥控 tab active 用 --accent（未定义）→ 改 --primary，active 可见；
+   ② 暂停 transform→scrollTop 还原被 scroll 监听误判为用户滚动 → 隐藏高亮+阅读点跳位：
+      加 programmaticScrollTarget 期望值 + scroll handler 值匹配跳过 + offset 回读对齐；
+   ③ 看图器图片 -webkit-user-select:none 压制长按 callout → 改 auto，并加可点保存兜底按钮。 */
+const round88 = (() => {
+  try {
+    const src = html;
+    const tabColor = /\.tab-row \.btn\.active\{background:var\(--primary\);color:#fff;border-color:var\(--primary\);\}/.test(src) &&
+      !/\.tab-row \.btn\.active\{background:var\(--accent\)/.test(src);
+    const pauseFix = /let programmaticScrollTarget = null;/.test(src) &&
+      /function skipProgrammaticScroll\(\)/.test(src) &&
+      /Math\.abs\(viewport\.scrollTop - programmaticScrollTarget\) <= 1/.test(src) &&
+      /const landed = clampOffset\(viewport\.scrollTop\);/.test(src);
+    const longPress = /#imageViewer img\{[^}]*-webkit-user-select:auto; user-select:auto; touch-action:manipulation;/.test(src) &&
+      !/#imageViewer img\{[^}]*-webkit-user-select:none/.test(src) &&
+      /id="btnImageViewerSave"/.test(src) &&
+      /navigator\.share\(\{ files: \[file\], text: t\('shareText'\) \}\)/.test(src);
+    return tabColor && pauseFix && longPress;
+  } catch (e) { return false; }
+})();
+console.log('64) 真机第八十八轮(遥控tab active可见/暂停高亮定位/看图器长按callout+保存兜底):', round88 ? '\u2705' : '\u274c');
+
+const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33 && round34 && round35 && round36 && round88;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);
