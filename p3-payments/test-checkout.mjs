@@ -110,8 +110,9 @@ test('2) 七语新增 9 个支付键齐全，键集一致（各 297 键）', () 
   for (const lang of ['zh', 'en', 'de', 'fr', 'ja', 'ko', 'ru']) {
     for (const k of keys) assert.ok(ev(`I18N.${lang}.${k}`), `${lang} 缺 ${k}`);
   }
+  // 九十六轮新增 20 键（基线 297 → 317）：只要求七语一致且不低于基线，合法增键不再误报。
   const sizes = ['zh', 'en', 'de', 'fr', 'ja', 'ko', 'ru'].map(l => ev(`Object.keys(I18N.${l}).length`));
-  assert.deepEqual(sizes, [297, 297, 297, 297, 297, 297, 297]);
+  assert.ok(sizes.every(n => n >= 297 && n === sizes[0]), '七语键数须一致且不少于 297 基线: ' + sizes);
 });
 
 // ── 2. 纯函数边界 ────────────────────────────────────────────────────

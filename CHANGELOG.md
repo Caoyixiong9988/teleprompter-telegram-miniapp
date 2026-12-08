@@ -6,6 +6,34 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-09 · feat — 第九十六轮：N 分钟读完（Pro）/ 正常语速刻度 / 退款控制台 / 高清导出 Pro 门禁
+
+- **改了什么**：
+  1. **整篇 N 分钟读完（★ Pro，独立模块，与语音跟随解耦）**：新增 `countReadUnits()` / `readDurationMinutes()` / `paceForTargetMinutes()` 字数模型（CJK 假名韩文=1 字、拉丁=1 字符、数字标点不计；中文 250 字/分、拉丁 600 字符/分；倍率钳制 0.5×–2×），设置面板独立入口 + 目标分钟面板；免费态点击走既有 Pro 升级弹窗，不静默失效；语音跟随时本模块不生效。
+  2. **正常语速刻度（免费基础能力）**：速度条新增 1× 刻度线与「倍率 × · 有效 px/s」文案；每次开始播放默认按字数模型换算出的正常语速（不再是 90px/s 硬编码）；0.5×–2× 可自由手调、`恢复正常语速` 一键回到基准；滑块保留绝对范围 5–400px/s，遥控端继续显示心跳回传的有效 px/s。
+  3. **退款控制台完善**：`/admin` 增加「14 天无条件退款」规则说明、每笔剩余天数与可退标记、当前 Pro 用户清单（user_id/套餐/购买/到期/有效/chargeId/已退款）、按 user_id 或 chargeId 过滤；新增 `GET /admin/pro-users`（ADMIN_SECRET 门禁）；退款确认弹窗写清撤销 Pro + 扣回积分，成功后即时刷新 Pro 清单；单测补 13.99/14.01 天边界与幂等。
+  4. **高清视频导出 Pro 门禁（★ Pro）**：`recordingQualityOptions()` 免费=标清 720×1280/2Mbps/带水印、Pro=高清 1080×1920/4Mbps/去水印；服务端 checkProStatus 为唯一真相，隔离模块通过只读注入取门禁，失败降级标清不抛错；feature flag 关闭时零加载、零注入；七语补 4 个文案键。
+- **为什么**：用户 2026-12-08 拍板 N 分钟读完与高清导出设为 Pro、2026-12-04 明确 N 分钟模块独立不与语音跟随混用；退款演练需要运营能一眼看到「谁还是 Pro」与 14 天窗口；正常语速与手动调速属宪法 §2 免费基础设置，绝不设 Pro 墙。
+- **怎么验证**：`npm test` 185/185；`node test_i18n_real.mjs` 65/65；`node verify-ios-editor.mjs` 402/402；Playwright Chromium 114/114 + WebKit 114/114（新增 A41–A45，旧 A 系列全绿）；`p3-payments/test-refund.mjs` 19/19。
+- **涉及文件**：`index.html`、`modules/recording/recording.js`、`p3-payments/payments-worker.js`、`p3-payments/test-refund.mjs`、`p3-payments/test-checkout.mjs`、`p8-import/test-import.mjs`、`p9-quota/test-quota.mjs`、`verify-ios-editor.mjs`、`e2e/a-layer.spec.mjs`、`docs/Playwright测试矩阵与执行手册.md`（§8.72–8.75）。
+
+### 书面例外（宪法 §3）—— 高清视频导出 Pro 门禁
+
+- **理由**：去水印高清导出是宪法 §2「Pro 区=省时间/更专业的增强能力」明确列举、§5 落地记录与 `payments-core.js` 商品描述早已承诺的 Pro 权益。本轮是**把已承诺权益落地**，不是新增付费墙；标清带水印始终免费，核心滚动提词与基础设置完全不受影响。
+- **持续人工成本**：运营需在退款时按 chargeId 精确撤销 Pro（`/admin` 已提供 Pro 清单与过滤）；无需新增表、无需定时任务；人工成本仅为既有退款流程的读取视图。
+- **退出方案**：把 `recordingQualityOptions()` 改为恒定返回标清档、并在 `payments-core.js` 两个商品描述中移除「watermark-free high-res」表述即可完全回退；录制模块保持隔离，回退不影响阅读引擎。
+- **复核日期**：2026-12-23（上线后两周复核 Pro 转化率与退款率）。
+
+### ★ 价格提醒（实测临时价，务必执行）
+
+- 当前 `CONFIG.PRO_PRICE_MONTH_STARS`（index.html）与 `STARS_PRODUCTS.pro_month.stars`（p3-payments/payments-core.js）仍为 **1⭐**，是真机实测临时价，本轮退款演练期间保留。
+- **实测结束后必须恢复 400⭐ 并重新部署 Pages + Worker**；恢复清单见 `.workbuddy/memory/2026-11-30.md` 第 14 行（前端 CONFIG 与显示、服务端 `pro_month.stars`、三处测试断言改回 400，再重新部署 Pages + Worker）。年付 4000⭐ 全程未动。
+- 新增两处 Pro 权益后，恢复 400⭐ 更显紧迫：请用户明天真机演练结束后立即执行恢复。
+
+### 任务 5：悬浮提词本轮去掉
+
+- 按用户 2026-12-08 拍板，Telegram Mini App 线不写悬浮代码、不设悬浮章节。理由：WebView 拿不到系统级悬浮窗权限（SYSTEM_ALERT_WINDOW）、不能后台常驻；H5 伪悬浮切走即消失。替代方案：分屏、第二台设备遥控；真悬浮仅在 Play Android 原生线另立项可行。
+
 ## 2026-12-08 · fix — 第九十五轮：控制端按钮灰态语义 / 控制端本机按钮误导
 
 - **改了什么**：遥控入口按钮新增 active 主色状态（打开面板即变色，关闭恢复；控制端模式常驻主色）；控制端模式隐藏设置 / 成片卡 / 语音跟随三个只改本机的按钮；新增 E2E A39/A40 与 iOS 门禁 4 条断言。

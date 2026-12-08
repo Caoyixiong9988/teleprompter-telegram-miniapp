@@ -145,8 +145,32 @@ function makeRefundDB() {
         credits: rows.reduce((s, x) => s + x.credits_granted, 0),
       };
     } else if (sql.includes('FROM payments_stars')) {
+      // 过滤分支优先：admin 演练按 user_id / chargeId 查询（getRecentPaymentsFiltered）
+      if (/\bAND CAST\(user_id AS TEXT\) = \?/.test(sql)) {
+        const [uid, limit] = p;
+        r.results = [...payments.values()].filter((x) => String(x.user_id) === String(uid))
+          .sort((a, b) => b.id - a.id).slice(0, limit);
+      } else if (/\bAND tg_payment_charge_id = \?/.test(sql)) {
+        const [cid, limit] = p;
+        r.results = [...payments.values()].filter((x) => x.tg_payment_charge_id === cid)
+          .sort((a, b) => b.id - a.id).slice(0, limit);
+      } else {
+        const [limit] = p;
+        r.results = [...payments.values()].sort((a, b) => b.id - a.id).slice(0, limit);
+      }
+    } else if (sql.includes('FROM users_pro p')) {
+      // 当前 Pro 用户清单：users_pro LEFT JOIN payments_stars / refunds（getProUsers）
       const [limit] = p;
-      r.results = [...payments.values()].sort((a, b) => b.id - a.id).slice(0, limit);
+      const chargeOf = (row) => row.charge_id;
+      r.results = [...pro.entries()].map(([uid, row]) => {
+        const pay = payments.get(chargeOf(row)) || {};
+        return {
+          user_id: uid, product_id: row.product_id, charge_id: row.charge_id,
+          stars: pay.stars ?? 0, expires_at: row.expires_at,
+          created_at: pay.created_at ?? 0, purchased_at: pay.created_at ?? 0,
+          refunded: refunds.has(row.charge_id) ? 1 : 0,
+        };
+      }).sort((a, b) => b.created_at - a.created_at).slice(0, limit);
     } else {
       r.changes = 0;
     }
@@ -469,6 +493,97 @@ test('14) 单体 worker.js 的 /admin 路由可达（此前漏挂导致 404）',
   assert.equal(r.status, 200, '/admin/summary 不应再是 404');
   const page = await monolith.fetch(new Request('https://x/admin?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), env);
   assert.equal(page.status, 200);
+  // 九十六轮：新增 /admin/pro-users 也必须经 monolith 转发可达（不能只在 payments worker 里挂）
+  const proUsers = await monolith.fetch(new Request('https://x/admin/pro-users?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), env);
+  assert.equal(proUsers.status, 200, '/admin/pro-users 必须经单体 Worker 可达');
+  assert.equal((await proUsers.json()).ok, true);
   const health = await monolith.fetch(new Request('https://x/health'), env);
   assert.equal(health.status, 200);
+});
+
+/* ── 九十六轮：控制台完善（14 天边界 / Pro 清单 / 交易过滤 / 幂等）── */
+test('15) 14 天窗口边界：13.99 天可退、14.01 天需强制、已退款幂等 409', () => {
+  const now = 1800000000000;
+  const day = 24 * 3600 * 1000;
+  const inWindow = evaluateRefundEligibility({ createdAt: now - 13.99 * day, now });
+  assert.equal(inWindow.ok, true, '13.99 天应可直接在窗口内退');
+  assert.equal(inWindow.daysLeft, 1, '剩余天数向上取整为 1');
+  const expired = evaluateRefundEligibility({ createdAt: now - 14.01 * day, now });
+  assert.equal(expired.ok, false);
+  assert.equal(expired.reason, 'refund_window_expired');
+  assert.equal(evaluateRefundEligibility({ createdAt: now - 14.01 * day, now, force: true }).forced, true, '14.01 天需强制且留痕');
+  // 边界本身：正好 14 天仍可退（age > WINDOW 才过期）
+  assert.equal(evaluateRefundEligibility({ createdAt: now - REFUND_WINDOW_MS, now }).ok, true);
+});
+
+test('16) 已退款幂等：同一 chargeId 二次退款 409 且不再调用 Bot API', async () => {
+  const db = makeRefundDB();
+  const env = envWith(db);
+  resetApi();
+  await seedPayment(env, { chargeId: 'charge_idem_1', productId: 'pro_month', stars: 400 });
+  const first = await postRefund(env, { chargeId: 'charge_idem_1' });
+  assert.equal(first.status, 200);
+  const callsAfterFirst = refundApiCalls.length;
+  const second = await postRefund(env, { chargeId: 'charge_idem_1' });
+  assert.equal(second.status, 409);
+  assert.equal((await second.json()).error, 'already_refunded');
+  assert.equal(refundApiCalls.length, callsAfterFirst, '幂等命中不得再次调用 Bot API');
+  assert.equal(db.proOf('10001'), undefined, '退款后 Pro 订阅行必须已删除');
+});
+
+test('17) /admin/pro-users 当前 Pro 用户清单：字段完整 / 门禁 / 退款后即时消失', async () => {
+  const db = makeRefundDB();
+  const env = envWith(db);
+  resetApi();
+  await seedPayment(env, { chargeId: 'charge_pro_list_1', productId: 'pro_year', stars: 4000, userId: '20001' });
+  const forbidden = await worker.fetch(new Request('https://x/admin/pro-users'), env);
+  assert.equal(forbidden.status, 403, 'Pro 用户清单必须 ADMIN_SECRET 门禁');
+  const r = await worker.fetch(new Request('https://x/admin/pro-users?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), env);
+  assert.equal(r.status, 200);
+  const d = await r.json();
+  assert.equal(d.ok, true);
+  assert.equal(d.items.length, 1);
+  const item = d.items[0];
+  assert.equal(item.userId, '20001');
+  assert.equal(item.chargeId, 'charge_pro_list_1');
+  assert.equal(item.productId, 'pro_year');
+  assert.equal(item.active, true);
+  assert.equal(item.refunded, false);
+  assert.ok(item.purchasedAt > 0 && item.expiresAt > item.purchasedAt, '购买时间与到期时间都必须给出');
+  await postRefund(env, { chargeId: 'charge_pro_list_1' });
+  const after = await (await worker.fetch(new Request('https://x/admin/pro-users?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), env)).json();
+  assert.equal(after.items.length, 0, '退款成功后当前 Pro 用户清单应立即不再包含该用户');
+});
+
+test('18) /admin/refunds 按 user_id / chargeId 过滤，便于退款演练定位', async () => {
+  const db = makeRefundDB();
+  const env = envWith(db);
+  await seedPayment(env, { chargeId: 'charge_filter_a', productId: 'credits_pro', stars: 200, userId: '30001' });
+  await seedPayment(env, { chargeId: 'charge_filter_b', productId: 'pro_month', stars: 400, userId: '30002' });
+  const base = 'https://x/admin/refunds?adminSecret=' + encodeURIComponent(ADMIN_SECRET);
+  const byUser = await (await worker.fetch(new Request(base + '&userId=30001'), env)).json();
+  assert.equal(byUser.items.length, 1);
+  assert.equal(byUser.items[0].chargeId, 'charge_filter_a');
+  assert.equal(byUser.filters.userId, '30001');
+  const byCharge = await (await worker.fetch(new Request(base + '&chargeId=charge_filter_b'), env)).json();
+  assert.equal(byCharge.items.length, 1);
+  assert.equal(byCharge.items[0].userId, '30002');
+  assert.equal(byCharge.windowDays, 14);
+  const none = await (await worker.fetch(new Request(base + '&userId=99999'), env)).json();
+  assert.equal(none.items.length, 0);
+});
+
+test('19) /admin 页面含 14 天规则 / Pro 清单 / 过滤入口 / 撤销文案', async () => {
+  const db = makeRefundDB();
+  const env = envWith(db);
+  await seedPayment(env, { chargeId: 'charge_page_pro', productId: 'pro_month', stars: 400, userId: '40001' });
+  const html = await (await worker.fetch(new Request('https://x/admin?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), env)).text();
+  assert.ok(html.includes('14 天内无条件全额退款'), '页面必须明确展示 14 天无条件退款规则');
+  assert.ok(html.includes('当前 Pro 用户'), '必须有当前 Pro 用户清单');
+  assert.ok(html.includes('id="proBody"'));
+  assert.ok(html.includes('id="filterUser"') && html.includes('id="filterCharge"'), '必须有按 user_id / chargeId 的过滤入口');
+  assert.ok(html.includes('id="btnFilter"'));
+  assert.ok(html.includes('/admin/pro-users'), '成功后应调用 Pro 清单刷新端点');
+  assert.ok(html.includes('降为 false') && html.includes('扣回该笔发放的未使用积分'), '确认弹窗必须写清撤销 Pro 与扣回积分');
+  assert.ok(html.includes('40001'), '首屏 Pro 用户清单应渲染出用户');
 });

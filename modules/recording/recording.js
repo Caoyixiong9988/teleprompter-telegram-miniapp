@@ -9,7 +9,10 @@
       不向上抛，不阻断阅读引擎 / 讲稿库 / 播放 / 计次 / 七语 / 完成卡。
    5. 卸载路径：删掉 modules/recording/ + 关掉 index.html 的 RECORDING_ENABLED，
      主程序无需任何改动即可回到基线。
-   6. 本模块是全免费 spike：不含任何 Pro 闸门 / 收费入口 / 支付逻辑。
+   6. 九十六轮修订：标清带水印为免费基础能力；高清 + 去水印是宪法 §2「去水印高清」
+      早已承诺的 Pro 权益（不是新增付费墙）。门禁只由宿主注入的只读 __SD_RECORDING_GATE__
+      提供，服务端 checkProStatus 为唯一真相；本模块不含支付逻辑，门禁失败一律降级标清，
+      绝不抛错、绝不阻断阅读引擎。
    ============================================================ */
 (function () {
   'use strict';
@@ -27,6 +30,7 @@
       tracks: null,              // { video, audio, settings }
       canvas: null,              // { width, height, textDrawn:false }
       recorder: null,            // { mimeType, videoBitsPerSecond, supportedTypes }
+      quality: null,             // { tier, width, height, bitrate, watermark } —— 当前导出档位（免费 sd / Pro hd）
       blob: null,                // { type, size }
       delivery: null,            // downloadFile / bot 回传两条路径的探测结论
       voiceFollow: null          // 语音跟随共存观察（本模块绝不干预）
@@ -69,10 +73,22 @@
     video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
     audio: true
   };
-  // 竖屏 1080×1920（与 Play 线同款交付档；Telegram 线只做 spike，不承诺 4K）
-  var OUT_W = 1080;
-  var OUT_H = 1920;
-  var BITRATE = 4000000; // 4 Mbps
+  // 默认档 = 免费标清带水印。Pro 高清档由宿主 __SD_RECORDING_GATE__.quality() 回传；
+  // 门禁函数缺失 / 抛错 / 返回非法值一律降级到标清，绝不阻断阅读引擎。
+  var DEFAULT_QUALITY = { tier: 'sd', width: 720, height: 1280, bitrate: 2000000, fps: 30, watermark: true, hiRes: false };
+  function currentQuality() {
+    try {
+      var gate = window.__SD_RECORDING_GATE__;
+      if (!gate || typeof gate.quality !== 'function') return DEFAULT_QUALITY;
+      var q = gate.quality();
+      if (!q || !q.width || !q.height || !q.bitrate) return DEFAULT_QUALITY;
+      return {
+        tier: q.tier === 'hd' ? 'hd' : 'sd',
+        width: q.width, height: q.height, bitrate: q.bitrate,
+        fps: q.fps || 30, watermark: q.watermark !== false, hiRes: !!q.hiRes
+      };
+    } catch (e) { setError('quality-gate', e); return DEFAULT_QUALITY; }
+  }
 
   function setState(s, detail) {
     D.state = s;
@@ -197,6 +213,9 @@
 
   function startRecording() {
     try {
+      var q = currentQuality();
+      D.quality = q; // 只读快照，供 spike 工具核对免费/Pro 两档输出参数
+      var OUT_W = q.width, OUT_H = q.height, BITRATE = q.bitrate;
       canvas = document.createElement('canvas');
       canvas.width = OUT_W;
       canvas.height = OUT_H;
@@ -204,9 +223,18 @@
       D.canvas = { width: OUT_W, height: OUT_H, textDrawn: false };
 
       // canvas 只画相机帧；提词文字始终在上层 DOM，绝不写入 canvas。
+      // 免费档额外画 ScriptDeck 水印（Pro 去水印）；水印失败不影响录制。
       function drawFrame() {
         try {
           if (videoEl && videoEl.videoWidth && ctx) ctx.drawImage(videoEl, 0, 0, OUT_W, OUT_H);
+          if (q.watermark && ctx) {
+            try {
+              ctx.font = 'bold ' + Math.max(20, Math.round(OUT_W / 30)) + 'px system-ui, sans-serif';
+              ctx.fillStyle = 'rgba(255,255,255,0.72)';
+              ctx.fillText('ScriptDeck', OUT_W - OUT_W / 4, OUT_H - 40);
+              D.canvas.textDrawn = true;
+            } catch (e) { /* 水印失败不阻断录制 */ }
+          }
         } catch (e) { setError('drawFrame', e); return; }
         raf = requestAnimationFrame(drawFrame);
       }

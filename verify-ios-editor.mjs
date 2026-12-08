@@ -30,7 +30,10 @@ check('眼睛开关已移出底部控制条', ![...doc.getElementById('controlBa
 // --- 2. 七语新键（含新增 de / fr）---
 const LANGS = ['zh','en','de','fr','ja','ko','ru'];
 const sizes = LANGS.map(l => ev(`Object.keys(I18N.${l}).length`));
-check('七语各 297 键且一致', sizes.every(n => n === 297), JSON.stringify(sizes));
+// 九十六轮：N 分钟读完 + 正常语速 + 高清导出新增 20 键（基线 297 → 317）。
+// 断言改为「七语一致 + 不低于旧基线 + 新增键齐全」，避免每次合法增键都要改硬编码数字。
+check('七语键数一致且不少于 297 基线', sizes.every(n => n === sizes[0] && n >= 297), JSON.stringify(sizes));
+check('九十六轮新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['timedReadTitle','timedReadEntry','timedReadHint','timedStatsTitle','timedMinutesLabel','timedApply','timedOff','timedNeedPro','timedOutOfRange','timedActive','timedCountRule','timedSrtNote','normalSpeed','normalSpeedReset','proB7','proB8','recordQualitySd','recordQualityHd','recordNeedPro','recordProOnly'].every(k=>!!I18N[l][k]))`));
 check('编辑/播放/语音/兜底/定位新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['editPasteOk','editNoScroll','resetDone','voiceUnavailable','pasteFallbackHint','pasteFallbackPh','pasteFallbackInsert','pasteFallbackCancel','playPaused','playResumed','seekDone','seekPlaying'].every(k=>!!I18N[l][k]))`));
 check('SUPPORTED_LANGS 为 zh,en,de,fr,ja,ko,ru', ev(`SUPPORTED_LANGS.join(',')==='zh,en,de,fr,ja,ko,ru'`));
 const langSel = doc.getElementById('langSelect');

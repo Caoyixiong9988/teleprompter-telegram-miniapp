@@ -271,11 +271,23 @@
     grid-column:1 / -1; display:flex; align-items:center; gap:8px; min-width:0;
   }
   #speedWrap label{flex:0 0 auto; font-size:12px; color:var(--muted); white-space:nowrap;}
-  #speedBar{flex:1 1 auto; min-width:0; accent-color:var(--primary);}
+  /* 九十六轮：速度区倍率刻度。滑块外包一层定位容器，1× 刻度线按当前有效范围动态定位。 */
+  #speedTrackWrap{position:relative; flex:1 1 auto; min-width:0; display:flex; align-items:center;}
+  #speedTrackWrap #speedBar{width:100%; flex:1 1 auto; min-width:0; accent-color:var(--primary);}
+  #speedNormalTick{
+    position:absolute; top:50%; left:33.33%; width:2px; height:14px; margin-top:-7px;
+    background:var(--primary); opacity:.75; pointer-events:none; border-radius:2px;
+  }
+  #speedNormalTick::after{
+    content:attr(data-label); position:absolute; top:-14px; left:50%; transform:translateX(-50%);
+    font-size:9px; line-height:1; color:var(--primary); white-space:nowrap;
+  }
   #speedBarLabel{
     flex:0 0 auto; white-space:nowrap; font-size:12px; color:var(--primary);
     font-weight:700; min-width:76px; text-align:right;
   }
+  /* Pro 增强入口：锁定态与普通工具区分开，点了必须弹 Pro 面板而不是静默失效 */
+  .pro-lock{color:var(--primary); font-weight:700;}
   @media (max-width:360px){
     /* 极窄屏：6 个按钮改 3 列，仍保证每个按钮完整可点 */
     #controlBar{grid-template-columns:repeat(3, minmax(0,1fr));}
@@ -600,8 +612,11 @@
     <!-- 速度区放在最后：网格里独占第二整行，滑块与像素数值不会被按钮挤压 -->
     <div id="speedWrap">
       <label for="speedBar" data-i18n="speed">速度</label>
-      <input type="range" id="speedBar" min="5" max="400" value="90" />
-      <span id="speedBarLabel">90像素/秒</span>
+      <div id="speedTrackWrap">
+        <input type="range" id="speedBar" min="5" max="400" value="90" />
+        <span id="speedNormalTick" data-label="1×" aria-hidden="true"></span>
+      </div>
+      <span id="speedBarLabel">1.00× · 90像素/秒</span>
     </div>
   </div>
 
@@ -711,6 +726,20 @@
           <button class="btn" id="btnSpeedUnit" style="min-width:auto; padding:8px 12px;" data-i18n="switchUnit">切换单位</button>
         </div>
         <div class="hint" data-i18n="speedHint">单位：像素/秒（px/s）或 字/分（CPM，按当前字号估算）。</div>
+        <div class="row" style="margin-top:6px;">
+          <button class="btn" id="btnSpeedNormal" style="min-width:auto; padding:8px 12px;" data-i18n="normalSpeedReset">恢复正常语速（1×）</button>
+          <span class="hint" id="normalSpeedValue" style="flex:1 1 auto;min-width:120px;"></span>
+        </div>
+      </div>
+
+      <!-- 九十六轮：N 分钟读完 = 独立 Pro 模块，不与语音跟随共用开关 -->
+      <div class="field">
+        <label data-i18n="timedReadTitle">整篇 N 分钟读完（Pro）</label>
+        <div class="row">
+          <button class="btn pro-lock" id="btnTimedRead" style="min-width:auto; padding:8px 12px;" data-i18n="timedReadEntry">设置目标时长</button>
+          <span class="hint" id="timedReadSummary" style="flex:1 1 auto;min-width:120px;"></span>
+        </div>
+        <div class="hint" id="timedCountRule" data-i18n="timedCountRule">计数口径：中日韩汉字／假名／韩文音节算 1 字，拉丁字母算 1 字符，数字与标点不计；中文 250 字/分、拉丁 600 字符/分。</div>
       </div>
 
       <div class="field">
@@ -931,6 +960,8 @@
           <li data-i18n="proB4">遥控器 / 远程预览</li>
           <li data-i18n="proB5">本地讲稿不限量 · 云同步最多 200 篇</li>
           <li data-i18n="proB6">字幕导出</li>
+          <li data-i18n="proB7">整篇 N 分钟读完（自动反算倍率，0.5×–2×）</li>
+          <li data-i18n="proB8">高清视频导出（去水印）；标清带水印始终免费</li>
         </ul>
       </div>
 
@@ -1063,6 +1094,29 @@
     </div>
   </div>
 
+  <!-- 九十六轮：整篇 N 分钟读完（独立 Pro 模块；语音跟随时不生效） -->
+  <div class="sheet hidden" id="timedSheet">
+    <div class="sheet-inner">
+      <h3 data-i18n="timedReadTitle">整篇 N 分钟读完（Pro）</h3>
+      <div class="hint" id="timedNeed" data-i18n="timedNeedPro"></div>
+      <div class="hint" id="timedCountRule2" data-i18n="timedCountRule"></div>
+      <div class="field">
+        <label data-i18n="timedStatsTitle">当前讲稿估算</label>
+        <div class="status-line" id="timedStats">—</div>
+      </div>
+      <div class="field">
+        <label for="timedMinutes" data-i18n="timedMinutesLabel">目标分钟数</label>
+        <input type="number" id="timedMinutes" min="0.5" max="240" step="0.5" value="4" style="width:100%; padding:10px; border:1px solid var(--line); border-radius:10px; font-size:15px;" />
+      </div>
+      <div class="hint" id="timedHint" data-i18n="timedReadHint"></div>
+      <div class="row">
+        <button class="btn primary" id="btnTimedApply" data-i18n="timedApply">按目标时长播放</button>
+        <button class="btn" id="btnTimedOff" data-i18n="timedOff">关闭此模式</button>
+      </div>
+      <button class="btn primary" id="btnCloseTimed" data-i18n="close" style="width:100%;margin-top:14px;">关闭</button>
+    </div>
+  </div>
+
 <script>
 /* ============================================================
    ScriptDeck（提词器）Telegram Mini App — P1 核心提词器（零后台 MVP）
@@ -1158,6 +1212,26 @@ const I18N = {
   importFailEmpty:"文件里没有可导入的文字",
   scriptQuota:"{n}/{max} 篇 · 免费版额度（Pro 不限量）",
   scriptLimitToast:"免费版最多保存 {max} 篇讲稿；你现有的稿件都会保留，删除一篇后可再新建。升级 Pro 不限量。",
+  timedReadTitle:"整篇 N 分钟读完（Pro）",
+  timedReadEntry:"设置目标时长",
+  timedReadHint:"按目标时长自动反算整篇倍率，限制 0.5×–2×；语音跟随时不生效。",
+  timedStatsTitle:"当前讲稿估算",
+  timedMinutesLabel:"目标分钟数",
+  timedApply:"按目标时长播放",
+  timedOff:"关闭此模式",
+  timedNeedPro:"「N 分钟读完」是 Pro 增强功能；手动调速、正常语速刻度与一键恢复始终免费。",
+  timedOutOfRange:"目标时长超出可支持范围（倍率只能在 0.5×–2×），请调整目标分钟数。",
+  timedActive:"已启用：目标 {n} 分钟 · {x}×",
+  timedCountRule:"计数口径：CJK 汉字／日文假名／韩文音节算 1 字，拉丁字母算 1 字符，数字与标点不计；基准中文 250 字/分、拉丁 600 字符/分。整篇时长 = CJK字数/250 + 拉丁字符数/600。",
+  timedSrtNote:"SRT 时间码按当前阅读速度估算；使用正常语速时与本文字量模型同源。",
+  normalSpeed:"正常语速（1×）",
+  normalSpeedReset:"恢复正常语速（1×）",
+  proB7:"整篇 N 分钟读完（自动反算倍率，0.5×–2×）",
+  proB8:"高清视频导出（去水印）；标清带水印始终免费",
+  recordQualitySd:"标清（免费 · 带水印）",
+  recordQualityHd:"高清（Pro · 去水印）",
+  recordNeedPro:"高清与去水印为 Pro 权益，当前按标清带水印导出。",
+  recordProOnly:"服务端 Pro 状态为唯一真相；本地预览不能解锁高清。",
   playPause:"播放/暂停",
   reset:"重置",
   speed:"速度",
@@ -1448,6 +1522,26 @@ const I18N = {
   importFailEmpty:"No text found in this file",
   scriptQuota:"{n}/{max} scripts · Free plan (Pro: unlimited)",
   scriptLimitToast:"The free plan keeps up to {max} scripts. All your existing scripts are kept — delete one to add another, or upgrade to Pro for unlimited.",
+  timedReadTitle:"Finish the whole script in N minutes (Pro)",
+  timedReadEntry:"Set target duration",
+  timedReadHint:"Automatically derives one whole-script multiplier in the 0.5×–2× range; inactive during voice follow.",
+  timedStatsTitle:"Current script estimate",
+  timedMinutesLabel:"Target minutes",
+  timedApply:"Play at target duration",
+  timedOff:"Turn this mode off",
+  timedNeedPro:"N-minute reading is a Pro enhancement; manual speed, the normal-speed mark and one-tap reset stay free.",
+  timedOutOfRange:"Target duration is outside the supported range (0.5×–2× only). Please choose another number of minutes.",
+  timedActive:"On: target {n} min · {x}×",
+  timedCountRule:"Counting rule: CJK ideographs / Japanese kana / Korean syllables count as 1 character-unit; Latin letters count as 1 character; digits and punctuation are not counted. Baseline: Chinese 250 units/min, Latin 600 characters/min. Total minutes = CJK/250 + Latin/600.",
+  timedSrtNote:"SRT timecodes are estimated from the current reading speed; at normal speed they use the same text model.",
+  normalSpeed:"Normal speed (1×)",
+  normalSpeedReset:"Reset to normal speed (1×)",
+  proB7:"Finish the whole script in N minutes (auto multiplier, 0.5×–2×)",
+  proB8:"HD video export without watermark; SD with watermark stays free",
+  recordQualitySd:"SD (free · watermarked)",
+  recordQualityHd:"HD (Pro · no watermark)",
+  recordNeedPro:"HD and watermark removal are Pro benefits; exporting as watermarked SD instead.",
+  recordProOnly:"Server-side Pro status is the only source of truth; local preview cannot unlock HD.",
   playPause:"Play / Pause",
   reset:"Reset",
   speed:"Speed",
@@ -1750,6 +1844,26 @@ const I18N = {
   importFailEmpty:'Die Datei enthält keinen importierbaren Text.',
   scriptQuota:'{n}/{max} Skripte · Limit der Gratisversion (Pro unbegrenzt)',
   scriptLimitToast:'In der Gratisversion kannst du höchstens {max} Skripte speichern; vorhandene Skripte bleiben erhalten, nach dem Löschen eines Skripts kannst du ein neues anlegen. Mit Pro unbegrenzt.',
+  timedReadTitle:'Gesamten Text in N Minuten lesen (Pro)',
+  timedReadEntry:'Zielzeit festlegen',
+  timedReadHint:'Berechnet automatisch einen Gesamtmultiplikator im Bereich 0,5×–2×; bei Sprachführung inaktiv.',
+  timedStatsTitle:'Schätzung für das aktuelle Skript',
+  timedMinutesLabel:'Zielminuten',
+  timedApply:'Mit Zielzeit abspielen',
+  timedOff:'Modus ausschalten',
+  timedNeedPro:'„N Minuten lesen“ ist eine Pro-Funktion; manuelle Geschwindigkeit, Normaltempo-Marke und Zurücksetzen bleiben kostenlos.',
+  timedOutOfRange:'Die Zielzeit liegt außerhalb des unterstützten Bereichs (nur 0,5×–2×). Bitte andere Minuten wählen.',
+  timedActive:'Aktiv: Ziel {n} Min. · {x}×',
+  timedCountRule:'Zählweise: CJK-Zeichen / japanische Silben / koreanische Silben zählen als 1 Zeichen, lateinische Buchstaben als 1 Zeichen; Ziffern und Satzzeichen zählen nicht. Basis: Chinesisch 250 Zeichen/Min., Lateinisch 600 Zeichen/Min. Gesamtzeit = CJK/250 + Latein/600.',
+  timedSrtNote:'SRT-Zeitcodes werden aus der aktuellen Lesegeschwindigkeit geschätzt; bei Normaltempo gilt dasselbe Textmodell.',
+  normalSpeed:'Normaltempo (1×)',
+  normalSpeedReset:'Normaltempo wiederherstellen (1×)',
+  proB7:'Gesamten Text in N Minuten lesen (Multiplikator 0,5×–2×)',
+  proB8:'HD-Videoexport ohne Wasserzeichen; SD mit Wasserzeichen bleibt kostenlos',
+  recordQualitySd:'SD (kostenlos · mit Wasserzeichen)',
+  recordQualityHd:'HD (Pro · ohne Wasserzeichen)',
+  recordNeedPro:'HD und Wasserzeichenentfernung sind Pro-Funktionen; Export erfolgt als SD mit Wasserzeichen.',
+  recordProOnly:'Nur der serverseitige Pro-Status zählt; die lokale Vorschau kann HD nicht freischalten.',
   playPause:'Wiedergabe/Pause',
   reset:'Zurücksetzen',
   speed:'Tempo',
@@ -2053,6 +2167,26 @@ const I18N = {
   importFailEmpty:'Le fichier ne contient aucun texte à importer.',
   scriptQuota:'{n}/{max} scripts · quota gratuit (illimité avec Pro)',
   scriptLimitToast:'La version gratuite permet d’enregistrer au maximum {max} scripts ; vos scripts existants sont conservés, vous pouvez en créer un nouveau après en avoir supprimé un. Avec Pro, illimité.',
+  timedReadTitle:'Lire le texte entier en N minutes (Pro)',
+  timedReadEntry:'Définir la durée cible',
+  timedReadHint:'Calcule automatiquement un multiplicateur global entre 0,5× et 2× ; inactif pendant le suivi vocal.',
+  timedStatsTitle:'Estimation du texte actuel',
+  timedMinutesLabel:'Minutes cibles',
+  timedApply:'Lire à la durée cible',
+  timedOff:'Désactiver ce mode',
+  timedNeedPro:'« Lire en N minutes » est une fonction Pro ; vitesse manuelle, repère de vitesse normale et réinitialisation restent gratuits.',
+  timedOutOfRange:'Durée cible hors limite (0,5×–2× uniquement). Choisissez un autre nombre de minutes.',
+  timedActive:'Activé : cible {n} min · {x}×',
+  timedCountRule:'Comptage : les sinogrammes CJK / kanas japonais / syllabes coréennes comptent pour 1 caractère, les lettres latines pour 1 caractère ; chiffres et ponctuation exclus. Référence : chinois 250 caractères/min, latin 600 caractères/min. Durée totale = CJK/250 + latin/600.',
+  timedSrtNote:'Les timecodes SRT sont estimés selon la vitesse de lecture actuelle ; à vitesse normale, ils utilisent le même modèle de texte.',
+  normalSpeed:'Vitesse normale (1×)',
+  normalSpeedReset:'Rétablir la vitesse normale (1×)',
+  proB7:'Lire le texte entier en N minutes (multiplicateur 0,5×–2×)',
+  proB8:'Export vidéo HD sans filigrane ; SD avec filigrane toujours gratuit',
+  recordQualitySd:'SD (gratuit · avec filigrane)',
+  recordQualityHd:'HD (Pro · sans filigrane)',
+  recordNeedPro:'La HD et la suppression du filigrane sont des fonctions Pro ; export en SD avec filigrane.',
+  recordProOnly:'Le statut Pro côté serveur est la seule source de vérité ; l’aperçu local ne peut pas débloquer la HD.',
   playPause:'Lecture/Pause',
   reset:'Réinitialiser',
   speed:'Vitesse',
@@ -2342,6 +2476,26 @@ const I18N = {
   importFailEmpty:"ファイルに読み込める文字がありません",
   scriptQuota:"{n}/{max} 件 · 無料プラン（Pro は無制限）",
   scriptLimitToast:"無料プランで保存できる原稿は最大 {max} 件です。既存の原稿はすべて保持されます。1 件削除すると追加できます。Pro なら無制限です。",
+  timedReadTitle:"原稿全体を N 分で読む（Pro）",
+  timedReadEntry:"目標時間を設定",
+  timedReadHint:"0.5×–2× の範囲で全体の倍率を自動換算します。音声追従中は無効です。",
+  timedStatsTitle:"現在の原稿の概算",
+  timedMinutesLabel:"目標分数",
+  timedApply:"目標時間で再生",
+  timedOff:"このモードを解除",
+  timedNeedPro:"「N 分で読む」は Pro 機能です。手動速度・通常速度の目盛り・ワンタップ復元は無料のままです。",
+  timedOutOfRange:"目標時間が対応範囲外です（0.5×–2× のみ）。別の分数を指定してください。",
+  timedActive:"有効：目標 {n} 分 · {x}×",
+  timedCountRule:"数え方：CJK 漢字／日本語かな／韓国語音節は 1 文字、ラテン文字は 1 文字、数字と句読点は数えません。基準は中国語 250 文字/分・ラテン文字 600 文字/分。全体時間 = CJK/250 + ラテン/600。",
+  timedSrtNote:"SRT のタイムコードは現在の読速から推定します。通常速度では同じ文字数モデルを使用します。",
+  normalSpeed:"通常速度（1×）",
+  normalSpeedReset:"通常速度に戻す（1×）",
+  proB7:"原稿全体を N 分で読む（倍率 0.5×–2×）",
+  proB8:"高画質動画書き出し（透かしなし）；透かし付き標準画質は無料",
+  recordQualitySd:"標準画質（無料 · 透かしあり）",
+  recordQualityHd:"高画質（Pro · 透かしなし）",
+  recordNeedPro:"高画質と透かし除去は Pro 機能です。標準画質（透かしあり）で書き出します。",
+  recordProOnly:"サーバー側の Pro 状態が唯一の基準です。ローカルプレビューでは高画質を解除できません。",
   playPause:"再生/一時停止",
   reset:"リセット",
   speed:"速度",
@@ -2632,6 +2786,26 @@ const I18N = {
   importFailEmpty:"파일에서 가져올 텍스트가 없습니다",
   scriptQuota:"{n}/{max}개 · 무료 플랜 (Pro 무제한)",
   scriptLimitToast:"무료 플랜은 최대 {max}개까지 저장할 수 있습니다. 기존 대본은 모두 그대로 보관되며, 하나를 삭제하면 다시 추가할 수 있습니다. Pro는 무제한입니다.",
+  timedReadTitle:"전체 원고를 N분 안에 읽기 (Pro)",
+  timedReadEntry:"목표 시간 설정",
+  timedReadHint:"0.5×–2× 범위에서 전체 배율을 자동으로 계산합니다. 음성 추적 중에는 적용되지 않습니다.",
+  timedStatsTitle:"현재 원고 추정치",
+  timedMinutesLabel:"목표 분",
+  timedApply:"목표 시간으로 재생",
+  timedOff:"이 모드 끄기",
+  timedNeedPro:"「N분 안에 읽기」는 Pro 기능입니다. 수동 속도, 보통 속도 눈금, 원터치 복원은 계속 무료입니다.",
+  timedOutOfRange:"목표 시간이 지원 범위를 벗어났습니다(0.5×–2×만 가능). 다른 분을 선택하세요.",
+  timedActive:"사용 중: 목표 {n}분 · {x}×",
+  timedCountRule:"계산 기준: CJK 한자/일본어 가나/한국어 음절은 1자, 라틴 문자는 1문자로 세며 숫자와 문장부호는 세지 않습니다. 기준 속도는 중국어 250자/분, 라틴 문자 600자/분입니다. 전체 시간 = CJK/250 + 라틴/600.",
+  timedSrtNote:"SRT 시간 코드는 현재 읽기 속도로 추정합니다. 보통 속도에서는 동일한 글자 수 모델을 사용합니다.",
+  normalSpeed:"보통 속도(1×)",
+  normalSpeedReset:"보통 속도로 복원(1×)",
+  proB7:"전체 원고를 N분 안에 읽기(배율 0.5×–2×)",
+  proB8:"고화질 동영상 내보내기(워터마크 없음); 워터마크가 있는 표준 화질은 무료",
+  recordQualitySd:"표준 화질(무료 · 워터마크 있음)",
+  recordQualityHd:"고화질(Pro · 워터마크 없음)",
+  recordNeedPro:"고화질과 워터마크 제거는 Pro 혜택입니다. 워터마크가 있는 표준 화질로 내보냅니다.",
+  recordProOnly:"서버의 Pro 상태만이 유일한 기준입니다. 로컬 미리보기로 고화질을 해제할 수 없습니다.",
   playPause:"재생/일시정지",
   reset:"초기화",
   speed:"속도",
@@ -2922,6 +3096,26 @@ const I18N = {
   importFailEmpty:"В файле нет текста для импорта",
   scriptQuota:"{n}/{max} · бесплатный план (Pro: без лимита)",
   scriptLimitToast:"Бесплатный план хранит до {max} сценариев. Все ваши текущие сценарии сохранены — удалите один, чтобы добавить новый, или перейдите на Pro без ограничений.",
+  timedReadTitle:"Прочитать весь текст за N минут (Pro)",
+  timedReadEntry:"Задать целевое время",
+  timedReadHint:"Автоматически рассчитывает общий множитель в диапазоне 0,5×–2×; не действует при голосовом слежении.",
+  timedStatsTitle:"Оценка текущего сценария",
+  timedMinutesLabel:"Целевые минуты",
+  timedApply:"Воспроизвести за заданное время",
+  timedOff:"Выключить режим",
+  timedNeedPro:"«Прочитать за N минут» — функция Pro; ручная скорость,метка нормальной скорости и сброс в один тап остаются бесплатными.",
+  timedOutOfRange:"Целевое время вне поддерживаемого диапазона (только 0,5×–2×). Выберите другое число минут.",
+  timedActive:"Включено: цель {n} мин · {x}×",
+  timedCountRule:"Правила счёта: иероглифы CJK / японская кана / корейские слоги считаются за 1 знак, латинские буквы — за 1 символ; цифры и знаки препинания не учитываются. База: китайский 250 знаков/мин, латиница 600 символов/мин. Общее время = CJK/250 + латиница/600.",
+  timedSrtNote:"Таймкоды SRT оцениваются по текущей скорости чтения; при нормальной скорости используется та же модель текста.",
+  normalSpeed:"Нормальная скорость (1×)",
+  normalSpeedReset:"Вернуть нормальную скорость (1×)",
+  proB7:"Прочитать весь текст за N минут (множитель 0,5×–2×)",
+  proB8:"HD-видео без водяного знака; SD со знаком остаётся бесплатным",
+  recordQualitySd:"SD (бесплатно · с водяным знаком)",
+  recordQualityHd:"HD (Pro · без водяного знака)",
+  recordNeedPro:"HD и удаление водяного знака — функции Pro; экспорт выполняется в SD со знаком.",
+  recordProOnly:"Единственный источник истины — серверный статус Pro; локальный предпросмотр не открывает HD.",
   playPause:"Пуск / Пауза",
   reset:"Сброс",
   speed:"Скорость",
@@ -3346,6 +3540,8 @@ const defaultState = {
   speedPx: 90,
   speedCpm: 220,
   speedUnit: 'px', // 'px' | 'cpm'
+  speedAutoNormal: true, // 未手动调速时跟随「正常语速」基准（字体/行宽/文本变化后自动重算）
+  timedPace: { enabled: false, minutes: 0, multiplier: 1 }, // 独立 Pro 模块：整篇 N 分钟读完
   referralCode: '',
   botUser: '',
   displayName: '', // 完成卡上显示的名字（★必填；保存/分享卡时校验，仅存本机）
@@ -4233,6 +4429,7 @@ function selectScript(id){
   // 表现为「提词区内容已切换、设置页激活态没跟上」。三处（数据/提词区/列表）一次同步。
   renderScriptList();
   loadActiveIntoEditor();
+  refreshAutoNormal();
   maybeSync();
 }
 
@@ -4487,6 +4684,15 @@ function loadState(){
   if (!state.activeScriptId || !state.scripts.some(function (x) { return x.id === state.activeScriptId; })) {
     state.activeScriptId = state.scripts[0].id;
   }
+  // 老版本没有这两个字段；undefined 不能被当成「用户手动调速过」
+  if (typeof state.speedAutoNormal !== 'boolean') state.speedAutoNormal = true;
+  const tp = state.timedPace;
+  if (!tp || typeof tp !== 'object') state.timedPace = { enabled: false, minutes: 0, multiplier: 1 };
+  else state.timedPace = {
+    enabled: tp.enabled === true,
+    minutes: Number(tp.minutes) || 0,
+    multiplier: Number(tp.multiplier) > 0 ? Number(tp.multiplier) : 1,
+  };
   ensureLocalId(); // 本机 ID：老用户升级也自动补发一次
 }
 
@@ -5156,22 +5362,133 @@ const VOICE_SILENCE_MS = 1200;  // 静音超过该值即暂停滚动（"停顿�
 const VOICE_MIN_PX = 5, VOICE_MAX_PX = 400; // 与 speech-follow.js 一致的边界
 
 
-let _mcanvas = null, _mctx = null;
+let _mcanvas = null, _mctx = null, _noCanvasEnv = null;
+/** jsdom 的 getContext 会向 virtualConsole 打 "Not implemented"，被门禁脚本计为运行时错误。
+    判据不能只看 navigator.userAgent —— verify-ios-editor.mjs 会把 UA 改成 iPhone 来测 iOS 分支，
+    UA 里的 jsdom 字样被抹掉，导致短路失效。改用 Node 运行时特征（真机浏览器没有 process.versions.node）
+    作为主判据，并缓存一次，避免每次测量都探测。 */
+function _isCanvaslessEnv(){
+  if (_noCanvasEnv !== null) return _noCanvasEnv;
+  _noCanvasEnv = !!(typeof process !== 'undefined' && process.versions && process.versions.node) ||
+    (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || ''));
+  return _noCanvasEnv;
+}
+function measuringCtx(){
+  if (_mctx) return _mctx;
+  if (_isCanvaslessEnv()) return null;
+  try {
+    if (!_mcanvas){ _mcanvas = document.createElement('canvas'); _mctx = _mcanvas.getContext('2d'); }
+    return _mctx || null;
+  } catch (e) { return null; }
+}
 function measureCharWidth(fs){
-  if (!_mcanvas){ _mcanvas = document.createElement('canvas'); _mctx = _mcanvas.getContext('2d'); }
+  const ctx = measuringCtx();
+  if (!ctx) return Math.max(1, (Number(fs) || 44) * 0.55);
   const fam = getComputedStyle(scrollText).fontFamily;
-  _mctx.font = fs + 'px ' + fam;
+  ctx.font = fs + 'px ' + fam;
   const s = '中测abc字DEFghij';
-  const w = _mctx.measureText(s).width;
+  const w = ctx.measureText(s).width;
   return w / s.length;
+}
+/* ===== 九十六轮：整篇时长模型 + 正常语速基准（免费基础能力）=====
+   文本量口径（与五语 timedCountRule 完全一致）：
+   - CJK 汉字 / 日文假名 / 韩文音节 → 1 个「字」；
+   - 拉丁字母（含带重音字符）→ 1 个「字符」；
+   - 数字、标点、空白 → 不计入（它们不占朗读时长）。
+   基准：中文 250 字/分，拉丁 600 字符/分；整篇分钟数 = CJK/250 + 拉丁/600。 */
+const PACE_CJK_PER_MIN = 250;
+const PACE_LATIN_PER_MIN = 600;
+const PACE_MIN_MUL = 0.5, PACE_MAX_MUL = 2;
+
+function countReadUnits(text){
+  const src = String(text == null ? '' : text);
+  let cjk = 0, latin = 0;
+  for (const ch of src){
+    const cp = ch.codePointAt(0);
+    // CJK 基本区/扩展区 + 日文假名 + 韩文音节 + 全角汉字标点区之外的表意文字
+    if ((cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3400 && cp <= 0x4DBF) ||
+        (cp >= 0x20000 && cp <= 0x2FA1F) || (cp >= 0x3040 && cp <= 0x30FF) ||
+        (cp >= 0xAC00 && cp <= 0xD7AF) || (cp >= 0xF900 && cp <= 0xFAFF)) cjk++;
+    // 拉丁字母（基本拉丁 + Latin-1 补充 + Latin Extended-A/B），数字与标点不计
+    else if ((cp >= 0x41 && cp <= 0x5A) || (cp >= 0x61 && cp <= 0x7A) ||
+             (cp >= 0xC0 && cp <= 0x24F) || (cp >= 0x1E00 && cp <= 0x1EFF)) latin++;
+  }
+  return { cjk, latin, total: cjk + latin };
+}
+function readDurationMinutes(text){
+  const c = countReadUnits(text);
+  return c.cjk / PACE_CJK_PER_MIN + c.latin / PACE_LATIN_PER_MIN;
+}
+/** N 分钟读完的反算倍率；超出 0.5×–2× 时 clamp 并把 clamped 标记给调用方提示。 */
+function paceForTargetMinutes(text, minutes){
+  const base = readDurationMinutes(text);
+  const target = Number(minutes);
+  if (!(base > 0) || !(target > 0) || !Number.isFinite(target)) {
+    return { ok: false, baseMinutes: base, multiplier: 1, clamped: false };
+  }
+  const raw = base / target;
+  const multiplier = Math.min(PACE_MAX_MUL, Math.max(PACE_MIN_MUL, raw));
+  return { ok: true, baseMinutes: base, multiplier, clamped: Math.abs(raw - multiplier) > 1e-9, raw };
+}
+/** 逐字宽测量：CJK 按全角、拉丁按实际字形，避免 90px/s 那种与排版无关的硬编码默认。 */
+function paceGlyphWidths(){
+  let cwCjk = (Number(state.fontSize) || 44);
+  let cwLatin = cwCjk * 0.55;
+  try {
+    const ctx = measuringCtx();
+    if (!ctx) return { cjk: cwCjk, latin: cwLatin };
+    const fam = getComputedStyle(scrollText).fontFamily;
+    ctx.font = state.fontSize + 'px ' + fam;
+    const c = ctx.measureText('中文字测试').width / 5;
+    const l = ctx.measureText('abcdefghijklmnopqrstuvwxyz').width / 26;
+    if (c > 0) cwCjk = c;
+    if (l > 0) cwLatin = l;
+  } catch (e) { /* canvas 不可用：按字号兜底 */ }
+  return { cjk: cwCjk, latin: cwLatin };
+}
+/** 正常语速（1×）对应的 px/s：按当前讲稿的字数结构与字号/行宽换算。 */
+function normalPxPerSec(){
+  const c = countReadUnits(getActiveContent());
+  const widths = paceGlyphWidths();
+  const units = c.total > 0 ? c.total : PACE_CJK_PER_MIN;
+  const cjk = c.total > 0 ? c.cjk : PACE_CJK_PER_MIN;
+  const latin = c.total > 0 ? c.latin : 0;
+  const pxPerUnit = (cjk * widths.cjk + latin * widths.latin) / units;
+  const charsPerSec = units / (60 * (cjk / PACE_CJK_PER_MIN + latin / PACE_LATIN_PER_MIN));
+  const v = pxPerUnit * charsPerSec;
+  return Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 90;
+}
+/** 语音跟随不叠加 N 分钟模块；遥控倍率是独立的外部乘数。 */
+function timedPaceMultiplier(){
+  if (voiceFollowing) return 1;
+  const tp = state.timedPace;
+  if (!tp || !tp.enabled) return 1;
+  const m = Number(tp.multiplier);
+  return Number.isFinite(m) && m > 0 ? m : 1;
+}
+function applyNormalSpeed(){
+  const v = normalPxPerSec();
+  if (state.speedUnit === 'px') state.speedPx = v;
+  else state.speedCpm = Math.round(v / Math.max(0.1, paceGlyphWidths().latin) * 60 * 100) / 100;
+  state.speedAutoNormal = true;
+  if (typeof renderSpeedUI === 'function') renderSpeedUI();
+  if (typeof renderTimedUI === 'function') renderTimedUI();
+  if (typeof saveState === 'function') saveState();
+  return v;
+}
+/** 讲稿/字号变化后：自动态重算正常语速，手动态只刷新估算显示（绝不覆盖用户选择）。 */
+function refreshAutoNormal(){
+  if (state.speedAutoNormal) applyNormalSpeed();
+  else { renderSpeedUI(); renderTimedUI(); }
 }
 function pxPerSec(){
   if (voiceFollowing && Number.isFinite(voiceScrollPx) && voiceScrollPx > 0){
     return voiceScrollPx * remoteSpeedMul; // 语音主导速度；遥控倍率仍可叠加
   }
-  if (state.speedUnit === 'px') return state.speedPx * remoteSpeedMul;
-  const cw = measureCharWidth(state.fontSize);
-  return (state.speedCpm / 60) * cw * remoteSpeedMul;
+  const base = state.speedUnit === 'px'
+    ? state.speedPx
+    : (state.speedCpm / 60) * measureCharWidth(state.fontSize);
+  return base * remoteSpeedMul * timedPaceMultiplier();
 }
 /* ---------- 阅读位置：播放 / 暂停 / 滚动 / 点击定位共用同一个 offset ----------
    - 播放中：#app.playing 关掉原生滚动条，用 transform 平滑上移（offset 递增）。
@@ -7969,33 +8286,64 @@ function renderReadCharsBadge(){
 /* ---------- 速度 UI 同步 ---------- */
 function renderSpeedUI(){
   const isPx = state.speedUnit === 'px';
-  // 下限从 20 降到 5：实测 20px/s ≈ 140 字/分，对逐字跟读仍偏快；
-  // 5px/s ≈ 35 字/分，足以匹配仔细跟读节奏。CPM 同比例下调。
+  /* ★ 九十一轮：pxPerSec() 会把 remoteSpeedMul 乘进真实滚动速度，
+     条与文字都显示「有效速度」，两端一眼对齐。
+     ★ 九十六轮：叠加「正常语速」刻度与倍率。强制约束：
+       - 滑块仍是绝对范围 5–400 px/s（20–600 CPM）——这是免费基础调速能力，
+         不能因为加了 Pro 的 N 分钟模块就收窄，否则逐字跟读 5px/s 的老用例与真实需求都会被破坏。
+       - 「正常语速」= 1×，只是条上的一条刻度线 + 文案里的当前倍率（base/normal），
+         0.5×–2× 是推荐区间显示，不是滑块的硬边界。 */
   const min = isPx ? 5 : 20;
   const max = isPx ? 400 : 600;
-  const base = isPx ? state.speedPx : state.speedCpm;
-  /* ★ 九十一轮：pxPerSec() 会把 remoteSpeedMul 乘进真实滚动速度，
-     但旧版速度条只画基准值 → 控制端调慢后光标变慢、播放端条却没动（真机截图）。
-     现在条与文字都显示「有效速度」，并把倍率后缀写出来，两端一眼对齐。 */
   const mul = (Number.isFinite(remoteSpeedMul) && remoteSpeedMul > 0) ? remoteSpeedMul : 1;
-  const eff = base * mul;
-  /* step=any：倍率非整数时 min/max 会带小数，默认 step=1 会把 value 量化成 50.5，
-     导致条与文字对不上。 */
+  const timed = timedPaceMultiplier();
+  const base = isPx ? state.speedPx : state.speedCpm;
+  const eff = base * mul;                 // 滑块表示有效 px/CPM；timed 倍率只显示在文案上
+  const normal = normalPxPerSec();
+  const normOnBar = isPx ? normal : (normal / Math.max(0.1, measureCharWidth(state.fontSize))) * 60;
+  const ratio = base / Math.max(1e-6, normOnBar);
+  const unitLabel = isPx ? t('unitPx') : t('unitCpm');
+  const effectivePx = (isPx ? base : (base / 60) * measureCharWidth(state.fontSize)) * mul * timed;
+  const suffix = mul === 1 ? '' : ' · 遥控 ' + (Math.round(mul * 100) / 100) + '×';
+  const label = (Math.round(ratio * 100) / 100) + '× · ' + Math.round(effectivePx) + unitLabel + suffix;
   speedBar.step = 'any'; speedBar.min = min * mul; speedBar.max = max * mul; speedBar.value = eff;
   setSpeed.step = 'any'; setSpeed.min = min * mul; setSpeed.max = max * mul; setSpeed.value = eff;
-  const unitLabel = isPx ? t('unitPx') : t('unitCpm');
-  const suffix = mul === 1 ? '' : ' · ' + (Math.round(mul * 100) / 100) + '×';
-  const shown = Math.round(eff);
-  speedBarLabel.textContent = shown + unitLabel + suffix;
-  setSpeedLabel.textContent = shown + unitLabel + suffix;
+  speedBarLabel.textContent = label;
+  setSpeedLabel.textContent = label;
+  const tick = document.getElementById('speedNormalTick');
+  if (tick){
+    const pos = Math.max(0, Math.min(100, ((normOnBar * mul - min * mul) / Math.max(1e-6, (max - min) * mul)) * 100));
+    tick.style.left = pos + '%';
+    tick.setAttribute('data-label', t('normalSpeed').replace(/（1×）/g, '1×'));
+  }
+  const nv = document.getElementById('normalSpeedValue');
+  if (nv) nv.textContent = t('normalSpeed') + ' · ' + Math.round(normal) + t('unitPx');
 }
 function setSpeedVal(v){
   /* 条上的数值现在是「有效速度」；倍率生效时反算回基准值再存，避免双重乘算。 */
   const mul = (Number.isFinite(remoteSpeedMul) && remoteSpeedMul > 0) ? remoteSpeedMul : 1;
   const base = v / mul;
   if (state.speedUnit === 'px') state.speedPx = base; else state.speedCpm = base;
+  state.speedAutoNormal = false; // 手动调速：不再随文本/字号变化自动重算
   renderSpeedUI();
   saveState();
+}
+/* N 分钟模块 UI：免费态只显示入口与提示，Pro 态才展示目标分钟与反算结果。 */
+function renderTimedUI(){
+  const tp = state.timedPace || { enabled: false, minutes: 0, multiplier: 1 };
+  const c = countReadUnits(getActiveContent());
+  const base = readDurationMinutes(getActiveContent());
+  const stats = document.getElementById('timedStats');
+  if (stats) stats.textContent = c.cjk + ' 字 / ' + c.latin + ' 字符 · ' +
+    (Math.round(base * 100) / 100) + ' 分钟（1×）';
+  const summary = document.getElementById('timedReadSummary');
+  if (summary) summary.textContent = tp.enabled
+    ? fmt(t('timedActive'), { n: tp.minutes, x: Math.round(tp.multiplier * 100) / 100 })
+    : (Math.round(base * 100) / 100) + ' 分钟（1×）';
+  const need = document.getElementById('timedNeed');
+  if (need) need.textContent = isPro() ? '' : t('timedNeedPro');
+  const applyBtn = document.getElementById('btnTimedApply');
+  if (applyBtn) applyBtn.disabled = !isPro();
 }
 
 /* ---------- 结果卡（Canvas） ---------- */
@@ -8022,6 +8370,16 @@ function isPro(){ return state.isPro === true; }
 function cardExportOptions(){
   const pro = isPro();
   return { scale: pro ? 2 : 1, noWatermark: pro, hiRes: pro };
+}
+
+/* 九十六轮：视频导出质量档位（宪法 §2「去水印高清」Pro 权益落地）。
+   免费 = 标清带水印；Pro = 高清去水印。与 cardExportOptions 同源：isPro() 由服务端 checkProStatus
+   回写，是唯一真相；前端本地预览不能绕过。纯函数便于 jsdom/E2E 断言两档参数。 */
+function recordingQualityOptions(){
+  const pro = isPro();
+  return pro
+    ? { tier: 'hd', width: 1080, height: 1920, bitrate: 4000000, fps: 30, watermark: false, hiRes: true }
+    : { tier: 'sd', width: 720, height: 1280, bitrate: 2000000, fps: 30, watermark: true, hiRes: false };
 }
 
 /* ---------- 字幕 / 文本导出（Pro 权益 #4） ---------- */
@@ -8482,11 +8840,13 @@ function renderProState(){
       cta.textContent = t('proCta');
     }
   }
+  if (typeof renderTimedUI === 'function') renderTimedUI();
 }
 // 生产环境：用 Telegram initData 向后端查询真实 Pro 状态（以服务端为准）。
+// 返回 {ok, pro}：ok=false 表示没拿到权威结果，调用方（如录制模块）必须按非 Pro 处理。
 async function checkProStatus(){
-  if (!CONFIG.API_BASE) { renderProState(); return; } // 本地/未配置后端：以本地 state.isPro 为准（开发预览用）
-  if (!(window.Telegram && Telegram.WebApp && Telegram.WebApp.initData)) { renderProState(); return; }
+  if (!CONFIG.API_BASE) { renderProState(); return { ok: true, pro: isPro(), local: true }; } // 本地/未配置后端：以本地 state.isPro 为准（开发预览用）
+  if (!(window.Telegram && Telegram.WebApp && Telegram.WebApp.initData)) { renderProState(); return { ok: false, pro: null }; }
   try {
     const r = await fetch(apiUrl('/payments/pro-status') + '?initData=' + encodeURIComponent(Telegram.WebApp.initData));
     const j = await r.json();
@@ -8497,7 +8857,8 @@ async function checkProStatus(){
     if (state.isPro !== pro) { state.isPro = pro; saveState(); }
     renderProState();
     if (typeof renderSyncStatus === 'function') renderSyncStatus(); // 付费态变化后刷新云同步按钮三态
-  } catch(e){ renderProState(); }
+    return { ok: true, pro };
+  } catch(e){ renderProState(); return { ok: false, pro: null }; }
 }
 
 /* ---------- Stars 官方收银台（Pro 订阅下单） ---------- */
@@ -8850,10 +9211,52 @@ btnCloseCard.addEventListener('click', function(){ cardOverlay.classList.add('hi
 })();
 speedBar.addEventListener('input', function(e){ setSpeedVal(+e.target.value); });
 setSpeed.addEventListener('input', function(e){ setSpeedVal(+e.target.value); });
+const btnSpeedNormal = document.getElementById('btnSpeedNormal');
+if (btnSpeedNormal) btnSpeedNormal.addEventListener('click', function(){
+  applyNormalSpeed();
+  toast(t('normalSpeed') + ' ' + Math.round(normalPxPerSec()) + t('unitPx'));
+});
 btnSpeedUnit.addEventListener('click', function(){
   state.speedUnit = state.speedUnit === 'px' ? 'cpm' : 'px';
   renderSpeedUI(); saveState();
 });
+
+/* ---------- 九十六轮：N 分钟读完（独立 Pro 模块，语音跟随不叠加）---------- */
+function openTimedSheet(){
+  const sheet = document.getElementById('timedSheet');
+  if (!sheet) return;
+  if (!isPro()){ openProSheetSafe(); return; } // 免费态绝不静默失效：走既有 Pro 升级弹窗
+  const inp = document.getElementById('timedMinutes');
+  if (inp && state.timedPace && state.timedPace.minutes > 0) inp.value = state.timedPace.minutes;
+  renderTimedUI();
+  sheet.classList.remove('hidden');
+}
+function applyTimedPace(){
+  if (!isPro()){ openProSheetSafe(); return; }
+  const inp = document.getElementById('timedMinutes');
+  const minutes = inp ? Number(inp.value) : 0;
+  const content = getActiveContent();
+  const r = paceForTargetMinutes(content, minutes);
+  if (!r.ok){ toast(t('timedOutOfRange')); return; }
+  if (r.clamped){ toast(t('timedOutOfRange')); return; } // 只锁增强模式：拒绝超出 0.5×–2× 的目标
+  state.timedPace = { enabled: true, minutes: minutes, multiplier: r.multiplier };
+  saveState(); renderTimedUI(); renderSpeedUI();
+  if (typeof toast === 'function') toast(fmt(t('timedActive'), { n: minutes, x: Math.round(r.multiplier * 100) / 100 }));
+}
+function disableTimedPace(){
+  state.timedPace = { enabled: false, minutes: 0, multiplier: 1 };
+  saveState(); renderTimedUI(); renderSpeedUI();
+}
+const btnTimedRead = document.getElementById('btnTimedRead');
+if (btnTimedRead) btnTimedRead.addEventListener('click', openTimedSheet);
+const btnCloseTimed = document.getElementById('btnCloseTimed');
+if (btnCloseTimed) btnCloseTimed.addEventListener('click', function(){
+  document.getElementById('timedSheet').classList.add('hidden');
+});
+const btnTimedApply = document.getElementById('btnTimedApply');
+if (btnTimedApply) btnTimedApply.addEventListener('click', applyTimedPace);
+const btnTimedOff = document.getElementById('btnTimedOff');
+if (btnTimedOff) btnTimedOff.addEventListener('click', disableTimedPace);
 
 /* 持续记录 textarea 光标：用户写字时焦点在 textarea，点导入按钮后焦点会转移，
    到 mousedown 阶段可能已抓不到 activeElement。input/keyup/click/select 都刷一次，
@@ -8871,6 +9274,7 @@ setScript.addEventListener('input', function(e){
   if (!playing) viewport.scrollTop = offset;
   applyPrompterStyle();
   if (typeof renderReadCharsBadge === 'function') renderReadCharsBadge();
+  refreshAutoNormal();
   debounceSave();
   maybeSyncDebounced();
 });
@@ -8896,7 +9300,7 @@ function changeFontSize(px){
   if (setFontSize) setFontSize.value = String(v);
   if (setFontSizeLabel) setFontSizeLabel.textContent = v + 'px';
   readTokensDirty = true;              // 字号变了，逐词高亮的每个词屏幕坐标要重算
-  applyPrompterStyle(); saveState();
+  applyPrompterStyle(); refreshAutoNormal(); saveState();
   // 字号变了，暂停态那个"起点指示"的坐标也失效：重画（播放态同理）
   if (playing) updateReadMark(true); else hideReadMark();
 }
@@ -9576,6 +9980,9 @@ function init(){
 
   // P7：多语言 + 关于/举报入口
   applyI18n();
+  // 九十六轮：免费基础能力——首次/自动态以「正常语速」为默认，不再沿用 90px/s 硬编码
+  if (state.speedAutoNormal) applyNormalSpeed();
+  renderTimedUI();
   // 多讲稿：渲染讲稿库列表 + 云同步状态
   renderScriptList();
   renderSyncStatus();
@@ -9740,6 +10147,7 @@ function init(){
     // 改字后词元坐标全部失效：暂停态那个"起点指示"黄块会错位，先收起；
     // 再次播放或重新点击定位时会画到正确位置。
     if (typeof renderReadCharsBadge === 'function') renderReadCharsBadge();
+    if (typeof refreshAutoNormal === 'function') refreshAutoNormal();
     if (!playing) hideReadMark();
     debounceSave(); maybeSyncDebounced();
   }
@@ -10125,10 +10533,20 @@ init();
    唯一与主文件的耦合点。feature flag=false 时不注入任何脚本、不注册任何事件，
    主页面表现与基线完全一致。打开 flag 后也仅按需加载 modules/recording/recording.js；
    模块自身再做能力检测，失败则静默退出。卸载：删掉 modules/recording/ 并恢复本 flag 为 false，
-   主程序无需任何其他改动。本模块为全免费 spike，不含任何 Pro/收费入口。 */
+   主程序无需任何其他改动。
+   九十六轮：标清带水印保持免费；高清+去水印是宪法 §2 已承诺的 Pro 权益（非新增付费墙）。
+   门禁以 checkProStatus() 回写的服务端状态为唯一真相，前端本地预览不能绕过。 */
 (function mountRecordingSpike(){
   const RECORDING_ENABLED = false;
   if (!RECORDING_ENABLED) return;
+  // 只注入只读查询函数，不把 isPro/state 暴露给模块；模块仍完全隔离于阅读引擎。
+  // 若 checkProStatus 尚未回写，isPro() 默认为本地缓存值，刷新后服务端为准。
+  try {
+    window.__SD_RECORDING_GATE__ = {
+      quality: function(){ return recordingQualityOptions(); },
+      isPro: function(){ return isPro(); }
+    };
+  } catch (e) {}
   try {
     const s = document.createElement('script');
     s.src = new URL('modules/recording/recording.js', document.baseURI).href;

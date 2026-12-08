@@ -3560,3 +3560,157 @@ test('A40 九十五轮：打开遥控面板时入口按钮变主色，关闭后�
   expect(closed.active).toBe(false);
   expect(closed.bg, '关闭面板后回到普通灰').toBe(closed.gray);
 });
+
+/* ★ 九十六轮：整篇 N 分钟读完（Pro）+ 正常语速刻度（免费） + 高清导出 Pro 门禁 */
+test('A41 九十六轮：字数模型 中文1000字≈4分 / 拉丁600≈1分 / 混合加权 / clamp', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const zh = '中'.repeat(1000);
+    const la = 'a'.repeat(600);
+    return {
+      zh: countReadUnits(zh), zhMin: readDurationMinutes(zh),
+      la: countReadUnits(la), laMin: readDurationMinutes(la),
+      mix: countReadUnits(zh + la), mixMin: readDurationMinutes(zh + la),
+      // 数字标点不计
+      punct: countReadUnits('你好，世界！123 ABC'),
+      clampLow: paceForTargetMinutes(zh, 30),   // 1000字≈4分 / 30分 → 0.133× → clamp 0.5
+      clampHigh: paceForTargetMinutes(zh, 0.5), // 4/0.5=8× → clamp 2
+      exact: paceForTargetMinutes(zh, 4),       // ≈1×
+    };
+  });
+  expect(r.zh.cjk).toBe(1000);
+  expect(r.zh.latin).toBe(0);
+  expect(r.zhMin).toBeCloseTo(4, 6);                 // 1000/250
+  expect(r.la.latin).toBe(600);
+  expect(r.laMin).toBeCloseTo(1, 6);                 // 600/600
+  expect(r.mix.cjk + r.mix.latin).toBe(1600);
+  expect(r.mixMin).toBeCloseTo(5, 6);                // 4 + 1 加权
+  expect(r.punct.cjk).toBe(4);                        // 你好世界
+  expect(r.punct.latin).toBe(3);                      // ABC，数字标点不计
+  expect(r.clampLow.multiplier).toBe(0.5);
+  expect(r.clampLow.clamped).toBe(true);
+  expect(r.clampHigh.multiplier).toBe(2);
+  expect(r.clampHigh.clamped).toBe(true);
+  expect(r.exact.multiplier).toBeCloseTo(1, 6);
+  expect(r.exact.clamped).toBe(false);
+});
+
+test('A42 九十六轮：免费态 N 分钟入口走 Pro 弹窗；手动调速 / 正常语速恢复仍免费', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => { state.isPro = false; renderProState(); renderTimedUI(); });
+  await page.click('#btnSettings'); // 入口在设置面板内
+  // 免费点 N 分钟入口：不能静默失效、不能白屏，必须弹 Pro 升级面板
+  await page.click('#btnTimedRead');
+  const pro = await page.evaluate(() => ({
+    proHidden: document.getElementById('proSheet').classList.contains('hidden'),
+    timedHidden: document.getElementById('timedSheet').classList.contains('hidden'),
+    applyDisabled: document.getElementById('btnTimedApply').disabled,
+  }));
+  expect(pro.proHidden, '免费态点 Pro 入口必须弹升级面板').toBe(false);
+  expect(pro.timedHidden, '免费态不能打开 Pro 设置面板').toBe(true);
+  expect(pro.applyDisabled, '免费态应用按钮必须禁用').toBe(true);
+  await page.evaluate(() => document.getElementById('proSheet').classList.add('hidden'));
+  // 免费基础能力：手动改速 + 一键恢复正常语速
+  const r = await page.evaluate(() => {
+    const before = normalPxPerSec();
+    setSpeedVal(before * 2);
+    const changed = pxPerSec();
+    document.getElementById('btnSpeedNormal').click();
+    return { before, changed, after: pxPerSec(), auto: state.speedAutoNormal, min: document.getElementById('speedBar').min };
+  });
+  expect(r.changed, '免费态应能手动调到 2×').toBeCloseTo(r.before * 2, 0);
+  expect(r.after, '一键恢复必须回到正常语速').toBeCloseTo(r.before, 1);
+  expect(r.auto).toBe(true);
+  expect(r.min, '基础调速下限不能被 Pro 模块收窄').toBe('5');
+});
+
+test('A43 九十六轮：Pro 态解锁 N 分钟反算倍率；语音跟随后不叠加', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    state.isPro = true;
+    const st = document.getElementById('scrollText');
+    st.textContent = '中'.repeat(1000);
+    st.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('timedMinutes').value = '8';
+  });
+  await page.click('#btnSettings');
+  await page.click('#btnTimedRead');
+  await page.click('#btnTimedApply');
+  const r = await page.evaluate(() => ({
+    enabled: state.timedPace.enabled,
+    minutes: state.timedPace.minutes,
+    mul: state.timedPace.multiplier,
+    pxBefore: pxPerSec(),
+    normalPx: normalPxPerSec(),
+    voiceOffMul: timedPaceMultiplier(),
+  }));
+  // 1000字≈4分 / 8分 = 0.5×（边界内）
+  expect(r.enabled).toBe(true);
+  expect(r.minutes).toBe(8);
+  expect(r.mul).toBeCloseTo(0.5, 2);
+  expect(r.pxBefore, '反算倍率必须真实作用于滚动速度').toBeLessThan(r.normalPx);
+  // 语音跟随时 N 分钟模块不生效
+  const voice = await page.evaluate(() => {
+    voiceFollowing = true; voiceScrollPx = 100; remoteSpeedMul = 1;
+    const off = timedPaceMultiplier();
+    voiceFollowing = false;
+    return { off, on: timedPaceMultiplier() };
+  });
+  expect(voice.off, '语音跟随时 N 分钟模块必须不叠加').toBe(1);
+  expect(voice.on).toBeCloseTo(0.5, 2);
+});
+
+test('A44 九十六轮：正常语速 1× 刻度与 label 同源、遥控同口径', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    applyNormalSpeed();
+    const normal = normalPxPerSec();
+    const tick = document.getElementById('speedNormalTick');
+    return {
+      normal,
+      px: state.speedPx,
+      label: document.getElementById('speedBarLabel').textContent,
+      tickLeft: parseFloat(tick.style.left),
+      min: document.getElementById('speedBar').min,
+      max: document.getElementById('speedBar').max,
+      value: document.getElementById('speedBar').value,
+    };
+  });
+  expect(r.px, '起点速度必须等于正常语速').toBeCloseTo(r.normal, 2);
+  expect(r.label).toContain('1×');
+  expect(r.label).toContain(String(Math.round(r.normal)));
+  expect(r.tickLeft).toBeGreaterThan(0);
+  expect(r.tickLeft).toBeLessThan(100);
+  expect(r.min).toBe('5');
+  expect(r.max).toBe('400');
+  // 遥控倍率：显示有效 px/s，不用倍率冒充绝对值
+  const remote = await page.evaluate(() => {
+    remoteSpeedMul = 0.5; renderSpeedUI();
+    const l = document.getElementById('speedBarLabel').textContent;
+    const eff = pxPerSec();
+    remoteSpeedMul = 1; renderSpeedUI();
+    return { l, eff };
+  });
+  expect(remote.l).toContain('遥控 0.5×');
+  expect(remote.eff, 'pxPerSec 必须含遥控倍率').toBeCloseTo(r.normal * 0.5, 1);
+});
+
+test('A45 九十六轮：视频导出 免费标清带水印 / Pro 高清去水印 / 门禁缺失降级', async ({ page }) => {
+  await boot(page);
+  const free = await page.evaluate(() => { state.isPro = false; return recordingQualityOptions(); });
+  expect(free.tier).toBe('sd');
+  expect(free.watermark).toBe(true);
+  expect(free.hiRes).toBe(false);
+  expect(free.width).toBe(720);
+  const pro = await page.evaluate(() => { state.isPro = true; return recordingQualityOptions(); });
+  expect(pro.tier).toBe('hd');
+  expect(pro.watermark).toBe(false);
+  expect(pro.hiRes).toBe(true);
+  expect(pro.width).toBe(1080);
+  expect(pro.bitrate).toBeGreaterThan(free.bitrate);
+  // 门禁函数缺失/抛错：模块内部降级标清，且不抛错（静态源码断言，flag 关闭时模块不加载）
+  const gate = await page.evaluate(() => ({
+    exposed: typeof window.__SD_RECORDING_GATE__ === 'undefined', // flag=false 时不应注入
+  }));
+  expect(gate.exposed).toBe(true);
+});

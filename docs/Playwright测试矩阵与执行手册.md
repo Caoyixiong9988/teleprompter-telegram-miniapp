@@ -2035,6 +2035,65 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 
 **Play / iOS 线复用点**：① Play / iOS 原生壳里的控制端页面同样应只暴露遥控相关按钮，且与播放端 UI 分开构建；② SRT 交付给 iOS 时同时提供 TXT 或可复制原文，避免依赖系统预览器；③ 控制端设备只要能打开该网页并执行 JS/fetch、能访问 `*.pages.dev` 即可（浏览器、平板、电脑均可；Apple Watch 的 Safari 屏幕与 JS 能力不保证，属不推荐场景），令牌 URL 即凭证，不要转发。
 
+### 8.72 第九十六轮（任务1/2）：整篇 N 分钟读完 Pro 模块 + 正常语速刻度 —— 基础调速不能被增强模块收窄（2026-12-09）
+
+**现象**：新增「N 分钟读完」Pro 反算倍率与「正常语速」默认后，iOS 门禁 4 处失败：label 的 min-width:76px 断言、七语 297 键断言、speedBar.min==='5' 断言、以及画布 getContext 的 "Not implemented" 被计为运行时错误。
+
+**根因**：① 为了让倍率文案变宽，把 label 的 min-width 从 76px 改成 96px，撞上旧布局断言；② 新增 20 键 × 7 语，旧测试硬编码 297；③ 把滑块范围从绝对 5–400px/s 改成 normal*0.5 ~ normal*2，既破坏旧用例又**收窄了免费基础调速能力**（逐字跟读 5px/s 被吃掉）；④ measuringCtx() 用 /jsdom/i.test(navigator.userAgent) 判无 canvas 环境，但 verify-ios-editor.mjs 会把 UA 改成 iPhone 测 iOS 分支，jsdom 字样被抹掉 → 短路失效 → 真调用 jsdom 未实现的 getContext。
+
+**修法**：① label 恢复 min-width:76px（white-space:nowrap + flex:0 0 auto 会自动撑宽，下限不影响显示）；② 所有硬编码 297 的断言改为「七语一致 + ≥297 基线 + 新增键齐全」；③ **滑块保留绝对范围 5–400px/s（20–600 CPM）**，「正常语速」只作为 1× 刻度线 + label 倍率（base/normal）+ 有效 px/s，0.5×–2× 是推荐区间不是硬边界，Pro 的 N 分钟模块只钳制它自己的反算倍率；④ canvas 判据改用 Node 运行时特征 process.versions.node（真机浏览器没有）+ 缓存，不依赖可被测试改写的 UA。
+
+**通用判据**：
+- **给免费基础能力叠加 Pro 增强模式时，先确认增强逻辑没有反向收窄基础区间**：滑块范围、按钮可点性、数值下限都是"基础契约"，改之前先跑旧用例。
+- **倍率与绝对值必须分开展示**：滑块承载绝对值（物理速度），倍率/刻度线是解释性图层；把倍率写进 min/max 会让两端语义错位。
+- **门禁里的键数/数量断言一律改成"一致 + 下限 + 新键齐全"**，否则每次合法增键都要改 4 处测试。
+- **环境探测不能依赖会被测试改写的字符串**：UA 被 iOS 模拟覆盖是常态；用运行时特征（Node 的 process.versions.node）判 canvasless，并缓存结果。
+
+**Play / iOS 线复用点**：① Play/Android 与 iOS 线做「按字数反算时长」时同样要注意：用户已有的手动调速区间是基础能力，不能被任何新模式收窄；② 两线的正常语速基准都应按「字数结构 × 实测字形宽度」换算 px/s，不要硬编码 90px/s；③ iOS 原生线若用 SFSpeechRecognizer，本文的 CJK/拉丁计数模型可直接复用于 SRT 时间轴估算。
+
+### 8.73 第九十六轮（任务3）：退款控制台 Pro 用户清单 / 过滤 / 14 天边界 —— 不改表也能给出运营视图（2026-12-09）
+
+**现象**：/admin 只有最近 20 笔与总笔数/Stars/积分；演练退款时运营无法直接回答"现在谁还是 Pro""这笔 charge 是谁的""13.99 天能不能退"。
+
+**根因**：现有 D1 已有 users_pro/payments_stars/refunds 三张表，但没把它们 join 成运营视图；/admin/refunds 只能全量列出，没有过滤；退款确认弹窗没写清会撤销 Pro 与扣回积分。
+
+**修法**：① D1 store 加 getProUsers()（users_pro LEFT JOIN payments_stars 取购买时间、LEFT JOIN refunds 取退款状态）与 getRecentPaymentsFiltered({userId,chargeId})，**不新增表、不新增定时任务**；② 新增 GET /admin/pro-users（ADMIN_SECRET 门禁），首屏服务端直出 + 退款成功后前端 refreshProUsers() 即时刷新；③ /admin/refunds 支持 userId/chargeId query 过滤，页面加过滤框；④ 确认弹窗明确写"撤销 Pro（/payments/pro-status 降为 false）+ 扣回未使用积分（已消耗不追负）"；⑤ 单测补 13.99 天可退 / 14.01 天需强制 / 正好 14 天可退 / 已退款幂等 409 + 新端点 4 例。
+
+**通用判据**：
+- **退款窗口边界用 age > WINDOW 判过期**：正好等于窗口仍可退；daysLeft 向上取整，13.99 天显示 1 天而不是 0。
+- **运营视图优先 join 现有表**，不要为了一个展示需求新建表或定时任务；退款成功后原订阅行已被删除，"清单里存在"本身就是有效性的强证据。
+- **/admin 所有端点必须同门禁**（requireAdmin），新增端点不能只靠页面隐藏。
+- **铁律不变**：只有 Bot API refundStarPayment 返回 ok:true 才写本地撤销；Pro 按 charge_id 精确撤销，退旧单不误撤新订阅。
+
+**Play / iOS 线复用点**：两线走 StoreKit/Play Billing，退款由平台 webhook 推送而非管理员按钮；但「按 charge/orderId 精确撤销权益」「平台确认才撤权」「14 天窗口的边界算法」可直接复用。
+
+### 8.74 第九十六轮（任务4）：高清视频导出 Pro 门禁 —— 承诺过的权益不是新增付费墙（2026-12-09）
+
+**现象**：录制 spike 顶部纪律写死"全免费、不含任何 Pro 闸门"，但宪法 §2「去水印高清」、§5 落地记录与 payments-core.js 的商品描述早已把高清去水印列为 Pro 权益；用户 2026-12-08 再次确认设为 Pro。
+
+**根因**：早期 spike 为了隔离风险把"全免费"当纪律写进模块注释，与产品宪法及商品描述产生口径冲突；模块硬编码 1080×1920 / 4Mbps 单档，没有质量档位概念。
+
+**修法**：① index.html 加纯函数 recordingQualityOptions()：免费 {tier:sd,720×1280,2Mbps,watermark:true} / Pro {tier:hd,1080×1920,4Mbps,watermark:false}，与 cardExportOptions() 同源 isPro()；② 挂载点注入只读 window.__SD_RECORDING_GATE__（flag=false 时完全不注入），模块仍隔离于阅读引擎；③ recording.js 改纪律说明、currentQuality() 门禁缺失/抛错/非法值一律降级标清、canvas 免费档画水印；④ 七语补 4 个文案键；⑤ E2E A45 断言两档参数与 flag=false 时零注入。
+
+**通用判据**：
+- **「全免费 spike」这类临时纪律在进入商业阶段必须回看宪法**：早期为降风险的声明不能变成产品口径冲突；新增付费点前先查它是否早已被承诺（若已承诺，是"落地"不是"新增付费墙"）。
+- **隔离模块的门禁用"注入只读查询"而不是让模块直接读宿主全局**：既保持零耦合，又能以服务端状态为唯一真相；门禁失败必须降级到免费档，绝不抛错影响主流程。
+- **feature flag 关闭时要断言"连注入都没有"**，不能只断言模块没渲染。
+
+**Play / iOS 线复用点**：Play 线原生录制可直接复用「sd/hd 两档参数 + 水印开关」结构；iOS 线用 PHAsset/AVFoundation 导出时同样应以服务端权益为唯一真相，本地预览不得解锁高清。
+
+### 8.75 第九十六轮（任务5）：悬浮提词本轮去掉 —— 否定式结论也要留痕（2026-12-09）
+
+**现象**：用户 2026-12-08 拍板"今天去掉悬浮功能"。
+
+**根因/决策**：Telegram Mini App 运行在 WebView 内，拿不到系统级悬浮窗权限（SYSTEM_ALERT_WINDOW），也不能后台常驻；Web/H5 伪悬浮一切走就消失，不满足需求；真悬浮只有 Play Android 原生线另立项可行。
+
+**修法**：本线不写悬浮代码、不设悬浮功能章节；在 .workbuddy/memory/2026-12-09.md 留否定式结论与替代方案（分屏、第二台设备遥控、Play 原生线另立项）。
+
+**通用判据**：**平台能力边界要在立项时就写成"不做什么"**，否则每个迭代都会被反复提出；否定式决策和肯定式决策一样需要留痕，避免后续会话重新评估。
+
+**Play / iOS 线复用点**：悬浮只在 Play Android 原生线有意义；iOS 线无对应系统能力，不要重复评估。
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。
