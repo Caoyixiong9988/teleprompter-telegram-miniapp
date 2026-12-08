@@ -6,6 +6,13 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-08 · fix — 第九十四轮：真机仍有两条滚动条 —— 第二条是文档级滚动条
+
+- **改了什么**：`html` 也锁 `overflow:hidden` 并补齐三引擎滚动条隐藏写法（`::-webkit-scrollbar` / `scrollbar-width` / `-ms-overflow-style`），`body`、`#app` 与播放态 `#viewport` 同步；新增 E2E A38 与 iOS 门禁 4 条断言。
+- **为什么**：真机截图放大取证后，浅蓝条在白色应用区内（我们自己的进度条），深色条在白区外、贴屏幕右缘——是 html/body 文档级滚动条。第九十三轮只改了 `#viewport`，管不到文档层，所以真机看起来"还是两个"。
+- **怎么验证**：单测 180/180；i18n 65/65；iOS 门禁 397/397（+4）；E2E Chromium 107/107 + WebKit 107/107（新增 A38）。放大裁图与像素采样见 `output/diag-r94-scrollbar-wide.png`。
+- **涉及文件**：`index.html`、`e2e/a-layer.spec.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md`（§8.70）。
+
 ## 2026-12-08 · fix — 第九十三轮：播放双滚动条 / 暂停黄块飞屏 / 点击定位复位开头
 
 - **改了什么**：播放态显式隐藏 iOS 触控滚动层与原生滚动条伪元素（只留蓝色进度条）；`readMark` 坐标拆屏幕/内容两套并在暂停时重画黄块；`seekAtClientY` 显式定位后清 `caretSeekOffset` + 600ms 忽略窗。

@@ -140,6 +140,12 @@ const vpEl = doc.getElementById('viewport');
 check('viewport 有 min-height:0，不会被长稿撑破', /#viewport\{[^}]*min-height:0/.test(css));
 check('提词区默认常显滚动条，可滚动查看全部内容', /#viewport\{[^}]*overflow-y:scroll/.test(css) && /#viewport::-webkit-scrollbar-thumb/.test(css));
 check('播放态隐藏原生滚动条改用平滑滚动', /#app\.playing #viewport\{[^}]*overflow:hidden/.test(css));
+/* ★ 九十四轮：真机截图放大后确认第二条是文档级滚动条（在白色应用区之外），
+   九十三轮只处理了 #viewport。这里把 html/body/#app 三层的滚动条隐藏全部锁死。 */
+check('文档层 html overflow:hidden + 全引擎无滚动条（九十四轮）', /html\{[^}]*overflow:\s*hidden[^}]*scrollbar-width:\s*none[^}]*-ms-overflow-style:\s*none/.test(css));
+check('文档层 body 两种无滚动条写法（九十四轮）', /body\{[\s\S]{0,500}scrollbar-width:\s*none;\s*-ms-overflow-style:\s*none/.test(css));
+check('html/body/#app 的 WebKit 伪元素强制隐藏（九十四轮）', /html::-webkit-scrollbar,[\s\S]{0,300}#app::-webkit-scrollbar\{[^}]*display:\s*none\s*!important/.test(css));
+check('播放态 #viewport 覆盖 Firefox/IE 滚动条（九十四轮）', /#app\.playing #viewport\{[^}]*scrollbar-width:\s*none/.test(css));
 check('工具条移出 viewport，成为独立 flex 行', doc.getElementById('editBar').parentElement === appEl && vpEl.querySelector('#editBar') === null && /\.edit-bar\{[^}]*flex-shrink:0/.test(css) && !/\.edit-bar\{[^}]*position:absolute/.test(css));
 check('兜底面板也在 viewport 之外', doc.getElementById('pasteFallback').parentElement === appEl);
 

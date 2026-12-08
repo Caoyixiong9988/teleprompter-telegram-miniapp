@@ -1978,6 +1978,33 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 
 **Play / iOS 线复用点**：① 原生壳的浮层（进度指示/跟读高亮）凡是落在 `UIScrollView` 里，都要按内容坐标定位、滚动时重算；② iOS 的双击/点击定位同样会触发 `selectionChange`，原生实现里"点击定位"与"光标位置"也要显式去重，避免从旧位置续播；③ 播放态隐藏原生滚动指示时，Android 与 iOS 机制不同（一个 overflow、一个触控层），两端都要各自验证。
 
+---
+
+### 8.70 第九十四轮：双滚动条仍存在 —— 第二条是「文档级」滚动条，不在滚动容器内（2026-12-08）
+
+**现象**：第九十三轮部署后 iPhone 真机复测，用户反馈"滚动条还是两个"，附图一张。
+
+**取证**：把截图右侧放大 3 倍（原图 1280×1706，裁 x=690..980, y=520..1330），逐像素采样：
+- 浅蓝条位于白色应用区**内**（x≈850..870），颜色 `rgb(122,159,230)`，与我们 `#playProgress > i` 的 `rgba(45,108,223,.55)` 叠白底吻合 → 是自己的蓝色进度条。
+- 深色条位于白色应用区**外**、紧贴屏幕右边缘（x≈880..900），颜色 `rgb(60,64,100)`，与页面任何样式色都不符 → 不是 `#viewport` 的 `::-webkit-scrollbar`（那一条在第九十三轮已被 WebKit 实测隐藏，`viewport.offsetWidth===clientWidth===390`）。
+- 结论：第二条是 **html/body 文档级滚动条**。WKWebView 里 `100dvh` 与 `visualViewport.height` 可能不一致，`#app` 比可视区高几个像素时，虽然 `body{overflow:hidden}`，iOS 仍会让 `html` 轻微滚动并画出原生 indicator，位置恰在白色区之外、屏幕最右缘。
+
+**根因**：第九十三轮只修了 `#viewport` 的触控滚动层与伪元素，漏掉最外层文档。判据是**位置**：滚动容器的滚动条一定贴在容器右缘（白区内侧），文档滚动条贴在视口右缘（白区外侧）。
+
+**修法**：
+1. `html{overflow:hidden; scrollbar-width:none; -ms-overflow-style:none;}`；`body` 补 `scrollbar-width:none; -ms-overflow-style:none;`。
+2. `html::-webkit-scrollbar, body::-webkit-scrollbar, #app::-webkit-scrollbar{width:0!important;height:0!important;display:none!important;}`——WebKit 伪元素要 `!important` 才压得住平台默认样式。
+3. 播放态 `#app.playing #viewport` 补 `scrollbar-width:none; -ms-overflow-style:none;`，伪元素规则同样加 `!important`，三引擎口径一致。
+4. E2E A38 + iOS 门禁 4 条新断言，全部以 computed style + 源码规则双重锁定。
+
+**通用判据**：
+- **看到"两条滚动条"先定位它们的宿主**：在白区内侧 = 内容滚动容器；在白区外侧/屏幕边缘 = 文档（html/body）或原生 WebView 层。两者修法完全不同，只改容器会零效果。
+- **隐藏滚动条要三引擎齐写**：WebKit `::-webkit-scrollbar{display:none}`、Firefox `scrollbar-width:none`、旧 IE/Edge `-ms-overflow-style:none`；仅写 `overflow:hidden` 在 iOS 上不足以消灭 indicator。
+- **iOS 上 `body{overflow:hidden}` 不是文档锁死的充分条件**，必须连 `html` 一起锁；`100dvh` 与 `visualViewport` 差值会让文档仍可滚动。
+- **截图取证必须放大到像素级并采样颜色**，凭缩略图猜"都是滚动条"会把根引到错误的元素上（本轮若按上轮思路继续调 `#viewport`，会第二次无效修复）。
+
+**Play / iOS 线复用点**：① WebView 壳里页面级滚动与内容级滚动是两套 indicator，UI 需求是"只留一条自绘进度条"时必须两层都关；② Android WebView 的文档滚动条由 `View.setVerticalScrollBarEnabled(false)` 或同样 CSS 关，交付前两端分别截图；③ 原生 `UIScrollView` 线不存在文档级滚动条，此判据仅用于 Web/Hybrid 线。
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。

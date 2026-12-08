@@ -17,9 +17,22 @@
   }
   *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
   html,body{margin:0; height:100%;}
+  /* ★ 九十四轮：真机仍见「两条滚动条」。放大截图取证：浅蓝条在白色应用区内，
+     是 #playProgress；深色条紧贴屏幕最右边缘、在白色区之外 —— 那是文档级
+     (html/body) 滚动条，不是 #viewport 的。九十三轮只隐藏了 #viewport 的
+     触控滚动层/伪元素，漏掉了最外层：Telegram WKWebView 里 100dvh 与
+     visualViewport 高度可能不一致，#app 一旦比可视区高几个像素，html 就能
+     轻微滚动并画出原生 indicator。这里把文档层彻底锁死：overflow:hidden +
+     三种引擎的滚动条隐藏写法（WebKit 伪元素 / Firefox scrollbar-width /
+     IE-Edge -ms-overflow-style）。#viewport 的滚动能力不受影响。 */
+  html{overflow:hidden; scrollbar-width:none; -ms-overflow-style:none;}
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  #app::-webkit-scrollbar{ width:0 !important; height:0 !important; display:none !important; }
   body{
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Roboto,sans-serif;
     background:var(--bg); color:var(--text); overflow:hidden;
+    scrollbar-width:none; -ms-overflow-style:none;
   }
   #app{
     display:flex; flex-direction:column; height:100dvh; max-width:520px; margin:0 auto;
@@ -77,10 +90,10 @@
      （实测 playing 时 scrollbar 宽 0），属于 iOS 专属。播放态显式隐藏滚动条伪元素，
      同时关掉触控滚动层（播放位移交给 transform，本就不需要手指滚），让位唯一的
      蓝色进度条。暂停/浏览态规则不变，仍能自由滚。 */
-  #app.playing #viewport{ -webkit-overflow-scrolling:auto; }
+  #app.playing #viewport{ -webkit-overflow-scrolling:auto; scrollbar-width:none; -ms-overflow-style:none; }
   #app.playing #viewport::-webkit-scrollbar,
   #app.playing #viewport::-webkit-scrollbar-track,
-  #app.playing #viewport::-webkit-scrollbar-thumb{ display:none; width:0; height:0; }
+  #app.playing #viewport::-webkit-scrollbar-thumb{ display:none !important; width:0 !important; height:0 !important; }
   /* ★ 2026-12-02 真机第十八轮：语音跟随态必须能滚看完整台词。
      旧版只要 playing 就 overflow:hidden，语音面板又全屏展开遮住下半屏，
      真机只能看到前三行、后面完全看不到（录屏 16s~56s 全程如此）。

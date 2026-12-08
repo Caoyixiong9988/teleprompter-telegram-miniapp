@@ -3479,3 +3479,30 @@ test('A37 九十三轮：点击定位清除 caret 意图 —— 播放从点击�
   expect(r.afterPlay.offset, '播放起点不得是开头').toBeGreaterThan(1000);
   expect(r.afterPlay.playing).toBe(true);
 });
+
+/* ★ 九十四轮：真机放大截图证实第二条是「文档级滚动条」——位置在白色应用区之外、
+   紧贴屏幕右边缘，#viewport 的伪元素规则管不到它。锁死 html/body 层。 */
+test('A38 九十四轮：文档层滚动条全引擎隐藏（第二条深色滚动条）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const css = Array.from(document.querySelectorAll('style')).map(s => s.textContent).join('\n');
+    const htmlOverflow = getComputedStyle(document.documentElement).overflowY;
+    const bodyOverflow = getComputedStyle(document.body).overflowY;
+    document.getElementById('app').classList.add('playing');
+    return {
+      htmlHiddenRule: /html\{[^}]*overflow:\s*hidden[^}]*scrollbar-width:\s*none[^}]*-ms-overflow-style:\s*none/.test(css),
+      bodyNoScrollbar: /body\{[\s\S]{0,400}scrollbar-width:\s*none;\s*-ms-overflow-style:\s*none/.test(css),
+      docPseudoHidden: /html::-webkit-scrollbar,[\s\S]{0,200}body::-webkit-scrollbar,[\s\S]{0,200}#app::-webkit-scrollbar\{[^}]*display:\s*none\s*!important/.test(css),
+      viewportFF: /#app\.playing #viewport\{[^}]*scrollbar-width:\s*none/.test(css),
+      htmlOverflow, bodyOverflow,
+      progressDisplay: getComputedStyle(document.getElementById('playProgress')).display,
+    };
+  });
+  expect(r.htmlHiddenRule, 'html 必须 overflow:hidden + 两种无滚动条写法').toBe(true);
+  expect(r.bodyNoScrollbar, 'body 必须两种无滚动条写法').toBe(true);
+  expect(r.docPseudoHidden, 'html/body/#app 的 WebKit 滚动条伪元素必须强制隐藏').toBe(true);
+  expect(r.viewportFF, '播放态 #viewport 也要覆盖 Firefox/IE 滚动条').toBe(true);
+  expect(r.htmlOverflow).toBe('hidden');
+  expect(r.bodyOverflow).toBe('hidden');
+  expect(r.progressDisplay, '播放态保留唯一的蓝色进度条').toBe('block');
+});
