@@ -70,6 +70,17 @@
     background:#c2cad8; border-radius:8px; border:2px solid #f3f5f9;
   }
   #app.playing #viewport{overflow:hidden;}
+  /* ★ 九十三轮：iOS WKWebView 播放态「两个滚动条」。
+     真机截图：右侧一条蓝色进度条(#playProgress/i)+一条灰色原生滚动条并列。
+     根因：-webkit-overflow-scrolling:touch 在 WKWebView 里单独生成触控滚动层，
+     `overflow:hidden` 只关桌面滚动条、关不掉这层原生 indicator；Chromium 上不复现
+     （实测 playing 时 scrollbar 宽 0），属于 iOS 专属。播放态显式隐藏滚动条伪元素，
+     同时关掉触控滚动层（播放位移交给 transform，本就不需要手指滚），让位唯一的
+     蓝色进度条。暂停/浏览态规则不变，仍能自由滚。 */
+  #app.playing #viewport{ -webkit-overflow-scrolling:auto; }
+  #app.playing #viewport::-webkit-scrollbar,
+  #app.playing #viewport::-webkit-scrollbar-track,
+  #app.playing #viewport::-webkit-scrollbar-thumb{ display:none; width:0; height:0; }
   /* ★ 2026-12-02 真机第十八轮：语音跟随态必须能滚看完整台词。
      旧版只要 playing 就 overflow:hidden，语音面板又全屏展开遮住下半屏，
      真机只能看到前三行、后面完全看不到（录屏 16s~56s 全程如此）。
@@ -5720,8 +5731,17 @@ function updateReadMark(force, allowPaused){
     const markW    = precise ? precise.w    : tk.w;
     const markRawH = precise ? precise.h    : (tk.h > 0 ? tk.h : curLine.height);
     const left = st.left + markLeft - vp.left;
-    const top  = st.top  + markTop  - vp.top;
-    if (top + markRawH < 0 || top > vp.height){ hideReadMark(); return; } // 滚出视口
+    /* ★ 九十三轮：#readMark 是 #viewport(position:relative,可滚) 的绝对定位子元素，
+       会随 scrollTop 一起滚。getBoundingClientRect 给的 st.top 是「已扣掉 scrollTop
+       的屏幕坐标」，直接当 style.top 用会在暂停态（scrollTop=offset）被再滚一次 ——
+       实测播放时黄块距阅读线 -44px、暂停后 -21564px（差一个 offset），飞出屏幕。
+       拆两个坐标各司其职：
+         screenTop = 相对视口顶部的屏幕坐标 → 用于"滚出视口"边界判定；
+         style.top = screenTop + scrollTop → 绝对定位在滚动容器里的内容坐标。
+       播放态 scrollTop=0 两值相同、暂停态补偿、语音跟随手滚预览也对齐。 */
+    const screenTop = st.top + markTop - vp.top;
+    if (screenTop + markRawH < 0 || screenTop > vp.height){ hideReadMark(); return; } // 滚出视口
+    const top = screenTop + viewport.scrollTop;
     readMarkEl.style.left = left + 'px';
     readMarkEl.style.top = top + 'px';
     readMarkEl.style.width = Math.max(2, markW) + 'px';
@@ -5759,7 +5779,14 @@ function setPlaying(on, keepMark){
   //     （transform -offset 换成 scrollTop=offset，视觉位置不变，故无需重画）
   //   否则（刷新归零/切换文稿/改稿/停止语音）→ 隐藏旧高亮，避免定格在过期位置。
   if (playing) updateReadMark(true);
-  else if (!keepMark) hideReadMark();
+  else if (keepMark){
+    /* ★ 九十三轮：暂停瞬间必须重画黄块。旧版这里啥也不做（"transform -offset 换成
+       scrollTop=offset，视觉位置不变，故无需重画"），但 #readMark 是滚动容器内的
+       绝对定位元素 —— scrollTop 一变它就跟着滚，叠加 updateReadMark 的屏幕坐标
+       计算后黄块飞出屏幕（实测 -21564px）。此时 scrollTop/transform 均已就位，
+       用 allowPaused=true 按当前词重画一次，黄块定格在正确位置。 */
+    updateReadMark(true, true);
+  } else hideReadMark();
   updatePlayProgress();
 }
 function placeCaretAtStartDOM(){
@@ -5853,6 +5880,15 @@ function seekAtClientY(clientY, clientX){
   readHeadContentY = headAt;
   voiceHeadFloor = headAt; // 二十二轮：显式定位即新起点，水位跟着走
   readCounted = false;
+  /* ★ 九十三轮：显式点击定位必须清掉 selectionchange 记下的 caret 意图。
+     真机时序：手指点文字 → contenteditable 先触发 selectionchange（WKWebView 上
+     光标常塌缩到文本开头，caretSeekOffset≈0）→ 本函数按坐标算出正确起点 →
+     用户点 ▶ → togglePlay 的 hadCaret 分支用那个旧 caret=0 覆盖显式起点，
+     表现为"点哪里都从开头播"。显式坐标定位与 caret 是两套起点意图，
+     必须互斥：点击定位优先，清掉 caret 并开忽略窗，防止 click 之后的
+     selectionchange 再把 caret 写回来。键盘方向键移动光标不受影响（不点坐标）。 */
+  caretSeekOffset = null;
+  caretSeekIgnoreUntil = Date.now() + 600;
   reachedEnd = false; // 显式定位后不再是"自然读完"，避免下次 ▶ 被误判回开头
   if (playing){
     viewport.scrollTop = 0;

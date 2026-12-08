@@ -3000,9 +3000,15 @@ test('A22 八十八轮：遥控暂停后高亮保留、阅读点不跳', async (
     const markWasShown = mark.style.display;
     applyRemoteCommand({ cmd: 'pause' });
     await new Promise(r => setTimeout(r, 250));
+    const mk = document.getElementById('readMark');
     return {
-      markDisplay: document.getElementById('readMark').style.display,
-      markTop: document.getElementById('readMark').style.top,
+      markDisplay: mk.style.display,
+      markTop: mk.style.top,
+      /* ★ 九十三轮：暂停现在会重画黄块（修"黄块随 scrollTop 飞出屏幕"），
+         旧的"style.top 不得跳变"锁的是不重画的错误行为。改看屏幕位置：
+         style.top 是滚动容器内内容坐标，减去 scrollTop 才是相对视口的位置。 */
+      markScreenTop: mk.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+      vh: viewport.clientHeight,
       markBefore, markWasShown, headBefore, headAfter: readHeadContentY,
       offset, scrollTop: viewport.scrollTop,
     };
@@ -3010,7 +3016,8 @@ test('A22 八十八轮：遥控暂停后高亮保留、阅读点不跳', async (
   expect(r.markWasShown, '构造时高亮应显示').toBe('block');
   expect(r.markDisplay, '暂停后高亮必须保留').toBe('block');
   expect(Math.abs(r.headAfter - r.headBefore), '阅读点不得跳位').toBeLessThan(1.5);
-  expect(Math.abs(parseFloat(r.markTop) - parseFloat(r.markBefore)), '高亮坐标不得跳变').toBeLessThan(2);
+  expect(r.markScreenTop, '暂停重画后黄块必须落在视口内（旧版飞到 -21564px）').toBeGreaterThan(-50);
+  expect(r.markScreenTop, '暂停重画后黄块必须落在视口内').toBeLessThan(r.vh);
   expect(Math.abs(r.offset - r.scrollTop), 'offset 必须与浏览器实际 scrollTop 对齐').toBeLessThan(0.01);
 });
 
@@ -3392,4 +3399,83 @@ test('A34 九十二轮：控制端断开/重连不改播放端位置与播放态
   });
   expect(r.afterDis, '控制端断开不得改播放端位置/播放态').toEqual(r.before);
   expect(r.afterCon, '控制端重连不得把播放端光标挪回上面的行').toEqual(r.before);
+});
+
+
+/* ★ 九十三轮：真机截图暴露的三问题回归 */
+
+test('A35 九十三轮：播放态隐藏原生滚动条伪元素（iOS 双滚动条）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const css = Array.from(document.querySelectorAll('style')).map(s => s.textContent).join('\n');
+    const vpRule = /#app\.playing #viewport\s*\{[^}]*-webkit-overflow-scrolling:\s*auto/.test(css);
+    const sbRule = /#app\.playing #viewport::-webkit-scrollbar[^{]*\{[^}]*display:\s*none/.test(css);
+    document.getElementById('app').classList.add('playing');
+    return {
+      vpRule, sbRule,
+      progressDisplay: getComputedStyle(document.getElementById('playProgress')).display,
+      playingOverflow: getComputedStyle(viewport).overflowY,
+    };
+  });
+  expect(r.vpRule, '播放态必须关掉触控滚动层（-webkit-overflow-scrolling:auto）').toBe(true);
+  expect(r.sbRule, '播放态必须显式隐藏原生滚动条伪元素').toBe(true);
+  expect(r.progressDisplay, '播放态只留蓝色进度条').toBe('block');
+  expect(r.playingOverflow).toBe('hidden');
+});
+
+test('A36 九十三轮：暂停重画黄块 —— 不随 scrollTop 飞出屏幕（错位修复）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    scrollText.textContent = Array.from({ length: 80 }, (_, i) => `第${i + 1}行 台词内容用于测试暂停高亮定位。`).join('\n');
+    readTokensDirty = true; state.readMark = true;
+    document.getElementById('app').classList.remove('voice-following');
+    setPlaying(false, false); buildReadTokens();
+    offset = Math.round(maxOffset() * 0.5);
+    readHeadContentY = offset + readHeadScreenY();
+    setPlaying(true);
+    await new Promise(res => setTimeout(res, 80));
+    const mark = document.getElementById('readMark');
+    const vp = viewport.getBoundingClientRect();
+    const playingTop = Math.round(mark.getBoundingClientRect().top - vp.top);
+    const playingDisplay = mark.style.display;
+    setPlaying(false, true);
+    await new Promise(res => setTimeout(res, 80));
+    const pausedTop = Math.round(mark.getBoundingClientRect().top - vp.top);
+    const pausedDisplay = mark.style.display;
+    return { playingTop, pausedTop, playingDisplay, pausedDisplay, headScreenY: Math.round(readHeadScreenY()) };
+  });
+  expect(r.playingDisplay, '播放时黄块必须显示').toBe('block');
+  expect(r.pausedDisplay, '暂停时黄块必须保留').toBe('block');
+  expect(Math.abs(r.pausedTop - r.playingTop), '暂停不得让黄块飞出屏幕').toBeLessThan(200);
+  expect(r.pausedTop, '暂停黄块必须落在视口内').toBeGreaterThan(-50);
+  expect(r.pausedTop, '暂停黄块必须落在视口内').toBeLessThan(760);
+});
+
+test('A37 九十三轮：点击定位清除 caret 意图 —— 播放从点击处继续（不复位开头）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    scrollText.textContent = Array.from({ length: 80 }, (_, i) => `第${i + 1}行 台词内容用于测试点击定位。`).join('\n');
+    readTokensDirty = true; state.readMark = true;
+    setPlaying(false, false); buildReadTokens();
+    offset = Math.round(maxOffset() * 0.8);
+    readHeadContentY = offset + readHeadScreenY();
+    viewport.scrollTop = offset; programmaticScrollTarget = offset;
+    caretSeekOffset = 0;
+    const caretWritten = caretSeekOffset;
+    const vp = viewport.getBoundingClientRect();
+    seekAtClientY(vp.top + vp.height * 0.5, vp.left + vp.width * 0.5);
+    const afterSeek = { offset: Math.round(offset), head: Math.round(readHeadContentY), caret: caretSeekOffset, ignore: Date.now() < caretSeekIgnoreUntil };
+    document.dispatchEvent(new Event('selectionchange'));
+    const caretAfterLaterSel = caretSeekOffset;
+    togglePlay();
+    const afterPlay = { offset: Math.round(offset), head: Math.round(readHeadContentY), playing };
+    return { caretWritten, afterSeek, caretAfterLaterSel, afterPlay };
+  });
+  expect(r.caretWritten).toBe(0);
+  expect(r.afterSeek.caret, '显式定位必须清掉 caret 意图').toBe(null);
+  expect(r.afterSeek.ignore, '必须开忽略窗口防止后续 selectionchange 写回').toBe(true);
+  expect(r.caretAfterLaterSel, '忽略窗口内 selectionchange 不得写回 caret').toBe(null);
+  expect(r.afterPlay.offset, '播放必须从点击位置继续，不得回开头').toBeGreaterThan(r.afterSeek.offset - 100);
+  expect(r.afterPlay.offset, '播放起点不得是开头').toBeGreaterThan(1000);
+  expect(r.afterPlay.playing).toBe(true);
 });

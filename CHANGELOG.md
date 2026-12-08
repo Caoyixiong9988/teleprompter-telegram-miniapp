@@ -6,6 +6,13 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-08 · fix — 第九十三轮：播放双滚动条 / 暂停黄块飞屏 / 点击定位复位开头
+
+- **改了什么**：播放态显式隐藏 iOS 触控滚动层与原生滚动条伪元素（只留蓝色进度条）；`readMark` 坐标拆屏幕/内容两套并在暂停时重画黄块；`seekAtClientY` 显式定位后清 `caretSeekOffset` + 600ms 忽略窗。
+- **为什么**：iPhone 真机截图反馈三问题。实测根因分别是 WKWebView 触控滚动层不受 overflow:hidden 影响、绝对定位黄块被 scrollTop 二次搬运（暂停后距阅读线从 -44px 变 -21564px）、selectionchange 的旧 caret 覆盖显式点击起点。
+- **怎么验证**：单测 180/180；i18n 65/65；iOS 门禁 393/393（新增 scrollTop 补偿断言）；E2E Chromium 106/106 + WebKit 106/106（新增 A35/A36/A37，A22 旧断言改为验证黄块重画后落视口内）。诊断脚本 `tools/diag-r93*.mjs` 取证。
+- **涉及文件**：`index.html`、`e2e/a-layer.spec.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md`。
+
 ## 2026-12-08 · fix — 第九十二轮：停止后弹卡 / 两端速度口径 / 暂停延迟
 
 - **类型**：`fix`（遥控交互时序与跨端显示一致性；纯前端改动）
