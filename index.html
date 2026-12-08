@@ -978,6 +978,8 @@
             <div class="btn speed" style="display:flex;flex-direction:column;gap:6px;align-items:stretch;">
               <label data-i18n="remoteSpeed" style="font-size:14px;">速度</label>
               <input type="range" id="remoteSpeedRange" min="25" max="300" value="100" style="width:100%;" />
+              <!-- ★ 九十二轮：与播放端同一口径的实际速度（px/s），由心跳带回 -->
+              <div class="status-line" id="remoteCtrlSpeed" style="font-size:12px;"></div>
               <button class="btn" id="btnRemoteSendSpeed" data-i18n="remoteSendSpeed">发送速度</button>
             </div>
           </div>
@@ -1218,6 +1220,7 @@ const I18N = {
   remoteNoSession:"当前没有遥控会话",
   remoteStopped:"遥控已停止",
   remoteExpand:"展开",
+  remotePeerSpeed:"播放端当前速度：",
   remoteTokenHint:"复制上面的链接，在另一台设备的浏览器里打开即可遥控本机。",
   remoteConnect:"连接",
   remoteDisconnect:"断开",
@@ -1507,6 +1510,7 @@ const I18N = {
   remoteNoSession:"No remote session",
   remoteStopped:"Remote stopped",
   remoteExpand:"Expand",
+  remotePeerSpeed:"Player speed: ",
   remoteTokenHint:"Copy the link above and open it in a browser on the other device to control this prompter.",
   remoteConnect:"Connect",
   remoteDisconnect:"Disconnect",
@@ -1808,6 +1812,7 @@ const I18N = {
   remoteNoSession:'Keine Fernsteuerungssitzung',
   remoteStopped:'Fernsteuerung beendet',
   remoteExpand:'Ausklappen',
+  remotePeerSpeed:'Aktuelle Geschwindigkeit: ',
   remoteTokenHint:'Kopiere den Link oben und öffne ihn im Browser des anderen Geräts, um diese Vorlesung zu steuern.',
   remoteConnect:'Verbinden',
   remoteDisconnect:'Trennen',
@@ -2110,6 +2115,7 @@ const I18N = {
   remoteNoSession:"Aucune session de télécommande",
   remoteStopped:"Télécommande arrêtée",
   remoteExpand:'Déplier',
+  remotePeerSpeed:'Vitesse actuelle : ',
   remoteTokenHint:"Copiez le lien ci-dessus et ouvrez-le dans le navigateur de l'autre appareil pour piloter cette lecture.",
   remoteConnect:'Connecter',
   remoteDisconnect:'Déconnecter',
@@ -2398,6 +2404,7 @@ const I18N = {
   remoteNoSession:"リモートセッションがありません",
   remoteStopped:"リモートを停止しました",
   remoteExpand:"展開",
+  remotePeerSpeed:"再生側の現在速度：",
   remoteTokenHint:"上のリンクをコピーして、別の端末のブラウザで開くと本機を操作できます。",
   remoteConnect:"接続",
   remoteDisconnect:"切断",
@@ -2687,6 +2694,7 @@ const I18N = {
   remoteNoSession:"원격 세션이 없습니다",
   remoteStopped:"원격을 중지했습니다",
   remoteExpand:"펼치기",
+  remotePeerSpeed:"재생 기기 현재 속도: ",
   remoteTokenHint:"위 링크를 복사해 다른 기기의 브라우저에서 열면 본 기기를 조종할 수 있습니다.",
   remoteConnect:"연결",
   remoteDisconnect:"연결 해제",
@@ -2976,6 +2984,7 @@ const I18N = {
   remoteNoSession:"Нет сеанса удалённого управления",
   remoteStopped:"Удалённое управление остановлено",
   remoteExpand:"Развернуть",
+  remotePeerSpeed:"Текущая скорость: ",
   remoteTokenHint:"Скопируйте ссылку выше и откройте её в браузере другого устройства, чтобы управлять этой подсказкой.",
   remoteConnect:"Подключить",
   remoteDisconnect:"Отключить",
@@ -4786,6 +4795,10 @@ let rafId = null, lastTs = null, offset = 0, playing = false;
 let programmaticScrollTarget = null;
 let remoteSpeedMul = 1; // 控制端发来的速度倍率（1 = 不调整；Pro 遥控时生效）
 let readCounted = false; // 本次滚动是否已计入"读完一次"，避免反复到底重复计数
+/* ★ 九十二轮：完成卡延迟 250ms 排队，之前没保存 timer。用户按「停止遥控」后
+   playing 已 false、光标也停了，但这个排队中的 timer 仍会弹卡 —— 真机实测
+   「停止后依然走到最后弹卡片」。保存句柄，停止时一并取消。 */
+let finishCardTimer = null;
 /* 是否"自然滚到末尾"。旧代码用 offset >= max-1 推断，但用户暂停后点击末尾附近
    定位也会让 offset 贴近 max，再点 ▶ 就被误判为"上次读完"而 offset=0 从头播放——
    这正是"点击定位后续播没从所选位置开始"的根因。改用显式标志：只有 loop 真的滚到底
@@ -7874,7 +7887,8 @@ function onReadComplete(){
   renderRank();
   if (after > before) toast(fmt(t('rankUp'), { name: rankNameOf(RANKS[after]) }));
   // 一篇读完 → 弹完成卡（成就展示 + 深链裂变传播）。可关；失败不影响主功能。
-  setTimeout(showFinishCard, 250);
+  if (finishCardTimer) clearTimeout(finishCardTimer);
+  finishCardTimer = setTimeout(function(){ finishCardTimer = null; showFinishCard(); }, 250);
 }
 
 /** 主界面字数/计次徽标：输入时即时反馈"本篇多少字、够不够计一次"。
@@ -8313,6 +8327,7 @@ function generateFinishCard(){
 }
 /** 读完一篇后弹出完成卡（可关）。延迟一点让停止动画与滚动条恢复完成。 */
 function showFinishCard(){
+  if (finishCardTimer){ clearTimeout(finishCardTimer); finishCardTimer = null; }
   if (!state.finishCard) return;
   try {
     // ★ 2026-12-01 真机修复：读完时语音跟随必须收尾。
@@ -9178,7 +9193,10 @@ async function pingRemote(){
   try {
     await fetch(apiUrl('/remote/ping') + '?token=' + encodeURIComponent(remoteToken), {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ playing: !!playing, offset: Math.round(offset || 0) })
+      /* ★ 九十二轮：上报播放端「有效速度」，让控制端滑块旁能显示同一口径的数值。
+         控制端滑块本身是倍率（0.25×–3×），播放端条是 px/s，旧版两端语义不同
+         导致滑块位置永远对不上，用户以为不同步。 */
+      body: JSON.stringify({ playing: !!playing, offset: Math.round(offset || 0), speed: Math.round(pxPerSec()), unit: state.speedUnit })
     });
   } catch (e) {}
 }
@@ -9267,9 +9285,11 @@ function startRemotePoll(){
         applyRemoteCommand(j.command);
       }
     } catch(e){}
-    // ★ 九十轮：心跳（每 4 轮一次 ≈ 2.8s），后端据此判断播放端是否在线
-    if ((++remotePingTick % 4) === 0) pingRemote();
-  }, 700);
+    /* ★ 九十二轮：轮询 700ms → 200ms。真机「按暂停后光标还走一两秒」根因是
+       指令要等下一次轮询才被消费（最坏 700ms + 网络），不是逻辑错误。
+       心跳频率同步从每 4 轮（≈2.8s）改为每 12 轮（≈2.4s），请求量基本不变。 */
+    if ((++remotePingTick % 12) === 0) pingRemote();
+  }, 200);
 }
 function stopRemotePoll(){ if (remotePollTimer){ clearInterval(remotePollTimer); remotePollTimer = null; } }
 async function createRemoteSession(){
@@ -9313,6 +9333,9 @@ async function restoreRemoteSession(){
 function stopRemoteSession(){
   const tok = remoteToken;
   stopRemotePoll();
+  /* ★ 九十二轮：取消排队中的完成卡。真机「停止遥控后光标走到末尾弹卡」——
+     playing 已停，但 250ms 前 onReadComplete 排的 timer 无人取消。 */
+  if (finishCardTimer){ clearTimeout(finishCardTimer); finishCardTimer = null; }
   remoteToken = null; remoteLastCmdAt = 0; remoteSpeedMul = 1;
   clearRemoteSession();   // ★ 九十轮：停止即清持久化，避免下次重载又「复活」
   renderRemotePlayerUI();
@@ -9373,6 +9396,25 @@ function renderCtrlPeer(j){
     ? t('remotePeerOnline') + (playing === true ? t('remotePeerPlaying') : (playing === false ? t('remotePeerPaused') : ''))
     : t('remotePeerOffline');
   el.style.color = alive ? '#1b7f3b' : '#c62828';
+  /* ★ 九十二轮：显示播放端真实速度，与播放端速度条读数同一口径。 */
+  const sp = document.getElementById('remoteCtrlSpeed');
+  if (sp){
+    const speedNum = j && j.player_state ? (() => {
+      try {
+        const st = typeof j.player_state === 'string' ? JSON.parse(j.player_state) : j.player_state;
+        return (st && Number.isFinite(Number(st.speed))) ? Number(st.speed) : null;
+      } catch (e){ return null; }
+    })() : null;
+    if (alive && speedNum != null){
+      const unit = (() => {
+        try {
+          const st = typeof j.player_state === 'string' ? JSON.parse(j.player_state) : j.player_state;
+          return st && st.unit === 'cpm' ? t('unitCpm') : t('unitPx');
+        } catch (e){ return t('unitPx'); }
+      })();
+      sp.textContent = t('remotePeerSpeed') + speedNum + unit;
+    } else sp.textContent = '';
+  }
 }
 function startCtrlWatch(){
   stopCtrlWatch();

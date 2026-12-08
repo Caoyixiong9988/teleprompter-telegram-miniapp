@@ -30,7 +30,7 @@ check('眼睛开关已移出底部控制条', ![...doc.getElementById('controlBa
 // --- 2. 七语新键（含新增 de / fr）---
 const LANGS = ['zh','en','de','fr','ja','ko','ru'];
 const sizes = LANGS.map(l => ev(`Object.keys(I18N.${l}).length`));
-check('七语各 296 键且一致', sizes.every(n => n === 296), JSON.stringify(sizes));
+check('七语各 297 键且一致', sizes.every(n => n === 297), JSON.stringify(sizes));
 check('编辑/播放/语音/兜底/定位新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['editPasteOk','editNoScroll','resetDone','voiceUnavailable','pasteFallbackHint','pasteFallbackPh','pasteFallbackInsert','pasteFallbackCancel','playPaused','playResumed','seekDone','seekPlaying'].every(k=>!!I18N[l][k]))`));
 check('SUPPORTED_LANGS 为 zh,en,de,fr,ja,ko,ru', ev(`SUPPORTED_LANGS.join(',')==='zh,en,de,fr,ja,ko,ru'`));
 const langSel = doc.getElementById('langSelect');
@@ -686,8 +686,10 @@ ev('setPlaying(false);');
   // 人格化称号：五个档位都能取到、且彼此不同（普适性 > 排行榜）
   const personas = [0,3,10,30,100].map(n => ev(`finishPersona(${n})`));
   check('人格化称号五档取到且互不相同', personas.every(p => !!p) && new Set(personas).size === 5, JSON.stringify(personas));
-  // 读完触发：onReadComplete 后 setTimeout(showFinishCard,250) 注册
-  check('onReadComplete 注册了完成卡弹出', /setTimeout\(showFinishCard,\s*\d+\)/.test(html));
+  // 读完触发：onReadComplete 后注册完成卡 timer。
+  // ★ 九十二轮：timer 句柄必须保存（停止遥控要能取消排队中的弹卡）。
+  check('onReadComplete 注册了完成卡弹出（且句柄可取消）',
+    /finishCardTimer\s*=\s*setTimeout\(function\(\)\{ finishCardTimer = null; showFinishCard\(\); \}, \d+\)/.test(html));
 
   // —— 有效读完 / 完成卡门槛的可见提示（本次新增）——
   check('门槛用单一常量 MIN_CHARS_FOR_READ 定义', /const MIN_CHARS_FOR_READ = 40/.test(html));

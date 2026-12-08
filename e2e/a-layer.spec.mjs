@@ -1638,7 +1638,9 @@ test('A8 遥控：建会话 → 轮询应用指令 → 控制端发指令 → �
     } else if (url.includes('/remote/state')) {
       stateHits += 1;
       body = {
-        command: stateHits === 1 ? { cmd: 'play' } : { cmd: 'pause' },
+        // ★ 九十二轮：轮询 700ms→200ms，pause 必须延后几轮，
+        //   否则两条指令在 200ms 内先后消费，测试抓不到中间 playing=true
+        command: stateHits === 1 ? { cmd: 'play' } : (stateHits >= 5 ? { cmd: 'pause' } : null),
         updated_at: 'u' + stateHits,
       };
     } else if (url.includes('/remote/command')) {
@@ -3321,4 +3323,73 @@ test('A31 九十一轮：控制端「断开」与「停止遥控」真正并排�
   expect(r.aW).toBeGreaterThan(80);
   expect(r.bW).toBeGreaterThan(80);
   expect(r.gap, '两按钮之间应有间距').toBeGreaterThan(0);
+});
+
+/* ★ 九十二轮：停止后弹卡 / 速度两端语义 / 暂停延迟 / 重连不改位置 */
+
+test('A32 九十二轮：停止遥控取消排队中的完成卡（停后不再弹卡）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    state.scripts[0].content = '测'.repeat(60);
+    state.finishCard = true;
+    finishCardTimer = null;
+    document.getElementById('finishOverlay').classList.add('hidden');
+    onReadComplete();                    // 排队 250ms 完成卡
+    const queued = !!finishCardTimer;
+    stopRemoteSession();                 // 用户/控制端停止遥控
+    const cleared = finishCardTimer === null;
+    await new Promise(res => setTimeout(res, 380));
+    return { queued, cleared, cardHidden: document.getElementById('finishOverlay').classList.contains('hidden') };
+  });
+  expect(r.queued, '读完必须确实排了完成卡 timer').toBe(true);
+  expect(r.cleared, '停止遥控必须清掉排队 timer').toBe(true);
+  expect(r.cardHidden, '停止后不得再弹完成卡').toBe(true);
+});
+
+test('A33 九十二轮：控制端显示播放端心跳上报的有效速度（与播放端条同口径）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const el = document.getElementById('remoteCtrlSpeed');
+    const stateStr = JSON.stringify({ playing: true, offset: 10, speed: 44, unit: 'px' });
+    renderCtrlPeer({ player_seen_at: Date.now(), player_state: stateStr });
+    const withSpeed = el.textContent;
+    renderCtrlPeer({ player_seen_at: Date.now(), player_state: JSON.stringify({ playing: false, offset: 10 }) });
+    const withoutSpeed = el.textContent;
+    renderCtrlPeer({ player_seen_at: 0, player_state: stateStr });
+    const offline = el.textContent;
+    return { withSpeed, withoutSpeed, offline };
+  });
+  expect(r.withSpeed, '必须显示播放端有效速度').toContain('44');
+  expect(r.withoutSpeed, '心跳没带速度时不应显示假数值').toBe('');
+  expect(r.offline, '播放端离线时不应显示速度').toBe('');
+});
+
+test('A34 九十二轮：控制端断开/重连不改播放端位置与播放态', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    CONFIG.API_BASE = '/api';
+    const orig = window.fetch;
+    window.fetch = async function (u, opt) {
+      if (String(u).includes('/remote/state')) {
+        return new Response(JSON.stringify({
+          token: 'tok_r92', command: null, updated_at: 1,
+          player_seen_at: Date.now(),
+          player_state: JSON.stringify({ playing: true, offset: 123, speed: 50, unit: 'px' }),
+        }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }
+      return orig.apply(this, arguments);
+    };
+    playing = true; offset = 123; reachedEnd = false; readCounted = false;
+    document.getElementById('remoteTokenInput').value = 'tok_r92';
+    await connectRemote();
+    const before = { playing, offset, reachedEnd, readCounted };
+    disconnectRemote();
+    const afterDis = { playing, offset, reachedEnd, readCounted };
+    await connectRemote();
+    const afterCon = { playing, offset, reachedEnd, readCounted };
+    stopCtrlWatch();
+    return { before, afterDis, afterCon };
+  });
+  expect(r.afterDis, '控制端断开不得改播放端位置/播放态').toEqual(r.before);
+  expect(r.afterCon, '控制端重连不得把播放端光标挪回上面的行').toEqual(r.before);
 });

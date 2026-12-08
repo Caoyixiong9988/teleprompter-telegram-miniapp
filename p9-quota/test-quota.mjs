@@ -58,14 +58,14 @@ test('页面无运行时错误，配额与 Pro 开关函数齐备', () => {
   assert.ok(ev('importTextAsNewScript.toString().includes("guardScriptLimit")'), '新建落库助手未接额度');
 });
 
-test('七语新增 2 个额度键齐全，键集一致（各 296 键）', () => {
+test('七语新增 2 个额度键齐全，键集一致（各 297 键）', () => {
   for (const lang of ['zh', 'en', 'de', 'fr', 'ja', 'ko', 'ru']) {
     assert.ok(ev(`I18N.${lang}.scriptQuota`), `${lang} 缺 scriptQuota`);
     assert.ok(ev(`I18N.${lang}.scriptLimitToast`), `${lang} 缺 scriptLimitToast`);
     assert.ok(ev(`I18N.${lang}.scriptLimitToast.includes("{max}")`), `${lang} 额度文案缺 {max} 占位`);
   }
   const sizes = ['zh', 'en', 'de', 'fr', 'ja', 'ko', 'ru'].map(l => ev(`Object.keys(I18N.${l}).length`));
-  assert.deepEqual(sizes, [296, 296, 296, 296, 296, 296, 296]);
+  assert.deepEqual(sizes, [297, 297, 297, 297, 297, 297, 297]);
 });
 
 // ── 2. 纯函数边界 ────────────────────────────────────────────────────
