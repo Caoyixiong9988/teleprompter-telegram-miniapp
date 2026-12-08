@@ -3714,3 +3714,79 @@ test('A45 九十六轮：视频导出 免费标清带水印 / Pro 高清去水�
   }));
   expect(gate.exposed).toBe(true);
 });
+
+/* ★ 九十七轮：Pro 多文档标签条（顶部切换，切走不丢进度） */
+test('A46 九十七轮：免费态显示锁定＋入口、无多标签，点＋走 Pro 升级', async ({ page }) => {
+  await boot(page);
+  const free = await page.evaluate(() => ({
+    addLocked: document.getElementById('btnDocTabAdd').classList.contains('locked'),
+    tabCount: document.querySelectorAll('.doc-tab').length,
+    tabs: state.openTabs.length,
+    addText: document.getElementById('btnDocTabAdd').textContent,
+  }));
+  expect(free.addLocked, '免费态＋必须是锁定样式').toBe(true);
+  expect(free.tabCount, '免费态不得显示已打开的多标签').toBe(0);
+  expect(free.tabs).toBe(1);
+  expect(free.addText).toContain('Pro');
+  await page.click('#btnDocTabAdd');
+  expect(await page.evaluate(() => !document.getElementById('proSheet').classList.contains('hidden')),
+    '免费态点＋必须弹 Pro 升级，不能静默失效').toBe(true);
+});
+
+test('A47 九十七轮：Pro 可开多篇标签、点标签切换、切走不丢进度、关闭保底一篇', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true; renderProState();
+    document.getElementById('proSheet').classList.add('hidden');
+    addScript(); addScript();
+    const ids = state.scripts.map(s => s.id);
+    ids.forEach(id => openDocTab(id));
+    state.scripts.forEach((s, i) => { s.content = ('第' + i + '行台词内容足够长用来测试滚动进度。\n').repeat(60); });
+    loadActiveIntoEditor();
+    const opened = state.openTabs.slice();
+    switchDocTab(opened[0]);
+    offset = 123; viewport.scrollTop = 123; saveActiveDocProgress();
+    switchDocTab(opened[1]);
+    switchDocTab(opened[0]);
+    const restored = Math.round(offset);
+    const activeOk = state.activeScriptId === opened[0];
+    const domTabsBefore = document.querySelectorAll('.doc-tab').length;
+    const cur = state.activeScriptId;
+    closeDocTab(cur);
+    return {
+      tabCount: opened.length, domTabsBefore, restored, activeOk,
+      afterClose: state.openTabs.length,
+      activeStillOpen: state.openTabs.indexOf(state.activeScriptId) >= 0,
+    };
+  });
+  expect(r.tabCount, 'Pro 可同时打开多篇').toBeGreaterThanOrEqual(2);
+  expect(r.domTabsBefore, 'DOM 标签数需与 openTabs 一致').toBe(r.tabCount);
+  expect(r.restored, '切走再切回必须恢复阅读进度').toBe(123);
+  expect(r.activeOk, '点标签必须切到目标稿').toBe(true);
+  expect(r.afterClose).toBe(r.tabCount - 1);
+  expect(r.activeStillOpen, '关闭当前标签后 active 必须落在仍打开的标签上').toBe(true);
+});
+
+test('A48 九十七轮：退款降级后＋退回锁定态，多标签数据原样保留不删除', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true; renderProState();
+    addScript(); addScript();
+    const ids = state.scripts.map(s => s.id);
+    ids.forEach(id => openDocTab(id));
+    const proCount = state.openTabs.length;
+    const proVisible = !document.getElementById('docTabs').classList.contains('hidden');
+    state.isPro = false; renderProState();
+    return {
+      proCount, proVisible,
+      freeAddLocked: document.getElementById('btnDocTabAdd').classList.contains('locked'),
+      keptCount: state.openTabs.length,
+      keptScripts: state.scripts.length,
+    };
+  });
+  expect(r.proVisible, 'Pro 态标签条可见').toBe(true);
+  expect(r.proCount).toBeGreaterThan(1);
+  expect(r.freeAddLocked, '降级后＋必须退回 Pro 锁定态').toBe(true);
+  expect(r.keptCount, '降级不得删除用户已打开的文档（数据安全红线）').toBe(r.proCount);
+  expect(r.keptScripts, '降级不得删除讲稿').toBeGreaterThan(1);
+});

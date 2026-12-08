@@ -34,6 +34,7 @@ const sizes = LANGS.map(l => ev(`Object.keys(I18N.${l}).length`));
 // 断言改为「七语一致 + 不低于旧基线 + 新增键齐全」，避免每次合法增键都要改硬编码数字。
 check('七语键数一致且不少于 297 基线', sizes.every(n => n === sizes[0] && n >= 297), JSON.stringify(sizes));
 check('九十六轮新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['timedReadTitle','timedReadEntry','timedReadHint','timedStatsTitle','timedMinutesLabel','timedApply','timedOff','timedNeedPro','timedOutOfRange','timedActive','timedCountRule','timedSrtNote','normalSpeed','normalSpeedReset','proB7','proB8','recordQualitySd','recordQualityHd','recordNeedPro','recordProOnly'].every(k=>!!I18N[l][k]))`));
+check('九十七轮多文档标签新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['docTabAdd','docTabAddPro','docTabClose','docTabLast','docTabSwitch','docTabOpen','docTabPickerTitle','docTabPickerHint'].every(k=>!!I18N[l][k]))`));
 check('编辑/播放/语音/兜底/定位新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['editPasteOk','editNoScroll','resetDone','voiceUnavailable','pasteFallbackHint','pasteFallbackPh','pasteFallbackInsert','pasteFallbackCancel','playPaused','playResumed','seekDone','seekPlaying'].every(k=>!!I18N[l][k]))`));
 check('SUPPORTED_LANGS 为 zh,en,de,fr,ja,ko,ru', ev(`SUPPORTED_LANGS.join(',')==='zh,en,de,fr,ja,ko,ru'`));
 const langSel = doc.getElementById('langSelect');
@@ -1656,6 +1657,15 @@ check('二十八轮 复制全文按钮写入剪贴板且有成功反馈',
   doc.getElementById('toast').textContent === ev('t("exportCopyOk")'),
   JSON.stringify(copiedText));
 if (proto28 && origGetCtx28) proto28.getContext = origGetCtx28;
+
+// 九十七轮：Pro 多文档标签条（免费单文档不变 / Pro 切走不丢进度）
+check('九十七轮 docTabs 标签条与选取面板 DOM 存在',
+  !!doc.getElementById('docTabs') && !!doc.getElementById('btnDocTabAdd') &&
+  !!doc.getElementById('docPickerSheet') && !!doc.getElementById('docPickerList'));
+check('九十七轮 多文档核心函数存在（切换/进度/门禁）', ev(`['renderDocTabs','switchDocTab','saveActiveDocProgress','restoreDocProgress','openDocTab','closeDocTab','openDocTabPicker','syncOpenTabsForNewScript'].every(f=>typeof window[f]==='function')`));
+check('九十七轮 标签条横向滚动条三引擎隐藏（防双滚动条回归）',
+  /#docTabs::-webkit-scrollbar\{[^}]*display:none/.test(html) &&
+  /#docTabs\{[^}]*scrollbar-width:none/.test(html));
 
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);

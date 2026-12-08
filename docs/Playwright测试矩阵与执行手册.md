@@ -2094,6 +2094,28 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 
 **Play / iOS 线复用点**：悬浮只在 Play Android 原生线有意义；iOS 线无对应系统能力，不要重复评估。
 
+### 8.76 第九十七轮：Pro 多文档标签条 —— 免费态留锁定入口，切走不丢进度（2026-12-09）
+
+**现象**：用户要求 Pro 用户能在提词区同时打开多篇已存文档（格式限已接受范围）、用标签切换；形态拍板为「顶部标签页切换」。
+
+**根因/设计**：现有讲稿库一次只 `activeScript()` 显示一篇。要实现多文档，核心难点是「切换不丢进度」——播放引擎的 `offset`（滚动位移）与 `readHeadContentY`（阅读点内容坐标）是两套量，切换时必须先存旧稿、停播、换稿、再按目标稿存量恢复，顺序错一位就会跳到开头或沿用旧稿位置。
+
+**修法**：
+1. 数据 `state.openTabs`（打开的 id 数组）+ `state.docProgress={id:offset}`，均为本机状态，不进云同步 5 字段契约（§2.1）。`loadState()` 规范化：过滤已删文档、当前稿必在标签内。
+2. `switchDocTab()` 严格按「存旧进度 → setPlaying(false) → selectScript → restoreDocProgress」顺序；`closeDocTab()` 至少留 1 个、关闭当前则切到剩余最后一个。
+3. 格式边界：标签只引用 `state.scripts` 里的 id，文档来源=讲稿库已存+新导入；格式合法性由既有导入白名单（txt/md/csv/srt/vtt/log + docx/odt/xlsx + doc/dot/rtf）保证，不另开格式校验。
+4. 门禁（宪法 §2）：免费态**显示一个锁定的「＋ 多文档（Pro）」入口**（点了弹升级，不静默隐藏），不显示已打开的多标签；Pro 态显示完整标签条。退款降级时入口退回锁定态，但 `openTabs/docProgress` 数据原样保留（数据安全红线：不删用户已有内容）。
+5. 标签条横向滚动用三引擎写法隐藏滚动条（防九十四轮文档级双滚动条回归）。
+6. 一处测试兼容坑：iOS 门禁有 `function addScript(){...400 字符...toast('scriptCreated')}` 源码守卫，新逻辑若插进该窗口会撑破断言——把同步调用抽成 `syncOpenTabsForNewScript()` 并放到 toast 之后，不改门禁断言。
+
+**通用判据**：
+- **「切换不丢进度」要先定义进度是哪套量**：位移型（offset）与内容坐标型（readHeadContentY）必须同源恢复，只恢复一个会错位。
+- **免费态门禁不要静默隐藏入口**：完全看不到功能=没有升级引导；保留一个锁定入口点了弹升级，才符合「付费墙后必须有收银台」且用户知道功能存在。
+- **退款/降级只撤权益不删数据**：Pro 专属的「展示态」可以隐藏，但用户已存的关联数据（打开列表、进度）必须保留，否则违反数据安全红线。
+- **源码守卫断言的窗口是脆弱的**：给带 `[\s\S]{0,N}` 的守卫函数加代码时，把新逻辑移到窗口外或抽函数，别改宽断言。
+
+**Play / iOS 线复用点**：原生线的多文档标签同样要处理「每篇独立阅读进度」，但原生 `UIScrollView.contentOffset` 是单一位移量，比 Web 的 offset+readHead 双量简单；iOS 上标签条同样要隐藏横向滚动条（`showsHorizontalScrollIndicator=NO`）。
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。

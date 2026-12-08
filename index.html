@@ -70,6 +70,36 @@
   #readCharsBadge{font-size:11px; line-height:1.3; margin-top:3px; color:#995a00;}
   #readCharsBadge:empty{display:none;}
   #readCharsBadge[data-state="ok"]{color:var(--primary); font-weight:600;}
+  /* 九十七轮：Pro 多文档标签条（顶部横向切换）。横向可滚，但滚动条三引擎全隐藏，
+     避免重蹈九十四轮「文档级第二条滚动条」覆辙；flex-shrink:0 保证不挤压提词区。 */
+  #docTabs{
+    display:flex; align-items:center; gap:6px; flex:0 0 auto;
+    padding:6px 12px; border-bottom:1px solid var(--line); background:var(--panel);
+    overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch;
+    scrollbar-width:none; -ms-overflow-style:none;
+  }
+  #docTabs::-webkit-scrollbar{display:none !important; width:0 !important; height:0 !important;}
+  #docTabs.hidden{display:none;}
+  .doc-tab{
+    display:inline-flex; align-items:center; gap:5px; flex:0 0 auto;
+    max-width:150px; padding:6px 10px; border:1px solid var(--line); border-radius:999px;
+    background:#fff; color:var(--muted); font-size:12px; line-height:1; cursor:pointer;
+    white-space:nowrap;
+  }
+  .doc-tab .doc-tab-name{
+    display:inline-block; max-width:104px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .doc-tab.active{border-color:var(--primary); background:var(--primary); color:#fff; font-weight:600;}
+  .doc-tab .doc-tab-close{
+    flex:0 0 auto; border:none; background:transparent; color:inherit; opacity:.75;
+    font-size:14px; line-height:1; padding:0 1px; cursor:pointer;
+  }
+  .doc-tab.active .doc-tab-close{opacity:.9;}
+  .doc-tab-add{
+    flex:0 0 auto; border:1px dashed var(--primary); border-radius:999px;
+    background:transparent; color:var(--primary); font-size:12px; padding:6px 11px; cursor:pointer;
+  }
+  .doc-tab-add.locked{border-style:solid; border-color:var(--line); color:var(--muted);}
   #viewport{
     flex:1; min-height:0; position:relative; background:#ffffff;
     /* 默认（浏览 / 暂停 / 编辑）常显滚动条：长稿可自由滚动查看全部内容；
@@ -559,6 +589,12 @@
     </div>
   </header>
 
+  <!-- 九十七轮：Pro 多文档标签条。免费态隐藏（单文档提词保持免费）；Pro 态可同时打开多篇、
+       点标签即切换，切换不丢各自的播放进度。文档来源 = 讲稿库里已存的 + 新导入的各类格式。 -->
+  <div id="docTabs" class="hidden" aria-label="打开的文档标签">
+    <button type="button" class="doc-tab-add" id="btnDocTabAdd" data-i18n="docTabAdd">＋ 文档</button>
+  </div>
+
   <!-- <main> 地标：页面主体就是提词区；tabindex=0 让纯键盘用户也能聚焦并用方向键滚动 -->
   <main id="viewport" tabindex="0" aria-label="讲稿内容">
     <div id="scrollText" contenteditable="true" role="textbox" aria-multiline="true" aria-label="讲稿编辑区" spellcheck="false" autocapitalize="off" data-i18n-title="editHint"></div>
@@ -587,6 +623,18 @@
     <div class="paste-actions">
       <button class="btn primary" type="button" id="btnPasteInsert" data-i18n="pasteFallbackInsert">插入讲稿</button>
       <button class="btn" type="button" id="btnPasteCancel" data-i18n="pasteFallbackCancel">取消</button>
+    </div>
+  </div>
+
+  <!-- 九十七轮：Pro 多文档「＋ 文档」选取面板：从讲稿库里挑一篇加入标签（格式由导入白名单保证） -->
+  <div class="sheet hidden" id="docPickerSheet">
+    <div class="sheet-inner">
+      <h3 data-i18n="docTabPickerTitle">加入标签的文档</h3>
+      <div id="docPickerList" class="script-list"></div>
+      <div class="hint" data-i18n="docTabPickerHint" style="margin-top:8px;">可同时打开多篇；点标签即切换，切换不会丢失各自的阅读进度。</div>
+      <div class="sheet-actions" style="margin-top:12px;">
+        <button class="btn primary" type="button" id="btnCloseDocPicker" data-i18n="done">完成</button>
+      </div>
     </div>
   </div>
 
@@ -1223,6 +1271,14 @@ const I18N = {
   timedOutOfRange:"目标时长超出可支持范围（倍率只能在 0.5×–2×），请调整目标分钟数。",
   timedActive:"已启用：目标 {n} 分钟 · {x}×",
   timedCountRule:"计数口径：CJK 汉字／日文假名／韩文音节算 1 字，拉丁字母算 1 字符，数字与标点不计；基准中文 250 字/分、拉丁 600 字符/分。整篇时长 = CJK字数/250 + 拉丁字符数/600。",
+  docTabAdd:"＋ 文档",
+  docTabAddPro:"＋ 多文档（Pro）",
+  docTabClose:"关闭此标签",
+  docTabLast:"至少保留一个文档标签",
+  docTabSwitch:"切换",
+  docTabOpen:"加入标签",
+  docTabPickerTitle:"加入标签的文档",
+  docTabPickerHint:"可同时打开多篇；点标签即切换，切换不会丢失各自的阅读进度。文档来自讲稿库，格式支持 TXT/MD/CSV/SRT/VTT/DOC/DOCX/ODT/XLSX/RTF。",
   timedSrtNote:"SRT 时间码按当前阅读速度估算；使用正常语速时与本文字量模型同源。",
   normalSpeed:"正常语速（1×）",
   normalSpeedReset:"恢复正常语速（1×）",
@@ -1533,6 +1589,14 @@ const I18N = {
   timedOutOfRange:"Target duration is outside the supported range (0.5×–2× only). Please choose another number of minutes.",
   timedActive:"On: target {n} min · {x}×",
   timedCountRule:"Counting rule: CJK ideographs / Japanese kana / Korean syllables count as 1 character-unit; Latin letters count as 1 character; digits and punctuation are not counted. Baseline: Chinese 250 units/min, Latin 600 characters/min. Total minutes = CJK/250 + Latin/600.",
+  docTabAdd:"＋ Document",
+  docTabAddPro:"＋ Multiple docs (Pro)",
+  docTabClose:"Close this tab",
+  docTabLast:"Keep at least one document tab",
+  docTabSwitch:"Switch",
+  docTabOpen:"Add tab",
+  docTabPickerTitle:"Documents to open as tabs",
+  docTabPickerHint:"Open several at once; tap a tab to switch without losing each reading position. From your library: TXT/MD/CSV/SRT/VTT/DOC/DOCX/ODT/XLSX/RTF.",
   timedSrtNote:"SRT timecodes are estimated from the current reading speed; at normal speed they use the same text model.",
   normalSpeed:"Normal speed (1×)",
   normalSpeedReset:"Reset to normal speed (1×)",
@@ -1855,6 +1919,14 @@ const I18N = {
   timedOutOfRange:'Die Zielzeit liegt außerhalb des unterstützten Bereichs (nur 0,5×–2×). Bitte andere Minuten wählen.',
   timedActive:'Aktiv: Ziel {n} Min. · {x}×',
   timedCountRule:'Zählweise: CJK-Zeichen / japanische Silben / koreanische Silben zählen als 1 Zeichen, lateinische Buchstaben als 1 Zeichen; Ziffern und Satzzeichen zählen nicht. Basis: Chinesisch 250 Zeichen/Min., Lateinisch 600 Zeichen/Min. Gesamtzeit = CJK/250 + Latein/600.',
+  docTabAdd:'＋ Dokument',
+  docTabAddPro:'＋ Mehrere Dokumente (Pro)',
+  docTabClose:'Diesen Tab schließen',
+  docTabLast:'Mindestens einen Dokument-Tab behalten',
+  docTabSwitch:'Wechseln',
+  docTabOpen:'Als Tab öffnen',
+  docTabPickerTitle:'Als Tabs zu öffnende Dokumente',
+  docTabPickerHint:'Mehrere gleichzeitig öffnen; Tippen auf einen Tab wechselt, ohne die Leseposition zu verlieren. Aus der Bibliothek: TXT/MD/CSV/SRT/VTT/DOC/DOCX/ODT/XLSX/RTF.',
   timedSrtNote:'SRT-Zeitcodes werden aus der aktuellen Lesegeschwindigkeit geschätzt; bei Normaltempo gilt dasselbe Textmodell.',
   normalSpeed:'Normaltempo (1×)',
   normalSpeedReset:'Normaltempo wiederherstellen (1×)',
@@ -2178,6 +2250,14 @@ const I18N = {
   timedOutOfRange:'Durée cible hors limite (0,5×–2× uniquement). Choisissez un autre nombre de minutes.',
   timedActive:'Activé : cible {n} min · {x}×',
   timedCountRule:'Comptage : les sinogrammes CJK / kanas japonais / syllabes coréennes comptent pour 1 caractère, les lettres latines pour 1 caractère ; chiffres et ponctuation exclus. Référence : chinois 250 caractères/min, latin 600 caractères/min. Durée totale = CJK/250 + latin/600.',
+  docTabAdd:'＋ Document',
+  docTabAddPro:'＋ Documents multiples (Pro)',
+  docTabClose:'Fermer cet onglet',
+  docTabLast:'Conserver au moins un onglet de document',
+  docTabSwitch:'Basculer',
+  docTabOpen:'Ouvrir en onglet',
+  docTabPickerTitle:'Documents à ouvrir en onglets',
+  docTabPickerHint:'Ouvrez plusieurs documents à la fois ; toucher un onglet bascule sans perdre la position de lecture. Depuis la bibliothèque : TXT/MD/CSV/SRT/VTT/DOC/DOCX/ODT/XLSX/RTF.',
   timedSrtNote:'Les timecodes SRT sont estimés selon la vitesse de lecture actuelle ; à vitesse normale, ils utilisent le même modèle de texte.',
   normalSpeed:'Vitesse normale (1×)',
   normalSpeedReset:'Rétablir la vitesse normale (1×)',
@@ -2487,6 +2567,14 @@ const I18N = {
   timedOutOfRange:"目標時間が対応範囲外です（0.5×–2× のみ）。別の分数を指定してください。",
   timedActive:"有効：目標 {n} 分 · {x}×",
   timedCountRule:"数え方：CJK 漢字／日本語かな／韓国語音節は 1 文字、ラテン文字は 1 文字、数字と句読点は数えません。基準は中国語 250 文字/分・ラテン文字 600 文字/分。全体時間 = CJK/250 + ラテン/600。",
+  docTabAdd:"＋ 文档",
+  docTabAddPro:"＋ 複数文档（Pro）",
+  docTabClose:"このタブを閉じる",
+  docTabLast:"文档タブは最低 1 つ残してください",
+  docTabSwitch:"切り替え",
+  docTabOpen:"タブに追加",
+  docTabPickerTitle:"タブで開く文档",
+  docTabPickerHint:"複数同時に開けます。タブをタップすると閲覧位置を保ったまま切り替わります。ライブラリから：TXT/MD/CSV/SRT/VTT/DOC/DOCX/ODT/XLSX/RTF。",
   timedSrtNote:"SRT のタイムコードは現在の読速から推定します。通常速度では同じ文字数モデルを使用します。",
   normalSpeed:"通常速度（1×）",
   normalSpeedReset:"通常速度に戻す（1×）",
@@ -2797,6 +2885,14 @@ const I18N = {
   timedOutOfRange:"목표 시간이 지원 범위를 벗어났습니다(0.5×–2×만 가능). 다른 분을 선택하세요.",
   timedActive:"사용 중: 목표 {n}분 · {x}×",
   timedCountRule:"계산 기준: CJK 한자/일본어 가나/한국어 음절은 1자, 라틴 문자는 1문자로 세며 숫자와 문장부호는 세지 않습니다. 기준 속도는 중국어 250자/분, 라틴 문자 600자/분입니다. 전체 시간 = CJK/250 + 라틴/600.",
+  docTabAdd:"＋ 문서",
+  docTabAddPro:"＋ 여러 문서 (Pro)",
+  docTabClose:"이 탭 닫기",
+  docTabLast:"문서 탭은 최소 1개 남겨 주세요",
+  docTabSwitch:"전환",
+  docTabOpen:"탭에 추가",
+  docTabPickerTitle:"탭으로 열 문서",
+  docTabPickerHint:"여러 개를 동시에 열 수 있습니다. 탭을 누르면 읽던 위치를 유지한 채 전환됩니다. 라이브러리에서: TXT/MD/CSV/SRT/VTT/DOC/DOCX/ODT/XLSX/RTF.",
   timedSrtNote:"SRT 시간 코드는 현재 읽기 속도로 추정합니다. 보통 속도에서는 동일한 글자 수 모델을 사용합니다.",
   normalSpeed:"보통 속도(1×)",
   normalSpeedReset:"보통 속도로 복원(1×)",
@@ -3107,6 +3203,14 @@ const I18N = {
   timedOutOfRange:"Целевое время вне поддерживаемого диапазона (только 0,5×–2×). Выберите другое число минут.",
   timedActive:"Включено: цель {n} мин · {x}×",
   timedCountRule:"Правила счёта: иероглифы CJK / японская кана / корейские слоги считаются за 1 знак, латинские буквы — за 1 символ; цифры и знаки препинания не учитываются. База: китайский 250 знаков/мин, латиница 600 символов/мин. Общее время = CJK/250 + латиница/600.",
+  docTabAdd:"＋ Документ",
+  docTabAddPro:"＋ Несколько документов (Pro)",
+  docTabClose:"Закрыть эту вкладку",
+  docTabLast:"Оставьте хотя бы одну вкладку документа",
+  docTabSwitch:"Переключить",
+  docTabOpen:"Открыть во вкладке",
+  docTabPickerTitle:"Документы для открытия во вкладках",
+  docTabPickerHint:"Откройте несколько сразу; касание вкладки переключает без потери позиции чтения. Из библиотеки: TXT/MD/CSV/SRT/VTT/DOC/DOCX/ODT/XLSX/RTF.",
   timedSrtNote:"Таймкоды SRT оцениваются по текущей скорости чтения; при нормальной скорости используется та же модель текста.",
   normalSpeed:"Нормальная скорость (1×)",
   normalSpeedReset:"Вернуть нормальную скорость (1×)",
@@ -3531,6 +3635,10 @@ const defaultState = {
     { id: 'default', title: t('scriptDefaultTitle'), titleKind: 'default', content: t('defaultScript'), updatedAt: 0, cloudId: null }
   ],
   activeScriptId: 'default',
+  /* 九十七轮：Pro 多文档标签条。openTabs=同时打开的文档 id 数组（免费态恒为 1 个，标签条隐藏）；
+     docProgress={scriptId: offset} 记住每篇读到哪里，切走不丢进度。两者都是本机状态，不进云同步契约（§2.1 只存 5 字段）。 */
+  openTabs: ['default'],
+  docProgress: {},
   fontSize: 44,
   color: '#1f2430',
   align: 'center',
@@ -3593,6 +3701,7 @@ function addScript(){
   const lastRow = rows.length ? rows[rows.length - 1] : null;
   if (lastRow && typeof lastRow.scrollIntoView === 'function') lastRow.scrollIntoView({ block: 'nearest' });
   if (setScriptTitle) { try { setScriptTitle.focus({ preventScroll: true }); setScriptTitle.select(); } catch (e) {} }
+  syncOpenTabsForNewScript(s.id); // 九十七轮：新稿同步进多文档标签
 }
 /* ---------- 从文件导入讲稿（免费 · 纯本地 · 零依赖） ----------
  * 依据《产品宪法 · 所有 APP 共同底线》：入口功能一律免费，不设 Pro 门禁。
@@ -4229,6 +4338,7 @@ function importTextAsNewScript(title, content){
   if (guardScriptLimit()) return null; // 防御：任何绕过入口的新建路径同样受额度约束
   const s = { id: uid(), title: title, titleKind: 'custom', content: content, updatedAt: Date.now(), cloudId: null };
   state.scripts.push(s); state.activeScriptId = s.id;
+  syncOpenTabsForNewScript(s.id); // 九十七轮：导入的新稿同步进多文档标签
   saveState(); renderScriptList(); loadActiveIntoEditor(); maybeSync();
   return s;
 }
@@ -4417,7 +4527,12 @@ function deleteScript(id){
   const s = state.scripts.find(function (x) { return x.id === id; });
   state.scripts = state.scripts.filter(function (x) { return x.id !== id; });
   if (state.activeScriptId === id) state.activeScriptId = (state.scripts[0] || {}).id;
+  // 九十七轮：删除的稿子同步从标签与进度表移除，避免残留幽灵标签
+  if (state.openTabs) state.openTabs = state.openTabs.filter(function (x) { return x !== id; });
+  if (state.docProgress) delete state.docProgress[id];
+  if (state.openTabs && !state.openTabs.length && state.scripts.length) state.openTabs = [state.activeScriptId];
   saveState(); renderScriptList(); loadActiveIntoEditor();
+  if (typeof renderDocTabs === 'function') renderDocTabs();
   // 云端已有该稿 → 一并删除（Pro 已校验走云端）
   if (s && s.cloudId != null) cloudDelete(s.cloudId);
   maybeSync();
@@ -4519,6 +4634,142 @@ function renderQuickLibList(){
     row.appendChild(title);
     listEl.appendChild(row);
   });
+}
+
+/* ============ 九十七轮：Pro 多文档标签条（顶部切换，切换不丢进度）============
+ * 宪法 §2：免费区=核心滚动提词/基础设置，Pro 区=省时间的增强能力。
+ * 免费用户保持单文档（标签条整个隐藏）；只有「同时打开多篇、一键切换」是 Pro。
+ * 讲稿库本身（单篇选用）对所有用户免费，本模块不收窄它。
+ * 文档来源 = 讲稿库里已存的 + 新导入的各类格式；格式合法性由导入白名单保证，
+ * 标签只引用 state.scripts 里的 id，天然不会引入不受支持的格式。
+ */
+function docTabsVisible(){ return isPro(); }
+function docTabCanAdd(){ return isPro(); }
+// 新建/导入讲稿后同步 openTabs：免费态恒为 1 个当前稿，Pro 态追加为新标签
+function syncOpenTabsForNewScript(id){
+  if (!state.openTabs) return;
+  if (!isPro()) state.openTabs = [id];
+  else if (state.openTabs.indexOf(id) < 0) state.openTabs.push(id);
+  saveState();
+  if (typeof renderDocTabs === 'function') renderDocTabs();
+}
+
+// 保存当前稿的阅读进度（offset 是词汇表的滚动位移；暂停/切走都能用）
+function saveActiveDocProgress(){
+  const s = activeScript();
+  if (s && state.docProgress) state.docProgress[s.id] = Math.max(0, Number(offset) || 0);
+}
+// 载入目标稿时恢复它上次读到的位置
+function restoreDocProgress(id){
+  const saved = state.docProgress ? Number(state.docProgress[id]) : 0;
+  const target = Number.isFinite(saved) && saved > 0 ? saved : 0;
+  offset = clampOffset(target);
+  if (viewport) viewport.scrollTop = offset;
+  readHeadContentY = offset + readHeadScreenY();
+  caretSeekOffset = null; readTokensDirty = true;
+  if (typeof resetReadHighlight === 'function') resetReadHighlight();
+  if (typeof updatePlayProgress === 'function') updatePlayProgress();
+}
+
+// 切换标签：先存当前进度 → 停播 → 换稿 → 恢复目标进度
+function switchDocTab(id){
+  if (id === state.activeScriptId) return;
+  if (!state.scripts || !state.scripts.some(function (x) { return x.id === id; })) return;
+  saveActiveDocProgress();
+  if (playing) setPlaying(false);
+  selectScript(id);
+  restoreDocProgress(id);
+  saveState();
+}
+// 打开一个新标签并切过去（Pro 门禁在调用方）：已在标签中则只切换
+function openDocTab(id){
+  if (!docTabCanAdd()){ openProSheetSafe(); return; }
+  if (!state.scripts || !state.scripts.some(function (x) { return x.id === id; })) return;
+  if (state.openTabs.indexOf(id) < 0) { state.openTabs.push(id); saveState(); }
+  switchDocTab(id);
+  renderDocTabs();
+}
+function closeDocTab(id){
+  // 至少保留一个标签；关掉当前标签则切到相邻标签
+  if (state.openTabs.length <= 1) { toast(t('docTabLast')); return; }
+  state.openTabs = state.openTabs.filter(function (x) { return x !== id; });
+  delete state.docProgress[id];
+  if (state.activeScriptId === id) {
+    const next = state.openTabs[state.openTabs.length - 1];
+    saveActiveDocProgress();
+    if (playing) setPlaying(false);
+    selectScript(next);
+    restoreDocProgress(next);
+  }
+  saveState(); renderDocTabs();
+}
+// 「＋ 文档」：Pro 打开讲稿库挑选；免费用户走 Pro 升级弹窗
+function openDocTabPicker(){
+  if (!docTabCanAdd()){ openProSheetSafe(); return; }
+  if (typeof renderDocPickerList === 'function') renderDocPickerList();
+  const sheet = document.getElementById('docPickerSheet');
+  if (sheet) sheet.classList.remove('hidden');
+}
+function renderDocPickerList(){
+  const listEl = document.getElementById('docPickerList');
+  if (!listEl) return;
+  listEl.innerHTML = '';
+  (state.scripts || []).forEach(function (s) {
+    const row = document.createElement('div');
+    row.className = 'script-row';
+    const title = document.createElement('span');
+    title.className = 'script-row-title';
+    title.textContent = scriptTitleOf(s);
+    const opened = state.openTabs.indexOf(s.id) >= 0;
+    const action = document.createElement('button');
+    action.className = 'btn';
+    action.style.cssText = 'min-width:auto;padding:4px 10px;font-size:12px;';
+    action.textContent = opened ? t('docTabSwitch') : t('docTabOpen');
+    title.addEventListener('click', function () { openDocTab(s.id); closeDocPicker(); });
+    action.addEventListener('click', function () { openDocTab(s.id); closeDocPicker(); });
+    row.appendChild(title); row.appendChild(action);
+    listEl.appendChild(row);
+  });
+}
+function closeDocPicker(){
+  const sheet = document.getElementById('docPickerSheet');
+  if (sheet) sheet.classList.add('hidden');
+}
+// 渲染标签条：可见性由 Pro 决定；每个标签一个按钮 + 关闭叉，末尾一个「＋」
+function renderDocTabs(){
+  const bar = document.getElementById('docTabs');
+  if (!bar) return;
+  // 宪法 §2：免费态保留一个「＋ 文档（Pro）」引导入口（点了弹升级），不静默隐藏；
+  // 只隐藏已打开的多标签本身。Pro 态显示所有标签。
+  const pro = docTabsVisible();
+  bar.classList.remove('hidden');
+  // 保留「＋」按钮，其余重建
+  Array.prototype.slice.call(bar.querySelectorAll('.doc-tab')).forEach(function (n) { n.remove(); });
+  const addBtn = document.getElementById('btnDocTabAdd');
+  if (!pro) {
+    if (addBtn) { addBtn.classList.add('locked'); addBtn.textContent = t('docTabAddPro'); }
+    return;
+  }
+  (state.openTabs || []).forEach(function (id) {
+    const s = (state.scripts || []).find(function (x) { return x.id === id; });
+    if (!s) return;
+    const tab = document.createElement('div');
+    tab.className = 'doc-tab' + (id === state.activeScriptId ? ' active' : '');
+    const name = document.createElement('span');
+    name.className = 'doc-tab-name';
+    name.textContent = scriptTitleOf(s);
+    name.addEventListener('click', function () { switchDocTab(id); });
+    const x = document.createElement('button');
+    x.className = 'doc-tab-close';
+    x.type = 'button';
+    x.textContent = '×';
+    x.title = t('docTabClose');
+    x.setAttribute('aria-label', t('docTabClose'));
+    x.addEventListener('click', function (e) { e.stopPropagation(); closeDocTab(id); });
+    tab.appendChild(name); tab.appendChild(x);
+    if (addBtn) bar.insertBefore(tab, addBtn); else bar.appendChild(tab);
+  });
+  if (addBtn) addBtn.classList.toggle('locked', !docTabCanAdd());
 }
 
 let state = Object.assign({}, defaultState);
@@ -4684,6 +4935,13 @@ function loadState(){
   if (!state.activeScriptId || !state.scripts.some(function (x) { return x.id === state.activeScriptId; })) {
     state.activeScriptId = state.scripts[0].id;
   }
+  // 九十七轮：openTabs/docProgress 向后兼容 + 清理已删除文档的残留，且当前稿必在标签内。
+  if (!Array.isArray(state.openTabs) || !state.openTabs.length) state.openTabs = [state.activeScriptId];
+  state.openTabs = state.openTabs.filter(function (id) {
+    return state.scripts.some(function (x) { return x.id === id; });
+  });
+  if (state.openTabs.indexOf(state.activeScriptId) < 0) state.openTabs.push(state.activeScriptId);
+  if (!state.docProgress || typeof state.docProgress !== 'object' || Array.isArray(state.docProgress)) state.docProgress = {};
   // 老版本没有这两个字段；undefined 不能被当成「用户手动调速过」
   if (typeof state.speedAutoNormal !== 'boolean') state.speedAutoNormal = true;
   const tp = state.timedPace;
@@ -8841,6 +9099,7 @@ function renderProState(){
     }
   }
   if (typeof renderTimedUI === 'function') renderTimedUI();
+  if (typeof renderDocTabs === 'function') renderDocTabs(); // 九十七轮：Pro 状态变化即时显隐多文档标签条
 }
 // 生产环境：用 Telegram initData 向后端查询真实 Pro 状态（以服务端为准）。
 // 返回 {ok, pro}：ok=false 表示没拿到权威结果，调用方（如录制模块）必须按非 Pro 处理。
@@ -9985,6 +10244,8 @@ function init(){
   renderTimedUI();
   // 多讲稿：渲染讲稿库列表 + 云同步状态
   renderScriptList();
+  // 九十七轮：Pro 多文档标签条（免费态自动隐藏）
+  renderDocTabs();
   renderSyncStatus();
   // 广告位：默认隐藏；开关打开时展示预留容器（实际素材由后续 ads SDK 注入）
   if (CONFIG.AD_SLOTS_ENABLED) {
@@ -10094,6 +10355,17 @@ function init(){
   const btnCloseQuickLib = document.getElementById('btnCloseQuickLib');
   if (btnCloseQuickLib && quickLibSheet) {
     btnCloseQuickLib.addEventListener('click', function () { quickLibSheet.classList.add('hidden'); });
+  }
+  // 九十七轮：Pro 多文档标签条事件 + 选取面板
+  const btnDocTabAdd = document.getElementById('btnDocTabAdd');
+  if (btnDocTabAdd) btnDocTabAdd.addEventListener('click', openDocTabPicker);
+  const btnCloseDocPicker = document.getElementById('btnCloseDocPicker');
+  if (btnCloseDocPicker) btnCloseDocPicker.addEventListener('click', closeDocPicker);
+  const docPickerSheet = document.getElementById('docPickerSheet');
+  if (docPickerSheet) {
+    docPickerSheet.addEventListener('click', function (e) {
+      if (e.target === docPickerSheet) closeDocPicker();
+    });
   }
   // 点遮罩空白处关闭（与设置页之外的其它 sheet 保持一致的手势）
   if (quickLibSheet) {
