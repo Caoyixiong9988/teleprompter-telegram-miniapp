@@ -248,6 +248,16 @@
   .btn:active{transform:scale(.96);}
   .btn.primary{background:var(--primary); color:#fff;}
   .btn.primary:active{background:var(--primary-press);}
+  /* ★ 九十五轮：工具按钮被点开对应面板时必须显式进入 active（主色），
+     不能靠"普通灰 .btn"表达"当前正开着遥控面板"。灰色只留给不可点/未激活。 */
+  .btn.icon.active{background:var(--primary); color:#fff;}
+  .btn.icon.active:active{background:var(--primary-press);}
+  /* 控制端（?remote= / startapp=remote_）只发遥控指令。设置/卡片/语音跟随只改
+     控制端本机页面，不会同步到播放端，放在控制端会让人误以为改了对方 —— 直接隐藏。
+     想用本机完整功能，打开不带 ?remote= 的地址即可。 */
+  body.remote-controller #btnSettings,
+  body.remote-controller #btnCard,
+  body.remote-controller #btnVoice{display:none;}
   /* ★ 九十轮：危险操作（停止遥控）与真正的 disabled。
      真机实测「播放端停止遥控按钮是灰色的、点不动」——旧版它只是普通灰 .btn，
      无论有没有会话都长一个样，用户分不清「不可点」还是「点了没反应」。
@@ -9287,10 +9297,21 @@ function applyRemoteCommand(cmdObj){
 }
 /* ★ 九十一轮：收起 = 整块 sheet 隐藏；展开入口移到顶部常驻条。
    保留 setRemoteSheetMinimized 仅用于清理旧 Minimized 类（兼容旧会话）。 */
+/* ★ 九十五轮：遥控入口按钮的"灰/蓝"必须表达状态。
+   打开面板（或本身是控制端模式）→ active 主色；关闭且非控制端 → 普通灰。 */
+function syncRemoteButtonActive(){
+  const btn = document.getElementById('btnRemote');
+  if (!btn) return;
+  const sheet = document.getElementById('remoteSheet');
+  const isOpen = !!(sheet && !sheet.classList.contains('hidden'));
+  const isCtrl = document.body.classList.contains('remote-controller');
+  btn.classList.toggle('active', isOpen || isCtrl);
+}
 function collapseRemoteSheet(){
   const sheet = document.getElementById('remoteSheet');
   if (sheet){ sheet.classList.add('hidden'); sheet.classList.remove('minimized'); }
   syncRemoteLiveBar();
+  syncRemoteButtonActive();
 }
 function setRemoteSheetMinimized(on){
   const sheet = document.getElementById('remoteSheet');
@@ -9512,7 +9533,9 @@ function initRemoteStartup(){
   if (!raw) return;
   const token = parseRemoteToken(raw);
   if (!token) return;
+  document.body.classList.add('remote-controller'); // ★ 九十五轮
   const sheet = document.getElementById('remoteSheet'); if (sheet) sheet.classList.remove('hidden');
+  syncRemoteButtonActive();
   switchRemoteTab('controller');
   const input = document.getElementById('remoteTokenInput'); if (input) input.value = token;
   connectRemote();
@@ -9960,10 +9983,12 @@ function init(){
     setRemoteSheetMinimized(false); // ★ 八十九轮：每次打开都回到完整面板
     renderRemoteUI();
     syncRemoteLiveBar();            // ★ 九十轮：面板打开时常驻条让位
+    syncRemoteButtonActive();       // ★ 九十五轮：打开面板 → 主色
   });
   document.getElementById('btnCloseRemote').addEventListener('click', function(){
     remoteSheet.classList.add('hidden'); setRemoteSheetMinimized(false);
     syncRemoteLiveBar();            // ★ 九十轮：关面板不等于停遥控，常驻条必须补上
+    syncRemoteButtonActive();       // ★ 九十五轮：关闭面板 → 回到普通灰（控制端模式除外）
   });
   /* ★ 九十轮：常驻条上的「停止遥控」。 */
   const btnRemoteLiveStop = document.getElementById('btnRemoteLiveStop');
@@ -9981,6 +10006,7 @@ function init(){
     setRemoteSheetMinimized(false);
     renderRemoteUI();
     syncRemoteLiveBar();
+    syncRemoteButtonActive();
   });
   const btnRemoteCtrlStop = document.getElementById('btnRemoteCtrlStop');
   if (btnRemoteCtrlStop) btnRemoteCtrlStop.addEventListener('click', async function(){

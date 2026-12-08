@@ -146,6 +146,11 @@ check('文档层 html overflow:hidden + 全引擎无滚动条（九十四轮）'
 check('文档层 body 两种无滚动条写法（九十四轮）', /body\{[\s\S]{0,500}scrollbar-width:\s*none;\s*-ms-overflow-style:\s*none/.test(css));
 check('html/body/#app 的 WebKit 伪元素强制隐藏（九十四轮）', /html::-webkit-scrollbar,[\s\S]{0,300}#app::-webkit-scrollbar\{[^}]*display:\s*none\s*!important/.test(css));
 check('播放态 #viewport 覆盖 Firefox/IE 滚动条（九十四轮）', /#app\.playing #viewport\{[^}]*scrollbar-width:\s*none/.test(css));
+/* ★ 九十五轮：按钮灰态语义 + 控制端只保留遥控语义 */
+check('工具按钮 active 用主色（九十五轮）', /\.btn\.icon\.active\{background:var\(--primary\)/.test(css));
+check('控制端隐藏设置/卡片/语音（九十五轮）', /body\.remote-controller #btnSettings,[\s\S]{0,160}#btnVoice\{display:none;\}/.test(css));
+check('遥控面板开/关同步按钮状态（九十五轮）', /function syncRemoteButtonActive\(/.test(html) && /btn\.classList\.toggle\('active', isOpen \|\| isCtrl\)/.test(html));
+check('控制端启动标记 remote-controller（九十五轮）', /document\.body\.classList\.add\('remote-controller'\)/.test(html));
 check('工具条移出 viewport，成为独立 flex 行', doc.getElementById('editBar').parentElement === appEl && vpEl.querySelector('#editBar') === null && /\.edit-bar\{[^}]*flex-shrink:0/.test(css) && !/\.edit-bar\{[^}]*position:absolute/.test(css));
 check('兜底面板也在 viewport 之外', doc.getElementById('pasteFallback').parentElement === appEl);
 

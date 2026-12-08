@@ -3506,3 +3506,57 @@ test('A38 九十四轮：文档层滚动条全引擎隐藏（第二条深色滚�
   expect(r.bodyOverflow).toBe('hidden');
   expect(r.progressDisplay, '播放态保留唯一的蓝色进度条').toBe('block');
 });
+
+/* ★ 九十五轮：控制端语义 —— 入口按钮状态色 + 本机功能按钮不误导 */
+test('A39 九十五轮：控制端模式下遥控按钮主色，设置/卡片/语音按钮隐藏', async ({ page }) => {
+  await boot(page, { startParam: 'remote_t95token' });
+  const r = await page.evaluate(() => {
+    const cs = id => getComputedStyle(document.getElementById(id));
+    return {
+      ctrlMode: document.body.classList.contains('remote-controller'),
+      sheetOpen: !document.getElementById('remoteSheet').classList.contains('hidden'),
+      active: document.getElementById('btnRemote').classList.contains('active'),
+      remoteBg: cs('btnRemote').backgroundColor,
+      playBg: cs('btnPlay').backgroundColor,
+      settings: cs('btnSettings').display,
+      card: cs('btnCard').display,
+      voice: cs('btnVoice').display,
+      tab: document.getElementById('remoteControllerTab').classList.contains('active'),
+    };
+  });
+  expect(r.ctrlMode, '深链启动必须标记控制端模式').toBe(true);
+  expect(r.sheetOpen, '控制端启动应打开遥控面板').toBe(true);
+  expect(r.tab, '控制端启动应切到控制端 tab').toBe(true);
+  expect(r.active, '控制端遥控按钮必须 active，不能是普通灰').toBe(true);
+  expect(r.remoteBg, '遥控按钮颜色必须与主色按钮一致').toBe(r.playBg);
+  expect(r.settings, '控制端设置只改本机，必须隐藏避免误导').toBe('none');
+  expect(r.card, '控制端成片卡只改本机，必须隐藏').toBe('none');
+  expect(r.voice, '控制端语音跟随只改本机，必须隐藏').toBe('none');
+});
+
+test('A40 九十五轮：打开遥控面板时入口按钮变主色，关闭后恢复普通灰', async ({ page }) => {
+  await boot(page);
+  const before = await page.evaluate(() => ({
+    active: document.getElementById('btnRemote').classList.contains('active'),
+    bg: getComputedStyle(document.getElementById('btnRemote')).backgroundColor,
+    gray: getComputedStyle(document.getElementById('btnReset')).backgroundColor,
+  }));
+  expect(before.active).toBe(false);
+  expect(before.bg, '未打开面板时是普通工具灰').toBe(before.gray);
+  await page.click('#btnRemote');
+  const opened = await page.evaluate(() => ({
+    active: document.getElementById('btnRemote').classList.contains('active'),
+    bg: getComputedStyle(document.getElementById('btnRemote')).backgroundColor,
+    primary: getComputedStyle(document.getElementById('btnPlay')).backgroundColor,
+  }));
+  expect(opened.active, '面板打开时入口必须 active').toBe(true);
+  expect(opened.bg, '面板打开时入口必须是主色').toBe(opened.primary);
+  await page.click('#btnCloseRemote');
+  const closed = await page.evaluate(() => ({
+    active: document.getElementById('btnRemote').classList.contains('active'),
+    bg: getComputedStyle(document.getElementById('btnRemote')).backgroundColor,
+    gray: getComputedStyle(document.getElementById('btnReset')).backgroundColor,
+  }));
+  expect(closed.active).toBe(false);
+  expect(closed.bg, '关闭面板后回到普通灰').toBe(closed.gray);
+});
