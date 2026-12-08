@@ -265,7 +265,9 @@
   .sheet-inner h3{margin:0 0 14px; font-size:16px;}
   .field{margin-bottom:16px;}
   .field > label{display:block; font-size:13px; color:var(--muted); margin-bottom:8px;}
-  .field .row{display:flex; align-items:center; gap:10px;}
+  /* ★ 九十一轮：.row 必须全局是 flex。旧版只有 .field .row，控制端「断开/停止遥控」
+     那行不在 .field 里 → 两个 flex:1 按钮实际上下堆叠（真机截图证实）。 */
+  .row{display:flex; align-items:center; gap:10px;}
   .field input[type=range]{flex:1; accent-color:var(--primary);}
   .field input[type=color]{width:48px; height:36px; border:none; background:none; padding:0;}
   /* 自定义取色器：光标固定 16px、精确落在色相/深浅长条与色卡上，拖动实时生效 */
@@ -333,24 +335,12 @@
     display:flex; margin-bottom:6px; font-size:13px; min-height:34px;
   }
 
-  /* ★ 八十九轮：遥控面板最小化。
-     真机实测：控制端点播放后，播放端遥控面板全屏展开（半透明遮罩 rgba(20,24,33,.45)
-     + 底部 sheet-inner 占掉一半屏），台词区只剩顶部一行；且 #readMark(z-index:5)
-     被遮罩(z-index:50)压暗 45%，黄色高亮几乎看不见 —— 用户报「播放端未看到高亮光标移动」。
-     收到 play 指令即自动最小化：遮罩透明（台词可看可滚、高亮不再被压暗），
-     只留底部一条「状态 + 展开 + 停止遥控」。 */
-  #btnRemoteMiniExpand{display:none;}
-  #remoteSheet.minimized #btnRemoteMiniExpand{display:flex; margin-bottom:6px; font-size:13px; min-height:34px;}
-  #remoteSheet.minimized .sheet-inner > h3,
-  #remoteSheet.minimized .tab-row,
-  #remoteSheet.minimized #remoteNeed,
-  #remoteSheet.minimized #btnRemoteCreate,
-  #remoteSheet.minimized #remotePlayerBox,
-  #remoteSheet.minimized #remoteTokenHintText,
-  #remoteSheet.minimized #remoteCtrlSection,
-  #remoteSheet.minimized #btnCloseRemote{display:none !important;}
+  /* ★ 九十一轮：遥控面板「收起」= 整块 sheet 隐藏，不是只藏内部文字。
+     八十九轮的 .minimized 只把 sheet-inner 里的文字/标签藏掉，但 .sheet 仍是
+     align-items:flex-end，白色 sheet-inner 本身还贴在屏幕底部 —— 真机截图证实
+     它压住了播放控制栏的「完成/刷新」按钮。收起必须连白卡片一起隐藏，
+     入口全部放到顶部 #remoteLiveBar（展开 + 停止遥控），底部零遮挡。 */
   #remoteSheet.minimized #remotePlayerStatus{font-size:12px; margin:0 0 6px;}
-  #remoteSheet.minimized #btnRemoteStop{margin-top:0;}
 
   /* ★ 九十轮：遥控会话常驻状态条（面板关闭时也显示）。
      真机根因：播放端会话是纯内存态，页面一重载（切 app 回来 / 内存回收）remoteToken
@@ -937,6 +927,7 @@
   <!-- ★ 九十轮：遥控进行中常驻条（面板关闭时显示，一键停止） -->
   <div id="remoteLiveBar" class="hidden">
     <span class="live-text" id="remoteLiveText"></span>
+    <button class="btn" id="btnRemoteLiveExpand" data-i18n="remoteExpand">展开</button>
     <button class="btn danger" id="btnRemoteLiveStop" data-i18n="remoteStop">停止遥控</button>
   </div>
 
@@ -944,9 +935,6 @@
   <div class="sheet hidden" id="remoteSheet">
     <div class="sheet-inner">
       <h3 data-i18n="remoteTitle">远程控制</h3>
-
-      <!-- ★ 八十九轮：最小化态的「展开」入口（收到 play 自动收起后恢复面板用） -->
-      <button class="btn" id="btnRemoteMiniExpand" title="展开遥控面板" aria-label="展开遥控面板">⌃ 展开</button>
 
       <div class="tab-row">
         <button class="btn active" id="remotePlayerTab" data-i18n="remotePlayer">我是播放端（被控）</button>
@@ -1229,6 +1217,7 @@ const I18N = {
   remotePeerOfflineWarn:"播放端不在线，指令暂时没人执行",
   remoteNoSession:"当前没有遥控会话",
   remoteStopped:"遥控已停止",
+  remoteExpand:"展开",
   remoteTokenHint:"复制上面的链接，在另一台设备的浏览器里打开即可遥控本机。",
   remoteConnect:"连接",
   remoteDisconnect:"断开",
@@ -1517,6 +1506,7 @@ const I18N = {
   remotePeerOfflineWarn:"The player is offline, so the command was not applied",
   remoteNoSession:"No remote session",
   remoteStopped:"Remote stopped",
+  remoteExpand:"Expand",
   remoteTokenHint:"Copy the link above and open it in a browser on the other device to control this prompter.",
   remoteConnect:"Connect",
   remoteDisconnect:"Disconnect",
@@ -1817,6 +1807,7 @@ const I18N = {
   remotePeerOfflineWarn:'Der Abspielende ist offline, der Befehl wurde nicht ausgeführt',
   remoteNoSession:'Keine Fernsteuerungssitzung',
   remoteStopped:'Fernsteuerung beendet',
+  remoteExpand:'Ausklappen',
   remoteTokenHint:'Kopiere den Link oben und öffne ihn im Browser des anderen Geräts, um diese Vorlesung zu steuern.',
   remoteConnect:'Verbinden',
   remoteDisconnect:'Trennen',
@@ -2118,6 +2109,7 @@ const I18N = {
   remotePeerOfflineWarn:"Le lecteur est hors ligne, la commande n'a pas été appliquée",
   remoteNoSession:"Aucune session de télécommande",
   remoteStopped:"Télécommande arrêtée",
+  remoteExpand:'Déplier',
   remoteTokenHint:"Copiez le lien ci-dessus et ouvrez-le dans le navigateur de l'autre appareil pour piloter cette lecture.",
   remoteConnect:'Connecter',
   remoteDisconnect:'Déconnecter',
@@ -2405,6 +2397,7 @@ const I18N = {
   remotePeerOfflineWarn:"再生側がオフラインのため、コマンドは実行されていません",
   remoteNoSession:"リモートセッションがありません",
   remoteStopped:"リモートを停止しました",
+  remoteExpand:"展開",
   remoteTokenHint:"上のリンクをコピーして、別の端末のブラウザで開くと本機を操作できます。",
   remoteConnect:"接続",
   remoteDisconnect:"切断",
@@ -2693,6 +2686,7 @@ const I18N = {
   remotePeerOfflineWarn:"재생 기기가 오프라인이라 명령이 실행되지 않았습니다",
   remoteNoSession:"원격 세션이 없습니다",
   remoteStopped:"원격을 중지했습니다",
+  remoteExpand:"펼치기",
   remoteTokenHint:"위 링크를 복사해 다른 기기의 브라우저에서 열면 본 기기를 조종할 수 있습니다.",
   remoteConnect:"연결",
   remoteDisconnect:"연결 해제",
@@ -2981,6 +2975,7 @@ const I18N = {
   remotePeerOfflineWarn:"Проигрыватель не в сети, команда не выполнена",
   remoteNoSession:"Нет сеанса удалённого управления",
   remoteStopped:"Удалённое управление остановлено",
+  remoteExpand:"Развернуть",
   remoteTokenHint:"Скопируйте ссылку выше и откройте её в браузере другого устройства, чтобы управлять этой подсказкой.",
   remoteConnect:"Подключить",
   remoteDisconnect:"Отключить",
@@ -7905,15 +7900,27 @@ function renderSpeedUI(){
   // 5px/s ≈ 35 字/分，足以匹配仔细跟读节奏。CPM 同比例下调。
   const min = isPx ? 5 : 20;
   const max = isPx ? 400 : 600;
-  const val = isPx ? state.speedPx : state.speedCpm;
-  speedBar.min = min; speedBar.max = max; speedBar.value = val;
-  setSpeed.min = min; setSpeed.max = max; setSpeed.value = val;
+  const base = isPx ? state.speedPx : state.speedCpm;
+  /* ★ 九十一轮：pxPerSec() 会把 remoteSpeedMul 乘进真实滚动速度，
+     但旧版速度条只画基准值 → 控制端调慢后光标变慢、播放端条却没动（真机截图）。
+     现在条与文字都显示「有效速度」，并把倍率后缀写出来，两端一眼对齐。 */
+  const mul = (Number.isFinite(remoteSpeedMul) && remoteSpeedMul > 0) ? remoteSpeedMul : 1;
+  const eff = base * mul;
+  /* step=any：倍率非整数时 min/max 会带小数，默认 step=1 会把 value 量化成 50.5，
+     导致条与文字对不上。 */
+  speedBar.step = 'any'; speedBar.min = min * mul; speedBar.max = max * mul; speedBar.value = eff;
+  setSpeed.step = 'any'; setSpeed.min = min * mul; setSpeed.max = max * mul; setSpeed.value = eff;
   const unitLabel = isPx ? t('unitPx') : t('unitCpm');
-  speedBarLabel.textContent = val + unitLabel;
-  setSpeedLabel.textContent = val + unitLabel;
+  const suffix = mul === 1 ? '' : ' · ' + (Math.round(mul * 100) / 100) + '×';
+  const shown = Math.round(eff);
+  speedBarLabel.textContent = shown + unitLabel + suffix;
+  setSpeedLabel.textContent = shown + unitLabel + suffix;
 }
 function setSpeedVal(v){
-  if (state.speedUnit === 'px') state.speedPx = v; else state.speedCpm = v;
+  /* 条上的数值现在是「有效速度」；倍率生效时反算回基准值再存，避免双重乘算。 */
+  const mul = (Number.isFinite(remoteSpeedMul) && remoteSpeedMul > 0) ? remoteSpeedMul : 1;
+  const base = v / mul;
+  if (state.speedUnit === 'px') state.speedPx = base; else state.speedCpm = base;
   renderSpeedUI();
   saveState();
 }
@@ -9184,15 +9191,20 @@ function applyRemoteCommand(cmdObj){
   if (!cmdObj || !cmdObj.cmd) return;
   if (cmdObj.cmd === 'play'){
     setPlaying(true);
-    /* ★ 八十九轮：收到播放就把遥控面板最小化。全屏 sheet 的半透明遮罩会压暗
-       #readMark（z-index 5 < 50），且底部 sheet-inner 占掉一半屏 → 台词只剩一行、
-       高亮看不见。最小化后遮罩透明，台词可看可滚、高亮正常显示。 */
-    setRemoteSheetMinimized(true);
+    /* ★ 九十一轮：收到播放把整块 sheet 隐藏（八十九轮的 .minimized 只藏文字，
+       白色 sheet-inner 仍贴底压住「完成/刷新」按钮，真机截图已证实）。
+       收起后入口在顶部 #remoteLiveBar：展开 + 停止遥控，底部零遮挡。 */
+    collapseRemoteSheet();
   }
   else if (cmdObj.cmd === 'pause'){ setPlaying(false, true); }
   else if (cmdObj.cmd === 'speed'){
     const v = Number(cmdObj.value);
-    if (!isNaN(v)) remoteSpeedMul = Math.max(0.25, Math.min(4, v));
+    if (!isNaN(v)){
+      remoteSpeedMul = Math.max(0.25, Math.min(4, v));
+      /* ★ 九十一轮：倍率变了，速度条必须同步成「有效速度」，否则实滚变慢、
+         显示还是旧值 —— 真机截图控制端 ~30% / 播放端 ~20% 不一致。 */
+      if (typeof renderSpeedUI === 'function') renderSpeedUI();
+    }
   }
   /* ★ 八十九轮：控制端「停止遥控」。原逻辑只有播放端能停，控制端「断开」只清本机，
      播放端仍在轮询、面板还开着。stop 让控制端也能真正结束本次遥控。 */
@@ -9206,7 +9218,13 @@ function applyRemoteCommand(cmdObj){
     toast(t('remoteStoppedByCtrl'));
   }
 }
-/* ★ 八十九轮：遥控面板最小化开关（复用语音面板第十八轮的 .sheet.minimized 机制）。 */
+/* ★ 九十一轮：收起 = 整块 sheet 隐藏；展开入口移到顶部常驻条。
+   保留 setRemoteSheetMinimized 仅用于清理旧 Minimized 类（兼容旧会话）。 */
+function collapseRemoteSheet(){
+  const sheet = document.getElementById('remoteSheet');
+  if (sheet){ sheet.classList.add('hidden'); sheet.classList.remove('minimized'); }
+  syncRemoteLiveBar();
+}
 function setRemoteSheetMinimized(on){
   const sheet = document.getElementById('remoteSheet');
   if (sheet) sheet.classList.toggle('minimized', !!on);
@@ -9298,6 +9316,8 @@ function stopRemoteSession(){
   remoteToken = null; remoteLastCmdAt = 0; remoteSpeedMul = 1;
   clearRemoteSession();   // ★ 九十轮：停止即清持久化，避免下次重载又「复活」
   renderRemotePlayerUI();
+  /* ★ 九十一轮：倍率归 1 后速度条必须回到基准值，否则停了遥控还显示打折速度。 */
+  if (typeof renderSpeedUI === 'function') renderSpeedUI();
   /* ★ 八十九轮：真正结束会话 —— 通知后端删掉 D1 行。
      旧版两端「停止/断开」都只清本机，会话与 token 永久留存（且无 TTL）。
      只由播放端发起：控制端先发 stop 指令，播放端消费后再删，避免删早了读不到指令。 */
@@ -9861,9 +9881,16 @@ function init(){
     stopRemoteSession();
     toast(t('remoteStopped'));
   });
-  /* ★ 八十九轮：最小化态「展开」按钮 + 控制端「停止遥控」。 */
-  const btnRemoteMiniExpand = document.getElementById('btnRemoteMiniExpand');
-  if (btnRemoteMiniExpand) btnRemoteMiniExpand.addEventListener('click', function(){ setRemoteSheetMinimized(false); });
+  /* ★ 九十一轮：「展开」入口在顶部常驻条（收起后底部零遮挡）。 */
+  const btnRemoteLiveExpand = document.getElementById('btnRemoteLiveExpand');
+  if (btnRemoteLiveExpand) btnRemoteLiveExpand.addEventListener('click', function(){
+    const sheet = document.getElementById('remoteSheet');
+    if (!sheet) return;
+    sheet.classList.remove('hidden');
+    setRemoteSheetMinimized(false);
+    renderRemoteUI();
+    syncRemoteLiveBar();
+  });
   const btnRemoteCtrlStop = document.getElementById('btnRemoteCtrlStop');
   if (btnRemoteCtrlStop) btnRemoteCtrlStop.addEventListener('click', async function(){
     // 先让播放端真正收面板停轮询，再清本机连接态

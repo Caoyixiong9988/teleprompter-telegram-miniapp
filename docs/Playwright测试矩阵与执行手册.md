@@ -1898,6 +1898,32 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 
 ---
 
+### 8.67 第九十一轮：遥控收起仍压按钮 / 速度两端不一致 / 按钮没并排 —— "改了样式不等于改了结构"（2026-12-08）
+
+**现象**（真机三张截图）：① 控制端发播放后，播放端遥控面板"缩小了"但仍压住底部「完成/刷新/速度」按钮；② 控制端把速度调慢，播放端光标确实变慢，但播放端速度条和控制端滑块位置/数值明显不一致；③ 控制端「断开」「停止遥控」上下两行，用户要求并排。
+
+**根因**：
+1. **"最小化"只藏了内容，没藏容器**。`.sheet` 是 `position:fixed; inset:0; display:flex; align-items:flex-end`，八十九轮的 `.minimized` 只把 `.sheet-inner` 内部的 h3/tab/令牌框/display:none，白色 `.sheet-inner` 卡片本身仍贴在屏幕底部——截图中"缩小后的面板"就是那张白卡片。判据要看**容器几何**，不是看内部文字。
+2. **速度与显示用了两个数据源**。`pxPerSec()` 返回 `state.speedPx * remoteSpeedMul`（真实滚动乘了倍率），`renderSpeedUI()` 却只画 `state.speedPx`（基准值）。用户看到的现象是"实际变慢、条没动"，两端自然对不上。凡是"显示值"和"实际计算值"各写一个表达式，必然漂移。
+3. **`.row` 样式选择器作用域太窄**。CSS 只有 `.field .row{display:flex}`，而控制端那行 `<div class="row">` 不在 `.field` 内 → 两个 `flex:1` 按钮没有 flex 上下文，各占一整行。`flex:1` 写在子元素上救不了父元素没有 `display:flex`。
+
+**修法**：
+- 收起改为 `collapseRemoteSheet()`：把整块 `#remoteSheet` 加 `.hidden`（`display:none`），「展开 + 停止遥控」入口移到顶部 `#remoteLiveBar`；E2E 用 `elementFromPoint` 断言刷新/播放/速度条中心点命中的是自己而不是 sheet。
+- `renderSpeedUI()` 按**有效速度** `base * remoteSpeedMul` 画滑块与文字，并加 `· 0.5×` 后缀；`setSpeedVal()` 在倍率生效时反算 `v / mul` 存基准，避免双重乘算；`step='any'` 防止小数 min/max 被默认 step=1 量化成 50.5；收到 speed 指令与停止会话时都重渲染。
+- `.field .row` 提升为全局 `.row{display:flex;...}`。
+
+**通用判据**：
+- **"隐藏/最小化"必须验证容器**：用 `getComputedStyle(容器).display === 'none'` 或 `elementFromPoint` 验证，只看子元素可见性会被贴底容器骗过。
+- **一个量只能有一处计算**：实际滚动速度与 UI 显示必须读同一个表达式（或同一函数派生），否则用户一定会发现"动的和看的对不上"。
+- **倍率类参数要么并进状态、要么 UI 同步乘**，且反向写入时要做逆运算；range 的 `min/max` 随倍率缩放时必须设 `step=any`。
+- **flex 子项的 `flex:1` 依赖父级 `display:flex`**；写通用布局类时别把选择器挂在 `.field` 等具体祖先下，并排布局要用几何断言（两元素 `top` 相近）而非只看 DOM 结构。
+
+**验证**：单测 180/180；i18n 65/65（键数 295→296，加 `remoteExpand` 七语；第 65 项断言从旧 `.minimized` 改为新 `collapseRemoteSheet`）；iOS 392/392；E2E Chromium 100/100 + WebKit 100/100（新增 A30 速度同步、A31 并排几何，A24 改为整块收起+底部三按钮可点，A8 改点顶部展开入口）。两个测试构造坑：A24 未设 `remoteToken` 导致常驻条按逻辑不显示（真机必有会话）；range 默认 `step=1` 把 50 量化成 50.5。
+
+**Play / iOS 线复用点**：① 原生壳的浮层"收起"同样要把容器从视图树摘掉，不能只藏内容——iOS 上贴底容器照样吃触摸；② 任何"倍率/速率"功能（变速跟读、投屏倍速）都要让实际值与显示值同源，并显示倍率后缀；③ 并排按钮用几何断言锁定，防止 CSS 作用域变动让布局静默回退成纵向。
+
+---
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。

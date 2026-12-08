@@ -1517,11 +1517,13 @@ console.log('64) 真机第八十八轮(遥控tab active可见/暂停高亮定位
 const round89 = (() => {
   try {
     const src = html;
-    const mini = /#remoteSheet\.minimized #btnRemoteMiniExpand\{display:flex/.test(src) &&
-      /#remoteSheet\.minimized \.sheet-inner > h3,/.test(src) &&
-      /function setRemoteSheetMinimized\(on\)/.test(src) &&
-      /setRemoteSheetMinimized\(true\);/.test(src) &&
-      /id="btnRemoteMiniExpand"/.test(src);
+    /* ★ 九十一轮：八十九轮的「只藏文字」被真机证伪（白卡片仍压按钮），
+       改为整块 sheet 隐藏 + 顶部常驻条展开入口，断言随之更新。 */
+    const mini = /function collapseRemoteSheet\(\)/.test(src) &&
+      /sheet\.classList\.add\('hidden'\); sheet\.classList\.remove\('minimized'\)/.test(src) &&
+      /collapseRemoteSheet\(\);/.test(src) &&
+      /id="btnRemoteLiveExpand"/.test(src) &&
+      /\.row\{display:flex; align-items:center; gap:10px;\}/.test(src);
     const blob = /let imageViewerDataUrl = '';/.test(src) &&
       /let imageViewerBlobUrl = '';/.test(src) &&
       /URL\.createObjectURL\(new Blob\(\[arr\], \{ type: m\[1\] \}\)\)/.test(src) &&
@@ -1532,7 +1534,7 @@ const round89 = (() => {
       /await sendRemoteCmd\('stop'\)/.test(src) &&
       /else if \(cmdObj\.cmd === 'stop'\)\{/.test(src) &&
       /fetch\(apiUrl\('\/remote\/delete'\)/.test(src);
-    const i18nKeys = ['imageSave', 'imageSaveGuide', 'remoteStoppedByCtrl', 'remoteStopSent']
+    const i18nKeys = ['imageSave', 'imageSaveGuide', 'remoteStoppedByCtrl', 'remoteStopSent', 'remoteExpand']
       .every(k => new RegExp('\\b' + k + ':').test(src));
     return mini && blob && ctrlStop && i18nKeys;
   } catch (e) { return false; }

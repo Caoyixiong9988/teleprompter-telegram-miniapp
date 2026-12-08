@@ -1657,9 +1657,9 @@ test('A8 遥控：建会话 → 轮询应用指令 → 控制端发指令 → �
   await expect.poll(() => page.evaluate(() => playing), { timeout: 6000 }).toBe(false);
 
   // 控制端：切页 → 输入令牌 → 连接 → 发播放指令
-  // ★ 八十九轮：play 指令会让播放端面板自动最小化（遮罩透明、tab-row 隐藏），
-  //   用户路径必须先点「展开」才能切 tab —— 这正是最小化态的恢复入口。
-  await page.click('#btnRemoteMiniExpand');
+  // ★ 九十一轮：play 指令会让播放端整块 sheet 收起，入口移到顶部常驻条；
+  //   用户路径必须先点「展开」才能切 tab。
+  await page.click('#btnRemoteLiveExpand');
   await page.click('#remoteControllerTab');
   await page.fill('#remoteTokenInput', 'remote_abc12345');
   await page.click('#btnRemoteConnect');
@@ -3028,11 +3028,13 @@ test('A23 八十八轮：看图器图片允许长按 callout + 有可点保存�
 });
 
 /* ================= R89 四修复回归 ================= */
-test('A24 八十九轮：遥控 play 后播放端面板自动最小化（遮罩透明、不再遮挡台词与高亮）', async ({ page }) => {
+test('A24 八十九轮→九十一轮修正：遥控 play 后播放端面板整块收起（底部零遮挡）', async ({ page }) => {
   await boot(page);
   const r = await page.evaluate(async () => {
     scrollText.textContent = Array.from({ length: 60 }, (_, i) => '第' + (i + 1) + '行台词内容用于测试遥控播放面板遮挡。').join('\n');
     readTokensDirty = true;
+    remoteToken = 'tok_r91'; // 真机场景必然有会话；常驻条只在有会话时显示
+    renderRemotePlayerUI();
     await new Promise(r => setTimeout(r, 200));
     document.getElementById('btnRemote').click();
     await new Promise(r => setTimeout(r, 80));
@@ -3047,29 +3049,47 @@ test('A24 八十九轮：遥控 play 后播放端面板自动最小化（遮罩�
     applyRemoteCommand({ cmd: 'play' });
     await new Promise(r => setTimeout(r, 200));
     const ir = inner.getBoundingClientRect();
+    const sheetDisplay = getComputedStyle(sheet).display;
+    const bar = document.getElementById('remoteLiveBar');
     const after = {
-      minimized: sheet.classList.contains('minimized'),
-      covered: Math.max(0, Math.round(vr.bottom - ir.top)),
-      bg: getComputedStyle(sheet).backgroundColor,
-      expandVisible: getComputedStyle(document.getElementById('btnRemoteMiniExpand')).display !== 'none',
-      stopVisible: getComputedStyle(document.getElementById('btnRemoteStop')).display !== 'none',
+      sheetHidden: sheet.classList.contains('hidden'),
+      sheetDisplay,
+      covered: sheetDisplay === 'none' ? 0 : Math.max(0, Math.round(vr.bottom - ir.top)),
+      barShown: !bar.classList.contains('hidden'),
+      expandVisible: getComputedStyle(document.getElementById('btnRemoteLiveExpand')).display !== 'none',
+      stopVisible: getComputedStyle(document.getElementById('btnRemoteLiveStop')).display !== 'none',
       playing,
     };
     // 高亮所在点最顶层元素不能是 sheet（遮罩会压暗高亮 → 用户看不到光标移动）
     const mark = document.getElementById('readMark');
     const mr = mark.getBoundingClientRect();
     const top = document.elementFromPoint(mr.left + mr.width / 2, mr.top + mr.height / 2);
-    return { before, after, markDisplay: mark.style.display, topEl: top ? (top.id || top.tagName) : null };
+    // ★ 九十一轮：底部「刷新/播放」按钮必须真的可点（真机曾被白卡片压住）
+    const hit = id => {
+      const el = document.getElementById(id);
+      const b = el.getBoundingClientRect();
+      const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      return e === el || el.contains(e);
+    };
+    return {
+      before, after, markDisplay: mark.style.display,
+      topEl: top ? (top.id || top.tagName) : null,
+      resetHit: hit('btnReset'), playHit: hit('btnPlay'), speedHit: hit('speedBar'),
+    };
   });
   expect(r.before.minimized, 'play 前面板应完整展开').toBe(false);
-  expect(r.after.minimized, 'play 后必须自动最小化').toBe(true);
-  expect(r.after.bg, '最小化后遮罩必须透明').toBe('rgba(0, 0, 0, 0)');
-  expect(r.after.covered, '最小化后遮挡应远小于展开态').toBeLessThan(r.before.covered / 2);
+  expect(r.after.sheetHidden, 'play 后必须整块隐藏 sheet').toBe(true);
+  expect(r.after.sheetDisplay, 'sheet 必须 display:none（旧版只藏文字仍压按钮）').toBe('none');
+  expect(r.after.covered, '收起后遮挡必须为 0').toBe(0);
+  expect(r.after.barShown, '顶部常驻条必须补上').toBe(true);
   expect(r.after.expandVisible, '必须留「展开」入口').toBe(true);
   expect(r.after.stopVisible, '必须留「停止遥控」入口').toBe(true);
   expect(r.after.playing, 'play 指令必须真的开始播放').toBe(true);
   expect(r.markDisplay, '播放中高亮必须显示').toBe('block');
   expect(r.topEl, '高亮不得被遥控面板遮罩盖住').not.toBe('remoteSheet');
+  expect(r.resetHit, '收起后「刷新」按钮必须可点').toBe(true);
+  expect(r.playHit, '收起后「播放」按钮必须可点').toBe(true);
+  expect(r.speedHit, '收起后速度条必须可点').toBe(true);
 });
 
 test('A25 八十九轮：看图器用 blob URL + 「保存图片」按钮走 navigator.share', async ({ page }) => {
@@ -3240,4 +3260,65 @@ test('A29 九十轮：诊断条默认不渲染（曾压住「关闭」按钮）�
   expect(r.aliveWhenOffline, '无心跳必须判离线').toBe(false);
   expect(r.onlineText, '有心跳必须显示在线').toContain(onlineKey);
   expect(r.peerAlive).toBe(true);
+});
+
+/* ★ 九十一轮：真机截图暴露的三问题回归 */
+
+test('A30 九十一轮：控制端调速后播放端速度条与数值同步为有效速度', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.speedUnit = 'px'; state.speedPx = 100;
+    remoteSpeedMul = 1; renderSpeedUI();
+    const before = { label: speedBarLabel.textContent, value: Number(speedBar.value) };
+    applyRemoteCommand({ cmd: 'speed', value: 0.5 });
+    const after = {
+      label: speedBarLabel.textContent,
+      setLabel: setSpeedLabel.textContent,
+      value: Number(speedBar.value),
+      min: Number(speedBar.min),
+      max: Number(speedBar.max),
+      mul: remoteSpeedMul,
+      px: pxPerSec(),
+    };
+    // 倍率生效时手动拖动表示「有效速度」，要反算回基准存
+    setSpeedVal(30);
+    const manual = { base: state.speedPx, label: speedBarLabel.textContent };
+    // 停止遥控倍率归 1，条必须回到基准值
+    stopRemoteSession();
+    const stopped = { mul: remoteSpeedMul, label: speedBarLabel.textContent, base: state.speedPx };
+    return { before, after, manual, stopped };
+  });
+  expect(r.before.label, '初始显示基准速度').toContain('100');
+  expect(r.after.mul).toBe(0.5);
+  expect(r.after.px, '实际速度必须是基准×倍率').toBe(50);
+  expect(r.after.value, '速度条滑块必须同步到有效速度').toBe(50);
+  expect(r.after.label, '速度条文字必须同步到有效速度').toContain('50');
+  expect(r.after.label, '必须显示遥控倍率后缀').toContain('0.5×');
+  expect(r.after.setLabel).toContain('0.5×');
+  expect(r.manual.base, '手动调速应反算回基准 60').toBe(60);
+  expect(r.stopped.mul).toBe(1);
+  expect(r.stopped.label, '停止遥控后必须回到基准速度').toContain('60');
+});
+
+test('A31 九十一轮：控制端「断开」与「停止遥控」真正并排同一行', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    document.getElementById('remoteSheet').classList.remove('hidden');
+    document.getElementById('remoteCtrlSection').hidden = false;
+    document.getElementById('remoteCtrlPanel').hidden = false;
+    const a = document.getElementById('btnRemoteDisconnect');
+    const b = document.getElementById('btnRemoteCtrlStop');
+    const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+    return {
+      display: getComputedStyle(a.parentElement).display,
+      sameRow: Math.abs(ra.top - rb.top) < 2,
+      aW: Math.round(ra.width), bW: Math.round(rb.width),
+      gap: Math.round(rb.left - ra.right),
+    };
+  });
+  expect(r.display, '.row 必须全局是 flex（旧版只定义 .field .row）').toBe('flex');
+  expect(r.sameRow, '两个按钮必须同一行').toBe(true);
+  expect(r.aW).toBeGreaterThan(80);
+  expect(r.bW).toBeGreaterThan(80);
+  expect(r.gap, '两按钮之间应有间距').toBeGreaterThan(0);
 });
