@@ -4092,3 +4092,144 @@ test('A58 九十九轮：播放进度条只有一层纯色（不再一深一浅�
   expect(r.children, '进度条内只允许一个滑块节点').toBe(1);
   expect(r.viewportOverflow, '播放态视口不是滚动容器（overflow:clip）').toBe('clip');
 });
+
+/* ★ 一百轮：真机第三轮五连修（键盘删空残留 / ＋文档选到空稿 / 空稿空白卡 /
+   打开文件无保存操作 / 遥控二次暂停播放光标前移） */
+
+test('A59 一百轮：键盘全选删空并失焦后，文件名不再挂在空稿上', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    state.scripts = [{ id: 'd', title: '默认讲稿', titleKind: 'default', content: '原有的一篇稿子', updatedAt: 0, cloudId: null }];
+    state.activeScriptId = 'd'; state.openTabs = ['d']; saveState(); loadActiveIntoEditor();
+    await handleOpenFile(new File(['AAAA 文件内容'], '4.txt', { type: 'text/plain' }));
+    const afterOpen = { count: state.scripts.length, title: activeScript().title };
+    // 用户是键盘全选删除，不是点「清空」按钮
+    const ed = document.getElementById('scrollText');
+    ed.textContent = '';
+    ed.dispatchEvent(new Event('input', { bubbles: true }));
+    const beforeBlur = { count: state.scripts.length, title: activeScript().title };
+    ed.dispatchEvent(new Event('blur'));
+    await new Promise(function (res) { setTimeout(res, 520); });
+    return {
+      afterOpen, beforeBlur,
+      afterBlur: {
+        count: state.scripts.length,
+        titles: state.scripts.map(function (s) { return s.title; }),
+        active: activeScript().title,
+        tabsText: (document.getElementById('docTabs') || {}).textContent || '',
+      },
+    };
+  });
+  expect(r.afterOpen.title).toBe('4');
+  expect(r.beforeBlur.title, '还在输入时绝不能把稿子切走').toBe('4');
+  expect(r.afterBlur.count, '失焦后空壳稿必须被回收').toBe(1);
+  expect(r.afterBlur.titles).toEqual(['默认讲稿']);
+  expect(r.afterBlur.active).toBe('默认讲稿');
+  expect(r.afterBlur.tabsText, '标签条不得再挂着文件名').not.toContain('4');
+});
+
+test('A60 一百轮：空壳稿不进讲稿库/＋文档选择器，历史空壳标签切过去会被回收', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.scripts = [
+      { id: 'shell', title: '不能都叫新疆高', titleKind: 'custom', origin: 'file', content: '', updatedAt: 0, cloudId: null },
+      { id: 'good', title: '新疆高', titleKind: 'custom', content: '正文内容', updatedAt: 0, cloudId: null },
+    ];
+    state.activeScriptId = 'good'; state.openTabs = ['good']; saveState();
+    loadActiveIntoEditor(); renderDocPickerList(); renderScriptList();
+    const pickerText = document.getElementById('docPickerList').textContent;
+    const libText = document.getElementById('scriptList').textContent;
+    state.openTabs.push('shell'); renderDocTabs();
+    switchDocTab('shell');
+    return {
+      pickerHasShell: pickerText.indexOf('不能都叫新疆高') >= 0,
+      libHasShell: libText.indexOf('不能都叫新疆高') >= 0,
+      count: state.scripts.length,
+      active: activeScript().title,
+      editor: document.getElementById('scrollText').textContent,
+      tabs: state.openTabs.slice(),
+    };
+  });
+  expect(r.pickerHasShell, '＋文档选择器不许列出空壳').toBe(false);
+  expect(r.libHasShell, '讲稿库不许列出空壳').toBe(false);
+  expect(r.count, '切到历史空壳标签要顺手回收它').toBe(1);
+  expect(r.active).toBe('新疆高');
+  expect(r.editor).toBe('正文内容');
+  expect(r.tabs).toEqual(['good']);
+});
+
+test('A61 一百轮：空稿点卡片按钮只提示，绝不弹空白卡', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.scripts = [{ id: 'e', title: '空稿', titleKind: 'custom', content: '', updatedAt: 0, cloudId: null }];
+    state.activeScriptId = 'e'; loadActiveIntoEditor();
+    const ov = document.getElementById('cardOverlay');
+    ov.classList.add('hidden');
+    document.getElementById('btnCard').click();
+    const emptyVisible = !ov.classList.contains('hidden');
+    state.scripts[0].content = '有内容了'; loadActiveIntoEditor();
+    document.getElementById('btnCard').click();
+    const filledVisible = !ov.classList.contains('hidden');
+    ov.classList.add('hidden');
+    return { emptyVisible, filledVisible, msg: t('cardEmpty') };
+  });
+  expect(r.emptyVisible, '空稿不能弹卡片浮层').toBe(false);
+  expect(r.filledVisible, '有内容时卡片功能照常可用').toBe(true);
+});
+
+test('A62 一百轮：编辑条有「存到讲稿库」按钮，打开文件后可显式保存并看到讲稿库', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    const btn = document.getElementById('btnQuickSaveLib');
+    const hasBtn = !!btn;
+    state.scripts = [{ id: 'd', title: '默认讲稿', titleKind: 'default', content: '', updatedAt: 0, cloudId: null }];
+    state.activeScriptId = 'd'; state.openTabs = ['d']; saveState(); loadActiveIntoEditor();
+    await handleOpenFile(new File(['BBBB 文件内容'], '讲话稿.txt', { type: 'text/plain' }));
+    const afterOpen = { title: activeScript().title, content: String(getActiveContent() || '') };
+    const sheet = document.getElementById('quickLibSheet');
+    sheet.classList.add('hidden');
+    btn.click();
+    return {
+      hasBtn, afterOpen,
+      sheetVisible: !sheet.classList.contains('hidden'),
+      libHasTitle: document.getElementById('quickLibList').textContent.indexOf('讲话稿') >= 0,
+      okMsg: t('saveToLibOk'), savedMsg: t('openFileSaved'),
+    };
+  });
+  expect(r.hasBtn, '编辑条必须有显式保存入口').toBe(true);
+  expect(r.afterOpen.title).toBe('讲话稿');
+  expect(r.sheetVisible, '点保存后要打开讲稿库让用户看见').toBe(true);
+  expect(r.libHasTitle, '保存的文件必须出现在讲稿库列表里').toBe(true);
+});
+
+test('A63 一百轮：遥控 pause→play 不再被迟到的 selectionchange 锚回旧位置', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    state.scripts = [{ id: 'long', title: '长稿', titleKind: 'custom',
+      content: Array.from({ length: 60 }, function (_, i) { return '第' + (i + 1) + '行台词内容用来测试滚动与定位。'; }).join('\n'),
+      updatedAt: 0, cloudId: null }];
+    state.activeScriptId = 'long'; state.openTabs = ['long']; saveState(); loadActiveIntoEditor();
+    setPlaying(false);
+    caretSeekIgnoreUntil = 0;
+    const ed = document.getElementById('scrollText');
+    ed.focus();
+    const range = document.createRange(); range.setStart(ed.firstChild, 30); range.collapse(true);
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    caretSeekOffset = 30;
+    startPlayingFromIntent();
+    const p1 = { offset: Math.round(offset), head: Math.round(readHeadContentY) };
+    applyRemoteCommand({ cmd: 'pause' });
+    // 暂停后的 DOM 重画触发 selectionchange，但用户没碰屏幕
+    caretSeekIgnoreUntil = 0;
+    document.dispatchEvent(new Event('selectionchange'));
+    await new Promise(function (res) { setTimeout(res, 20); });
+    const implicit = { caret: caretSeekOffset };
+    applyRemoteCommand({ cmd: 'play' });
+    const p2 = { offset: Math.round(offset), head: Math.round(readHeadContentY) };
+    setPlaying(false);
+    return { p1, implicit, p2 };
+  });
+  expect(r.implicit.caret, '没有手势的 selectionchange 不能产生播放起点').toBe(null);
+  expect(r.p2.offset, '第二次 pause→play 必须从暂停位置续播').toBe(r.p1.offset);
+  expect(r.p2.head, '阅读头也不许前移').toBe(r.p1.head);
+});

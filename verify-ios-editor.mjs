@@ -388,6 +388,9 @@ ev('setPlaying(false);');
     return n>1 ? c.start+Math.min(n-1,Math.floor(f*n)) : c.start;
   })()`);
   const placeCaret = (off) => {
+    /* 一百轮：selectionchange 现在要求真实手势 armed 才记录，避免遥控暂停后的
+       DOM 重画把旧选区误当新起点。这里补一次 pointerdown 模拟用户点文字。 */
+    st.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
     const sel = window.getSelection(), r = doc.createRange();
     r.setStart(st.firstChild, off); r.collapse(true);
     sel.removeAllRanges(); sel.addRange(r);
@@ -827,7 +830,11 @@ check('setPlaying 支持 keepMark 参数', /function setPlaying\(on,\s*keepMark\
 check('暂停 keepMark 分支重画高亮（九十三轮）', /else if \(keepMark\)\{[\s\S]{0,400}updateReadMark\(true,\s*true\)/.test(html));
 check('手动暂停传入 keepMark=true', /caretSeekOffset\s*=\s*null;\s*\n\s*setPlaying\(false,\s*true\)/.test(html));
 check('读完收起高亮（结束态用 setPlaying false，不再定格常显）', /读完 = 完成态[\s\S]{0,180}setPlaying\(false\);/.test(html));
-check('远程暂停也保留高亮', /cmd === 'pause'\)\{ setPlaying\(false,\s*true\)/.test(html));
+/* 一百轮：pause 分支前面新增了清 caret 意图的三行，旧守卫把「紧邻」写死会误报。
+   改成先按分支边界截取，再在分支内断言，避免脆弱的 [\s\S]{0,N} 浮动窗口。 */
+const remotePauseBranch = (html.match(/else if \(cmdObj\.cmd === 'pause'\)\{[\s\S]*?\n  \}/) || [''])[0];
+check('远程暂停也保留高亮', /setPlaying\(false,\s*true\)/.test(remotePauseBranch));
+check('远程暂停先清掉旧 caret 起点意图', /caretSeekOffset\s*=\s*null/.test(remotePauseBranch));
 // 归零/改稿仍隐藏（不误用 keepMark）
 check('刷新归零隐藏高亮（默认无 keepMark）', /caretSeekOffset = 0;[\s\S]{0,120}setPlaying\(false\);/.test(html));
 

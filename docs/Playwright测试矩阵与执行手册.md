@@ -2217,6 +2217,41 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 **Play / iOS 线复用点**：Play 原生线的遥控状态同样要"本地先回显 + 对端数据到达即校正"，别指望 2s 轮询；文件入口在原生侧也应只有一个（`ACTION_OPEN_DOCUMENT` + 自适应"空文档写入 / 有内容另存"），不要同时摆"导入"和"另存为"两个菜单项；空文档的空白区点击不应给"从这里播放"的反馈（`TextWatcher` 里判 `length()==0` 直接 return）；iOS 原生线滚动指示器只有一条（`showsVerticalScrollIndicator`），根本不会有本节的"两层叠加"，但自绘进度条同样要避免"轨道 + 握柄"两层同色系叠在一列。
 
 
+### 8.80 键盘删空与隐式起点：空壳稿复活 / ＋文档选到空白 / 空稿空白卡 / 缺少保存操作 / 遥控二次续播前移（2026-12-10）
+
+**回扣昨天（§8.79，2026-12-09）**：上一轮已沉淀三条判据——「按了过一会儿才变」先查显示源与动作源是否同源，乐观 UI 必须带退役条件；清空正文 ≠ 清空文档（内容/标题/标签/进度四套状态，系统自建实体要能回收且只碰系统自建的）；报「两条滚动条」先统计像素列坐标再谈宿主。今天这五个 bug **全部落在第二条判据的延伸面**：昨天只修了「点清空按钮」这一条路径，用户用键盘全选删除就绕过了，说明**回收逻辑挂在了入口上而不是状态上**。两条录像 + 两张真机截图再次证明：只按用户描述的现象修入口，必然漏掉同类第二入口。
+
+**现象（真机第三轮，2 段视频 + 2 张截图）**
+1. 提词区已经清空，顶部仍挂着最后一次打开的文件名「4 ×」。
+2. 点「＋ 文档」第一次能带出文档；第二次再选一篇，提词区直接变空，两个文件名却都留在上方标签条。
+3. 提词区清空后点底部 🎴 卡片按钮，弹出一张只有页脚、中间全白的卡片。
+4. 用「打开文件」载入文件后，界面上没有任何「保存到讲稿库」的按钮或操作，用户不知道文件有没有入库。
+5. 遥控端 播放→暂停→播放 正常从暂停处续播；再次 暂停→播放，光标却前移到更早的位置重新播。
+
+**根因（逐项，探针 `output/probe-r100.cjs` 与逐秒抽帧取证）**
+- **1/2 同源**：九十九轮的 `recycleEmptyFileDoc()` 只挂在 `btnQuickClear` 的 click 上。用户是**键盘全选删除 → `input` 事件 → `commitMainEdit('')`**，这条路径不回收；于是一篇 `origin:'file'`、标题「4」、正文为空的稿子继续活着。探针：`afterKeyboardClear {count:2, titles:['默认讲稿','4'], active:'4', origin:'file'}`。反复「打开文件 → 删空」又生成多篇同名空壳，讲稿库列表里出现三个「不能都叫新疆高」；用户从「＋ 文档」点到空壳，切换后 `scrollText.textContent===''` —— 这就是「选了文档区域反而清空」。
+- **3**：`btnCard` 的 click 无条件 `generateCard()`；`generateCard()` 只 `String(getActiveContent()).replace(/\s+$/,'')` 然后画字，空稿也照样生成一张 PNG 并弹浮层。探针：`Q3_EMPTY_CARD {"visible":true,"content":""}`。
+- **4**：`handleOpenFile()` 三条成功分支全用 `toast(importOk)`，只说「已导入为新讲稿」；而且空稿写入路径只在 `titleKind==='default'||'new'` 时改标题，custom 空稿保留了旧标题，用户在讲稿库里找不到刚打开的文件。
+- **5**：`selectionchange` 监听无条件把当前选区写成 `caretSeekOffset`。遥控 pause 后暂停黄块重画、失焦再聚焦都会让浏览器**重新发 selectionchange**，而旧选区还停在很久以前点过的位置；第二次 play 命中 `hadCaret` 分支 `anchorReadHeadToToken(ti)`，锚回旧词。探针：`afterSel {"caret":30}`（用户根本没碰屏幕）。
+
+**修法**
+- 回收挂到**状态**而非入口：`commitMainEdit(text)` 里只要正文变空就置 `pendingEmptyRecycle`，在 `leaveEditMode()`（点完成）与 `scrollText` 的 `blur`（延迟 320ms 给反悔窗口）结算；逐字输入过程中绝不切稿。`renderScriptList / renderQuickLibList / renderDocPickerList` 统一过滤 `isRecyclableEmptyShell()`；`switchDocTab` 遇到历史空壳直接回收并拒绝打开；空稿写入路径一律改名，toast 改 `openFileSaved`。
+- `selectionchange` 增加**真实手势门槛** `caretIntentArmed`：只有提词区上的 `pointerdown` / `keyup` 才 arm，记录一次后立刻 disarm；遥控 `pause` 分支显式 `caretSeekOffset=null; caretIntentArmed=false; caretSeekIgnoreUntil=now+800`。
+- 卡片：`generateCard()` 开头判空并 `return false`，click 收到 false 就不弹浮层；新增 `cardEmpty` 七语文案。
+- 编辑条新增唯一的 `#btnQuickSaveLib`「💾 存到讲稿库」：确认当前稿已在库中、打开讲稿库面板并高亮它；**刻意不新建副本**（再建一份正是标签膨胀的根因）。
+
+**通用判据（跨项目）**
+- **回收/清理逻辑必须挂在状态上，不能挂在某一条 UI 入口上**：同一状态若有 N 个入口（按钮、键盘、快捷键、语音、遥控），挂在入口上的清理就会漏 N−1 条。正确做法是「状态变化打标记 → 安全时机统一结算」。
+- **"延迟结算"的安全窗口要放在用户停手之后**：`input` 里直接删空就切走用户正在写的稿，比不清理更糟。用 `blur` / `完成` / 短延迟作为结算点。
+- **浏览器自发事件 ≠ 用户意图**：`selectionchange` / `focus` / `blur` / `resize` 都可能由 DOM 重画触发。凡是"用户选了某处"的语义，必须有 `pointerdown` / `keydown` 之类的真实手势 arm，且一次性消费。
+- **"播放续播位置突然回退"优先查隐式起点**：播放起点若同时有「显式点击」「caret」「上次位置」三个来源，任何一个迟到的异步写入都会让下一次续播锚错。跨端遥控尤其容易触发，因为控制端发出的只是指令，没有手势上下文。
+- **空内容不该生成任何"成品"**：卡片/导出/分享/截图这类操作，先判本体量（正文是否为空），不要依赖布局量或渲染结果。
+- **数据已经保存 ≠ 用户知道它保存了**：如果产品的讲稿库是隐式的（写作即入库），必须给一个显式操作或明确反馈把"库"暴露出来，否则用户会持续要求"加一个保存按钮"。
+- 昨天 §8.79 的源码守卫判据今天再次应验：`pause` 分支前补三行就把「紧邻匹配」的正则守卫打挂。改为**按分支边界截取再在分支内断言**，不要用 `[\s\S]{0,N}` 浮动窗口。
+
+**Play / iOS 复用点**：Android 原生线的回收统一放 `TextWatcher.afterTextChanged` 打标、`onFocusChanged(false)` 结算，别只在「清空」Button 的 `OnClick` 里做；`ACTION_OPEN_DOCUMENT` 打开后要有明确的「存入资料库」动作与可见列表，不能靠隐式入库；空稿时分享卡片/生成海报直接禁用按钮并提示，不生成空白图；`OnItemSelectedListener` / `setText` 触发的选区变化必须和手指点击区分（手势标志位），否则下次播放会从旧 `selectionStart` 续播；iOS 线 `UITextViewDelegate.textViewDidChange` 同理，`SFSpeechRecognizer` + 原生提词视图没有 `selectionchange` 这类隐式事件，但任何"记住上次播放位置"的逻辑都要区分「用户手动拖动」与「程序重设 contentOffset」。
+
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。

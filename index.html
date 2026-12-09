@@ -642,6 +642,7 @@
     <button class="btn" type="button" id="btnQuickCopy" data-i18n="exportCopy">📋 复制全文</button>
     <button class="btn" type="button" id="btnQuickLib" data-i18n="scriptLibTitle">讲稿库</button>
     <button class="btn" type="button" id="btnQuickOpen" data-i18n="openFile">📂 打开文件</button>
+    <button class="btn" type="button" id="btnQuickSaveLib" data-i18n="saveToLib">💾 存到讲稿库</button>
     <button class="btn" type="button" id="btnQuickClear" data-i18n="editClear">🗑 清空</button>
     <button class="btn primary" type="button" id="btnQuickDone" data-i18n="editDone">完成</button>
   </div>
@@ -1433,6 +1434,11 @@ const I18N = {
   remoteNeedPro:"远程控制是 Pro 功能，请先开通 Pro。",
   remoteFail:"操作失败：",
   scriptLibTitle:"讲稿库",
+  cardEmpty:"讲稿是空的，先输入或导入内容再做卡片",
+  saveToLib:"💾 存到讲稿库",
+  saveToLibOk:"已保存到讲稿库",
+  saveToLibEmpty:"讲稿是空的，无法保存",
+  openFileSaved:"已打开并保存到讲稿库",
   scriptNew:"＋ 新建讲稿",
   scriptCreated:"已新建讲稿，可修改标题和内容",
   scriptNewTitle:"新讲稿",
@@ -1753,6 +1759,11 @@ const I18N = {
   remoteNeedPro:"Remote control is a Pro feature. Please upgrade to Pro first.",
   remoteFail:"Operation failed: ",
   scriptLibTitle:"Script library",
+  cardEmpty:"Nothing to put on a card yet - add some text first",
+  saveToLib:"💾 Save to library",
+  saveToLibOk:"Saved to your script library",
+  saveToLibEmpty:"Nothing to save - the script is empty",
+  openFileSaved:"Opened and saved to your script library",
   scriptNew:"＋ New script",
   scriptCreated:"New script created — edit its title and content",
   scriptNewTitle:"New script",
@@ -2085,6 +2096,11 @@ const I18N = {
   remoteNeedPro:'Fernsteuerung ist eine Pro-Funktion. Bitte zuerst Pro aktivieren.',
   remoteFail:'Aktion fehlgeschlagen: ',
   scriptLibTitle:'Skriptbibliothek',
+  cardEmpty:'Skript ist leer - zuerst Text eingeben',
+  saveToLib:'💾 In Bibliothek speichern',
+  saveToLibOk:'In der Skriptbibliothek gespeichert',
+  saveToLibEmpty:'Nichts zu speichern - Skript ist leer',
+  openFileSaved:'Datei geöffnet und in der Bibliothek gespeichert',
   scriptNew:'＋ Neues Skript',
   scriptCreated:'Neues Skript erstellt — Titel und Inhalt bearbeiten',
   scriptNewTitle:'Neues Skript',
@@ -2418,6 +2434,11 @@ const I18N = {
   remoteNeedPro:'La télécommande est une fonction Pro. Activez d’abord Pro.',
   remoteFail:'Échec de l’opération : ',
   scriptLibTitle:'Bibliothèque de scripts',
+  cardEmpty:'Le script est vide - saisissez du texte avant',
+  saveToLib:'💾 Enregistrer dans la bibliothèque',
+  saveToLibOk:'Enregistré dans la bibliothèque',
+  saveToLibEmpty:'Rien à enregistrer - le script est vide',
+  openFileSaved:'Fichier ouvert et enregistré dans la bibliothèque',
   scriptNew:'＋ Nouveau script',
   scriptCreated:'Nouveau script créé — modifiez le titre et le contenu',
   scriptNewTitle:'Nouveau script',
@@ -2737,6 +2758,11 @@ const I18N = {
   remoteNeedPro:"リモート操作は Pro 機能です。先に Pro をご利用ください。",
   remoteFail:"操作に失敗：",
   scriptLibTitle:"原稿ライブラリ",
+  cardEmpty:"原稿が空です。先に内容を入力または読み込んでください",
+  saveToLib:"💾 原稿ライブラリに保存",
+  saveToLibOk:"原稿ライブラリに保存しました",
+  saveToLibEmpty:"原稿が空のため保存できません",
+  openFileSaved:"ファイルを開き、原稿ライブラリに保存しました",
   scriptNew:"＋ 新しい原稿",
   scriptCreated:"新しい原稿を作成しました。タイトルと内容を編集できます",
   scriptNewTitle:"新しい原稿",
@@ -3057,6 +3083,11 @@ const I18N = {
   remoteNeedPro:"원격 제어는 Pro 기능입니다. 먼저 Pro를 이용해 주세요.",
   remoteFail:"작업 실패：",
   scriptLibTitle:"대본 보관함",
+  cardEmpty:"대본이 비어 있습니다. 내용을 먼저 입력하세요",
+  saveToLib:"💾 대본 보관함에 저장",
+  saveToLibOk:"대본 보관함에 저장했습니다",
+  saveToLibEmpty:"대본이 비어 있어 저장할 수 없습니다",
+  openFileSaved:"파일을 열어 대본 보관함에 저장했습니다",
   scriptNew:"＋ 새 대본",
   scriptCreated:"새 대본을 만들었습니다. 제목과 내용을 수정하세요",
   scriptNewTitle:"새 대본",
@@ -3377,6 +3408,11 @@ const I18N = {
   remoteNeedPro:"Дистанционное управление — функция Pro. Сначала оформите Pro.",
   remoteFail:"Ошибка：",
   scriptLibTitle:"Библиотека сценариев",
+  cardEmpty:"Сценарий пуст — сначала добавьте текст",
+  saveToLib:"💾 Сохранить в библиотеку",
+  saveToLibOk:"Сохранено в библиотеку сценариев",
+  saveToLibEmpty:"Нечего сохранять — сценарий пуст",
+  openFileSaved:"Файл открыт и сохранён в библиотеку",
   scriptNew:"＋ Новый сценарий",
   scriptCreated:"Новый сценарий создан — отредактируйте заголовок и текст",
   scriptNewTitle:"Новый сценарий",
@@ -4598,7 +4634,7 @@ async function handleOpenFile(file){
         /* 只有 Pro 才有"多标签"概念；免费态 openDocTab 会弹升级墙，这里不能误触发。 */
         if (typeof openDocTab === 'function' && isPro()) openDocTab(same.id);
       }
-      toast(t('importOk'));
+      toast(t('openFileSaved'));
       return;
     }
     const cur = activeScript();
@@ -4606,32 +4642,55 @@ async function handleOpenFile(file){
     if (!cur || !norm(cur.content)){
       const s = writeImportIntoActiveScript(r.text);
       if (!s){ toast(t('importFailParse'), 4600); return; }
-      if (s.titleKind === 'default' || s.titleKind === 'new'){
-        s.title = r.title; s.titleKind = 'custom'; s.origin = 'file';
-        saveState();
-        if (typeof renderScriptList === 'function') renderScriptList();
-        if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
-        if (typeof renderDocTabs === 'function') renderDocTabs();
-        if (typeof maybeSync === 'function') maybeSync();
-      }
-      toast(t('importOk'));
+      /* ★ 一百轮：原先只在 default/new 稿上改名。用户的稿可能是 custom 但内容
+         已被删空 —— 这时讲稿库里仍显示旧标题，用户就以为"文件没保存进去"。
+         现在空稿打开文件一律改名为文件名，让库里一眼能看到它。 */
+      s.title = r.title; s.titleKind = 'custom'; s.origin = 'file';
+      saveState();
+      if (typeof renderScriptList === 'function') renderScriptList();
+      if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
+      if (typeof renderDocTabs === 'function') renderDocTabs();
+      if (typeof maybeSync === 'function') maybeSync();
+      toast(t('openFileSaved'));
       return;
     }
     /* ③ 当前稿有内容 → 另存为新稿；额度满时才降级覆盖并明确说明篇数不变 */
     const s = importTextAsNewScript(r.title, r.text);
-    if (s) toast(t('importOk'));
+    if (s) toast(t('openFileSaved'));
     else if (writeImportIntoActiveScript(r.text)) toast(t('importIntoActive'));
   } catch (err) {
     toast(t(IMPORT_ERR_KEYS[err && err.code] || 'importFailParse'), 4600);
   }
+}
+/* ★ 一百轮（真机问题1/2）：用户用键盘全选删空时不会走「清空」按钮，九十九轮那次
+   修复形同虚设 —— 空壳稿继续占着标签条，讲稿库里还留着好几个同名空文档，
+   从「＋ 文档」里点到它们就表现为"选了文件但提词区直接清空"。
+   标记只在退出编辑/失焦时结算，绝不在逐字输入过程中切走用户正在写的稿子。 */
+let pendingEmptyRecycle = false;
+function isRecyclableEmptyShell(s){
+  return !!(s && s.origin === 'file' && !String(s.content || '').trim());
+}
+/* ★ 一百轮（真机问题4）：「打开文件」之后没有任何明确的保存反馈/按钮，
+   用户不知道文件已经进了讲稿库。这里给一个显式操作：确认当前稿在库中、
+   打开讲稿库面板并高亮它。刻意不新建副本——重复文档正是问题4/标签膨胀的根因。 */
+function saveActiveToLibrary(){
+  const cur = activeScript();
+  if (!cur || !String(cur.content || '').trim()){ toast(t('saveToLibEmpty'), 2800); return false; }
+  pendingEmptyRecycle = false;
+  if (typeof renderScriptList === 'function') renderScriptList();
+  if (typeof renderQuickLibList === 'function') renderQuickLibList();
+  const sheet = document.getElementById('quickLibSheet');
+  if (sheet) sheet.classList.remove('hidden');
+  toast(t('saveToLibOk'));
+  return cur;
 }
 /* ★ 九十九轮（真机问题4）：清空之后回收「由打开文件自动生成、现在已空」的稿子。
    有其它稿时就删掉它并切回上一个标签（文件名随之消失）；只有它一篇时把标题还原成
    默认名，不让一个空文档继续顶着某个文件名。用户自己命名/新建的稿不受影响。 */
 function recycleEmptyFileDoc(){
   const s = activeScript();
-  if (!s || s.origin !== 'file') return false;
-  if (String(s.content || '').trim()) return false;
+  if (!isRecyclableEmptyShell(s)) return false;
+  pendingEmptyRecycle = false;
   if (state.scripts && state.scripts.length > 1){
     const keep = (state.openTabs || []).filter(function (id) { return id !== s.id; });
     state.scripts = state.scripts.filter(function (x) { return x.id !== s.id; });
@@ -4718,7 +4777,8 @@ function renderScriptList(){
   const listEl = document.getElementById('scriptList');
   if (!listEl) return;
   listEl.innerHTML = '';
-  (state.scripts || []).forEach(function (s) {
+  /* ★ 一百轮：空壳稿不进讲稿库列表（与「＋ 文档」选择器口径一致）。 */
+  (state.scripts || []).filter(function (s) { return !isRecyclableEmptyShell(s); }).forEach(function (s) {
     const row = document.createElement('div');
     row.className = 'script-row' + (s.id === state.activeScriptId ? ' active' : '');
     const title = document.createElement('span');
@@ -4748,7 +4808,8 @@ function renderQuickLibList(){
   const listEl = document.getElementById('quickLibList');
   if (!listEl) return;
   listEl.innerHTML = '';
-  (state.scripts || []).forEach(function (s) {
+  /* ★ 一百轮：空壳稿不进讲稿库列表（与「＋ 文档」选择器口径一致）。 */
+  (state.scripts || []).filter(function (s) { return !isRecyclableEmptyShell(s); }).forEach(function (s) {
     const row = document.createElement('div');
     row.className = 'script-row' + (s.id === state.activeScriptId ? ' active' : '');
     const title = document.createElement('span');
@@ -4806,6 +4867,20 @@ function restoreDocProgress(id){
 function switchDocTab(id){
   if (id === state.activeScriptId) return;
   if (!state.scripts || !state.scripts.some(function (x) { return x.id === id; })) return;
+  /* ★ 一百轮：即使标签里还挂着历史空壳（升级前留下的旧数据），切过去也只是
+     "打开一个空白页"。这里直接把它回收掉，不让它再被打开一次。 */
+  const target = state.scripts.find(function (x) { return x.id === id; });
+  if (isRecyclableEmptyShell(target)){
+    state.scripts = state.scripts.filter(function (x) { return x.id !== id; });
+    state.openTabs = (state.openTabs || []).filter(function (x) { return x !== id; });
+    if (state.docProgress) delete state.docProgress[id];
+    if (!state.openTabs.length && state.scripts.length) state.openTabs = [state.scripts[0].id];
+    saveState();
+    if (typeof renderScriptList === 'function') renderScriptList();
+    renderDocTabs();
+    toast(t('saveToLibEmpty'), 2400);
+    return;
+  }
   saveActiveDocProgress();
   if (playing) setPlaying(false);
   selectScript(id);
@@ -4845,7 +4920,9 @@ function renderDocPickerList(){
   const listEl = document.getElementById('docPickerList');
   if (!listEl) return;
   listEl.innerHTML = '';
-  (state.scripts || []).forEach(function (s) {
+  /* ★ 一百轮：已清空的系统自建空壳不进选择器——否则用户点「＋ 文档」选到它，
+     提词区立刻变空，看起来像"打开文档反而把区域清空了"。 */
+  (state.scripts || []).filter(function (s) { return !isRecyclableEmptyShell(s); }).forEach(function (s) {
     const row = document.createElement('div');
     row.className = 'script-row';
     const title = document.createElement('span');
@@ -5437,6 +5514,12 @@ let reachedEnd = false;
    ▶ 开始时若该值有效，播放起点以它为准（"以当前光标位置为准"），消费后清空。
    每次进入暂停态都会清空，避免把暂停瞬间残留的旧 caret 误当成用户新意图。 */
 let caretSeekOffset = null;
+/* ★ 一百轮（真机问题5）：selectionchange 不能无条件记录"下次从这里播放"。
+   暂停态里 DOM 重画（暂停黄块重画、遥控指令、失焦再聚焦）都会让浏览器重新发
+   selectionchange，而旧选区还停在很久以前点过的位置 —— 于是第二次 pause→play
+   被当成"用户重新指定了起点"，锚回旧位置（光标前移）。
+   现在必须有一次真实手势（pointerdown / keyup）armed 才记录，且只记录一次。 */
+let caretIntentArmed = false;
 /* 内容被整体换掉（切讲稿 / 导入文件）时，浏览器会把光标甩到新内容末尾并触发
    selectionchange —— 那是浏览器行为，不是"我要从这里开始播放"的意图。
    旧版没挡住它，于是导入完点 ▶ 会被当成"从最后一个词开始"，一播放就判定读完
@@ -6999,7 +7082,7 @@ function startPlayingFromIntent(){
       // caret 字符偏移先把 readTokens 建好，再借 caretOffsetToWord 命中，
       // 但这里用保存的偏移而非实时 selection（▶ 按钮点击已让 contenteditable 失焦）
       ensureReadTokens();
-      const ch = caretSeekOffset; caretSeekOffset = null; // 消费一次性意图
+      const ch = caretSeekOffset; caretSeekOffset = null; caretIntentArmed = false; // 消费一次性意图
       let ti = -1;
       if (readTokens && readTokens.length){
         let best = -1;
@@ -9026,6 +9109,9 @@ function renderCardFooter(ctx, opt){
 }
 
 function generateCard(){
+  /* ★ 一百轮：空稿不该生成一张空白卡（真机截图：点🎴弹出一张只有页脚的空卡）。
+     规则与「空稿不能播放」一致——没有内容就没有可分享的东西。 */
+  if (!String(getActiveContent() || '').trim()){ toast(t('cardEmpty'), 2800); return false; }
   const opt = cardExportOptions();
   const cc = createCardCanvas(opt);
   if (!cc) return;
@@ -9591,7 +9677,10 @@ function closeSettingsSheet(){ settingsSheet.classList.add('hidden'); }
 btnCloseSettings.addEventListener('click', closeSettingsSheet);
 const btnCloseSettingsTop = document.getElementById('btnCloseSettingsTop');
 if (btnCloseSettingsTop) btnCloseSettingsTop.addEventListener('click', closeSettingsSheet);
-btnCard.addEventListener('click', function(){ generateCard(); cardOverlay.classList.remove('hidden'); });
+btnCard.addEventListener('click', function(){
+  if (generateCard() === false) return; // 空稿：generateCard 已 toast，绝不弹空白卡
+  cardOverlay.classList.remove('hidden');
+});
 btnCloseCard.addEventListener('click', function(){ cardOverlay.classList.add('hidden'); });
 
 /* 播放进度条拖动定位（2026-11-24）：按下/移动即按比例跳转，松手结束。
@@ -10120,7 +10209,13 @@ function applyRemoteCommand(cmdObj){
        收起后入口在顶部 #remoteLiveBar：展开 + 停止遥控，底部零遮挡。 */
     collapseRemoteSheet();
   }
-  else if (cmdObj.cmd === 'pause'){ setPlaying(false, true); }
+  else if (cmdObj.cmd === 'pause'){
+    /* ★ 一百轮：遥控暂停不是"用户在这里放光标"，必须把任何待消费的起点意图清掉，
+       否则下一次遥控 play 会按旧 caret 锚回去（真机第二次 pause→play 光标前移）。 */
+    caretSeekOffset = null; caretIntentArmed = false;
+    caretSeekIgnoreUntil = Date.now() + 800;
+    setPlaying(false, true);
+  }
   else if (cmdObj.cmd === 'speed'){
     const v = Number(cmdObj.value);
     if (!isNaN(v)){
@@ -10659,6 +10754,9 @@ function init(){
     // 清空（内容变空）时彻底重置高亮，避免空稿上残留旧黄色块；
     // 普通编辑逐字输入不重置阅读头，保持"一改字不跳回开头"的既有体验。
     if (!String(text || '').length){ resetReadHighlight(); offset = 0; if (viewport) viewport.scrollTop = 0; }
+    /* ★ 一百轮：键盘删空也标记为"可回收"，但只在退出编辑/失焦时真正结算，
+       避免用户删空后还想继续输入时被切到别的稿子上。 */
+    pendingEmptyRecycle = !String(text || '').trim();
     setActiveContent(text);
     if (setScript) setScript.value = text;
     if (scrollText) scrollText.dataset.isDefault = '0';
@@ -10702,6 +10800,9 @@ function init(){
       }
     }
     exitMainEditModeDOM();
+    // ★ 一百轮：键盘删空后点「完成」才结算回收——此刻用户已经停手，
+    // 不会像逐字输入时那样把正在写的稿子切走。
+    if (pendingEmptyRecycle && typeof recycleEmptyFileDoc === 'function') recycleEmptyFileDoc();
     // BUG4/5：删行/刷新后点完成，用 caret（或已记录的意图偏移）重画起点黄块
     if (typeof showCaretStartMark === 'function') showCaretStartMark();
   }
@@ -10770,18 +10871,34 @@ function init(){
     scrollText.addEventListener('keydown', function(e){
       if (e.key === 'Escape') { e.preventDefault(); leaveEditMode(); }
     });
+    /* ★ 一百轮：键盘删空后直接点别的按钮（卡片/标签/遥控）也会失焦，
+       没有「完成」这一步。延迟结算给用户一个反悔窗口（立刻点回来继续写）。 */
+    scrollText.addEventListener('blur', function(){
+      if (!pendingEmptyRecycle) return;
+      setTimeout(function(){
+        if (pendingEmptyRecycle && typeof recycleEmptyFileDoc === 'function') recycleEmptyFileDoc();
+      }, 320);
+    });
   }
   /* 光标意图捕获（问题1/2）：暂停/浏览态下，用户把文本光标放到哪个字符，
      下次点 ▶ 就从那个字符开始。只在折叠光标且落在提词区内时记录；
      播放态不记录（播放中点文字由 seekAtClientY 即时定位，不预留起点）。
      注意：主脚本里 togglePlay 暂停时会清空 caretSeekOffset，因此这里记录的一定是
      "暂停之后新放置"的光标，不会被暂停瞬间的旧位置污染。 */
+  /* 只有手指/键盘真的碰过提词区才 arm。遥控 pause 后的 DOM 重画不会 arm，
+     因此不会再把旧选区误当成新的播放起点。 */
+  if (scrollText){
+    ['pointerdown', 'keyup'].forEach(function (ev) {
+      scrollText.addEventListener(ev, function(){ caretIntentArmed = true; }, { passive: true });
+    });
+  }
   document.addEventListener('selectionchange', function(){
-    if (playing || mainComposing) return;
+    if (!caretIntentArmed || playing || mainComposing) return;
     // 刚切讲稿 / 刚导入：光标是被浏览器甩到末尾的，不是用户的播放意图，忽略
-    if (Date.now() < caretSeekIgnoreUntil) return;
+    if (Date.now() < caretSeekIgnoreUntil) { caretIntentArmed = false; return; }
     const ch = caretCharOffset();
     if (ch >= 0) caretSeekOffset = ch;
+    caretIntentArmed = false; // 一次手势只产生一个起点意图
   });
   /* ---------- 剪贴板兜底：浏览器拒绝 readText 时用系统原生 Ctrl+V 完成粘贴 ----------
      navigator.clipboard.readText() 在 iframe / 内嵌预览 / 非安全上下文里会被权限策略拒绝，
@@ -10897,6 +11014,8 @@ function init(){
     } catch (e) { legacy(); }
   }
   if (quickCopy) quickCopy.addEventListener('click', copyActiveScriptText);
+  const quickSaveLib = document.getElementById('btnQuickSaveLib');
+  if (quickSaveLib) quickSaveLib.addEventListener('click', saveActiveToLibrary);
   const copyMain = document.getElementById('btnCopyMain');
   if (copyMain) copyMain.addEventListener('click', copyActiveScriptText);
   if (quickClear) quickClear.addEventListener('click', function(){
