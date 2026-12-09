@@ -167,7 +167,11 @@ test('文件输入不藏在设置面板里，且接受 .doc / .rtf', () => {
   }
   assert.equal(input.closest('.sheet'), null, 'input 不应位于 display:none 的设置面板内');
   assert.equal(input.parentElement, w.document.body, 'input 应挂在 body 级');
-  assert.ok(w.document.getElementById('btnQuickImport'), '编辑条也要有导入入口');
+  /* 九十九轮：编辑条上原有两个文件入口（「打开文件（另存为新稿）」与「从文件导入讲稿」），
+     真机判定功能重复且"打开文件"只有打开效果。已合并为单一「打开文件」入口
+     （空稿→写入、有稿→另存为新稿、同内容→直接切过去）。 */
+  assert.ok(w.document.getElementById('btnQuickOpen'), '编辑条要有「打开文件」入口');
+  assert.equal(w.document.getElementById('btnQuickImport'), null, '重复的导入入口必须已移除');
 });
 
 // ── 2. 格式白名单 ────────────────────────────────────────────────────

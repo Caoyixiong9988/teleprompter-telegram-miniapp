@@ -159,14 +159,17 @@
   #app.playing.voice-following #playProgress,
   #app.voice-following #playProgress{display:none;}
   #playProgress > i{
-    position:absolute; right:0; top:0; width:5px; height:24px; border-radius:3px;
-    background:rgba(45,108,223,.55);
+    position:absolute; right:0; top:0; width:6px; height:24px; border-radius:3px;
+    background:rgba(47,111,237,.88);
   }
-  #playProgress > i::after{
-    /* 拖动热区提示：滑块中间一小段更亮的握柄 */
-    content:""; position:absolute; left:-4px; right:-4px; top:8px; bottom:8px;
-    background:rgba(45,108,223,.9); border-radius:3px;
-  }
+  /* ★ 九十九轮（真机问题6「滚动条还是两个，一深一浅叠在一起」）：
+     旧版这里还有一层 ::after「握柄」（更深的蓝、13px 宽、8px 高），压在浅蓝滑块上，
+     视觉上就是两条同色系的竖条叠在同一列。放大真机原图逐像素统计蓝色像素，
+     只集中在 x=856..869 的同一列（约 6 CSS px 宽），并未出现第二列 ——
+     也就是说 iOS 原生 indicator 上一轮已被 overflow:clip 关掉，
+     用户数到的"两根"其实是自绘进度条的滑块 + 握柄两层。
+     修法：滑块只留一个纯色，握柄层取消；18px 透明热区不变，拖动定位能力不受影响。 */
+  #playProgress > i::after{ content:none; }
   /* 逐词跟随标记：固定在视口阅读点（上 1/5），由 JS 把词/字的屏幕坐标写进来。
      pointer-events:none 保证它永远不会挡住点按定位与文字编辑。 */
   #readMark{
@@ -639,7 +642,6 @@
     <button class="btn" type="button" id="btnQuickCopy" data-i18n="exportCopy">📋 复制全文</button>
     <button class="btn" type="button" id="btnQuickLib" data-i18n="scriptLibTitle">讲稿库</button>
     <button class="btn" type="button" id="btnQuickOpen" data-i18n="openFile">📂 打开文件</button>
-    <button class="btn" type="button" id="btnQuickImport" data-i18n="importBtn">📂 从文件导入讲稿</button>
     <button class="btn" type="button" id="btnQuickClear" data-i18n="editClear">🗑 清空</button>
     <button class="btn primary" type="button" id="btnQuickDone" data-i18n="editDone">完成</button>
   </div>
@@ -1260,7 +1262,9 @@ const LS_KEY = 'teleprompter_state_v1';
 const I18N = {
   zh: { appTitle:'ScriptDeck', appSubtitle:'提词器 · 流畅提词，解放双眼', settings:'设置', disclaimerTitle:'免责声明', disclaimerBody:'ScriptDeck 是一款提词阅读辅助工具：只在你的设备上显示并滚动你输入的文字，不替你创作、发布或评价内容。讲稿默认保存在本机浏览器中；除你主动开启「云同步」外，我们不会读取、上传或备份你的讲稿；清除浏览器数据、卸载应用或更换设备后可能无法恢复，重要稿件请自行留存。本应用按「现状」提供，滚动速度与字数估算仅作辅助参考，不对录制效果或使用后果作出保证。', paidNotice:'你即将用 Telegram Stars 购买 Pro 权益。Pro 为功能解锁，月付／年付到期后不自动续费。购买后 14 天内可通过 /paysupport 申请全额退款，无需说明理由；同一账号反复申请的可不予受理。本条不影响你依法享有的权利。支付由 Telegram 处理，我们不接触你的支付信息。', reportTitle:'举报 / 反馈', reportPlaceholder:'请描述您要举报的问题或反馈……', reportSubmit:'提交', reportThanks:'已收到您的反馈，我们会尽快处理。', aboutTitle:'关于', langLabel:'语言', close:'关闭',
   importBtn:"从文件导入讲稿",
-  openFile:"📂 打开文件（另存为新稿）",
+  /* 九十九轮：文案不再写「另存为新稿」——本按钮按当前稿状态自适应（空稿写入、
+     有内容另存、同内容切过去），写死一种语义就会与实际行为不符（真机问题2）。 */
+  openFile:"📂 打开文件",
   saveImageTitle:"长按图片保存",
   saveImageHint:"Telegram 内置浏览器不允许网页直接下载文件：请长按上方卡片，选择「存储到相册 / 保存图片」；图片内文字不可点，邀请链接请点下方。",
   imageOpen:"点图放大",
@@ -1582,7 +1586,7 @@ const I18N = {
  },
   en: { appTitle:'ScriptDeck', appSubtitle:'Teleprompter & Cue Cards', settings:'Settings', disclaimerTitle:'Disclaimer', disclaimerBody:'ScriptDeck is a teleprompter reading aid: it only displays and scrolls the text you type, on your own device. It does not write, publish, or judge your content. Scripts are stored in your device browser by default; unless you turn on Cloud Sync yourself, we do not read, upload, or back them up, and they may be lost if you clear browser data, uninstall, or change devices, so please keep your own copies of anything important. The app is provided as is; scroll speed and character estimates are aids only, and no guarantee is made about recording results or any outcome of use.', paidNotice:'You are about to buy Pro with Telegram Stars. Pro unlocks features and does not auto-renew at the end of the period. Within 14 days of purchase you can request a full refund via /paysupport, no reason required; repeated requests from the same account may be declined. This does not affect your statutory rights. Payment is handled by Telegram; we never receive your payment details.', reportTitle:'Report / Feedback', reportPlaceholder:'Describe the issue you want to report or your feedback…', reportSubmit:'Submit', reportThanks:'Thanks! We received your feedback and will review it soon.', aboutTitle:'About', langLabel:'Language', close:'Close',
   importBtn:"Import from file",
-  openFile:"📂 Open file (save as new script)",
+  openFile:"📂 Open file",
   saveImageTitle:"Long-press to save",
   saveImageHint:"The in-app browser cannot download files directly: long-press the card above and choose Save Image. Text inside the image is not clickable - use the link below.",
   imageOpen:"Tap to zoom",
@@ -1914,7 +1918,7 @@ const I18N = {
   langLabel:'Sprache',
   close:'Schließen',
   importBtn:'Skript aus Datei importieren',
-  openFile:'📂 Datei öffnen (als neues Skript)',
+  openFile:'📂 Datei öffnen',
   saveImageTitle:'Zum Speichern lange drücken',
   saveImageHint:'Der Browser in Telegram darf Dateien nicht direkt herunterladen: halte die Karte oben gedrückt und wähle „Bild speichern“. Text im Bild ist nicht klickbar - nutze den Link darunter.',
   imageOpen:'Bild vergrößern',
@@ -2247,7 +2251,7 @@ const I18N = {
   langLabel:'Langue',
   close:'Fermer',
   importBtn:'Importer un script depuis un fichier',
-  openFile:'📂 Ouvrir un fichier (nouveau script)',
+  openFile:'📂 Ouvrir un fichier',
   saveImageTitle:'Appuyez longuement pour enregistrer',
   saveImageHint:'Le navigateur intégré de Telegram ne télécharge pas directement les fichiers : appuyez longuement sur la carte ci-dessus et choisissez « Enregistrer l’image ». Le texte dans l’image n’est pas cliquable : utilisez le lien ci-dessous.',
   imageOpen:'Agrandir l’image',
@@ -2566,7 +2570,7 @@ const I18N = {
  },
   ja: { appTitle:'ScriptDeck', appSubtitle:'プロンプター＆キューヶード', settings:'設定', disclaimerTitle:'免責事項', disclaimerBody:'ScriptDeck は原稿読み上げを補助するテレプロンプターです。入力したテキストをご自身の端末上で表示・スクロールするだけで、内容の作成・公開・評価は行いません。原稿は初期設定で端末のブラウザ内に保存されます。ご自身で「クラウド同期」を有効にしない限り、当方が原稿を読み取り・送信・バックアップすることはありません。ブラウザデータの削除、アプリの削除、機種変更などで復元できない場合があるため、重要な原稿はご自身で保管してください。本アプリは現状のまま提供され、スクロール速度や文字数の推定は目安であり、収録結果や利用の結果について保証しません。', paidNotice:'まもなく Telegram Stars で Pro を購入します。Pro は機能の解放で、期間終了後の自動更新はありません。購入から 14 日以内であれば /paysupport から理由を問わず全額返金を申請できます（同一アカウントでの繰り返しの申請はお受けできない場合があります）。本条はお客様の法令上の権利に影響しません。決済は Telegram が処理し、当方が支払い情報を取得することはありません。', reportTitle:'報告 / フィードバック', reportPlaceholder:'報告したい問題やフィードバックを記述してください……', reportSubmit:'送信', reportThanks:'ありがとうございます。ご意見を確認いたします。', aboutTitle:'概要', langLabel:'言語', close:'閉じる',
   importBtn:"ファイルから読み込む",
-  openFile:"📂 ファイルを開く（新しい原稿として保存）",
+  openFile:"📂 ファイルを開く",
   saveImageTitle:"画像を長押しして保存",
   saveImageHint:"Telegram 内蔵ブラウザでは直接ダウンロードできません。上のカードを長押しして「画像を保存」を選んでください。画像内の文字はタップできません。リンクは下を利用してください。",
   imageOpen:"画像を拡大",
@@ -2886,7 +2890,7 @@ const I18N = {
  },
   ko: { appTitle:'ScriptDeck', appSubtitle:'텔레프롬프터 & 큐 카드', settings:'설정', disclaimerTitle:'면책 조항', disclaimerBody:'ScriptDeck은 대본 낭독을 돕는 텔레프롬프터입니다. 입력한 텍스트를 사용자의 기기에서 표시하고 스크롤할 뿐, 내용을 작성·게시·평가하지 않습니다. 대본은 기본적으로 기기 브라우저에 저장되며, 사용자가 직접 ‘클라우드 동기화’를 켜지 않는 한 당사는 대본을 읽거나 전송하거나 백업하지 않습니다. 브라우저 데이터 삭제, 앱 삭제, 기기 변경 시 복구되지 않을 수 있으므로 중요한 대본은 직접 보관해 주세요. 본 앱은 있는 그대로 제공되며, 스크롤 속도와 글자 수 추정치는 참고용으로, 녹화 결과나 사용 결과에 대해 보증하지 않습니다.', paidNotice:'곧 Telegram Stars로 Pro를 구매합니다. Pro는 기능 잠금 해제이며 기간 만료 후 자동 갱신되지 않습니다. 구매 후 14일 이내에 /paysupport로 이유 없이 전액 환불을 요청할 수 있습니다(동일 계정의 반복 요청은 거절될 수 있습니다). 본 조항은 사용자의 법적 권리에 영향을 주지 않습니다. 결제는 Telegram이 처리하며 당사는 결제 정보를 받지 않습니다.', reportTitle:'신고 / 피드백', reportPlaceholder:'신고할 문제나 피드백을 설명해 주세요……', reportSubmit:'제출', reportThanks:'감사합니다. 피드백을 확인하겠습니다.', aboutTitle:'정보', langLabel:'언어', close:'닫기',
   importBtn:"파일에서 가져오기",
-  openFile:"📂 파일 열기 (새 대본으로 저장)",
+  openFile:"📂 파일 열기",
   saveImageTitle:"이미지를 길게 눌러 저장",
   saveImageHint:"Telegram 내장 브라우저는 직접 다운로드를 허용하지 않습니다. 위 카드를 길게 눌러 '이미지 저장'을 선택하세요. 이미지 속 글자는 탭할 수 없으니 아래 링크를 이용하세요.",
   imageOpen:"이미지 확대",
@@ -3206,7 +3210,7 @@ const I18N = {
  },
   ru: { appTitle:'ScriptDeck', appSubtitle:'Телесуфлёр · без заучивания', settings:'Настройки', disclaimerTitle:'Отказ от ответственности', disclaimerBody:'ScriptDeck — это телесуфлёр: он только показывает и прокручивает набранный вами текст на вашем устройстве. Приложение не создаёт, не публикует и не оценивает ваш контент. Сценарии по умолчанию хранятся в браузере устройства. Если вы сами не включите облачную синхронизацию, мы не читаем, не загружаем и не создаём их резервные копии. При очистке данных браузера, удалении приложения или смене устройства они могут быть утрачены, поэтому важные тексты сохраняйте отдельно. Приложение предоставляется «как есть»: скорость прокрутки и оценка числа символов носят справочный характер, а результат записи и последствия использования не гарантируются.', paidNotice:'Вы собираетесь приобрести Pro за Telegram Stars. Pro открывает функции и не продлевается автоматически по окончании срока. В течение 14 дней после покупки можно запросить полный возврат через /paysupport без объяснения причин; при повторных запросах с одного аккаунта может быть отказано. Это не ограничивает ваши права по закону. Платёж обрабатывает Telegram, мы не получаем ваши платёжные данные.', reportTitle:'Жалоба / Обратная связь', reportPlaceholder:'Опишите проблему или ваши замечания…', reportSubmit:'Отправить', reportThanks:'Спасибо! Мы получили ваше сообщение и скоро его рассмотрим.', aboutTitle:'О приложении', langLabel:'Язык', close:'Закрыть',
   importBtn:"Импорт из файла",
-  openFile:"📂 Открыть файл (сохранить как новый сценарий)",
+  openFile:"📂 Открыть файл",
   saveImageTitle:"Удерживайте, чтобы сохранить",
   saveImageHint:"Встроенный браузер Telegram не разрешает прямую загрузку: длительное нажатие на карточку выше и выберите «Сохранить изображение». Текст внутри картинки не активен - используйте ссылку ниже.",
   imageOpen:"Увеличить изображение",
@@ -4376,9 +4380,27 @@ async function parseImportFile(file){
 
 // 程序化「新建讲稿并写入内容」的助手：仍受额度守卫，供显式新建路径/测试使用。
 // 注意：「从文件导入」按钮已不再走这里——导入目标固定为当前选中的讲稿。
+/* ★ 九十九轮：同名同内容的稿已存在时直接复用，绝不再造一篇。
+   真机标签条里两个「4 ×」就是这么来的：同一文件被打开两次 → 两篇同名稿。
+   抽成独立函数还有一个原因：importTextAsNewScript 开头有源码守卫
+   （`importTextAsNewScript…titleKind:'custom'` 窗口 260 字），往函数体里塞长逻辑
+   会把窗口撑破 —— 按 §8.76 判据，改结构而不改守卫窗口。 */
+function reuseSameTitleScript(title, content){
+  const dup = (state.scripts || []).find(function (x) {
+    return String(x.title || '') === String(title || '') && String(x.content || '') === String(content || '');
+  });
+  if (!dup) return null;
+  state.activeScriptId = dup.id;
+  syncOpenTabsForNewScript(dup.id);
+  saveState(); renderScriptList(); loadActiveIntoEditor();
+  return dup;
+}
 function importTextAsNewScript(title, content){
   if (guardScriptLimit()) return null; // 防御：任何绕过入口的新建路径同样受额度约束
-  const s = { id: uid(), title: title, titleKind: 'custom', content: content, updatedAt: Date.now(), cloudId: null };
+  const dup = reuseSameTitleScript(title, content);
+  if (dup) return dup;
+  /* origin:'file' = 打开文件时自动新建的稿，清空后允许被回收（问题4） */
+  const s = { id: uid(), title: title, titleKind: 'custom', content: content, updatedAt: Date.now(), cloudId: null, origin: 'file' };
   state.scripts.push(s); state.activeScriptId = s.id;
   syncOpenTabsForNewScript(s.id); // 九十七轮：导入的新稿同步进多文档标签
   saveState(); renderScriptList(); loadActiveIntoEditor(); maybeSync();
@@ -4548,20 +4570,87 @@ async function handleImportFile(file){
     toast(t(IMPORT_ERR_KEYS[err && err.code] || 'importFailParse'), 4600);
   }
 }
-/* 「打开文件」与「从文件导入」的区别（2026-11-24 真机反馈）：
- * 导入 = 写进当前讲稿；打开文件 = 用文件名作标题另存为一篇新讲稿并立即载入。
- * 免费额度已满时不硬拦：降级为整篇覆盖当前稿，并明确提示篇数不变。 */
+/* ★ 九十九轮（真机问题2/3/4）：编辑条上原来并排放着「打开文件（另存为新稿）」和
+   「从文件导入讲稿」两个按钮，用户实测判定为功能重复，且"打开文件"只有打开的效果、
+   没有另存的效果。旧实现的三处根因：
+     ① handleOpenFile 无条件 importTextAsNewScript → 每点一次就新建一篇讲稿；
+     ② 免费 3 篇额度满时静默降级为覆盖当前稿 → 用户感觉"只是打开，没有另存"；
+     ③ 清空只清正文、不回收那次自动新建的空稿 → 顶部标签与文件名一直留着，
+        反复「打开文件 → 清空」就会一屏都是同名标签（真机截图：两个「4 ×」）。
+   现在只保留一个入口，语义按当前稿状态自适应：
+     当前稿为空 → 写入当前稿（默认/新建稿顺带改名为文件名），不新建文档；
+     当前稿有内容 → 真正的「另存为新稿」：当前稿一字不动，新稿用文件名作标题；
+     已有同内容讲稿 → 直接切过去，绝不重复新建。
+   设置页仍保留「从文件导入讲稿」（写入当前稿，用于追加/替换），两个入口不再重叠。 */
 async function handleOpenFile(file){
   if (!file) return;
   try {
     const r = await parseImportFile(file);
-    let s = null;
-    if (!scriptLimitReached()) s = importTextAsNewScript(r.title, r.text);
+    const norm = function (s) { return String(s || '').replace(/\r\n?/g, '\n').trim(); };
+    const text = norm(r.text);
+    if (!text){ toast(t('importFailParse'), 4600); return; }
+    /* ① 同内容讲稿已存在（含同一文件连点两次）→ 切过去，不新建 */
+    const same = (state.scripts || []).find(function (s) { return norm(s.content) === text; });
+    if (same){
+      if (same.id !== state.activeScriptId){
+        if (playing) setPlaying(false);
+        selectScript(same.id);
+        /* 只有 Pro 才有"多标签"概念；免费态 openDocTab 会弹升级墙，这里不能误触发。 */
+        if (typeof openDocTab === 'function' && isPro()) openDocTab(same.id);
+      }
+      toast(t('importOk'));
+      return;
+    }
+    const cur = activeScript();
+    /* ② 当前稿是空的 → 写进当前稿，不留空壳文档 */
+    if (!cur || !norm(cur.content)){
+      const s = writeImportIntoActiveScript(r.text);
+      if (!s){ toast(t('importFailParse'), 4600); return; }
+      if (s.titleKind === 'default' || s.titleKind === 'new'){
+        s.title = r.title; s.titleKind = 'custom'; s.origin = 'file';
+        saveState();
+        if (typeof renderScriptList === 'function') renderScriptList();
+        if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
+        if (typeof renderDocTabs === 'function') renderDocTabs();
+        if (typeof maybeSync === 'function') maybeSync();
+      }
+      toast(t('importOk'));
+      return;
+    }
+    /* ③ 当前稿有内容 → 另存为新稿；额度满时才降级覆盖并明确说明篇数不变 */
+    const s = importTextAsNewScript(r.title, r.text);
     if (s) toast(t('importOk'));
     else if (writeImportIntoActiveScript(r.text)) toast(t('importIntoActive'));
   } catch (err) {
     toast(t(IMPORT_ERR_KEYS[err && err.code] || 'importFailParse'), 4600);
   }
+}
+/* ★ 九十九轮（真机问题4）：清空之后回收「由打开文件自动生成、现在已空」的稿子。
+   有其它稿时就删掉它并切回上一个标签（文件名随之消失）；只有它一篇时把标题还原成
+   默认名，不让一个空文档继续顶着某个文件名。用户自己命名/新建的稿不受影响。 */
+function recycleEmptyFileDoc(){
+  const s = activeScript();
+  if (!s || s.origin !== 'file') return false;
+  if (String(s.content || '').trim()) return false;
+  if (state.scripts && state.scripts.length > 1){
+    const keep = (state.openTabs || []).filter(function (id) { return id !== s.id; });
+    state.scripts = state.scripts.filter(function (x) { return x.id !== s.id; });
+    if (state.docProgress) delete state.docProgress[s.id];
+    state.openTabs = keep.length ? keep : [state.scripts[0].id];
+    state.activeScriptId = state.openTabs[state.openTabs.length - 1];
+    delete s.origin;
+    saveState();
+    if (typeof renderScriptList === 'function') renderScriptList();
+    if (typeof loadActiveIntoEditor === 'function') loadActiveIntoEditor();
+    if (typeof renderDocTabs === 'function') renderDocTabs();
+    return true;
+  }
+  s.title = t('scriptDefaultTitle'); s.titleKind = 'default'; delete s.origin;
+  saveState();
+  if (typeof renderScriptList === 'function') renderScriptList();
+  if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
+  if (typeof renderDocTabs === 'function') renderDocTabs();
+  return false;
 }
 
 function deleteScript(id){
@@ -6492,6 +6581,12 @@ function clickBelowText(clientY){
   } catch (e) { return false; }
 }
 function seekAtClientY(clientY, clientX){
+  /* ★ 九十九轮（真机问题5）：空稿上点一下也会弹「已定位到这一行，点 ▶ 从这里开始播放」。
+     空稿没有词、也没有可定的起点，这条提示纯属噪音（真机截图里它还压在
+     「讲稿是空的…」占位提示上）。判据必须用「有没有正文」而不是 maxOffset：
+     空稿的 scrollText 带 padding/min-height，offsetHeight 仍可能大于视口高，
+     max 会 >0，旧判据拦不住。 */
+  if (!String(getActiveContent() || '').trim()){ hideReadMark(); return false; }
   const max = maxOffset();
   if (max <= 0) return false;
   const rect = scrollText.getBoundingClientRect();
@@ -9924,6 +10019,16 @@ let remotePeerSeenAt = 0;      // 控制端：播放端最近一次心跳（后�
    再用 20s 兜底阈值拦住真正断连。 */
 let remotePeerLastVal = 0;     // 上一轮看到的 player_seen_at 原值（用于"变没变"）
 let remotePeerMisses = 0;      // 连续多少次轮询没有新心跳
+/* ★ 九十九轮（真机问题1：控制端文案慢半拍）：控制端轮询是 2s 一次，指令发出去后
+   那行绿字/红字要等下一轮（最长 2s + 网络）才更新，用户感觉"按了没反应"。
+   修法不是把轮询压到 600ms —— 那样「连续 3 次没新心跳」的判据会撞上播放端 2.4s
+   的心跳周期，反而天天误报离线。正确做法：指令 POST 成功后**本地乐观改一次**
+   （用户按的就是"播放/暂停"，播放端只是还没回传），再立刻补一次真实拉取确认。 */
+let remotePeerState = null;    // 最近一次拿到的 player_state 解析结果（{playing,speed,unit,offset}）
+/* 乐观回显：控制端刚发 play/pause，播放端还没把新 playing 带回来时的临时显示值。
+   一旦收到「新的」心跳（player_seen_at 增长）就退役，改以对端上报为准。 */
+let remoteCmdEcho = { playing: null, at: 0 };
+const REMOTE_CMD_ECHO_MS = 4000;    // 兜底：4s 内没有新心跳也不再假装（此时 miss 计数会接手判离线）
 const REMOTE_PEER_ALIVE_MS = 20000;
 const REMOTE_PEER_MAX_MISSES = 3;   // 轮询 2s 一次 → 连续 6s 无新心跳才判离线
 
@@ -10207,6 +10312,7 @@ async function connectRemote(){
     const j = await r.json().catch(function(){ return {}; });
     remoteConnectToken = token;
     remotePeerLastVal = 0; remotePeerMisses = 0;
+    remotePeerState = null; remoteCmdEcho = { playing: null, at: 0 };
     const panel = document.getElementById('remoteCtrlPanel'); if (panel) panel.hidden = false;
     statusEl.textContent = t('remoteConnected');
     renderRemoteConnectBtn(true);
@@ -10236,18 +10342,32 @@ function renderCtrlPeer(j){
     remotePeerLastVal = seen;
     remotePeerSeenAt = seen;
     remotePeerMisses = 0;
+    /* 对端已把新的心跳带回来了 → 它的 player_state 比我们的乐观值权威，退役。 */
+    remoteCmdEcho = { playing: null, at: 0 };
   } else {
     if (seen > remotePeerSeenAt) remotePeerSeenAt = seen;
     remotePeerMisses++;
   }
   const el = document.getElementById('remoteCtrlPeer');
   if (!el) return;
-  const alive = remotePeerAlive();
-  let playing = null;
+  /* ★ 九十九轮：把解析结果缓存下来，供「乐观渲染」与「速度行」共用一次解析。 */
   try {
     const st = j && j.player_state;
-    playing = st ? (typeof st === 'string' ? JSON.parse(st) : st).playing : null;
-  } catch (e) {}
+    remotePeerState = st ? (typeof st === 'string' ? JSON.parse(st) : st) : null;
+  } catch (e) { /* 坏 JSON 就沿用上一次的有效值，别把界面清空 */ }
+  renderPeerStatusLine();
+}
+/* ★ 九十九轮（真机问题1）：只按「缓存状态 + 在线判据」重画那行字，不发请求。
+   指令 POST 成功后立刻乐观调用一次，用户点播放/暂停的同一帧就能看到绿字变化；
+   随后 refreshCtrlPeer() 再拉一次真实状态校正（播放端实际是否在播）。 */
+function renderPeerStatusLine(){
+  const el = document.getElementById('remoteCtrlPeer');
+  if (!el) return;
+  const alive = remotePeerAlive();
+  const st = remotePeerState || {};
+  /* 乐观值优先，但只在「对端在线 + 未超时」时；收到新心跳会立刻退役。 */
+  const echoOn = remoteCmdEcho.playing !== null && (Date.now() - remoteCmdEcho.at) < REMOTE_CMD_ECHO_MS;
+  const playing = echoOn ? remoteCmdEcho.playing : ((typeof st.playing === 'boolean') ? st.playing : null);
   el.textContent = alive
     ? t('remotePeerOnline') + (playing === true ? t('remotePeerPlaying') : (playing === false ? t('remotePeerPaused') : ''))
     : t('remotePeerOffline');
@@ -10255,56 +10375,55 @@ function renderCtrlPeer(j){
   /* ★ 九十二轮：显示播放端真实速度，与播放端速度条读数同一口径。 */
   const sp = document.getElementById('remoteCtrlSpeed');
   if (sp){
-    const speedNum = j && j.player_state ? (() => {
-      try {
-        const st = typeof j.player_state === 'string' ? JSON.parse(j.player_state) : j.player_state;
-        return (st && Number.isFinite(Number(st.speed))) ? Number(st.speed) : null;
-      } catch (e){ return null; }
-    })() : null;
+    const speedNum = Number.isFinite(Number(st.speed)) ? Number(st.speed) : null;
     if (alive && speedNum != null){
-      const unit = (() => {
-        try {
-          const st = typeof j.player_state === 'string' ? JSON.parse(j.player_state) : j.player_state;
-          return st && st.unit === 'cpm' ? t('unitCpm') : t('unitPx');
-        } catch (e){ return t('unitPx'); }
-      })();
-      sp.textContent = t('remotePeerSpeed') + speedNum + unit;
+      sp.textContent = t('remotePeerSpeed') + speedNum + (st.unit === 'cpm' ? t('unitCpm') : t('unitPx'));
     } else sp.textContent = '';
   }
 }
+/* ★ 九十九轮：控制端「拉一次真实状态」抽成函数，轮询与指令后补拉共用。 */
+async function refreshCtrlPeer(){
+  if (!remoteConnectToken) return false;
+  try {
+    const r = await fetch(apiUrl('/remote/state') + '?token=' + encodeURIComponent(remoteConnectToken));
+    if (r.status === 401 || r.status === 410){
+      if (r.status === 410) toast(t('remoteSessionExpired'), 3200);
+      disconnectRemote(); return false;
+    }
+    if (!r.ok) return false;
+    renderCtrlPeer(await r.json().catch(function(){ return {}; }));
+    return true;
+  } catch (e) { return false; }
+}
 function startCtrlWatch(){
   stopCtrlWatch();
-  remoteCtrlTimer = setInterval(async function(){
-    if (!remoteConnectToken) return;
-    try {
-      const r = await fetch(apiUrl('/remote/state') + '?token=' + encodeURIComponent(remoteConnectToken));
-      /* ★ 九十八轮：410 = 后端已判僵尸并删行。控制端必须主动断开并说清原因，
-         否则会一直停在"已连接 + 播放端离线"，用户既发不出指令也不明白为什么。 */
-      if (r.status === 401 || r.status === 410){
-        if (r.status === 410) toast(t('remoteSessionExpired'), 3200);
-        disconnectRemote(); return;
-      }
-      if (!r.ok) return;
-      renderCtrlPeer(await r.json().catch(function(){ return {}; }));
-    } catch (e) {}
-  }, 2000);
+  remoteCtrlTimer = setInterval(refreshCtrlPeer, 2000);
 }
 function stopCtrlWatch(){ if (remoteCtrlTimer){ clearInterval(remoteCtrlTimer); remoteCtrlTimer = null; } }
 async function sendRemoteCmd(cmd, value){
   if (!remoteConnectToken) return;
+  /* ★ 九十九轮：离线判定必须在 markPeerFresh() 之前算。
+     markPeerFresh 会把心跳时刻刷成"刚刚"，之后再判 remotePeerAlive() 永远为真 ——
+     那样「播放端不在线，指令暂时没人执行」这条提示就再也不会出现了。 */
+  const wasAlive = remotePeerAlive();
   try {
     const r = await fetch(apiUrl('/remote/command') + '?token=' + encodeURIComponent(remoteConnectToken), {
       method:'POST', headers:{'content-type':'application/json'},
       body: JSON.stringify({ cmd: cmd, value: value == null ? null : value })
     });
     if (!r.ok) throw new Error((await r.json().catch(function(){return{};})).error || ('http_' + r.status));
-    /* ★ 九十八轮：指令已被后端接收 = 链路活着，先刷新心跳再判断。
-       旧顺序是"刚写完指令就用可能过期 8s 的心跳判离线"，于是用户点暂停的
-       同一秒被弹"播放端不在线，指令暂时没人执行"，而播放端明明执行了。 */
+    /* ★ 九十八轮：指令已被后端接收 = 链路活着，先刷新心跳再判断。 */
     markPeerFresh();
+    /* ★ 九十九轮：乐观回显。播放端最多要 2.4s 才把新的 playing 通过心跳带回来，
+       这段时间里若照旧显示旧状态，用户看到的就是"点了播放，绿字还是暂停"。
+       只在对端本来在线时乐观（真离线时照旧显示离线 + 警告，不能假装在播）。 */
+    if (wasAlive && (cmd === 'play' || cmd === 'pause')){
+      remoteCmdEcho = { playing: cmd === 'play', at: Date.now() };
+    }
+    renderPeerStatusLine();
     /* ★ 九十轮：播放端不在线时明确告知。旧版指令写进 D1 就算成功，
        用户看到的却是「按了暂停、光标继续走」——实际是没人消费。 */
-    if (cmd !== 'speed' && !remotePeerAlive()) toast(t('remotePeerOfflineWarn'), 3200);
+    if (cmd !== 'speed' && !wasAlive) toast(t('remotePeerOfflineWarn'), 3200);
   } catch(e){ toast(t('remoteFail') + (e.message || '')); }
 }
 function disconnectRemote(){
@@ -10312,6 +10431,8 @@ function disconnectRemote(){
   remotePeerSeenAt = 0;
   remotePeerLastVal = 0;
   remotePeerMisses = 0;
+  remotePeerState = null;
+  remoteCmdEcho = { playing: null, at: 0 };
   stopCtrlWatch();
   const p = document.getElementById('remoteCtrlPanel'); if (p) p.hidden = true;
   const st = document.getElementById('remoteCtrlStatus'); if (st) st.textContent = '';
@@ -10437,20 +10558,15 @@ function init(){
   }
   const importBtn = document.getElementById('btnImportFile');
   if (importBtn) {
-    // 点按钮会让提词区失焦，先记住光标；有光标→插入，无光标→新建
+    // 点按钮会让提词区失焦，先记住光标；有光标→插入，无光标→写入当前稿
     importBtn.addEventListener('mousedown', captureImportCaret);
     importBtn.addEventListener('touchstart', captureImportCaret, { passive: true });
     importBtn.addEventListener('click', pickImportFile);
   }
-  const quickImportBtn = document.getElementById('btnQuickImport');
-  if (quickImportBtn) {
-    quickImportBtn.addEventListener('mousedown', captureImportCaret);
-    quickImportBtn.addEventListener('touchstart', captureImportCaret, { passive: true });
-    quickImportBtn.addEventListener('click', function (e) {
-      e.preventDefault();
-      pickImportFile();
-    });
-  }
+  /* ★ 九十九轮：编辑条上的「从文件导入讲稿」已删（与「打开文件」重复，真机问题3）。
+     现在文件入口只有两个，语义互不重叠：
+       编辑条「打开文件」 = 空稿就写入 / 有内容就另存为新稿（handleOpenFile）
+       设置页「从文件导入讲稿」 = 写入当前稿（handleImportFile，追加/替换用） */
   if (importInput) {
     importInput.addEventListener('change', function (e) {
       const f = e.target.files && e.target.files[0];
@@ -10786,7 +10902,10 @@ function init(){
   if (quickClear) quickClear.addEventListener('click', function(){
     if (scrollText) scrollText.textContent = '';
     commitMainEdit('');
-    if (scrollText) scrollText.focus();
+    /* ★ 九十九轮（真机问题4）：清空之后回收「打开文件自动新建、现已空」的稿子，
+       否则那个文件名会一直挂在提词区上方，反复打开/清空还会越积越多。 */
+    const recycled = recycleEmptyFileDoc();
+    if (!recycled && scrollText) scrollText.focus();
   });
   if (quickDone) quickDone.addEventListener('click', leaveEditMode);
   refreshEmptyHint();

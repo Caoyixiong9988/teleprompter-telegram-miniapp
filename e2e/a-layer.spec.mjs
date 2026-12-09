@@ -3916,3 +3916,179 @@ test('A53 九十八轮：编辑工具条单行横向滚动，不再换行挤掉�
   expect(['auto', 'scroll']).toContain(r.overflowX);
   expect(r.viewportH, '提词区仍保留可读高度（≥100px）').toBeGreaterThanOrEqual(100);
 });
+
+/* ★ 九十九轮：真机第二轮六连反馈
+   （控制端文案慢半拍 / 打开文件只有打开没有另存 / 与导入重复 /
+     清空后文件名残留且越积越多 / 空稿仍弹"从这里开始播放" / 自绘进度条两层叠成一深一浅） */
+
+test('A54 九十九轮：控制点播放/暂停，状态字同帧变（乐观回显），新心跳到达后以对端为准', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    CONFIG.API_BASE = 'https://backend.example/api';
+    window.fetch = async () => new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+    remoteConnectToken = 'tok-r99';
+    const el = document.getElementById('remoteCtrlPeer');
+    renderCtrlPeer({ player_seen_at: Date.now(), player_state: JSON.stringify({ playing: true }) });
+    const onlineText = el.textContent;
+    await sendRemoteCmd('pause');
+    const afterPause = { text: el.textContent, color: el.style.color, echo: remoteCmdEcho.playing };
+    await sendRemoteCmd('play');
+    const afterPlay = { text: el.textContent, echo: remoteCmdEcho.playing };
+    /* 对端回传了「更新的一次心跳」→ 乐观值必须退役，改用对端上报的 playing=false */
+    renderCtrlPeer({ player_seen_at: Date.now() + 5000, player_state: JSON.stringify({ playing: false }) });
+    const afterPeer = { text: el.textContent, echo: remoteCmdEcho.playing };
+    return {
+      onlineText, afterPause, afterPlay, afterPeer,
+      playing: t('remotePeerPlaying'), paused: t('remotePeerPaused'), online: t('remotePeerOnline'),
+    };
+  });
+  expect(r.onlineText).toContain(r.online);
+  expect(r.onlineText).toContain(r.playing);
+  expect(r.afterPause.text, '点暂停必须立刻显示「暂停中」，不再等 2s 轮询').toContain(r.paused);
+  expect(r.afterPause.echo).toBe(false);
+  expect(r.afterPause.color, '文案变了颜色也要同时变，不能绿字配「暂停」').toBe('rgb(27, 127, 59)');
+  expect(r.afterPlay.text, '点播放必须立刻显示「播放中」').toContain(r.playing);
+  expect(r.afterPlay.echo).toBe(true);
+  expect(r.afterPeer.text, '对端新心跳带回 playing=false 后必须服从对端').toContain(r.paused);
+  expect(r.afterPeer.echo, '新心跳到达后乐观值必须退役').toBe(null);
+});
+
+test('A55 九十九轮：空稿点击不再弹「已定位到这一行」，有稿时仍然弹', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const calls = [];
+    const orig = window.toast;
+    window.toast = function (m, ms) { calls.push(String(m)); return orig ? orig(m, ms) : undefined; };
+    state.scripts = [{ id: 'r99a', title: '空稿', titleKind: 'custom', content: '', updatedAt: 0, cloudId: null }];
+    state.activeScriptId = 'r99a'; loadActiveIntoEditor();
+    setPlaying(false);
+    const onEmpty = seekAtClientY(300, 200);
+    const emptyCalls = calls.slice();
+
+    state.scripts[0].content = ('第一行台词，用来验证有稿时仍然会给出定位反馈。\n').repeat(30);
+    loadActiveIntoEditor();
+    const onText = seekAtClientY(300, 200);
+    const textCalls = calls.slice();
+    window.toast = orig;
+    return { onEmpty, emptyCalls, onText, textCalls, seekDone: t('seekDone') };
+  });
+  expect(r.onEmpty, '空稿的点击不得被当成定位').toBe(false);
+  expect(r.emptyCalls.length, '空稿上不许弹任何定位提示').toBe(0);
+  expect(r.onText, '有稿时点击仍要正常定位').toBe(true);
+  expect(r.textCalls.join('|')).toContain(r.seekDone);
+});
+
+test('A56 九十九轮：文件入口只剩一个；空稿写入不新建、有稿才另存、同内容去重', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    /* 编辑条上「从文件导入讲稿」必须已移除，只留「打开文件」一个文件入口 */
+    const barBtns = Array.prototype.map.call(
+      document.querySelectorAll('#editBar .btn'),
+      function (b) { return b.id; }
+    );
+    state.scripts = [{ id: 'default', title: '默认讲稿', titleKind: 'default', content: '', updatedAt: 0, cloudId: null }];
+    state.activeScriptId = 'default'; state.openTabs = ['default'];
+    saveState(); loadActiveIntoEditor();
+
+    /* ① 空稿 + 打开文件 → 写入当前稿，篇数不变，标题改成文件名 */
+    await handleOpenFile(new File(['AAAA 第一份文件'], '4.txt', { type: 'text/plain' }));
+    const afterEmpty = {
+      count: state.scripts.length,
+      title: state.scripts[0].title,
+      content: String(activeScript().content || ''),
+      tabs: (state.openTabs || []).length,
+    };
+
+    /* ② 当前稿有内容 + 打开另一个文件 → 另存为新稿（旧稿一字不动） */
+    const oldContent = String(activeScript().content || '');
+    await handleOpenFile(new File(['BBBB 第二份文件'], '5.txt', { type: 'text/plain' }));
+    const afterNew = {
+      count: state.scripts.length,
+      titles: state.scripts.map(function (s) { return s.title; }),
+      oldKept: (state.scripts || []).some(function (s) { return String(s.content || '') === oldContent; }),
+      activeTitle: activeScript().title,
+      tabs: (state.openTabs || []).length,
+    };
+
+    /* ③ 同一份文件再打开一次 → 直接切回去，绝不再新增一篇 */
+    await handleOpenFile(new File(['BBBB 第二份文件'], '5.txt', { type: 'text/plain' }));
+    const afterDup = { count: state.scripts.length, tabs: (state.openTabs || []).length };
+
+    return { barBtns, afterEmpty, afterNew, afterDup };
+  });
+  expect(r.barBtns, '编辑条不许再出现「从文件导入讲稿」').not.toContain('btnQuickImport');
+  expect(r.barBtns, '编辑条必须保留「打开文件」').toContain('btnQuickOpen');
+  expect(r.afterEmpty.count, '空稿打开文件不得新建文档（旧版每次都新建）').toBe(1);
+  expect(r.afterEmpty.title, '空稿写入后标题应变成文件名').toBe('4');
+  expect(r.afterEmpty.content).toContain('AAAA');
+  expect(r.afterNew.count, '有内容时才另存为新稿').toBe(2);
+  expect(r.afterNew.titles).toEqual(['4', '5']);
+  expect(r.afterNew.oldKept, '另存时旧稿内容必须原样保留').toBe(true);
+  /* 标签条本身是 Pro 能力（免费态 openTabs 恒为 1）。这里只锁「标签不会因为
+     另存/重复打开而膨胀」：重复打开同一文件后标签数必须与首次另存后完全一致。 */
+  expect(r.afterDup.count, '同内容文件重复打开不得再新增文档').toBe(2);
+  expect(r.afterDup.tabs, '重复打开也不得多出标签').toBe(r.afterNew.tabs);
+});
+
+test('A57 九十九轮：打开文件→清空，空壳文档被回收，文件名不再残留、不会越积越多', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    state.scripts = [{ id: 'default', title: '默认讲稿', titleKind: 'default', content: '原有的一篇稿子', updatedAt: 0, cloudId: null }];
+    state.activeScriptId = 'default'; state.openTabs = ['default'];
+    saveState(); loadActiveIntoEditor();
+
+    await handleOpenFile(new File(['CCCC 待清空'], '7.txt', { type: 'text/plain' }));
+    const beforeClear = { count: state.scripts.length, titles: state.scripts.map(function (s) { return s.title; }) };
+
+    document.getElementById('btnQuickClear').click();
+    await new Promise(function (r) { setTimeout(r, 30); });
+    const afterClear = {
+      count: state.scripts.length,
+      titles: state.scripts.map(function (s) { return s.title; }),
+      active: activeScript().title,
+      tabs: (state.openTabs || []).length,
+      content: String(activeScript().content || ''),
+      docTabsText: (document.getElementById('docTabs') || {}).textContent || '',
+    };
+    return { beforeClear, afterClear };
+  });
+  expect(r.beforeClear.count, '前置：打开文件后确实是两篇').toBe(2);
+  expect(r.afterClear.count, '清空后那次自动新建的空壳稿必须被回收').toBe(1);
+  expect(r.afterClear.titles).toEqual(['默认讲稿']);
+  expect(r.afterClear.active, '应切回上一个标签').toBe('默认讲稿');
+  expect(r.afterClear.content, '另一个稿子的内容不受影响').toContain('原有的一篇稿子');
+  expect(r.afterClear.docTabsText, '标签条不得再挂着那个文件名').not.toContain('7');
+});
+
+test('A58 九十九轮：播放进度条只有一层纯色（不再一深一浅叠成两条）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.scripts = [{ id: 'r99p', title: '长稿', titleKind: 'custom',
+      content: ('这一行是长稿内容，用来撑出可滚动的距离。\n').repeat(60), updatedAt: 0, cloudId: null }];
+    state.activeScriptId = 'r99p'; loadActiveIntoEditor();
+    setPlaying(true);
+    const bar = document.getElementById('playProgress');
+    const i = bar.querySelector('i');
+    const cs = getComputedStyle(i);
+    const after = getComputedStyle(i, '::after');
+    const viewportOverflow = getComputedStyle(document.getElementById('viewport')).overflowY;
+    const res = {
+      display: getComputedStyle(bar).display,
+      width: cs.width,
+      bg: cs.backgroundColor,
+      afterContent: after.content,
+      afterDisplay: after.display,
+      children: bar.children.length,
+      viewportOverflow,
+      nativeBar: getComputedStyle(document.getElementById('viewport')).scrollbarWidth,
+    };
+    setPlaying(false);
+    return res;
+  });
+  expect(r.display, '播放态进度条要显示').toBe('block');
+  expect(r.width, '滑块单层 6px').toBe('6px');
+  expect(r.bg, '单一纯色（旧版是 .55 浅蓝滑块 + .9 深蓝握柄两层）').toBe('rgba(47, 111, 237, 0.88)');
+  expect(r.afterContent, '握柄层必须取消').toBe('none');
+  expect(r.children, '进度条内只允许一个滑块节点').toBe(1);
+  expect(r.viewportOverflow, '播放态视口不是滚动容器（overflow:clip）').toBe('clip');
+});
