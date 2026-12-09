@@ -25,6 +25,12 @@ import { TEMPLATES } from './templates.js';
 
 const ALLOWED_CMDS = ['play', 'pause', 'speed', 'stop'];
 
+/* ★ 九十八轮（真机问题1：僵尸会话）：播放端心跳过期多久判定这会话已死。
+   正常播放端每 ~2.4s 上报一次；手机重启 / App 被杀 / WebView 回收后不再上报，
+   但 D1 里那一行会永远留着，用户下次打开 App 又被恢复成「遥控进行中」。
+   取 60s：足够容忍后台节流与一次长卡顿，又能保证重启后必然判死。 */
+const REMOTE_SESSION_STALE_MS = 60000;
+
 // ── /scripts 写入配额（防撑爆 D1 免费额度 / 恶意刷量）──
 // 按 UTF-8 字节而非 JS 字符数计算：中文 3 字节/字，与 D1 实际占用一致。
 // 请求体上限留出 JSON 转义（最坏约 2 倍）与 initData 的开销，避免误拒合法长稿。
@@ -362,6 +368,18 @@ async function handle(request, env) {
     const store = new D1EnhanceStore(env.DB);
     const session = await store.getSession(token);
     if (!session) return json({ error: 'invalid_token' }, 401);
+    /* ★ 九十八轮（真机问题1）：僵尸会话判死。
+       播放端关机/被杀后不会再 ping，但会话行不会自己消失 —— 用户重启 App 时
+       前端拿这一行去 /remote/state 验活，拿到 200 就又恢复「遥控进行中」常驻条，
+       而控制端早已不存在（真机截图：只剩一条「遥控进行中」和停止按钮）。
+       判据用服务端时间戳，不信任何客户端声称：超过 60s 没心跳 → 删行 + 410。
+       410 而不是 401：401 语义是「令牌不对」，410 是「会话曾经存在、现已终结」，
+       前端据此提示"会话已结束"而不是误导用户以为令牌抄错。 */
+    const seenAt = Number(session.player_seen_at) || 0;
+    if (seenAt && (Date.now() - seenAt) > REMOTE_SESSION_STALE_MS) {
+      await store.deleteSession(token);
+      return json({ error: 'session_expired', reason: 'player_stale', player_seen_at: seenAt }, 410);
+    }
     let command = null;
     if (session.last_command) {
       try { command = JSON.parse(session.last_command); } catch { command = null; }
@@ -386,7 +404,18 @@ async function handle(request, env) {
     const body = await readJson(request).catch(() => ({}));
     const playing = !!(body && body.playing);
     const offset = Number(body && body.offset);
-    const state = JSON.stringify({ playing, offset: Number.isFinite(offset) ? offset : 0 });
+    /* ★ 九十八轮：心跳必须一并存下「播放端有效速度 + 单位」。
+       旧版只写 playing/offset，而控制端 renderCtrlPeer 读的正是 st.speed ——
+       于是控制端「播放端当前速度」永远是空（读到 null 就不显示），
+       两端速度口径看起来始终对不上。 */
+    const speed = Number(body && body.speed);
+    const unit = (body && body.unit === 'cpm') ? 'cpm' : 'px';
+    const state = JSON.stringify({
+      playing,
+      offset: Number.isFinite(offset) ? offset : 0,
+      speed: Number.isFinite(speed) ? speed : null,
+      unit,
+    });
     const now = Date.now();
     await store.updatePlayerSeen({ token, state, at: now });
     return json({ ok: true, player_seen_at: now });

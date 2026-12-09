@@ -6,6 +6,20 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-09 · fix — 第九十八轮：真机六连修（僵尸遥控会话 / 连接按钮 / 编辑工具条 / 误报离线 / 遥控播放无反应 / 双滚动条）
+
+- **改了什么**：
+  1. **僵尸遥控会话（关机重启后仍显示「遥控进行中」）**：`/remote/state` 对「播放端心跳超过 60s 没更新」的会话判死——删 D1 行 + 返回 `410 session_expired`；前端播放端轮询/恢复遇 401/410 一律清 `localStorage['sd_remote_session']` 且不恢复常驻条；控制端「停止遥控」在发指令**前**若判定播放端离线，自己调 `/remote/delete`（发送成功会刷新心跳，事后判断不准）。
+  2. **连接按钮状态**：新增 `renderRemoteConnectBtn()`，连接成功按钮变「✅ 遥控已连接」（七语新键 `remoteConnectedBtn`）+ 绿底 `.active`，`data-i18n` 键随状态切换（否则切语言会被打回「连接」）；断开复原。补 `.btn.primary.active` 样式（旧规则只有 `.btn.icon.active`，加类本来也没有视觉变化）。
+  3. **编辑工具条太高（键盘弹起只剩两行半）**：`.edit-bar` 改单行 `nowrap` + 横向滚动（三引擎隐藏滚动条），按钮不收缩；提示文案改 1px 裁剪法（不占行高、读屏仍可读）。实测 390 宽：条高 130px+ → 56px，提词区回到 ≥100px。
+  4. **误报「播放端离线」**：在线判据从「单次时间阈值 8s」改成「连续 3 次轮询没有新心跳（≈6s）+ 20s 兜底」；`sendRemoteCmd` POST 成功即刷新心跳再判断；`player_seen_at=0`（从未上报）立即离线、不参与 miss 累计。
+  5. **遥控播放「点了没反应」**：抽 `startPlayingFromIntent()` 承载完整起点优先级（caret → reachedEnd→从头 → 续播），`togglePlay` 与 `applyRemoteCommand('play')` 共用；删掉遥控分支里的裸 `setPlaying(true)`。读完稿后再遥控播放会真正回到开头重播。
+  6. **播放态第二根滚动条**：`#app.playing #viewport` 由 `overflow:hidden` 升级为 `overflow:clip`（盒子不再是滚动容器，物理上画不出原生 indicator；旧引擎回落 hidden）；语音跟随的 `overflow-y:auto` 仍在后面按同特异性覆盖，手指预览不受影响。
+  - 顺带修：`/remote/ping` 心跳补存 `speed/unit`（旧版只存 playing/offset，而控制端读的正是 `st.speed`，导致控制端「播放端当前速度」永远空白）。
+- **为什么**：用户 2026-12-09 一轮真机实测回报上述 6 条。核心问题是**会话清理依赖对端消费**（对端可能永远不上线）与**播放入口绕过起点重算**，其余为可观测性与平台差异（iOS 不支持 `::-webkit-scrollbar`）。
+- **怎么验证**：`npm test` 187/187（新增遥控后端 2 条：僵尸心跳 410+删行、ping 存 speed/unit）；`node test_i18n_real.mjs` 65/65；`node verify-ios-editor.mjs` 406/406；Playwright Chromium 122/122 + WebKit 122/122（新增 A49 读完稿遥控重播 / A50 连接按钮文案+绿底 / A51 连续 3 次无新心跳才离线 / A52 410 清会话 / A53 工具条单行不换行；A33、A35 按新语义更新断言）。探针实测：`applyRemoteCommand('play')` 前 `offset=16343, reachedEnd=true`，修后 `offset=0`。
+- **涉及文件**：`index.html`、`p6-enhance/enhance-worker.js`、`p6-enhance/test-remote.mjs`、`p6-enhance/test-helpers.mjs`、`e2e/a-layer.spec.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.78、`CHANGELOG.md`。
+
 ## 2026-12-09 · feat — 第九十七轮：Pro 多文档标签条（顶部切换，切走不丢进度）
 
 - **改了什么**：Pro 用户可在提词区顶部同时打开多篇讲稿（已存 + 新导入，格式限现有白名单 TXT/MD/CSV/SRT/VTT/DOC/DOCX/ODT/XLSX/RTF），点标签即切换、切走不丢各自阅读进度；免费用户保持单文档，显示一个锁定的「＋ 多文档（Pro）」入口，点击走既有 Pro 升级弹窗。

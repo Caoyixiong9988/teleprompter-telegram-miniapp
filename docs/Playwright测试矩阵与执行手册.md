@@ -2116,6 +2116,69 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 
 **Play / iOS 线复用点**：原生线的多文档标签同样要处理「每篇独立阅读进度」，但原生 `UIScrollView.contentOffset` 是单一位移量，比 Web 的 offset+readHead 双量简单；iOS 上标签条同样要隐藏横向滚动条（`showsHorizontalScrollIndicator=NO`）。
 
+### 8.77 高清导出 Pro 门禁与悬浮的关系：两条独立路径，门禁成立但顺序错了（2026-12-09）
+
+**现象**：用户提出产品逻辑质疑——「高清导出卡 Pro 是建立在录制时用悬浮提词的前提上；悬浮去掉后，用户录制不需要提词器 miniApp + 录制小程序同时用，所以高清导出的价值基础消失」。要求搜竞品后给出合乎产品逻辑的回答。
+
+**根因（前提错误）**：用户把「录制」和「悬浮」绑成了因果关系，实际是两条独立路径——
+1. **悬浮提词**：稿子浮在**别的 App**（系统相机/抖音/CapCut/会议）上方，需 `SYSTEM_ALERT_WINDOW`，Telegram WebView 拿不到 → 本线已永久放弃（§8.75）。
+2. **App 内录制**：本仓 `modules/recording/recording.js` 用 `getUserMedia` 直接调摄像头+麦克风，提词在镜头旁的上层 DOM，**canvas 只 `drawImage(video)` 从不写文字**，`MediaRecorder(canvas.captureStream())` 成片不含提词文字（CONCLUSION.md Q2）→ 一个提词器 App 内部闭环，**根本不需要悬浮、也不需要第二个录制 App**。
+所以「不需要两个 App 同时用」这个判断正确，但结论应反过来：正因为一个 App 就能录，录制独立成立，高清导出 Pro 门禁也独立成立；悬浮去掉不影响它。
+
+**竞品证据（7 家一致）**：Teleprompter App / UU 提词器 / 视频提词器 Pro / Reelly / 提词器专家 / Teleprompter.com / FoxCue。两点共识：① 悬浮在竞品里都是**补充模式**，主流录制走 App 内录制；② **免费带水印、Pro 去水印/高清/4K** 是全行业标配（如 Teleprompter.com Free Starter 带水印→Pro 去水印 4K；UU 免费每天 2 次带水印→会员无限无水印高清）。这与宪法 §2「去水印高清」早已承诺一致 → 门禁是兑现承诺，不是新增付费墙。
+
+**修法（本轮只出结论，不改代码）**：高清导出 Pro 门禁**保留**；真正的问题不是门禁而是**顺序**——
+1. `index.html` 里 `RECORDING_ENABLED = false` 硬编码关闭，录制模块从未线上启用，用户看不到入口。
+2. CONCLUSION.md Q5 明示 **iOS WKWebView 未知/需真机**（桌面 WebKit 不等价）；Q4 交付链路未打通（本地 blob 存不进相册，需公网 HTTPS + bot `sendVideo`）。
+3. 结论：先真机验证「Telegram iOS 能否拿到摄像头 + 成片能否存下发回」，链路通了门禁才有意义；若 iOS 拿不到流，则不是卡不卡 Pro 的问题，而是这条录制线在 Telegram 上是否成立的问题（届时改走 Play 原生线）。
+
+**通用判据**：
+- **「A 功能的价值依赖 B 功能」这类质疑，先拆链路图看 A 的实现到底调没调 B**：两条独立路径被误认成因果，会导致砍掉本来成立的门禁/功能。
+- **竞品共识只能证明「门禁分类合理」，不能证明「本产品链路可用」**：行业都把高清设 Pro ≠ 我们已经能录出高清；门禁的正确性 ≠ 功能的可用性，两者分别验证。
+- **给未启用/未验证的功能加付费门禁是顺序倒置**：先证明功能在目标宿主真机可用（能力探测+交付闭环），再谈收费，否则付费墙后面是空的。
+- **平台能力否定式结论决定存亡时，要区分「哪一环被否」**：否掉悬浮 ≠ 否掉录制；否掉 iOS 摄像头才是否掉整条线。
+
+**Play / iOS 线复用点**：Play Android 原生线有 `SYSTEM_ALERT_WINDOW`，悬浮+App 内录制两条都成立，Pro 门禁同样只锁高清档；iOS 原生线（AVFoundation）App 内录制独立成立，且无悬浮能力，直接走「App 内录制 + 高清 Pro」单路径。三线共同的门禁顺序判据：先验证录制+交付闭环，再上收银台。
+
+### 8.78 遥控与编辑态六连反馈：僵尸会话 / 按钮状态 / 工具条高度 / 误报离线 / 遥控播放无反应 / 第二根滚动条（2026-12-09）
+
+**现象（一轮真机反馈里同时出现六条）**：
+1. 遥控测试后点「结束遥控」，iPhone 关机重启再打开提词器，仍进入「遥控进行中」界面（常驻条 + 停止按钮），而控制端早已不存在。
+2. 控制端点「连接」后按钮显示没变，应当出现「遥控已连接」这类字样。
+3. 暂停播放、把光标调到开始位置之后，下面的工具栏（`#editBar`）不缩小，提词区只剩两行半文字。
+4. 控制端点播放显示绿字「播放端在线播放中」，紧接着点暂停就变红字「播放端离线 · 指令不会被执行」，但播放端并没有离线。
+5. 从控制端播放一次、保存卡片，再次点播放，播放端毫无反应；必须先手动重新点一下文字确定起点，控制端播放才生效。
+6. 固定条还是两根（第 6 次同类反馈）。
+
+**根因（逐条）**：
+1. **清理路径依赖对端消费**。控制端「结束遥控」= `btnRemoteCtrlStop` → `sendRemoteCmd('stop')`；真正删会话的 `stopRemoteSession()` 只在**播放端**消费 `applyRemoteCommand('stop')` 时执行。播放端关机/被杀/WebView 回收 → 指令写进 D1 却永远没人消费，`remote_sessions` 行与 `localStorage['sd_remote_session']` 双双残留；`/remote/state` 无 TTL、永远 200 → 重启后 `restoreRemoteSession()` 判定「会话有效」→ 恢复常驻条。会话没有服务端权威过期。
+2. **只改了状态行，没改按钮**。`connectRemote()` 成功后仅写 `#remoteCtrlStatus` 的一行小字；`#btnRemoteConnect` 的文案、配色、`data-i18n` 键从未更新。且 `.btn.primary.active` **根本没有样式规则**（旧规则只有 `.btn.icon.active`），所以即便加了 `active` 类也不会有任何视觉变化。
+3. **工具条会换行**。`.edit-bar{flex-wrap:wrap}` + 7 个按钮 + `.edit-hint{flex:1 1 100%}`：iPhone 窄屏上排成 3 行（提示 1 行 + 按钮 2 行）≈130px，键盘弹起后提词区只剩两行半；用户点不到「完成」，也看不全台词。问题在工具条占的行数，不在 `#viewport` 的 `min-height`。
+4. **在线判据是「单次采样 + 硬时钟阈值」**。`remotePeerAlive()` 只算 `Date.now() - player_seen_at < 8000`。控制端 2s 轮询、播放端 2.4s 心跳，两者周期接近必然周期性撞进空档；播放端 `setInterval` 被后台节流时更糟。而 `sendRemoteCmd` 在 POST 成功后**立刻用这个可能已过期的值**判断并弹「播放端不在线」，于是「按下暂停的同一秒被通知没人执行」。
+5. **遥控播放入口绕过了起点重算**。`applyRemoteCommand('play')` 只调 `setPlaying(true)`，完全跳过 `togglePlay` 里 `hadCaret → reachedEnd → offset<=0.5` 三段起点逻辑。读完稿后 `offset=maxOffset()`、`reachedEnd=true`：`playing` 变真但位移一动不动 → 用户看到的就是「没反应」。探针实测 `before{offset:16343,reachedEnd:true}`，旧代码执行后 `after{offset:16343,reachedEnd:true}`。
+6. **iOS 不支持 `::-webkit-scrollbar`**。播放态只靠 `overflow:hidden` + `-webkit-overflow-scrolling:auto`；WKWebView 的触控滚动层一旦创建过，改 overflow 不一定回收，原生 indicator 会与 `#playProgress` 并列。Chromium 上量到 `scrollbarW=0`，属 iOS 专属假阴性。
+
+**修法**：
+1. 服务端权威 TTL：`enhance-worker.js` 的 `/remote/state` 判 `player_seen_at` 超 `REMOTE_SESSION_STALE_MS = 60000` → **删行 + 410 `session_expired`**（410 而非 401：401 是「令牌不对」，410 是「曾经存在、现已终结」，前端据此说「会话已结束」而不是误导用户以为抄错令牌）。前端 `startRemotePoll` / `restoreRemoteSession` 见 401/410 一律清 localStorage 且不恢复常驻条；控制端 `btnRemoteCtrlStop` 在**发指令前**先记 `remotePeerAlive()`，若已离线则自己调 `/remote/delete`（发送成功会刷新心跳，事后判断就不准了）。
+2. 新增 `renderRemoteConnectBtn(connected)`：文案切 `remoteConnectedBtn`（七语「✅ 遥控已连接」）、`data-i18n` 键同步切换（否则 `applyI18n()` 一切语言又打回「连接」）、加 `.active`；补 `.btn.primary.active{background:#1b7f3b}` 绿底；`disconnectRemote()` 复原。
+3. `.edit-bar` 改 `flex-wrap:nowrap; overflow-x:auto` + 三引擎滚动条隐藏（`::-webkit-scrollbar` / `scrollbar-width` / `-ms-overflow-style`），按钮 `flex:0 0 auto; white-space:nowrap; min-height:40px`；`.edit-hint` 改 1px 裁剪法（`clip-path:inset(50%)` + `user-select:none`）——不占行高但读屏仍可读，不粗暴 `display:none`。实测 390 宽：条高 56px、`scrollWidth > clientWidth` 成立、提词区 ≥100px。
+4. 判据从「单次阈值」改「连续 N 次没有新值」：`renderCtrlPeer` 按 `player_seen_at` 的**值是否增长**累加 `remotePeerMisses`，连续 3 次（≈6s）才判离线（`REMOTE_PEER_MAX_MISSES=3`），阈值放宽到 20s 兜底；`sendRemoteCmd` POST 成功即 `markPeerFresh()` 再判断；`player_seen_at=0`（从未上报）**立即**离线，不参与 miss 累计（「没有心跳」和「心跳停了」是两件事）。
+5. 抽出 `startPlayingFromIntent()` 承载完整起点优先级，`togglePlay` 与 `applyRemoteCommand('play')` 共用；`applyRemoteCommand` 里不再出现裸 `setPlaying(true)`。
+6. 播放态改 `overflow-x:clip; overflow-y:clip`（保留一行 `overflow:hidden` 作旧引擎回落）：`clip` 让盒子**根本不是滚动容器**，物理上画不出滚动条；播放态位移本来就靠 `transform`，不需要 `scrollTop`。`#app.voice-following #viewport{overflow-y:auto}` 仍在后面以同特异性覆盖，语音跟随照旧能手滚预览。
+
+**通用判据**：
+- **跨端租约/会话必须有服务端权威 TTL，不能寄望对端主动清理**——对端可能永远不上线。判死只用服务端时钟，不接受任何客户端自称。
+- 「已结束却仍显示进行中」先查**清理路径是否依赖对端消费**：只要指令需要被消费才算完成，就一定存在「没人消费 → 永久残留」的漏洞。
+- **按钮是状态协议**：连接成功必须体现在按钮的文案 + 配色上；只改旁边一行小字 = 用户认为没连上。而且 `data-i18n` 键要跟着状态切，否则切语言会把状态打回原形。
+- **按钮加了 `.active` 类不等于有视觉变化**：先确认该类在当前元素类型上真有样式规则（`.btn.icon.active` 不覆盖 `.btn.primary`）。
+- 「UI 太高/文字看不全」先量**是哪一块占了几行**（`getBoundingClientRect().height` + `scrollWidth>clientWidth`），不要先去动 `min-height` 兜底。
+- **在线/心跳判据不要用「单次采样 + 硬时钟阈值」**：采样周期与被采样信号周期接近时必然周期性误判；正确形态是「连续 N 次没有新值」+ 宽松时钟兜底。
+- **「写进服务端成功」≠「对端会执行」**：POST 成功只能短暂放宽心跳，不能当成年免死金牌。
+- **有起点意图的播放入口必须共用同一个函数**：每多一条入口（本机 ▶ / 遥控 play / 桌面快捷键 / 深链），就多一次漏掉 `reachedEnd` 重算的机会。
+- **平台不支持伪元素时，改 `overflow` 语义（`clip`）比叠加更多隐藏写法可靠**：隐藏写法是在「让滚动条不可见」，`clip` 是「让它不存在」。
+
+**Play / iOS 线复用点**：Play 原生线遥控同样需要服务端 TTL（FCM 不可达时对端不消费，会话会永久悬挂），连接态用「按钮文案 + 底色」双通道表达；iOS 原生线 `UIScrollView` 只有一条 indicator，`showsVerticalScrollIndicator=NO` 即彻底解决，不存在伪元素问题，但编辑工具条同样要做单行横滑（小屏），键盘用 `keyboardLayoutGuide` 而不是自算高度。三线共同：心跳判据一律「连续 N 次无新值」，播放起点一律单一入口函数。
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。

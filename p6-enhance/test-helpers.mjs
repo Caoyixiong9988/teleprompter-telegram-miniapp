@@ -123,6 +123,15 @@ export function makeMockDB() {
       if (existing) existing.expires_at = expiresAt;
       else pro.push({ user_id: userId, expires_at: expiresAt });
     },
+    /* 仅供本地测试（九十八轮）：把某会话的播放端心跳时间改到指定时刻，
+       用来造「僵尸会话」——播放端关机/被杀后再也不会 ping，但 D1 行还留着。 */
+    setPlayerSeenAt(token, at) {
+      const s = remote.find((x) => x.session_token === token);
+      if (!s) return false;
+      s.player_seen_at = at;
+      return true;
+    },
+    hasSession(token) { return remote.some((x) => x.session_token === token); },
   };
 }
 

@@ -152,3 +152,47 @@ test('8) /remote/ping 记录播放端心跳，state 返回 player_seen_at / play
   const bad = await req('POST', '/remote/ping', { playing: true }, 'token=nope');
   assert.equal(bad.status, 401);
 });
+
+/* ★ 九十八轮（真机问题1：僵尸会话）：播放端关机/被杀后不再 ping，D1 行却永久残留，
+   用户重启 App 时前端拿这一行验活又拿到 200 → 恢复成「遥控进行中」常驻条，
+   而控制端其实早就不存在了。判据：心跳超过 60s 没更新 → 删行 + 410。 */
+test('9) 播放端心跳过期 60s → /remote/state 返回 410 并删除会话（僵尸清理）', async () => {
+  ENV.DB.grantPro('u_remote_7');
+  const init = await signInitData(BOT_TOKEN, 'u_remote_7');
+  const { sessionToken: token } = await req('POST', '/remote/create', { initData: init }).then((r) => r.json());
+  await req('POST', '/remote/ping', { playing: false, offset: 0 }, 'token=' + encodeURIComponent(token));
+
+  // 心跳新鲜 → 正常 200
+  const fresh = await req('GET', '/remote/state', null, 'token=' + encodeURIComponent(token));
+  assert.equal(fresh.status, 200, '新鲜心跳必须可用');
+
+  // 把心跳倒退 61 秒，模拟「关机一夜后重开 App」
+  assert.equal(ENV.DB.setPlayerSeenAt(token, Date.now() - 61000), true);
+
+  const gone = await req('GET', '/remote/state', null, 'token=' + encodeURIComponent(token));
+  assert.equal(gone.status, 410, '僵尸会话必须回 410 而不是 200');
+  const body = await gone.json();
+  assert.equal(body.error, 'session_expired');
+  assert.equal(body.reason, 'player_stale');
+  assert.equal(ENV.DB.hasSession(token), false, '僵尸会话必须真的从 D1 删掉');
+
+  const again = await req('GET', '/remote/state', null, 'token=' + encodeURIComponent(token));
+  assert.equal(again.status, 401, '删掉之后再访问就是无效 token');
+});
+
+/* ★ 九十八轮：心跳必须存下「播放端有效速度 + 单位」。
+   旧版只写 playing/offset，控制端 renderCtrlPeer 读的正是 st.speed，
+   于是控制端「播放端当前速度」永远空白，两端速度口径看起来始终对不上。 */
+test('10) /remote/ping 持久化 speed/unit，state 原样带回', async () => {
+  ENV.DB.grantPro('u_remote_8');
+  const init = await signInitData(BOT_TOKEN, 'u_remote_8');
+  const { sessionToken: token } = await req('POST', '/remote/create', { initData: init }).then((r) => r.json());
+  await req('POST', '/remote/ping', { playing: true, offset: 42, speed: 133, unit: 'cpm' },
+    'token=' + encodeURIComponent(token));
+  const st = await req('GET', '/remote/state', null, 'token=' + encodeURIComponent(token)).then((r) => r.json());
+  const ps = JSON.parse(st.player_state);
+  assert.equal(ps.speed, 133, '速度必须入库');
+  assert.equal(ps.unit, 'cpm', '单位必须入库');
+  assert.equal(ps.playing, true);
+  assert.equal(ps.offset, 42);
+});

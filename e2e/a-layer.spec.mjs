@@ -3420,7 +3420,10 @@ test('A35 九十三轮：播放态隐藏原生滚动条伪元素（iOS 双滚动
   expect(r.vpRule, '播放态必须关掉触控滚动层（-webkit-overflow-scrolling:auto）').toBe(true);
   expect(r.sbRule, '播放态必须显式隐藏原生滚动条伪元素').toBe(true);
   expect(r.progressDisplay, '播放态只留蓝色进度条').toBe('block');
-  expect(r.playingOverflow).toBe('hidden');
+  /* 九十八轮：播放态从 overflow:hidden 升级为 overflow:clip。
+     hidden 仍会生成滚动容器（iOS 上原生 indicator 因此可能留着），
+     clip 让盒子根本不是滚动容器 —— 是更严格的同一意图，故两种都算通过。 */
+  expect(['hidden', 'clip'], '播放态必须禁止滚动/不生成滚动条').toContain(r.playingOverflow);
 });
 
 test('A36 九十三轮：暂停重画黄块 —— 不随 scrollTop 飞出屏幕（错位修复）', async ({ page }) => {
@@ -3789,4 +3792,127 @@ test('A48 九十七轮：退款降级后＋退回锁定态，多标签数据原�
   expect(r.freeAddLocked, '降级后＋必须退回 Pro 锁定态').toBe(true);
   expect(r.keptCount, '降级不得删除用户已打开的文档（数据安全红线）').toBe(r.proCount);
   expect(r.keptScripts, '降级不得删除讲稿').toBeGreaterThan(1);
+});
+
+/* ★ 九十八轮：真机一次性回报的 6 个问题（僵尸会话 / 连接按钮 / 编辑工具条 /
+   误报离线 / 读完稿遥控播放无反应 / 播放态第二根滚动条） */
+
+test('A49 九十八轮：读完稿后遥控 play 必须从头重播（不再是「点了没反应」）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.scripts = [{ id: 'r98', title: '长稿', titleKind: 'custom',
+      content: ('第N行台词内容，用来制造足够长的滚动距离。\n').repeat(80), updatedAt: 0 }];
+    state.activeScriptId = 'r98'; loadActiveIntoEditor();
+    setPlaying(false);
+    offset = maxOffset(); reachedEnd = true; readCounted = true;
+    const before = Math.round(offset);
+    applyRemoteCommand({ cmd: 'play' });
+    return { before, after: Math.round(offset), playing, reachedEnd };
+  });
+  expect(r.before, '前置条件：确实已滚到末尾').toBeGreaterThan(0);
+  expect(r.after, '遥控播放必须把起点重算回开头（旧版只置 playing，位移不动）').toBe(0);
+  expect(r.playing, '遥控播放要真的进入播放态').toBe(true);
+  expect(r.reachedEnd, '重播后 reachedEnd 必须清掉').toBe(false);
+});
+
+test('A50 九十八轮：控制端连接后按钮自己变成「✅ 遥控已连接」并 active 绿底', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    CONFIG.API_BASE = 'https://backend.example/api';
+    window.fetch = async () => new Response(JSON.stringify({
+      token: 'tok1234567890',
+      player_seen_at: Date.now(),
+      player_state: JSON.stringify({ playing: false, offset: 0 }),
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+    document.getElementById('remoteSheet').classList.remove('hidden');
+    switchRemoteTab('controller');
+    document.getElementById('remoteTokenInput').value = 'tok1234567890';
+    await connectRemote();
+    const btn = document.getElementById('btnRemoteConnect');
+    const on = {
+      text: btn.textContent,
+      active: btn.classList.contains('active'),
+      bg: getComputedStyle(btn).backgroundColor,
+      i18n: btn.dataset.i18n,
+    };
+    disconnectRemote();
+    const off = { text: btn.textContent, active: btn.classList.contains('active'), i18n: btn.dataset.i18n };
+    return { on, off, expectedOn: t('remoteConnectedBtn'), expectedOff: t('remoteConnect') };
+  });
+  expect(r.on.text, '连上后按钮文案必须变（旧版只改下面一行小字）').toBe(r.expectedOn);
+  expect(r.on.text).not.toBe(r.expectedOff);
+  expect(r.on.i18n, 'data-i18n 键要跟着换，切语言时才不会被打回「连接」').toBe('remoteConnectedBtn');
+  expect(r.on.active, '连上后按钮必须 active，视觉可辨').toBe(true);
+  expect(r.on.bg, '连上后是绿底，不是普通主色蓝').toBe('rgb(27, 127, 59)');
+  expect(r.off.text, '断开后恢复「连接」').toBe(r.expectedOff);
+  expect(r.off.i18n).toBe('remoteConnect');
+  expect(r.off.active).toBe(false);
+});
+
+test('A51 九十八轮：心跳连续 3 次轮询没有增长才判离线（不再一次阈值就翻红）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const el = document.getElementById('remoteCtrlPeer');
+    const snap = () => ({ alive: remotePeerAlive(), text: el.textContent, misses: remotePeerMisses });
+    const j = { player_seen_at: Date.now() - 3000, player_state: JSON.stringify({ playing: true }) };
+    renderCtrlPeer(j); const s1 = snap();
+    renderCtrlPeer(j); const s2 = snap();
+    renderCtrlPeer(j); const s3 = snap();
+    renderCtrlPeer(j); const s4 = snap();
+    renderCtrlPeer({ player_seen_at: Date.now(), player_state: JSON.stringify({ playing: false }) });
+    const s5 = snap();
+    return { online: t('remotePeerOnline'), offline: t('remotePeerOffline'), s1, s2, s3, s4, s5 };
+  });
+  expect(r.s1.alive, '刚拿到心跳 → 在线').toBe(true);
+  expect(r.s1.text).toContain(r.online);
+  expect(r.s2.alive, '同一心跳重复 1 次不得翻红').toBe(true);
+  expect(r.s3.alive, '同一心跳重复 2 次仍不得翻红').toBe(true);
+  expect(r.s4.alive, '连续 3 次没新心跳 → 判离线').toBe(false);
+  expect(r.s4.text).toContain(r.offline);
+  expect(r.s5.alive, '心跳值再次增长 → 立刻回到在线').toBe(true);
+  expect(r.s5.misses, '恢复后 miss 计数必须归零').toBe(0);
+});
+
+test('A52 九十八轮：/remote/state 返回 410 时清掉本地会话，不再恢复「遥控进行中」', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    const KEY = 'sd_remote_session';
+    localStorage.setItem(KEY, JSON.stringify({ token: 'deadbeefdeadbeef', at: Date.now() }));
+    CONFIG.API_BASE = 'https://backend.example/api';
+    window.fetch = async () => new Response(JSON.stringify({ error: 'session_expired' }),
+      { status: 410, headers: { 'content-type': 'application/json' } });
+    await restoreRemoteSession();
+    return {
+      left: localStorage.getItem(KEY),
+      token: remoteToken,
+      barHidden: document.getElementById('remoteLiveBar').classList.contains('hidden'),
+    };
+  });
+  expect(r.left, '僵尸会话必须从 localStorage 清掉').toBe(null);
+  expect(r.token, '不得把死会话装回内存').toBe(null);
+  expect(r.barHidden, '不得再显示「遥控进行中」常驻条').toBe(true);
+});
+
+test('A53 九十八轮：编辑工具条单行横向滚动，不再换行挤掉提词区', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await boot(page);
+  await page.click('#scrollText');
+  const r = await page.evaluate(() => {
+    const bar = document.getElementById('editBar');
+    const cs = getComputedStyle(bar);
+    return {
+      hidden: bar.classList.contains('hidden'),
+      wrap: cs.flexWrap,
+      height: Math.round(bar.getBoundingClientRect().height),
+      overflows: bar.scrollWidth > bar.clientWidth + 1,
+      overflowX: cs.overflowX,
+      viewportH: document.getElementById('viewport').clientHeight,
+    };
+  });
+  expect(r.hidden, '点文字后工具条必须出现').toBe(false);
+  expect(r.wrap, '必须单行不换行').toBe('nowrap');
+  expect(r.height, '单行工具条高度 ≤ 72px（旧版 3 行 130px+，提词区只剩两行半）').toBeLessThanOrEqual(72);
+  expect(r.overflows, '390 宽屏下按钮必须靠横向滚动而不是换行').toBe(true);
+  expect(['auto', 'scroll']).toContain(r.overflowX);
+  expect(r.viewportH, '提词区仍保留可读高度（≥100px）').toBeGreaterThanOrEqual(100);
 });

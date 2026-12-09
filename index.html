@@ -113,6 +113,13 @@
     background:#c2cad8; border-radius:8px; border:2px solid #f3f5f9;
   }
   #app.playing #viewport{overflow:hidden;}
+  /* ★ 九十八轮（真机问题6：固定条还是两根）：
+     iOS 不支持 ::-webkit-scrollbar 伪元素，`overflow:hidden` 与
+     `-webkit-overflow-scrolling:auto` 组合在 WKWebView 里仍可能留下原生 indicator
+     （触控滚动层一旦创建，改 overflow 不一定回收）。
+     改用 overflow:clip —— 盒子根本不是滚动容器，物理上画不出滚动条；播放态位移本来
+     就交给 transform，不需要 scrollTop。不支持 clip 的引擎自动回落到上一行 hidden。 */
+  #app.playing #viewport{ overflow-x:clip; overflow-y:clip; }
   /* ★ 九十三轮：iOS WKWebView 播放态「两个滚动条」。
      真机截图：右侧一条蓝色进度条(#playProgress/i)+一条灰色原生滚动条并列。
      根因：-webkit-overflow-scrolling:touch 在 WKWebView 里单独生成触控滚动层，
@@ -233,15 +240,29 @@
   /* .editing 只表示「编辑工具条可见」；滚动能力由 #viewport 默认提供，
      播放态由 #app.playing 关闭，两者互不干扰。 */
   /* 主屏编辑工具条：作为 #app 的独立 flex 行，永远贴在提词区下方，不随长稿滚走 */
+  /* ★ 九十八轮（真机问题3）：「下面的菜单不缩小」。
+     旧版 flex-wrap:wrap + 7 个按钮，iPhone 窄屏上换成 3 行（提示 1 行 + 按钮 2 行），
+     键盘弹起后提词区只剩两行半文字，用户既看不全稿、也按不到「完成」。
+     改为横向单行可滚：工具条恒定约 56px 高，挤压不下的按钮手指横滑即可，
+     提词区因此多出两行可见文字。滚动条三引擎全隐藏，避免再"多一条固定条"。 */
   .edit-bar{
-    flex-shrink:0; display:flex; flex-wrap:wrap; gap:8px;
-    padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+    flex-shrink:0; display:flex; flex-wrap:nowrap; align-items:center; gap:8px;
+    padding:8px 12px calc(8px + env(safe-area-inset-bottom));
     background:rgba(255,255,255,.97); border-top:1px solid var(--line);
     box-shadow:0 -6px 18px rgba(20,24,33,.08);
+    overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch;
+    scrollbar-width:none; -ms-overflow-style:none;
   }
+  .edit-bar::-webkit-scrollbar{display:none !important; width:0 !important; height:0 !important;}
   .edit-bar.hidden{display:none;}
-  .edit-bar .btn{font-size:14px; min-height:42px; padding:8px 12px; cursor:pointer;}
-  .edit-hint{flex:1 1 100%; font-size:12px; color:var(--muted); line-height:1.5; user-select:none; -webkit-user-select:none;}
+  .edit-bar .btn{flex:0 0 auto; font-size:14px; min-height:40px; padding:7px 12px; cursor:pointer; white-space:nowrap;}
+  /* 提示文案改成「视觉隐藏、读屏可及」：单行工具条没有它的位置，
+     直接 display:none 会把读屏用户也一起屏蔽，所以用 1px 裁剪法保留。 */
+  .edit-hint{
+    position:absolute; width:1px; height:1px; margin:-1px; padding:0;
+    overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%);
+    white-space:nowrap; border:0; user-select:none; -webkit-user-select:none;
+  }
   /* 剪贴板兜底面板：navigator.clipboard.readText() 被 iframe / 权限策略拒绝时，
      改用系统原生 Ctrl+V（不依赖任何剪贴板 API）完成粘贴 */
   .paste-fallback{
@@ -282,6 +303,11 @@
      不能靠"普通灰 .btn"表达"当前正开着遥控面板"。灰色只留给不可点/未激活。 */
   .btn.icon.active{background:var(--primary); color:#fff;}
   .btn.icon.active:active{background:var(--primary-press);}
+  /* ★ 九十八轮（真机问题2）：控制端「连接」按钮连上之后必须自己看起来"连上了"。
+     旧版只改下方状态行的一行小字，主按钮文案与配色一动不动，用户以为没连上。
+     连上 → 绿底 + 文案「✅ 遥控已连接」；断开 → 回到主色蓝 + 「连接」。 */
+  .btn.primary.active{background:#1b7f3b; border-color:#1b7f3b;}
+  .btn.primary.active:active{background:#166a31;}
   /* 控制端（?remote= / startapp=remote_）只发遥控指令。设置/卡片/语音跟随只改
      控制端本机页面，不会同步到播放端，放在控制端会让人误以为改了对方 —— 直接隐藏。
      想用本机完整功能，打开不带 ?remote= 的地址即可。 */
@@ -1395,6 +1421,10 @@ const I18N = {
   remoteSpeed:"速度",
   remoteSendSpeed:"发送速度",
   remoteConnected:"已连接，可发送指令",
+  /* ★ 九十八轮：连接按钮必须自己变样。真机反馈「点了连接，按钮显示没变」——
+     旧版只改了下方状态行，按钮仍是「连接」，用户以为没连上。 */
+  remoteConnectedBtn:"✅ 遥控已连接",
+  remoteSessionExpired:"遥控会话已结束（播放端长时间离线）",
   remoteNoBackend:"远程控制需联网后端与 Pro 订阅；当前为本地模式。",
   remoteNeedPro:"远程控制是 Pro 功能，请先开通 Pro。",
   remoteFail:"操作失败：",
@@ -1713,6 +1743,8 @@ const I18N = {
   remoteSpeed:"Speed",
   remoteSendSpeed:"Send Speed",
   remoteConnected:"Connected · ready to send commands",
+  remoteConnectedBtn:"✅ Remote connected",
+  remoteSessionExpired:"Remote session ended (player offline too long)",
   remoteNoBackend:"Remote control needs an online backend and Pro. Currently in local mode.",
   remoteNeedPro:"Remote control is a Pro feature. Please upgrade to Pro first.",
   remoteFail:"Operation failed: ",
@@ -2043,6 +2075,8 @@ const I18N = {
   remoteSpeed:'Tempo',
   remoteSendSpeed:'Tempo senden',
   remoteConnected:'Verbunden, Befehle können gesendet werden',
+  remoteConnectedBtn:'✅ Fernbedienung verbunden',
+  remoteSessionExpired:'Fernbedienungssitzung beendet (Player zu lange offline)',
   remoteNoBackend:'Fernsteuerung benötigt ein Online-Backend und ein Pro-Abo; aktuell lokaler Modus.',
   remoteNeedPro:'Fernsteuerung ist eine Pro-Funktion. Bitte zuerst Pro aktivieren.',
   remoteFail:'Aktion fehlgeschlagen: ',
@@ -2374,6 +2408,8 @@ const I18N = {
   remoteSpeed:'Vitesse',
   remoteSendSpeed:'Envoyer la vitesse',
   remoteConnected:'Connecté, vous pouvez envoyer des commandes',
+  remoteConnectedBtn:'✅ Télécommande connectée',
+  remoteSessionExpired:'Session terminée (lecteur hors ligne trop longtemps)',
   remoteNoBackend:'La télécommande nécessite un backend en ligne et un abonnement Pro ; mode local actif.',
   remoteNeedPro:'La télécommande est une fonction Pro. Activez d’abord Pro.',
   remoteFail:'Échec de l’opération : ',
@@ -2691,6 +2727,8 @@ const I18N = {
   remoteSpeed:"速度",
   remoteSendSpeed:"速度を送信",
   remoteConnected:"接続済み・コマンド送信可",
+  remoteConnectedBtn:"✅ リモート接続済み",
+  remoteSessionExpired:"リモートセッション終了（再生側が長時間オフライン）",
   remoteNoBackend:"リモート操作にはオンライン機能と Pro が必要です。現在はローカルモード。",
   remoteNeedPro:"リモート操作は Pro 機能です。先に Pro をご利用ください。",
   remoteFail:"操作に失敗：",
@@ -3009,6 +3047,8 @@ const I18N = {
   remoteSpeed:"속도",
   remoteSendSpeed:"속도 전송",
   remoteConnected:"연결됨 · 명령 전송 가능",
+  remoteConnectedBtn:"✅ 원격 연결됨",
+  remoteSessionExpired:"원격 세션 종료됨(재생 기기가 오래 오프라인)",
   remoteNoBackend:"원격 제어는 온라인 백엔드와 Pro가 필요합니다. 현재 로컬 모드입니다.",
   remoteNeedPro:"원격 제어는 Pro 기능입니다. 먼저 Pro를 이용해 주세요.",
   remoteFail:"작업 실패：",
@@ -3327,6 +3367,8 @@ const I18N = {
   remoteSpeed:"Скорость",
   remoteSendSpeed:"Отправить скорость",
   remoteConnected:"Подключено · можно отправлять команды",
+  remoteConnectedBtn:"✅ Пульт подключён",
+  remoteSessionExpired:"Сеанс пульта завершён (плеер долго офлайн)",
   remoteNoBackend:"Дистанционное управление требует онлайн-бэкенда и Pro. Сейчас локальный режим.",
   remoteNeedPro:"Дистанционное управление — функция Pro. Сначала оформите Pro.",
   remoteFail:"Ошибка：",
@@ -6828,14 +6870,19 @@ function showCaretStartMark(){
   if (viewport) viewport.scrollTop = offset;
   updateReadMark(true, true); // allowPaused：暂停态也画，作为起点指示
 }
-function togglePlay(){
-  if (voiceFollowing){ stopVoiceFollow(); return; }
+/* ★ 九十八轮（真机问题5）：「从控制端点播放」和「本机点 ▶」必须走同一套起点重算。
+   旧版 applyRemoteCommand 的 play 分支只调 setPlaying(true)，完全绕过 hadCaret /
+   reachedEnd / offset<=0.5 三段起点逻辑。真机现象：控制端播放过一次、播放端读完
+   （offset 已到 maxOffset、reachedEnd=true）→ 保存卡片 → 再点控制端播放 → 播放端
+   毫无反应（playing 变 true，但位移早已停在末尾，什么都不动），必须手动点一下文字
+   重新定位起点才会播。把起点逻辑抽成这个函数，两条入口共用，杜绝再次分叉。 */
+function startPlayingFromIntent(){
   if (!playing){
     // 空稿拦截：没有内容时不可能"继续播放"，旧版仍会进播放态并提示"继续播放"，
     // 属于误导。这里先提示去输入/粘贴/导入，并保持编辑能力不变。
     if (!String(getActiveContent() || '').trim()){
       toast(t('playEmpty'), 2800);
-      return;
+      return false;
     }
     // 开始 / 继续播放：先退出编辑态，避免 iOS 焦点回弹把点击吞掉
     exitMainEditModeDOM();
@@ -6896,6 +6943,15 @@ function togglePlay(){
       }
     }
     setPlaying(true);
+    return true;
+  }
+  /* 已在播放态：这里是「续播」的兜底（正常不会走到，调用方都先判 playing） */
+  return false;
+}
+function togglePlay(){
+  if (voiceFollowing){ stopVoiceFollow(); return; }
+  if (!playing){
+    if (!startPlayingFromIntent()) return;
     toast(t('playResumed'));
   } else {
     // 暂停：保留 offset 并进入可滚动浏览态；再点 ▶ 从当前位置继续，不回开头
@@ -9858,8 +9914,18 @@ let remoteLastCmdAt = 0;       // 已应用指令的 updated_at，避免重复�
 let remoteConnectToken = null; // 控制端已连接的令牌
 let remotePingTick = 0;        // 播放端心跳计数（每 4 次轮询发一次 ≈ 2.8s）
 let remoteCtrlTimer = null;    // 控制端状态轮询定时器
-let remotePeerSeenAt = 0;      // 控制端：播放端最近一次心跳（后端返回）
-const REMOTE_PEER_ALIVE_MS = 8000;
+let remotePeerSeenAt = 0;      // 控制端：播放端最近一次心跳（后端返回，服务端时间）
+/* ★ 九十八轮：播放端在线判据从「单次时间阈值」改成「连续拿不到新心跳」。
+   真机反馈：控制端点播放显示绿字「在线播放中」，紧接着点暂停就变红字「离线」，
+   其实播放端一直在线。旧版 remotePeerAlive() 只看 |now - player_seen_at| < 8000：
+   一次网络抖动 / 播放端 setInterval 被后台节流 / 控制端恰好在心跳空档轮询，
+   就会瞬间误判离线，并把"指令没人执行"的假警告推到屏幕上。
+   新判据 = 心跳「值」连续 N 次轮询都没有增长才算离线（不含时钟可比性依赖），
+   再用 20s 兜底阈值拦住真正断连。 */
+let remotePeerLastVal = 0;     // 上一轮看到的 player_seen_at 原值（用于"变没变"）
+let remotePeerMisses = 0;      // 连续多少次轮询没有新心跳
+const REMOTE_PEER_ALIVE_MS = 20000;
+const REMOTE_PEER_MAX_MISSES = 3;   // 轮询 2s 一次 → 连续 6s 无新心跳才判离线
 
 /* ★ 九十轮：播放端会话持久化。
    真机根因（第二段视频「按暂停光标继续走」）：会话令牌只存在内存变量里，
@@ -9923,14 +9989,27 @@ async function pingRemote(){
   } catch (e) {}
 }
 function remotePeerAlive(){
-  return remotePeerSeenAt > 0 && (Date.now() - remotePeerSeenAt) < REMOTE_PEER_ALIVE_MS;
+  if (remotePeerMisses >= REMOTE_PEER_MAX_MISSES) return false;
+  if (!remotePeerSeenAt) return false;
+  return (Date.now() - remotePeerSeenAt) < REMOTE_PEER_ALIVE_MS;
+}
+/* 控制端的指令能被后端接收（r.ok）本身就是"链路活着"的证据：
+   指令刚写进 D1 就立刻给用户弹"播放端离线"，是把"心跳过期"当成"服断连"。
+   所以 POST 成功后无条件刷新心跳时刻并清空 miss 计数。 */
+function markPeerFresh(){
+  remotePeerSeenAt = Date.now();
+  remotePeerMisses = 0;
 }
 
 // 把一条指令应用到本机提词器（播放端调用）
 function applyRemoteCommand(cmdObj){
   if (!cmdObj || !cmdObj.cmd) return;
   if (cmdObj.cmd === 'play'){
-    setPlaying(true);
+    /* ★ 九十八轮（真机问题5）：这里不能再裸调 setPlaying(true)。
+       旧版就是这一行 —— 收到 play 只把 playing 置真，起点完全没重算：
+       读完稿（reachedEnd=true、offset=maxOffset）后再由控制端点播放，
+       位移一动不动，用户看到的就是"播放端没反应"。改走共用起点函数。 */
+    startPlayingFromIntent();
     /* ★ 九十一轮：收到播放把整块 sheet 隐藏（八十九轮的 .minimized 只藏文字，
        白色 sheet-inner 仍贴底压住「完成/刷新」按钮，真机截图已证实）。
        收起后入口在顶部 #remoteLiveBar：展开 + 停止遥控，底部零遮挡。 */
@@ -10010,7 +10089,9 @@ function startRemotePoll(){
     if (!remoteToken) return;
     try {
       const r = await fetch(apiUrl('/remote/state') + '?token=' + encodeURIComponent(remoteToken));
-      if (r.status === 401){ stopRemoteSession(); syncRemoteLiveBar(); return; } // 会话已被结束
+      /* ★ 九十八轮：410 = 播放端自己太久没心跳，后端已把会话判死并删行。
+         必须走 stopRemoteSession 清掉 localStorage，否则重开 App 又是一个僵尸。 */
+      if (r.status === 401 || r.status === 410){ stopRemoteSession(); syncRemoteLiveBar(); return; } // 会话已被结束
       if (!r.ok) return;
       const j = await r.json();
       if (j.command && j.updated_at && j.updated_at !== remoteLastCmdAt){
@@ -10051,7 +10132,11 @@ async function restoreRemoteSession(){
   if (!saved || !CONFIG.API_BASE) return;
   try {
     const r = await fetch(apiUrl('/remote/state') + '?token=' + encodeURIComponent(saved.token));
-    if (r.status === 401){ clearRemoteSession(); return; }   // 会话已被结束
+    /* ★ 九十八轮僵尸会话（真机问题1）：手机重启/App 被杀之后，D1 里那行会永远留着，
+       重启后 /remote/state 照样 200 → 恢复成「遥控进行中」常驻条，而控制端早就没了。
+       现在后端对「播放端超过 60s 没心跳」的会话判死并删行、返回 410；这里见到 410
+       就只清本地持久化，绝不再恢复常驻条。 */
+    if (r.status === 401 || r.status === 410){ clearRemoteSession(); return; }
     if (!r.ok) return;                                        // 网络异常：保留，下次再试
     const j = await r.json().catch(function(){ return {}; });
     remoteToken = saved.token;
@@ -10095,6 +10180,17 @@ function shareRemoteToken(){
   const link = buildRemoteWebLink(remoteToken);
   telegramShare(t('remoteShare') + '：' + link, link);
 }
+/* ★ 九十八轮：连接按钮自己表达连接状态。
+   真机反馈「点连接后按钮显示没变」——旧版只更新下面那行小字，主按钮仍是「连接」，
+   用户完全没有"连上了"的确认感。这里连上后把文案换成「✅ 遥控已连接」并加主色，
+   同时改 data-i18n 键，保证切语言时 applyI18n 不会把它打回「连接」。 */
+function renderRemoteConnectBtn(connected){
+  const btn = document.getElementById('btnRemoteConnect');
+  if (!btn) return;
+  btn.dataset.i18n = connected ? 'remoteConnectedBtn' : 'remoteConnect';
+  btn.textContent = t(connected ? 'remoteConnectedBtn' : 'remoteConnect');
+  btn.classList.toggle('active', !!connected);
+}
 async function connectRemote(){
   const input = document.getElementById('remoteTokenInput');
   const statusEl = document.getElementById('remoteCtrlStatus');
@@ -10104,11 +10200,16 @@ async function connectRemote(){
   try {
     const r = await fetch(apiUrl('/remote/state') + '?token=' + encodeURIComponent(token));
     if (r.status === 401){ statusEl.textContent = t('remoteFail') + t('remoteToken'); return; }
+    /* ★ 九十八轮：410 = 会话已被后端判为僵尸（播放端长时间没心跳）并删除。
+       这时说"令牌无效"会误导用户以为抄错了，必须说会话已结束。 */
+    if (r.status === 410){ statusEl.textContent = t('remoteSessionExpired'); renderRemoteConnectBtn(false); return; }
     if (!r.ok) throw new Error('http_' + r.status);
     const j = await r.json().catch(function(){ return {}; });
     remoteConnectToken = token;
+    remotePeerLastVal = 0; remotePeerMisses = 0;
     const panel = document.getElementById('remoteCtrlPanel'); if (panel) panel.hidden = false;
     statusEl.textContent = t('remoteConnected');
+    renderRemoteConnectBtn(true);
     renderCtrlPeer(j);
     startCtrlWatch();
   } catch(e){ statusEl.textContent = t('remoteFail') + (e.message || ''); }
@@ -10116,7 +10217,29 @@ async function connectRemote(){
 /* ★ 九十轮：控制端显示「播放端在线/离线」——本次真机问题最缺的一块可观测性。
    旧版控制端永远显示「已连接」，播放端其实早就没在轮询了，用户完全看不出来。 */
 function renderCtrlPeer(j){
-  remotePeerSeenAt = (j && j.player_seen_at) ? Number(j.player_seen_at) : 0;
+  /* ★ 九十八轮：心跳按「值有没有增长」计数，而不是拿服务端时间戳硬减本机时钟。
+     真机误报离线的两类原因都在这里被消掉：
+       ① 控制端 2s 轮询撞上播放端 2.4s 心跳的空档 → 读到的是同一轮旧值，
+          只在"值变了"时清零 miss，读同一个值就累加 miss，连续 3 次（≈6s）
+          才判离线，偶发空档不再翻红；
+       ② player_seen_at 为 0/NULL（对方从未上报过）→ 直接累加 miss，不会再出现
+          "0 和 0 相减 = 刚在线"这种假在线。 */
+  const seen = (j && Number(j.player_seen_at)) || 0;
+  if (seen <= 0){
+    /* 「从未上报过心跳」和「心跳停了」是两件事：
+       前者没有"再等几轮"的意义（会话刚建、对方还没开始轮询时就该判离线），
+       直接归零；后者才走连续 miss 计数。 */
+    remotePeerSeenAt = 0;
+    remotePeerLastVal = 0;
+    remotePeerMisses = REMOTE_PEER_MAX_MISSES;
+  } else if (seen !== remotePeerLastVal){
+    remotePeerLastVal = seen;
+    remotePeerSeenAt = seen;
+    remotePeerMisses = 0;
+  } else {
+    if (seen > remotePeerSeenAt) remotePeerSeenAt = seen;
+    remotePeerMisses++;
+  }
   const el = document.getElementById('remoteCtrlPeer');
   if (!el) return;
   const alive = remotePeerAlive();
@@ -10155,7 +10278,12 @@ function startCtrlWatch(){
     if (!remoteConnectToken) return;
     try {
       const r = await fetch(apiUrl('/remote/state') + '?token=' + encodeURIComponent(remoteConnectToken));
-      if (r.status === 401){ disconnectRemote(); return; }
+      /* ★ 九十八轮：410 = 后端已判僵尸并删行。控制端必须主动断开并说清原因，
+         否则会一直停在"已连接 + 播放端离线"，用户既发不出指令也不明白为什么。 */
+      if (r.status === 401 || r.status === 410){
+        if (r.status === 410) toast(t('remoteSessionExpired'), 3200);
+        disconnectRemote(); return;
+      }
       if (!r.ok) return;
       renderCtrlPeer(await r.json().catch(function(){ return {}; }));
     } catch (e) {}
@@ -10170,6 +10298,10 @@ async function sendRemoteCmd(cmd, value){
       body: JSON.stringify({ cmd: cmd, value: value == null ? null : value })
     });
     if (!r.ok) throw new Error((await r.json().catch(function(){return{};})).error || ('http_' + r.status));
+    /* ★ 九十八轮：指令已被后端接收 = 链路活着，先刷新心跳再判断。
+       旧顺序是"刚写完指令就用可能过期 8s 的心跳判离线"，于是用户点暂停的
+       同一秒被弹"播放端不在线，指令暂时没人执行"，而播放端明明执行了。 */
+    markPeerFresh();
     /* ★ 九十轮：播放端不在线时明确告知。旧版指令写进 D1 就算成功，
        用户看到的却是「按了暂停、光标继续走」——实际是没人消费。 */
     if (cmd !== 'speed' && !remotePeerAlive()) toast(t('remotePeerOfflineWarn'), 3200);
@@ -10178,10 +10310,13 @@ async function sendRemoteCmd(cmd, value){
 function disconnectRemote(){
   remoteConnectToken = null;
   remotePeerSeenAt = 0;
+  remotePeerLastVal = 0;
+  remotePeerMisses = 0;
   stopCtrlWatch();
   const p = document.getElementById('remoteCtrlPanel'); if (p) p.hidden = true;
   const st = document.getElementById('remoteCtrlStatus'); if (st) st.textContent = '';
   const peer = document.getElementById('remoteCtrlPeer'); if (peer) peer.textContent = '';
+  renderRemoteConnectBtn(false);
 }
 // 启动检测：若通过 Telegram 深链（startapp=remote_<token>）或 URL ?remote= 打开，自动进入控制端并预填
 function initRemoteStartup(){
@@ -10690,8 +10825,21 @@ function init(){
   });
   const btnRemoteCtrlStop = document.getElementById('btnRemoteCtrlStop');
   if (btnRemoteCtrlStop) btnRemoteCtrlStop.addEventListener('click', async function(){
+    /* ★ 九十八轮僵尸会话（真机问题1）：
+       只发 stop 指令是不够的 —— 播放端如果已经关机/被杀/被 WebView 回收，
+       这条指令永远没人消费，D1 里那一行就永久留着。用户重启手机再打开 App，
+       restoreRemoteSession 拿到 200 又恢复成「遥控进行中」，而实际早没人控制它了。
+       这里先记录"发指令前"的在线状态（发送成功会刷新心跳，之后判断就不准了），
+       若发之前就判定离线，则控制端自己调 /remote/delete 把会话彻底删掉。 */
+    const aliveBefore = remotePeerAlive();
+    const tok = remoteConnectToken;
     // 先让播放端真正收面板停轮询，再清本机连接态
     await sendRemoteCmd('stop');
+    if (!aliveBefore && tok){
+      try {
+        await fetch(apiUrl('/remote/delete') + '?token=' + encodeURIComponent(tok), { method: 'POST' });
+      } catch (e) {}
+    }
     disconnectRemote();
     toast(t('remoteStopSent'));
   });

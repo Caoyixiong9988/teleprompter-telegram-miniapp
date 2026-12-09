@@ -1218,8 +1218,12 @@ check('点空白后播放起点不被光标污染（caretSeekOffset 置空）',
 // --- 修复⑤：空稿点播放提示"请先输入"，而不是"继续播放" ---
 check('七语均有 playEmpty 空稿提示文案',
   ['zh','en','de','fr','ja','ko','ru'].every(l => ev(`!!I18N.${l}.playEmpty`)));
-check('togglePlay 开头拦截空稿（不进入播放态）',
-  /function togglePlay[\s\S]{0,400}getActiveContent\(\)[\s\S]{0,120}playEmpty/.test(html));
+check('播放入口拦截空稿（不进入播放态）',
+  /* 九十八轮：起点逻辑抽成 startPlayingFromIntent 供「本机 ▶」与「遥控 play」共用，
+     空稿拦截随之搬进去。守卫改判"共用函数里有拦截 + togglePlay 走共用函数"，
+     仍能拦住"某个入口绕过空稿检查/绕过起点重算"的回归，而不是把窗口撑大做假通过。 */
+  /function startPlayingFromIntent\(\)[\s\S]{0,400}getActiveContent\(\)[\s\S]{0,120}playEmpty/.test(html) &&
+  /function togglePlay\(\)[\s\S]{0,160}startPlayingFromIntent\(\)/.test(html));
 ev("state.scripts=[{id:'ep',title:'空稿',titleKind:'custom',content:'',updatedAt:0}]; state.activeScriptId='ep'; loadActiveIntoEditor(); setPlaying(false); togglePlay();");
 check('空稿点 ▶ 不进入播放态', ev('playing') === false);
 check('空稿点 ▶ 提示先输入内容（playEmpty）',
