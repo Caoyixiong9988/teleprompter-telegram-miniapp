@@ -11,6 +11,7 @@
 - Pro 年订阅从 4000⭐ 临时降到 1⭐（月付已是 1⭐ 实测临时价），让用户以 1⭐ 买下年订阅、长期解锁 Pro 以便随时真机 debug。前端 `CONFIG.PRO_PRICE_YEAR_STARS` 与页面初始值、服务端 `STARS_PRODUCTS.pro_year.stars`、两处价格断言均已同步。
 - **这是临时调试价，不是最终定价**。用户确认年订阅购买完成后须立刻恢复月付 400⭐ / 年付 4000⭐ 并重新部署 Pages + Worker；逐步清单见 `.workbuddy/memory/2026-12-11.md`。
 - 线上验证：主域名带 cache-bust 参数确认 `PRO_PRICE_MONTH_STARS: 1` / `PRO_PRICE_YEAR_STARS: 1`；Worker 已重部署（价格规则在服务端，只改前端无效）。门禁：单测 187/187、iOS 守卫 413/413、双引擎 E2E 308/308。
+- 追加：临时放开「已 Pro 不能再买」拦截——CONFIG 新增 `TEMP_ALLOW_PRO_REBUY: true` 同时放行 CTA 按钮与收银台早退，供当前 Pro 账号再买年订阅做退款测试/debug。测试断言跟随开关值；本次只改前端，Worker 无需重部署。恢复清单第 0 步即把该开关改回 `false`。
 
 ## 2026-12-10（第一百零七轮）feat — 目标时长支持分秒输入；关闭再打开保留最后文稿名
 

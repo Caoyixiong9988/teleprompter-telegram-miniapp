@@ -1294,6 +1294,9 @@ const CONFIG = {
   // 用户完成年订阅实测后须把月付恢复 400、年付恢复 4000，并与服务端 STARS_PRODUCTS 对齐后重部署 Pages + Worker。
   PRO_PRICE_MONTH_STARS: 1,
   PRO_PRICE_YEAR_STARS: 1,
+  // ★ 2026-12-11 临时调试开关：当前账号 11-30 买的月付今天要测退款，需放开「已 Pro 不能再买」拦截，
+  //   以便再用 1⭐ 买年订阅做随时 debug。true=Pro 仍可进收银台；实测结束必须改回 false 恢复防重复购买。
+  TEMP_ALLOW_PRO_REBUY: true,
   // ★ 第三十一轮（真机「朗读约两秒光标才动」取证）：诊断开关。
   //   true 时语音面板状态行下方多一行数字：AC 状态 / 首次采样耗时 / 首采 rms /
   //   首片发出耗时 / 首个锚点耗时 / 光标首次起走耗时。用于区分三种假设：
@@ -9863,7 +9866,9 @@ function renderProState(){
   // 支付进行中（payInFlight）不覆盖「打开收银台中…」文案。
   const cta = document.getElementById('btnProCta');
   if (cta && !payInFlight) {
-    if (isPro()) {
+    // ★ 临时开关打开时：即便已 Pro 也不禁用 CTA，文案保持「升级 Pro」，让用户能再买年订阅（测退款/debug）。
+    //   恢复时把 CONFIG.TEMP_ALLOW_PRO_REBUY 改回 false，这里自动回到「已解锁→禁用」的防重复购买语义。
+    if (isPro() && !CONFIG.TEMP_ALLOW_PRO_REBUY) {
       cta.disabled = true;
       cta.textContent = t('proStatusOn');
     } else {
@@ -9945,7 +9950,9 @@ async function confirmProAfterPay(){
 
 async function openProCheckout(){
   if (payInFlight) return;
-  if (isPro()){ toast(t('proStatusOn')); return; } // 已是 Pro：不再调收银台，杜绝重复购买
+  // ★ 临时开关打开时跳过 Pro 早退：当前账号需再买年订阅做退款测试/debug。
+  //   恢复时把 CONFIG.TEMP_ALLOW_PRO_REBUY 改回 false 即回到「杜绝重复购买」。
+  if (isPro() && !CONFIG.TEMP_ALLOW_PRO_REBUY){ toast(t('proStatusOn')); return; }
   const btn = document.getElementById('btnProCta');
   const tg = tgWebApp();
   if (!CONFIG.API_BASE){ toast(t('payNoBackend')); return; }
