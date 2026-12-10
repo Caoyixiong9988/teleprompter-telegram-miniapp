@@ -605,6 +605,9 @@
         <!-- 二十九轮：Telegram iOS WKWebView 吞掉系统长按「拷贝」菜单，用户按住词无反应。
              顶部常驻复制入口（任何状态可见），复用编辑条 btnQuickCopy 的同一逻辑与 i18n 键。 -->
         <button type="button" id="btnCopyMain" data-i18n-title="exportCopy" aria-label="复制全文" title="复制全文" style="width:30px;height:30px;padding:0;border:1px solid #d8dde6;background:#fff;color:#222;border-radius:8px;font-size:15px;line-height:1;">📋</button>
+        <!-- 一百零二轮（问题5）：「读一篇文档的时间」主入口前移到顶部常驻栏，
+             免费态显示锁定态、点了走既有 Pro 升级弹窗；时长自动换算成 X分Y秒。 -->
+        <button type="button" id="btnTimedReadMain" data-i18n-title="timedReadTitle" aria-label="读一篇文档的时间" title="读一篇文档的时间" style="width:30px;height:30px;padding:0;border:1px solid #d8dde6;background:#fff;color:#222;border-radius:8px;font-size:15px;line-height:1;">⏱</button>
       </div>
       <select id="langSelect" aria-label="language" style="font-size:13px;padding:4px 6px;border-radius:8px;border:1px solid #d8dde6;background:#fff;color:#222;">
         <option value="en">EN</option>
@@ -642,6 +645,7 @@
     <button class="btn" type="button" id="btnQuickCopy" data-i18n="exportCopy">📋 复制全文</button>
     <button class="btn" type="button" id="btnQuickLib" data-i18n="scriptLibTitle">讲稿库</button>
     <button class="btn" type="button" id="btnQuickOpen" data-i18n="openFile">📂 打开文件</button>
+    <button class="btn" type="button" id="btnInsertDocAtCaret" data-i18n="docTabInsertAtCaret" data-i18n-title="docTabInsertAtCaretHint">＋ 插入到光标</button>
     <button class="btn" type="button" id="btnQuickSaveLib" data-i18n="saveToLib">💾 存到讲稿库</button>
     <button class="btn" type="button" id="btnQuickClear" data-i18n="editClear">🗑 清空</button>
     <button class="btn primary" type="button" id="btnQuickDone" data-i18n="editDone">完成</button>
@@ -663,6 +667,23 @@
       <div class="hint" data-i18n="docTabPickerHint" style="margin-top:8px;">可同时打开多篇；点标签即切换，切换不会丢失各自的阅读进度。</div>
       <div class="sheet-actions" style="margin-top:12px;">
         <button class="btn primary" type="button" id="btnCloseDocPicker" data-i18n="done">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 一百零二轮（问题3）：「存到讲稿库」命名菜单——编辑后另存为带自定义名称的新讲稿，
+       绝不按原「讲文稿」名静默覆盖。名字由用户在这里填。 -->
+  <div class="sheet hidden" id="saveNameSheet">
+    <div class="sheet-inner">
+      <h3 data-i18n="saveNameTitle">给讲稿起个名字</h3>
+      <div class="hint" data-i18n="saveNameHint">当前台词区的内容会另存为一份新讲稿，原稿保持不变。</div>
+      <div class="field">
+        <label for="saveNameInput" data-i18n="saveNameLabel">讲稿名称</label>
+        <input type="text" id="saveNameInput" data-i18n-ph="saveNamePh" maxlength="60" style="width:100%; padding:10px; border:1px solid var(--line); border-radius:10px; font-size:16px;" />
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <button class="btn primary" type="button" id="btnSaveNameConfirm" data-i18n="saveNameConfirm">保存为新讲稿</button>
+        <button class="btn" type="button" id="btnSaveNameCancel" data-i18n="cancel">取消</button>
       </div>
     </div>
   </div>
@@ -1504,6 +1525,17 @@ const I18N = {
   reportFailRetry:"提交失败，请稍后再试",
   reportFailNet:"提交失败（网络）",
   unitPx:"像素/秒",
+  unitMinute:"分",
+  unitSecond:"秒",
+  docTabInsertAtCaret:"插入到光标",
+  docTabInsertAtCaretHint:"把选中的讲稿插入当前光标位置，两份内容并存，不替换原稿",
+  docTabInserted:"已插入到光标位置",
+  saveNameTitle:"给讲稿起个名字",
+  saveNameHint:"另存为一份新讲稿，原稿保持不变",
+  saveNameLabel:"讲稿名称",
+  saveNamePh:"请输入讲稿名称",
+  saveNameConfirm:"保存为新讲稿",
+  saveNameEmpty:"请先填写讲稿名称",
   unitCpm:"字/分",
   proEntry:"升级 Pro / 查看权益",
   proEntryHint:"查看 Pro 权益与价格（Telegram Stars 结算）",
@@ -1831,6 +1863,17 @@ const I18N = {
   reportFailRetry:"Submission failed, please try again later",
   reportFailNet:"Submission failed (network)",
   unitPx:"px/s",
+  unitMinute:" min ",
+  unitSecond:" s",
+  docTabInsertAtCaret:"Insert at cursor",
+  docTabInsertAtCaretHint:"Insert the selected script at the cursor; both contents stay, nothing is replaced",
+  docTabInserted:"Inserted at cursor",
+  saveNameTitle:"Name your script",
+  saveNameHint:"Save as a new script; the original stays unchanged",
+  saveNameLabel:"Script name",
+  saveNamePh:"Enter a script name",
+  saveNameConfirm:"Save as new script",
+  saveNameEmpty:"Please enter a script name",
   unitCpm:"char/min",
   proEntry:"Upgrade to Pro / View benefits",
   proEntryHint:"See Pro benefits and pricing (billed in Telegram Stars)",
@@ -2170,6 +2213,17 @@ const I18N = {
   reportFailRetry:'Senden fehlgeschlagen, bitte später erneut versuchen',
   reportFailNet:'Senden fehlgeschlagen (Netzwerk)',
   unitPx:'Pixel/s',
+  unitMinute:' Min ',
+  unitSecond:' Sek',
+  docTabInsertAtCaret:'Am Cursor einfügen',
+  docTabInsertAtCaretHint:'Ausgewähltes Skript am Cursor einfügen; beide Inhalte bleiben erhalten',
+  docTabInserted:'Am Cursor eingefügt',
+  saveNameTitle:'Skript benennen',
+  saveNameHint:'Als neues Skript speichern; das Original bleibt unverändert',
+  saveNameLabel:'Skriptname',
+  saveNamePh:'Skriptnamen eingeben',
+  saveNameConfirm:'Als neues Skript speichern',
+  saveNameEmpty:'Bitte einen Skriptnamen eingeben',
   unitCpm:'Zeichen/min',
   proEntry:'Pro holen / Vorteile ansehen',
   proEntryHint:'Pro-Vorteile und Preise ansehen (Abrechnung über Telegram Stars)',
@@ -2510,6 +2564,17 @@ const I18N = {
   reportFailRetry:'Échec de l’envoi, veuillez réessayer plus tard',
   reportFailNet:'Échec de l’envoi (réseau)',
   unitPx:'px/s',
+  unitMinute:' min ',
+  unitSecond:' s',
+  docTabInsertAtCaret:'Insérer au curseur',
+  docTabInsertAtCaretHint:'Insérer le script sélectionné au curseur ; les deux contenus sont conservés',
+  docTabInserted:'Inséré au curseur',
+  saveNameTitle:'Nommez votre script',
+  saveNameHint:'Enregistrer comme nouveau script ; l’original reste inchangé',
+  saveNameLabel:'Nom du script',
+  saveNamePh:'Saisissez un nom de script',
+  saveNameConfirm:'Enregistrer comme nouveau script',
+  saveNameEmpty:'Veuillez saisir un nom de script',
   unitCpm:'car./min',
   proEntry:'Passer à Pro / voir les avantages',
   proEntryHint:'Voir les avantages et tarifs Pro (paiement en Telegram Stars)',
@@ -2836,6 +2901,17 @@ const I18N = {
   reportFailRetry:"送信に失敗しました。後ほどお試しください",
   reportFailNet:"送信に失敗しました（ネットワーク）",
   unitPx:"ピクセル/秒",
+  unitMinute:"分",
+  unitSecond:"秒",
+  docTabInsertAtCaret:"カーソルに挿入",
+  docTabInsertAtCaretHint:"選択した原稿をカーソル位置に挿入します。両方の内容が残り、置き換えません",
+  docTabInserted:"カーソル位置に挿入しました",
+  saveNameTitle:"原稿に名前を付ける",
+  saveNameHint:"新しい原稿として保存します。元の原稿は変更されません",
+  saveNameLabel:"原稿名",
+  saveNamePh:"原稿名を入力",
+  saveNameConfirm:"新しい原稿として保存",
+  saveNameEmpty:"原稿名を入力してください",
   unitCpm:"文字/分",
   proEntry:"Pro にアップグレード / 特典を見る",
   proEntryHint:"Pro の特典と価格を確認（Telegram Stars 決済）",
@@ -3163,6 +3239,17 @@ const I18N = {
   reportFailRetry:"제출에 실패했습니다. 나중에 다시 시도하세요",
   reportFailNet:"제출에 실패했습니다（네트워크）",
   unitPx:"픽셀/초",
+  unitMinute:"분",
+  unitSecond:"초",
+  docTabInsertAtCaret:"커서에 삽입",
+  docTabInsertAtCaretHint:"선택한 대본을 커서 위치에 삽입합니다. 두 내용이 모두 유지되며 교체되지 않습니다",
+  docTabInserted:"커서 위치에 삽입했습니다",
+  saveNameTitle:"대본 이름 지정",
+  saveNameHint:"새 대본으로 저장합니다. 원본은 변경되지 않습니다",
+  saveNameLabel:"대본 이름",
+  saveNamePh:"대본 이름을 입력하세요",
+  saveNameConfirm:"새 대본으로 저장",
+  saveNameEmpty:"대본 이름을 입력하세요",
   unitCpm:"자/분",
   proEntry:"Pro 업그레이드 / 혜택 보기",
   proEntryHint:"Pro 혜택과 가격 확인（Telegram Stars 결제）",
@@ -3490,6 +3577,17 @@ const I18N = {
   reportFailRetry:"Не удалось отправить, попробуйте позже",
   reportFailNet:"Не удалось отправить (сеть)",
   unitPx:"пикс/с",
+  unitMinute:" мин ",
+  unitSecond:" с",
+  docTabInsertAtCaret:"Вставить в курсор",
+  docTabInsertAtCaretHint:"Вставить выбранный сценарий в позицию курсора; оба текста сохраняются",
+  docTabInserted:"Вставлено в курсор",
+  saveNameTitle:"Назовите сценарий",
+  saveNameHint:"Сохранить как новый сценарий; оригинал остаётся без изменений",
+  saveNameLabel:"Название сценария",
+  saveNamePh:"Введите название сценария",
+  saveNameConfirm:"Сохранить как новый сценарий",
+  saveNameEmpty:"Введите название сценария",
   unitCpm:"симв/мин",
   proEntry:"Перейти на Pro / Посмотреть возможности",
   proEntryHint:"Возможности и цены Pro (оплата в Telegram Stars)",
@@ -4737,12 +4835,39 @@ function saveActiveToLibrary(){
   const cur = activeScript();
   if (!cur || !String(cur.content || '').trim()){ toast(t('saveToLibEmpty'), 2800); return false; }
   pendingEmptyRecycle = false;
+  /* ★ 一百零二轮（问题3）：编辑后的台词区「存到讲稿库」必须弹命名菜单由用户起名，
+     绝不按原「讲文稿」名静默覆盖。先记录要另存的内容快照，再打开命名面板。 */
+  pendingSaveAsContent = String(cur.content || '');
+  const input = document.getElementById('saveNameInput');
+  if (input){ input.value = ''; }
+  const sheet = document.getElementById('saveNameSheet');
+  if (sheet) sheet.classList.remove('hidden');
+  if (input) { try { input.focus({ preventScroll: true }); } catch (e) {} }
+  return cur;
+}
+/* 命名确认：把快照内容另存为一份「用户命名」的新讲稿，原稿正文保持不变。
+   走 guardScriptLimit 受免费额度约束；同名不复用，永远新建，杜绝覆盖。 */
+let pendingSaveAsContent = null;
+function confirmSaveAsNamed(){
+  const input = document.getElementById('saveNameInput');
+  const name = cleanDisplayName(input ? input.value : '');
+  if (!name){ toast(t('saveNameEmpty'), 2400); return false; }
+  if (typeof pendingSaveAsContent !== 'string' || !pendingSaveAsContent.trim()){
+    toast(t('saveToLibEmpty'), 2400); return false;
+  }
+  if (guardScriptLimit()) return false;
+  const s = { id: uid(), title: name, titleKind: 'custom', content: pendingSaveAsContent,
+    updatedAt: Date.now(), cloudId: null };
+  s.sourceContent = String(pendingSaveAsContent);
+  state.scripts.push(s);
+  saveState();
   if (typeof renderScriptList === 'function') renderScriptList();
   if (typeof renderQuickLibList === 'function') renderQuickLibList();
-  const sheet = document.getElementById('quickLibSheet');
-  if (sheet) sheet.classList.remove('hidden');
+  const sheet = document.getElementById('saveNameSheet');
+  if (sheet) sheet.classList.add('hidden');
+  pendingSaveAsContent = null;
   toast(t('saveToLibOk'));
-  return cur;
+  return s;
 }
 /* ★ 九十九轮（真机问题4）：清空之后回收「由打开文件自动生成、现在已空」的稿子。
    有其它稿时就删掉它并切回上一个标签（文件名随之消失）；只有它一篇时把标题还原成
@@ -4976,11 +5101,43 @@ function closeDocTab(id){
   saveState(); renderDocTabs();
 }
 // 「＋ 文档」：Pro 打开讲稿库挑选；免费用户走 Pro 升级弹窗
-function openDocTabPicker(){
+/* ★ 一百零二轮（问题2）：打开选择器前记住 caret 字符偏移——点面板按钮会让提词区失焦，
+   selection 丢失；必须先存下插入点，插入时才能准确落到用户点中的位置。 */
+let pendingInsertCaret = -1;
+function openDocTabPicker(mode){
   if (!docTabCanAdd()){ openProSheetSafe(); return; }
-  if (typeof renderDocPickerList === 'function') renderDocPickerList();
+  pendingInsertCaret = (mode === 'insert' && typeof caretCharOffset === 'function') ? caretCharOffset() : -1;
+  if (typeof renderDocPickerList === 'function') renderDocPickerList(mode);
   const sheet = document.getElementById('docPickerSheet');
   if (sheet) sheet.classList.remove('hidden');
+}
+/* 把指定文档正文插入当前稿的 caret 位置：两份内容并存，不新建、不切换、不清空。
+   光标失效（用户没点过文字）时退到文末；插入后重画排版与阅读头，阅读进度顺延。 */
+function insertDocAtCaret(id){
+  const src = (state.scripts || []).find(function (x) { return x.id === id; });
+  const cur = activeScript();
+  if (!src || !cur || id === cur.id) return false;
+  const insertText = String(src.content || '');
+  if (!insertText.trim()){ toast(t('saveToLibEmpty'), 2400); return false; }
+  const base = String(cur.content || '');
+  let at = (typeof pendingInsertCaret === 'number' && pendingInsertCaret >= 0) ? pendingInsertCaret : base.length;
+  at = Math.max(0, Math.min(at, base.length));
+  const merged = base.slice(0, at) + insertText + base.slice(at);
+  if (playing) setPlaying(false, false);
+  setActiveContent(merged);
+  if (setScript) setScript.value = merged;
+  if (scrollText) scrollText.textContent = merged;
+  readTokensDirty = true;
+  if (typeof resetReadHighlight === 'function') resetReadHighlight();
+  pendingInsertCaret = -1;
+  offset = clampOffset(at);
+  if (viewport) viewport.scrollTop = offset;
+  refreshAutoNormal();
+  if (typeof renderReadCharsBadge === 'function') renderReadCharsBadge();
+  if (typeof refreshEmptyHint === 'function') refreshEmptyHint();
+  saveState(); debounceSave(); maybeSyncDebounced();
+  toast(t('docTabInserted'), 2400);
+  return true;
 }
 function renderDocPickerList(){
   const listEl = document.getElementById('docPickerList');
@@ -5001,7 +5158,15 @@ function renderDocPickerList(){
     action.textContent = opened ? t('docTabSwitch') : t('docTabOpen');
     title.addEventListener('click', function () { openDocTab(s.id); closeDocPicker(); });
     action.addEventListener('click', function () { openDocTab(s.id); closeDocPicker(); });
-    row.appendChild(title); row.appendChild(action);
+    /* ★ 一百零二轮（问题2）：保留标签切换的同时，新增独立的「插入到光标」按钮。
+       它把这份文档正文拼进当前稿的 caret 位置，两份内容并存，不切换、不清空。 */
+    const insertBtn = document.createElement('button');
+    insertBtn.className = 'btn';
+    insertBtn.style.cssText = 'min-width:auto;padding:4px 10px;font-size:12px;';
+    insertBtn.textContent = t('docTabInsertAtCaret');
+    insertBtn.title = t('docTabInsertAtCaretHint');
+    insertBtn.addEventListener('click', function () { insertDocAtCaret(s.id); closeDocPicker(); });
+    row.appendChild(title); row.appendChild(action); row.appendChild(insertBtn);
     listEl.appendChild(row);
   });
 }
@@ -5178,6 +5343,16 @@ const toastEl = document.getElementById('toast');
 
 /* ---------- 持久化 ---------- */
 let storageWarned = false; // 写满只提示一次，避免每次 saveState 都弹 toast 刷屏
+/* ★ 一百零二轮（问题1）：冷启动判据。sessionStorage 只在同一浏览器会话内存活，
+   进程重启（iPhone 关机重启 / WebView 重建）必被清空，而同一会话内刷新页面会保留。
+   用它区分「真的重启」与「会话内刷新」，避免把用户切走再回来的多文档状态误清。 */
+function isColdSession(){
+  try {
+    if (sessionStorage.getItem('sd_session_boot') === '1') return false;
+    sessionStorage.setItem('sd_session_boot', '1');
+    return true;
+  } catch (e) { return false; }
+}
 function saveState(){
   try {
     localStorage.setItem(LS_KEY, JSON.stringify(state));
@@ -5225,6 +5400,14 @@ function loadState(){
     minutes: Number(tp.minutes) || 0,
     multiplier: Number(tp.multiplier) > 0 ? Number(tp.multiplier) : 1,
   };
+  /* ★ 一百零二轮（问题1）：真机关机重启 = 新会话 → 回到干净态，只留当前一篇标签，
+     清掉上次打开残留的文档名/标签；但讲稿库里的文档正文一律保留（数据安全红线）。
+     会话内刷新/切走再回来不触发，多文档进度照常恢复。 */
+  if (isColdSession() && state.openTabs.length > 1){
+    const keep = state.activeScriptId;
+    state.openTabs = [keep];
+    state.docProgress = {};
+  }
   ensureLocalId(); // 本机 ID：老用户升级也自动补发一次
 }
 
@@ -6585,6 +6768,31 @@ function anchorReadHeadToToken(ti){
   let li = 0; while (li < readLines.length - 1 && ti > readLines[li].end) li++;
   const ln = readLines[li];
   readHeadContentY = ln.top + tokenFracAt(ti) * ln.height;
+  return true;
+}
+/* ★ 一百零二轮（问题4）：词元索引是「语义位置」——字号变化只改换行与像素坐标，
+   不改词序列。改字号前把阅读头换算成当前词元索引，改完字号重建 tokens 后按
+   同一词元重新锚点，光标（黄块/续播起点）就稳稳停在用户暂停的那个词上。
+   返回 -1 表示没有可用的阅读头（从未播放/空稿），调用方据此跳过重锚。 */
+function headTokenIndex(){
+  if (readTokensDirty || !readTokens || !readLines || !readLines.length) return -1;
+  const y = readHeadContentY;
+  if (!(y > 0)) return -1;
+  let li = 0;
+  while (li < readLines.length - 1 && y > readLines[li].top + readLines[li].height) li++;
+  const ln = readLines[li];
+  const frac = Math.max(0, Math.min(1, (y - ln.top) / Math.max(1, ln.height)));
+  const idx = (ln.end > ln.start) ? tokenIndexAtFrac(ln, frac) : ln.start;
+  return Math.max(0, Math.min(readTokens.length - 1, idx));
+}
+/** 改字号后重建词元并按旧词元索引重新锚点，返回是否成功。 */
+function reanchorHeadToTokenIndex(ti){
+  if (ti < 0) return false;
+  if (readTokensDirty || !readTokens || !readLines) buildReadTokens();
+  if (!readTokens || !readLines || !readLines.length || ti >= readTokens.length) return false;
+  anchorReadHeadToToken(ti);
+  offset = offsetForHead(readHeadContentY);
+  if (viewport && !playing) viewport.scrollTop = offset;
   return true;
 }
 /* 把高亮块画到「阅读点」当前所指的词上。
@@ -8800,6 +9008,15 @@ function fmt(s, vars){
     return (vars && vars[k] !== undefined) ? vars[k] : '{' + k + '}';
   });
 }
+/* ★ 一百零二轮（问题5）：把小数分钟自动换算成「X分Y秒」展示。
+   例：4 分钟 → "4分0秒"；1.5 分钟 → "1分30秒"；0.75 → "0分45秒"。
+   秒用四舍五入到整秒，60 秒进位到分钟，避免 "1分60秒" 这种错读。 */
+function fmtMinSec(minutes){
+  let total = Math.max(0, Math.round((Number(minutes) || 0) * 60));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return m + t('unitMinute') + s + t('unitSecond');
+}
 function rankIndexOf(reads){
   let idx = 0;
   for (let i = 0; i < RANKS.length; i++) if (reads >= RANKS[i].need) idx = i;
@@ -8917,16 +9134,23 @@ function renderTimedUI(){
   const c = countReadUnits(getActiveContent());
   const base = readDurationMinutes(getActiveContent());
   const stats = document.getElementById('timedStats');
-  if (stats) stats.textContent = c.cjk + ' 字 / ' + c.latin + ' 字符 · ' +
-    (Math.round(base * 100) / 100) + ' 分钟（1×）';
+  if (stats) stats.textContent = c.cjk + ' 字 / ' + c.latin + ' 字符 · ' + fmtMinSec(base) + '（1×）';
   const summary = document.getElementById('timedReadSummary');
+  /* ★ 一百零二轮（问题5）：自动换算成分钟+秒展示，不再显示 "4 分钟" 这种丢秒的小数。 */
   if (summary) summary.textContent = tp.enabled
-    ? fmt(t('timedActive'), { n: tp.minutes, x: Math.round(tp.multiplier * 100) / 100 })
-    : (Math.round(base * 100) / 100) + ' 分钟（1×）';
+    ? fmtMinSec(tp.minutes) + ' · ' + Math.round(tp.multiplier * 100) / 100 + '×'
+    : fmtMinSec(base) + '（1×）';
   const need = document.getElementById('timedNeed');
   if (need) need.textContent = isPro() ? '' : t('timedNeedPro');
   const applyBtn = document.getElementById('btnTimedApply');
   if (applyBtn) applyBtn.disabled = !isPro();
+  /* 主界面⏱入口：免费态锁定样式 + Pro 提示，标题显示自动换算后的 X分Y秒。 */
+  const mainBtn = document.getElementById('btnTimedReadMain');
+  if (mainBtn){
+    mainBtn.classList.toggle('pro-lock', !isPro());
+    mainBtn.title = t('timedReadTitle') + ' · ' + fmtMinSec(base);
+    mainBtn.setAttribute('aria-label', mainBtn.title);
+  }
 }
 
 /* ---------- 结果卡（Canvas） ---------- */
@@ -9849,6 +10073,10 @@ function disableTimedPace(){
 }
 const btnTimedRead = document.getElementById('btnTimedRead');
 if (btnTimedRead) btnTimedRead.addEventListener('click', openTimedSheet);
+/* ★ 一百零二轮（问题5）：主界面顶部显眼入口。免费态加 pro-lock 锁定样式（点了走升级弹窗，
+   不静默隐藏），Pro 态点击直接打开目标时长面板。时长由 renderTimedUI 同步到 title。 */
+const btnTimedReadMain = document.getElementById('btnTimedReadMain');
+if (btnTimedReadMain) btnTimedReadMain.addEventListener('click', openTimedSheet);
 const btnCloseTimed = document.getElementById('btnCloseTimed');
 if (btnCloseTimed) btnCloseTimed.addEventListener('click', function(){
   document.getElementById('timedSheet').classList.add('hidden');
@@ -9897,15 +10125,22 @@ function changeFontSize(px){
   const v = Math.max(24, Math.min(96, Math.round(+px || 44)));
   if (v === state.fontSize) return;
   const speedBaseBefore = normalPxPerSec(); // ★ 一百零一轮：必须在改字号前取旧基准
+  /* ★ 一百零二轮（问题4）：改字号前记下阅读头的语义位置（词元索引）。字号只改像素
+     排版不改词序列，所以用它在新排版里重新锚点，避免暂停后光标跳到别的词。 */
+  const headTi = headTokenIndex();
   state.fontSize = v;
   if (setFontSize) setFontSize.value = String(v);
   if (setFontSizeLabel) setFontSizeLabel.textContent = v + 'px';
   readTokensDirty = true;              // 字号变了，逐词高亮的每个词屏幕坐标要重算
   applyPrompterStyle();
   rescaleSpeedForContentChange(speedBaseBefore); // 自动态重算 1×；手动态保持倍率
+  const hadHead = reanchorHeadToTokenIndex(headTi);
   saveState();
-  // 字号变了，暂停态那个"起点指示"的坐标也失效：重画（播放态同理）
-  if (playing) updateReadMark(true); else hideReadMark();
+  /* 暂停态若仍有有效阅读头（播过/点过起点），重画定格黄块到新词的坐标；否则收起。
+     播放态下一帧自然跟随，不必在这里画。 */
+  if (playing) updateReadMark(true);
+  else if (hadHead && state.readMark && !state.mirror) updateReadMark(true, true);
+  else hideReadMark();
 }
 if (setFontSize) setFontSize.addEventListener('input', function(e){ changeFontSize(e.target.value); });
 const btnFontDown = document.getElementById('btnFontDown');
@@ -11118,8 +11353,22 @@ function init(){
     } catch (e) { legacy(); }
   }
   if (quickCopy) quickCopy.addEventListener('click', copyActiveScriptText);
+  const btnInsertDocAtCaret = document.getElementById('btnInsertDocAtCaret');
+  if (btnInsertDocAtCaret) btnInsertDocAtCaret.addEventListener('click', function(){ openDocTabPicker('insert'); });
   const quickSaveLib = document.getElementById('btnQuickSaveLib');
   if (quickSaveLib) quickSaveLib.addEventListener('click', saveActiveToLibrary);
+  const btnSaveNameConfirm = document.getElementById('btnSaveNameConfirm');
+  if (btnSaveNameConfirm) btnSaveNameConfirm.addEventListener('click', confirmSaveAsNamed);
+  const btnSaveNameCancel = document.getElementById('btnSaveNameCancel');
+  if (btnSaveNameCancel) btnSaveNameCancel.addEventListener('click', function(){
+    const sheet = document.getElementById('saveNameSheet');
+    if (sheet) sheet.classList.add('hidden');
+    pendingSaveAsContent = null;
+  });
+  const saveNameInput = document.getElementById('saveNameInput');
+  if (saveNameInput) saveNameInput.addEventListener('keydown', function(e){
+    if (e.key === 'Enter'){ e.preventDefault(); confirmSaveAsNamed(); }
+  });
   const copyMain = document.getElementById('btnCopyMain');
   if (copyMain) copyMain.addEventListener('click', copyActiveScriptText);
   if (quickClear) quickClear.addEventListener('click', function(){

@@ -2285,3 +2285,35 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。
+
+
+### 8.82 重启干净态 / 多文档插入光标 / 命名另存 / 字号锚点 / 分秒换算（2026-12-10）
+
+**现象（真机第五轮 5 项，用户截图 + 5 条描述）**：① iPhone 关机重启重进 Telegram，上次打开的文档名/标签仍残留；② Pro 台词区打开第二份文档时把第一份清空/替换，期望内容并存；③ 台词区编辑后点「存到讲稿库」按原「讲文稿」名静默覆盖，期望弹命名菜单；④ 播放暂停后调字号，光标偏离暂停位置；⑤ 「读一篇文档的时间」显示小数分钟（4 分钟）、入口藏在设置里。
+
+**产品决策（动手前先问清，避免推翻既有模型）**：问题 2 的「多文档」有两种互斥模型——标签切换 vs 内容拼接插入。当面确认后用户选「**保留切换 + 新增独立插入按钮**」，两种能力共存；问题 1 选「重启回到干净态」（牺牲多文档重载恢复，换取重启不残留）。**教训：涉及推翻前几轮刚建立的产品模型时，先问一句比猜错方向返工便宜。**
+
+**根因（`output/probe-r102.cjs` + `probe-r102-cold.cjs` 硬数据）**
+1. `loadState()` 无条件从 localStorage 恢复 `openTabs`/`activeScriptId`，没有任何「冷启动」判据：探针 `openTabs=['d','a','b']` reload 后原样保留、`sessionFlag=null`。
+2. `openDocTab()` 直接 `switchDocTab()` → `selectScript()` → `loadActiveIntoEditor()` 整体替换 `scrollText.textContent`：探针 before=`FIRST`、after=`SECOND`，`hasInsertButton=false`。系统里根本没有「插入」语义。
+3. `saveActiveToLibrary()` 只 `renderScriptList()` + 打开 `quickLibSheet` + toast，既不开命名 sheet 也不新建稿：探针 `hasNameSheet=false`、`openedSheets=['quickLibSheet']`。
+4. `changeFontSize()` 改字号后只把 `readTokensDirty=true` 重画，但 `readHeadContentY` 是**内容像素坐标**，字号 44→88 全文高度 8334→36163（×4.3），阅读头却固定 600 没动 → 语义位置比例 0.072→0.017，黄块/续播起点跳到别的词。
+5. `renderTimedUI()` 把 `readDurationMinutes()` 的小数直接 `Math.round(base*100)/100 + ' 分钟'` 输出（4 分钟，无秒）；入口 `btnTimedRead` 只在设置面板 `field` 内（探针 `inSettings=true`、`mainAreaEntry=false`）。
+
+**修法**
+1. 加 `isColdSession()`：用 `sessionStorage.sd_session_boot` 区分「真重启」（sessionStorage 被清）与「会话内刷新/切走再回来」（保留）。冷启动且 `openTabs.length>1` 时收敛为 `[activeScriptId]`、清空 `docProgress`，但 `state.scripts` 正文一字不动。探针新 context：`openTabs=['b']`、`renderedTabs=1`、`scriptsKept=3`；会话内 `loadState()` 不误清（A70/A71）。
+2. 保留标签切换，新增独立插入：`insertDocAtCaret(id)` 取 `pendingInsertCaret`（打开选择器前用 `caretCharOffset()` 记录，避免失焦丢光标），把目标正文 `slice` 拼进当前稿，不新建、不切换、不清空；编辑条 `#btnInsertDocAtCaret` + docPicker 每行「插入」按钮双入口（A72 断言 `AABBBBAA`）。
+3. 「存到讲稿库」改为弹 `#saveNameSheet`：`pendingSaveAsContent` 存内容快照 → 用户填名 → `confirmSaveAsNamed()` 走 `guardScriptLimit()` 后 `scripts.push()` **永远新建不复用同名**，原稿保持不变（A62/A73）。
+4. 抽 `headTokenIndex()` / `reanchorHeadToTokenIndex()`：改字号前把阅读头换算成**词元索引**（语义位置，字号不改词序列），改后 `buildReadTokens()` 重建再 `anchorReadHeadToToken(ti)` 重新锚点，暂停态用 `updateReadMark(true,true)` 重画定格黄块。A74 断言 `tiBefore===tiAfter`、全文比例偏差 <0.02。
+5. 加 `fmtMinSec(minutes)`（秒四舍五入、60 进位）输出 `X分Y秒`（七语 `unitMinute`/`unitSecond`）；`renderTimedUI()` 的 summary/stats 全部改用它；顶部 quick controls 新增 `#btnTimedReadMain`（⏱ 常驻入口，免费态 pro-lock 走升级墙，标题同步 X分Y秒）。
+
+**通用判据（跨项目）**
+- **"重启后不残留"与"重载恢复进度"是冲突需求，必须问清**：前者要冷启动收敛状态，后者要持久化恢复。用 `sessionStorage` 标记区分「进程重启」与「会话内刷新」——它正好在前者清空、后者保留；用 localStorage 做判据会把两者混为一谈。
+- **"打开文档"的语义有两种：切换视图 vs 插入内容**：标签切换（一次显示一篇、各自进度）与内容拼接（多篇并存于同一编辑器）互斥但都有用。用户抱怨"第二份清空了第一份"时，先确认他要的是哪种；最稳的是两种都提供、各自独立入口，而不是替换既有语义。
+- **失焦会让 DOM 光标作废**：打开模态面板/选择器前必须先记录 caret 偏移（字符索引，不是 DOM Range 对象——Range 会随 DOM 变化失效），回来时按索引插入。任何"从光标处操作"的功能都要先存索引。
+- **"保存到库"默认不该是覆盖**：用户点「存」时期望的是"多一份"，不是"改原来那份"。命名菜单 + `push` 新实体 + 保留原件，比"复用同名标题"安全得多；`reuseSameTitleScript()` 那种去重只适用于文件导入去重，不适用于用户显式存稿。
+- **像素坐标不是语义位置**：任何改字号/缩放/换排版的操作，都要先把"当前位置"从像素坐标换算成语义锚点（词元索引、字符索引、段落 + 偏移），改完排版再反算回像素。`readHeadContentY` 固定不动而全文高度 ×4，用户看到的就是"光标跳走了"。
+- **时长展示要带最小可读单位**：小数分钟（4 分钟）会丢秒、0.5 分钟用户读成"半分钟"仍不清楚是 30 秒。用时展示统一 `X分Y秒`，秒四舍五入且 60 进位，避免 `1分60秒`。
+- **源码守卫硬编码 DOM 子元素列表是脆弱的（第四次应验）**：给 quick controls 组加按钮会打挂 `join(',')==='btnReadMarkWrap,...'` 断言。改断言为「关键 ID 都存在 + 前 N 个顺序不变」，不要为迁就守卫删新功能（§8.76/§8.80/§8.81 同款教训）。
+
+**Play / iOS 复用点**：Android 原生线用 `SharedPreferences` 存多标签状态、`onSaveInstanceState`/`savedInstanceState` 对应会话内刷新；真冷启动（进程被杀后重建）要区分 `savedInstanceState==null`，此时收敛 `openTabs` 到当前一篇但保留 Room 里的文档正文。编辑器插入走 `EditText.getSelectionStart()` 先存 int 再 `text.insert(pos, content)`，别在弹 `BottomSheet` 后才读光标。存稿另存用新 `id` + `insert()`，绝不 `UPDATE ... WHERE title=?`。换行/字号变化后用 `Layout.getLineForOffset(charIndex)` 把阅读头重新定位到同一个字符索引。iOS 同理：`UserDefaults` 存 openTabs、`NSUserActivity` 区分冷启动；`UITextView.selectedRange.location` 先存再 `insertText`；`Core Data` 另存新建托管对象；字号变化后按 `NSAttributedString` 的字符索引重新算 `contentOffset`（`boundingRect` 反推），时长用 `分钟+秒` 本地化格式（`NSDateComponentsFormatter` 或 `unitMinute/unitSecond` 等价键）。

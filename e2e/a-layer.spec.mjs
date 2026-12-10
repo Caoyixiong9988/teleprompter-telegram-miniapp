@@ -4195,20 +4195,28 @@ test('A62 一百轮：编辑条有「存到讲稿库」按钮，打开文件后�
     state.activeScriptId = 'd'; state.openTabs = ['d']; saveState(); loadActiveIntoEditor();
     await handleOpenFile(new File(['BBBB 文件内容'], '讲话稿.txt', { type: 'text/plain' }));
     const afterOpen = { title: activeScript().title, content: String(getActiveContent() || '') };
-    const sheet = document.getElementById('quickLibSheet');
-    sheet.classList.add('hidden');
+    const nameSheet = document.getElementById('saveNameSheet');
+    nameSheet.classList.add('hidden');
     btn.click();
+    const nameVisible = !nameSheet.classList.contains('hidden');
+    // 一百零二轮：改名另存为新稿，不覆盖原稿
+    document.getElementById('saveNameInput').value = '我的讲话稿';
+    confirmSaveAsNamed();
+    const quickLib = document.getElementById('quickLibSheet');
+    renderQuickLibList();
     return {
-      hasBtn, afterOpen,
-      sheetVisible: !sheet.classList.contains('hidden'),
-      libHasTitle: document.getElementById('quickLibList').textContent.indexOf('讲话稿') >= 0,
+      hasBtn, afterOpen, nameVisible,
+      sheetVisible: !quickLib.classList.contains('hidden'),
+      libHasTitle: document.getElementById('quickLibList').textContent.indexOf('我的讲话稿') >= 0,
+      titles: state.scripts.map(x => x.title),
       okMsg: t('saveToLibOk'), savedMsg: t('openFileSaved'),
     };
   });
   expect(r.hasBtn, '编辑条必须有显式保存入口').toBe(true);
   expect(r.afterOpen.title).toBe('讲话稿');
-  expect(r.sheetVisible, '点保存后要打开讲稿库让用户看见').toBe(true);
-  expect(r.libHasTitle, '保存的文件必须出现在讲稿库列表里').toBe(true);
+  expect(r.nameVisible, '点保存先弹命名菜单让用户起名').toBe(true);
+  expect(r.titles, '原稿保留 + 新增命名稿，不覆盖').toEqual(['讲话稿', '我的讲话稿']);
+  expect(r.libHasTitle, '命名后的新稿必须出现在讲稿库列表里').toBe(true);
 });
 
 test('A63 一百轮：遥控 pause→play 不再被迟到的 selectionchange 锚回旧位置', async ({ page }) => {
@@ -4394,4 +4402,145 @@ test('A69 一百零一轮：字号放大后「正常语速」读完时长恒定�
   expect(Math.max(...times) - Math.min(...times), '字号 28→88 的读完秒数必须基本一致').toBeLessThan(0.5);
   expect(r.rows[3].speed, '字号越大正常语速的 px/s 应随之提高').toBeGreaterThan(r.rows[0].speed * 2);
   expect(Math.abs(r.after - r.before), '手动态换字号后仍保持同一倍率').toBeLessThan(0.02);
+});
+
+
+test('A70 一百零二轮：冷启动（新会话）收敛多标签到当前一篇，但讲稿正文全部保留', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true;
+    state.scripts = [
+      { id: 'd', title: '默认', titleKind: 'default', content: '默认稿', updatedAt: 1 },
+      { id: 'a', title: 'Aaaaa', titleKind: 'custom', content: 'AAA', updatedAt: 2 },
+      { id: 'b', title: '第60新', titleKind: 'custom', content: 'BBB', updatedAt: 3 },
+    ];
+    state.activeScriptId = 'b'; state.openTabs = ['d','a','b'];
+    state.docProgress = { d: 100, a: 200, b: 300 };
+    saveState();
+    // 模拟冷启动：清掉会话标记后重新 loadState
+    sessionStorage.removeItem('sd_session_boot');
+    loadState(); renderDocTabs();
+    return { openTabs: state.openTabs.slice(), active: state.activeScriptId,
+      progress: Object.keys(state.docProgress), kept: state.scripts.length,
+      rendered: document.querySelectorAll('#docTabs .doc-tab').length,
+      bootFlag: sessionStorage.getItem('sd_session_boot') };
+  });
+  expect(r.openTabs, '重启后只留当前一篇，残留标签被清').toEqual(['b']);
+  expect(r.progress, '重启后进度表清空').toEqual([]);
+  expect(r.kept, '讲稿库正文必须全部保留').toBe(3);
+  expect(r.rendered, 'DOM 只渲染一个标签').toBe(1);
+  expect(r.bootFlag).toBe('1');
+});
+
+test('A71 一百零二轮：会话内刷新不误清多标签（冷启动判据不误伤切走再回来）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true;
+    state.scripts = [
+      { id: 'd', title: '默认', titleKind: 'default', content: '默认稿', updatedAt: 1 },
+      { id: 'a', title: 'Aaaaa', titleKind: 'custom', content: 'AAA', updatedAt: 2 },
+    ];
+    state.activeScriptId = 'a'; state.openTabs = ['d','a']; saveState();
+    // 会话标记已在（boot 时 loadState 写过）→ 再次 loadState 不应清
+    loadState();
+    return { openTabs: state.openTabs.slice(), active: state.activeScriptId };
+  });
+  expect(r.openTabs).toEqual(['d','a']);
+});
+
+test('A72 一百零二轮：Pro 新增「插入到光标」——内容并入当前稿、不切换不清空', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true;
+    state.scripts = [
+      { id: 'x', title: 'X稿', titleKind: 'custom', content: 'AAAA', updatedAt: 1 },
+      { id: 'y', title: 'Y稿', titleKind: 'custom', content: 'BBBB', updatedAt: 2 },
+    ];
+    state.activeScriptId = 'x'; state.openTabs = ['x']; state.docProgress = {};
+    loadActiveIntoEditor(); renderDocTabs();
+    const hasBtn = !!document.getElementById('btnInsertDocAtCaret');
+    pendingInsertCaret = 2; // 光标在 AAAA 中间
+    const ok = insertDocAtCaret('y');
+    return { hasBtn, ok, content: activeScript().content, active: state.activeScriptId,
+      tabs: state.openTabs.slice(), scripts: state.scripts.length,
+      pickerInsertBtns: (renderDocPickerList(), document.querySelectorAll('#docPickerList .btn').length) };
+  });
+  expect(r.hasBtn, '编辑条有独立插入入口').toBe(true);
+  expect(r.ok).toBe(true);
+  expect(r.content, '第二份内容插进光标位置，两份并存').toBe('AABBBBAA');
+  expect(r.active, '不切换当前稿').toBe('x');
+  expect(r.tabs, '不多开标签').toEqual(['x']);
+  expect(r.scripts, '不新建讲稿').toBe(2);
+});
+
+test('A73 一百零二轮：「存到讲稿库」弹命名菜单，另存为新讲稿不覆盖原稿', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true;
+    state.scripts = [{ id: 'o', title: '讲文稿', titleKind: 'custom', content: '编辑后的台词', updatedAt: 1 }];
+    state.activeScriptId = 'o'; state.openTabs = ['o']; loadActiveIntoEditor();
+    saveActiveToLibrary();
+    const sheet = document.getElementById('saveNameSheet');
+    const opened = !sheet.classList.contains('hidden');
+    const before = state.scripts.map(s => ({ title: s.title, content: s.content }));
+    document.getElementById('saveNameInput').value = '我的演讲稿';
+    const made = confirmSaveAsNamed();
+    const after = state.scripts.map(s => ({ title: s.title, content: s.content }));
+    return { opened, before, after, newTitle: made && made.title,
+      sheetClosed: sheet.classList.contains('hidden') };
+  });
+  expect(r.opened, '必须弹命名菜单').toBe(true);
+  expect(r.newTitle).toBe('我的演讲稿');
+  expect(r.before).toHaveLength(1);
+  expect(r.after).toHaveLength(2);
+  expect(r.after[0], '原稿保持不变，绝不覆盖').toEqual(r.before[0]);
+  expect(r.after[1].title).toBe('我的演讲稿');
+  expect(r.sheetClosed).toBe(true);
+});
+
+test('A74 一百零二轮：暂停后改字号，阅读头锚到同一个词（语义位置不变）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = false;
+    const text = ('这是一段用于测试暂停后字号变化光标位置的中文台词内容，需要足够长以便产生滚动。').repeat(20);
+    state.scripts = [{ id: 'p', title: 'P', titleKind: 'custom', content: text, updatedAt: 1 }];
+    state.activeScriptId = 'p'; state.fontSize = 44;
+    loadActiveIntoEditor(); applyPrompterStyle(); buildReadTokens();
+    setPlaying(false, true);
+    // 把阅读头锚到第 30 个词
+    anchorReadHeadToToken(30);
+    offset = offsetForHead(readHeadContentY);
+    const tiBefore = headTokenIndex();
+    const yBefore = readHeadContentY, hBefore = scrollText.offsetHeight;
+    changeFontSize(88);
+    const tiAfter = headTokenIndex();
+    return { tiBefore, tiAfter, yBefore, yAfter: readHeadContentY,
+      hBefore, hAfter: scrollText.offsetHeight,
+      ratioBefore: yBefore / hBefore, ratioAfter: readHeadContentY / scrollText.offsetHeight };
+  });
+  expect(r.tiBefore, '改字号前锚点有效').toBeGreaterThanOrEqual(0);
+  expect(r.tiAfter, '改字号后仍锚在同一个词元').toBe(r.tiBefore);
+  expect(Math.abs(r.ratioAfter - r.ratioBefore), '语义位置在全文中的比例基本不变').toBeLessThan(0.02);
+});
+
+test('A75 一百零二轮：读一篇文档时间自动换算成分+秒，主界面有显眼入口', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    curLang = 'zh'; // 固定中文验证「X分Y秒」格式，避免默认 en 的 "min/s"
+    state.isPro = true;
+    state.scripts = [{ id: 't', title: 'T', titleKind: 'custom', content: '中文'.repeat(500), updatedAt: 1 }];
+    state.activeScriptId = 't'; renderTimedUI();
+  });
+  const r = await page.evaluate(() => ({
+    summary: document.getElementById('timedReadSummary').textContent,
+    stats: document.getElementById('timedStats').textContent,
+    mainBtn: !!document.getElementById('btnTimedReadMain'),
+    mainBtnTitle: document.getElementById('btnTimedReadMain').title,
+    inHeader: !!document.querySelector('header #btnTimedReadMain'),
+  }));
+  expect(r.summary, '显示分钟+秒而非小数分钟').toMatch(/分.*秒/);
+  expect(r.stats).toMatch(/分.*秒/);
+  expect(r.mainBtn, '主界面显眼入口存在').toBe(true);
+  expect(r.inHeader, '入口在顶部常驻栏').toBe(true);
+  expect(r.mainBtnTitle).toContain('分');
 });

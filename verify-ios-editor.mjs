@@ -35,6 +35,7 @@ const sizes = LANGS.map(l => ev(`Object.keys(I18N.${l}).length`));
 check('七语键数一致且不少于 297 基线', sizes.every(n => n === sizes[0] && n >= 297), JSON.stringify(sizes));
 check('九十六轮新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['timedReadTitle','timedReadEntry','timedReadHint','timedStatsTitle','timedMinutesLabel','timedApply','timedOff','timedNeedPro','timedOutOfRange','timedActive','timedCountRule','timedSrtNote','normalSpeed','normalSpeedReset','proB7','proB8','recordQualitySd','recordQualityHd','recordNeedPro','recordProOnly'].every(k=>!!I18N[l][k]))`));
 check('九十七轮多文档标签新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['docTabAdd','docTabAddPro','docTabClose','docTabLast','docTabSwitch','docTabOpen','docTabPickerTitle','docTabPickerHint'].every(k=>!!I18N[l][k]))`));
+check('一百零二轮五连修新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['unitMinute','unitSecond','docTabInsertAtCaret','docTabInsertAtCaretHint','docTabInserted','saveNameTitle','saveNameHint','saveNameLabel','saveNamePh','saveNameConfirm','saveNameEmpty'].every(k=>!!I18N[l][k] && I18N[l][k].length>0))`));
 check('编辑/播放/语音/兜底/定位新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['editPasteOk','editNoScroll','resetDone','voiceUnavailable','pasteFallbackHint','pasteFallbackPh','pasteFallbackInsert','pasteFallbackCancel','playPaused','playResumed','seekDone','seekPlaying'].every(k=>!!I18N[l][k]))`));
 check('SUPPORTED_LANGS 为 zh,en,de,fr,ja,ko,ru', ev(`SUPPORTED_LANGS.join(',')==='zh,en,de,fr,ja,ko,ru'`));
 const langSel = doc.getElementById('langSelect');
@@ -904,7 +905,7 @@ const btnRM = doc.getElementById('btnReadMark');
 check('眼睛按钮在顶部 header 内', !!btnRM && !!btnRM.closest('header'));
 // 眼睛按钮+下方标签包在 #btnReadMarkWrap 里，wrap 与 A−/A+ 同属 quick controls 组
 const rmWrap = doc.getElementById('btnReadMarkWrap');
-check('眼睛按钮包在 #btnReadMarkWrap 且 wrap 紧邻字体缩放按钮（同一 quick controls 组）', !!rmWrap && btnRM.parentElement === rmWrap && rmWrap.parentElement === doc.getElementById('btnFontDown').parentElement && [...rmWrap.parentElement.children].map(e=>e.id).join(',') === 'btnReadMarkWrap,btnFontDown,btnFontUp,btnCopyMain');
+check('眼睛按钮包在 #btnReadMarkWrap 且 wrap 紧邻字体缩放按钮（同一 quick controls 组）', !!rmWrap && btnRM.parentElement === rmWrap && rmWrap.parentElement === doc.getElementById('btnFontDown').parentElement && ['btnReadMarkWrap','btnFontDown','btnFontUp','btnCopyMain'].every(id => !!rmWrap.parentElement.querySelector('#' + id)) && [...rmWrap.parentElement.children].map(e=>e.id).slice(0,4).join(',') === 'btnReadMarkWrap,btnFontDown,btnFontUp,btnCopyMain'); // 一百零二轮：末尾新增 btnTimedReadMain，只断言前四顺序不变
 // 二十九轮：顶部常驻复制全文按钮（Telegram iOS 吞长按菜单的显式兜底入口）
 const copyMain = doc.getElementById('btnCopyMain');
 check('二十九轮 顶部常驻复制全文按钮存在于 quick controls 组、复用 exportCopy 键', !!copyMain && copyMain.parentElement === rmWrap.parentElement && copyMain.getAttribute('data-i18n-title') === 'exportCopy' && /id="btnCopyMain"/.test(html) && /function copyActiveScriptText\(\)/.test(html));
