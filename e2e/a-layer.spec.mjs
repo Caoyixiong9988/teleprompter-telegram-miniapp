@@ -4575,3 +4575,97 @@ test('A75 一百零二轮：读一篇文档时间自动换算成分+秒，主界
   expect(r.inHeader, '入口在顶部常驻栏').toBe(true);
   expect(r.mainBtnTitle).toContain('分');
 });
+
+// ===== 第一百零四轮：真机第六轮三连修 =====
+test('A77 一百零四轮：命名另存后切换到新稿——标签与顶部标题显示新名字，原稿留在库里', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true;
+    const old = { id:'old', title:'Db0988', titleKind:'custom', content:'原文内容', updatedAt:1, sourceContent:'原文内容' };
+    state.scripts = [old]; state.activeScriptId='old'; state.openTabs=['old']; state.docProgress={};
+    renderScriptList(); renderDocTabs(); loadActiveIntoEditor();
+    saveActiveToLibrary();
+    document.getElementById('saveNameInput').value = '第二份讲稿';
+    confirmSaveAsNamed();
+    const active = activeScript();
+    return {
+      activeId: state.activeScriptId,
+      activeTitle: active ? active.title : '',
+      header: document.getElementById('currentScriptTitle').textContent,
+      tabs: state.openTabs.slice(),
+      tabNames: [...document.querySelectorAll('#docTabs .doc-tab-name')].map(e=>e.textContent),
+      titles: state.scripts.map(s=>s.title),
+      oldKept: state.scripts.some(s=>s.id==='old' && s.content==='原文内容'),
+    };
+  });
+  expect(r.titles, '原稿与另存稿都在库里').toContain('Db0988');
+  expect(r.titles).toContain('第二份讲稿');
+  expect(r.oldKept, '另存不覆盖原稿正文').toBe(true);
+  expect(r.activeTitle, '另存后当前稿=新稿').toBe('第二份讲稿');
+  expect(r.header, '顶部标题跟随新稿').toBe('第二份讲稿');
+  expect(r.tabs, '新稿加入标签条').toContain(r.activeId);
+  expect(r.tabNames, '标签条显示新名字').toContain('第二份讲稿');
+});
+
+test('A78 一百零四轮：飞行中的遥控响应在停止后作废，不会触发从头重播', async ({ page }) => {
+  await boot(page);
+  // 在页面上下文覆盖 fetch：/remote/state 延迟返回一条 play，模拟 fetch 在飞行途中用户点停止
+  const r = await page.evaluate(async () => {
+    const real = window.fetch.bind(window);
+    window.__reqs = 0;
+    window.fetch = async function(u, o){
+      if (String(u).indexOf('/remote/state') >= 0){
+        window.__reqs++;
+        await new Promise(r=>setTimeout(r, 300));
+        return { ok:true, status:200, json: async()=>({ command:{cmd:'play'}, updated_at:12345, playing:false, offset:99999 }) };
+      }
+      return real(u, o);
+    };
+    CONFIG.API_BASE = 'https://fake.example/api';
+    state.isPro = true;
+    state.scripts = [{ id:'r', title:'稿', titleKind:'custom', content:'测试内容'.repeat(200), updatedAt:1 }];
+    state.activeScriptId='r'; state.openTabs=['r']; loadActiveIntoEditor();
+    reachedEnd = true; playing = false; offset = maxOffset(); setPlaying(false);
+    const maxBefore = Math.round(maxOffset());
+    remoteToken = 'tok-race'; remoteLastCmdAt = 100;
+    startRemotePoll();
+    await new Promise(r=>setTimeout(r, 260)); // 等 fetch 进入飞行
+    const reqBeforeStop = window.__reqs;
+    stopRemoteSession();
+    await new Promise(r=>setTimeout(r, 500)); // 飞行响应回来
+    stopRemotePoll();
+    return {
+      reqBeforeStop, epoch: remotePollEpoch, token: remoteToken,
+      reachedEnd, playing, offset: Math.round(offset), max: Math.round(maxOffset()), maxBefore,
+    };
+  });
+  expect(r.reqBeforeStop, '停止前轮询确实发出了fetch（验证非空）').toBeGreaterThan(0);
+  expect(r.token, '停止后令牌已清').toBe(null);
+  expect(r.playing, '停止后不得自动进入播放').toBe(false);
+  expect(r.offset, '停止后停在末尾，不从头重播').toBe(r.maxBefore);
+  expect(r.reachedEnd, '读完态保持').toBe(true);
+});
+
+test('A79 一百零四轮：主页出现带文字的「设置目标时长」入口，显示自动换算时长', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true;
+    state.scripts = [{ id:'t', title:'T', titleKind:'custom', content:'中文'.repeat(100), updatedAt:1 }];
+    state.activeScriptId='t'; renderTimedUI();
+    const home = document.getElementById('btnTimedReadHome');
+    const dur = document.getElementById('timedHomeDuration');
+    return {
+      exists: !!home,
+      label: home ? home.querySelector('.timed-home-label').textContent.trim() : '',
+      duration: dur ? dur.textContent.trim() : '',
+      visible: home ? getComputedStyle(home).display !== 'none' : false,
+      inMain: home ? !home.closest('header') && !home.closest('.sheet') : false,
+      locked: home ? home.classList.contains('pro-lock') : null,
+    };
+  });
+  expect(r.exists, '主页入口存在').toBe(true);
+  expect(r.visible, '主页入口可见').toBe(true);
+  expect(r.label.length, '入口带文字（不是纯图标）').toBeGreaterThan(2);
+  expect(/\d+\s*(min|分)/.test(r.duration) && /\d+\s*(s|秒)/.test(r.duration), '入口显示自动换算的分钟+秒').toBe(true);
+  expect(r.inMain, '入口在主界面（非header非弹层）').toBe(true);
+});

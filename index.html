@@ -100,6 +100,18 @@
     background:transparent; color:var(--primary); font-size:12px; padding:6px 11px; cursor:pointer;
   }
   .doc-tab-add.locked{border-style:solid; border-color:var(--line); color:var(--muted);}
+  /* 一百零四轮（问题3）：主页「读一篇文档的时间」入口条。带文字 + 自动换算时长，
+     常驻提词区正上方；高度克制，不挤占提词阅读区。 */
+  .timed-home-entry{
+    display:flex; align-items:center; gap:7px; flex:0 0 auto;
+    margin:0 12px; padding:7px 12px; border:1px solid var(--line); border-radius:10px;
+    background:var(--panel); color:var(--text); font-size:13px; cursor:pointer; text-align:left;
+  }
+  .timed-home-entry .timed-home-icon{font-size:15px; line-height:1;}
+  .timed-home-entry .timed-home-label{font-weight:600;}
+  .timed-home-entry .timed-home-duration{color:var(--muted); font-variant-numeric:tabular-nums;}
+  .timed-home-entry.pro-lock{border-color:var(--primary);}
+  .timed-home-entry.pro-lock .timed-home-label,.timed-home-entry.pro-lock .timed-home-duration{color:var(--primary);}
   #viewport{
     flex:1; min-height:0; position:relative; background:#ffffff;
     /* 默认（浏览 / 暂停 / 编辑）常显滚动条：长稿可自由滚动查看全部内容；
@@ -626,6 +638,19 @@
   <div id="docTabs" class="hidden" aria-label="打开的文档标签">
     <button type="button" class="doc-tab-add" id="btnDocTabAdd" data-i18n="docTabAdd">＋ 文档</button>
   </div>
+
+  <!-- 一百零四轮（问题3）：「读一篇文档的时间」主页显眼入口。第一百零二轮只在顶部放了
+       30px 的 ⏱ 图标，真机视频里用户根本没认出来、仍以为功能藏在设置里。这里补一条
+       带文字、显示自动换算时长的常驻入口条，位于提词区正上方；免费态加 pro-lock 样式，
+       点了走既有 Pro 升级弹窗。与顶部图标、设置按钮共用同一个 openTimedSheet。 -->
+  <!-- 不设 aria-label：按钮可见文字（⏱ + 设置目标时长 + 时长）本身就是可访问名称。
+       若硬塞 aria-label="读一篇文档的时间"会与可见文本不一致，触发 axe 的
+       label-content-name-mismatch 无障碍退化。说明性文案放 title。 -->
+  <button type="button" id="btnTimedReadHome" class="timed-home-entry" data-i18n-title="timedReadTitle">
+    <span class="timed-home-icon" aria-hidden="true">⏱</span>
+    <span class="timed-home-label" data-i18n="timedReadEntry">设置目标时长</span>
+    <span class="timed-home-duration" id="timedHomeDuration"></span>
+  </button>
 
   <!-- <main> 地标：页面主体就是提词区；tabindex=0 让纯键盘用户也能聚焦并用方向键滚动 -->
   <main id="viewport" tabindex="0" aria-label="讲稿内容">
@@ -4860,8 +4885,14 @@ function confirmSaveAsNamed(){
     updatedAt: Date.now(), cloudId: null };
   s.sourceContent = String(pendingSaveAsContent);
   state.scripts.push(s);
+  /* ★ 一百零四轮（问题1）：「另存为」= 以新名字继续工作。旧版只 push 新稿，
+     当前激活稿/标签仍停在旧稿 → 标签栏显示旧名、关掉旧标签连编辑内容一起丢。
+     现在把新稿设为当前：加入标签条、停播、切换激活、恢复进度；旧稿原样留在库里。 */
+  if (playing) setPlaying(false);
+  if (state.openTabs && isPro() && state.openTabs.indexOf(s.id) < 0) state.openTabs.push(s.id);
+  if (typeof selectScript === 'function') selectScript(s.id);
+  if (typeof renderDocTabs === 'function') renderDocTabs();
   saveState();
-  if (typeof renderScriptList === 'function') renderScriptList();
   if (typeof renderQuickLibList === 'function') renderQuickLibList();
   const sheet = document.getElementById('saveNameSheet');
   if (sheet) sheet.classList.add('hidden');
@@ -9158,6 +9189,16 @@ function renderTimedUI(){
     mainBtn.title = t('timedReadTitle') + ' · ' + fmtMinSec(base);
     mainBtn.setAttribute('aria-label', mainBtn.title);
   }
+  /* ★ 一百零四轮（问题3）：主页文字入口条同步时长 + 锁定样式。
+     显示"已启用目标"时优先展示目标值，否则展示当前自动换算时长。 */
+  const homeBtn = document.getElementById('btnTimedReadHome');
+  const homeDur = document.getElementById('timedHomeDuration');
+  if (homeBtn){
+    homeBtn.classList.toggle('pro-lock', !isPro());
+    if (homeDur) homeDur.textContent = tp.enabled
+      ? fmtMinSec(tp.minutes) + ' · ' + Math.round(tp.multiplier * 100) / 100 + '×'
+      : fmtMinSec(base) + '（1×）';
+  }
 }
 
 /* ---------- 结果卡（Canvas） ---------- */
@@ -10084,6 +10125,9 @@ if (btnTimedRead) btnTimedRead.addEventListener('click', openTimedSheet);
    不静默隐藏），Pro 态点击直接打开目标时长面板。时长由 renderTimedUI 同步到 title。 */
 const btnTimedReadMain = document.getElementById('btnTimedReadMain');
 if (btnTimedReadMain) btnTimedReadMain.addEventListener('click', openTimedSheet);
+/* ★ 一百零四轮（问题3）：主页带文字的显眼入口，和顶部图标/设置按钮共用同一面板。 */
+const btnTimedReadHome = document.getElementById('btnTimedReadHome');
+if (btnTimedReadHome) btnTimedReadHome.addEventListener('click', openTimedSheet);
 const btnCloseTimed = document.getElementById('btnCloseTimed');
 if (btnCloseTimed) btnCloseTimed.addEventListener('click', function(){
   document.getElementById('timedSheet').classList.add('hidden');
@@ -10441,6 +10485,12 @@ function buildRemoteWebLink(token){
 let remoteToken = null;        // 播放端持有的会话令牌
 let remotePollTimer = null;    // 播放端轮询定时器
 let remoteLastCmdAt = 0;       // 已应用指令的 updated_at，避免重复应用
+/* ★ 一百零四轮（问题2）：会话世代号。轮询回调是 async，fetch 在飞行途中用户点了
+   「停止遥控」→ stopRemoteSession 把 remoteToken 清空、remoteLastCmdAt 归零；此时
+   飞行中的响应回来，旧 play 指令因 updated_at !== 0 被当成「新指令」重放，而读完态
+   reachedEnd=true 会让 startPlayingFromIntent 从头重播 —— 真机表现就是「读完点停止
+   反而从头自动播放」。世代每次启停递增，回调在两个 await 之后都校验世代，失效即丢弃。 */
+let remotePollEpoch = 0;
 let remoteConnectToken = null; // 控制端已连接的令牌
 let remotePingTick = 0;        // 播放端心跳计数（每 4 次轮询发一次 ≈ 2.8s）
 let remoteCtrlTimer = null;    // 控制端状态轮询定时器
@@ -10631,27 +10681,35 @@ function switchRemoteTab(which){
 function startRemotePoll(){
   stopRemotePoll();
   remotePingTick = 0;
+  const myEpoch = remotePollEpoch; // 本代轮询；停止时世代++，飞行中的响应据此作废
   remotePollTimer = setInterval(async function(){
-    if (!remoteToken) return;
+    if (!remoteToken || myEpoch !== remotePollEpoch) return;
     try {
-      const r = await fetch(apiUrl('/remote/state') + '?token=' + encodeURIComponent(remoteToken));
+      const tokenAtFetch = remoteToken;
+      const r = await fetch(apiUrl('/remote/state') + '?token=' + encodeURIComponent(tokenAtFetch));
+      /* ★ 一百零四轮：await 之后立刻校验世代。若此刻用户已停止遥控（世代已变），
+         或令牌被换新，这份响应属于上一代会话，必须整包丢弃，绝不消费里面的指令。 */
+      if (myEpoch !== remotePollEpoch || !remoteToken || remoteToken !== tokenAtFetch) return;
       /* ★ 九十八轮：410 = 播放端自己太久没心跳，后端已把会话判死并删行。
          必须走 stopRemoteSession 清掉 localStorage，否则重开 App 又是一个僵尸。 */
       if (r.status === 401 || r.status === 410){ stopRemoteSession(); syncRemoteLiveBar(); return; } // 会话已被结束
       if (!r.ok) return;
       const j = await r.json();
+      /* ★ 一百零四轮：第二次 await 之后再校验一次，双保险。 */
+      if (myEpoch !== remotePollEpoch || !remoteToken || remoteToken !== tokenAtFetch) return;
       if (j.command && j.updated_at && j.updated_at !== remoteLastCmdAt){
         remoteLastCmdAt = j.updated_at;
         applyRemoteCommand(j.command);
       }
     } catch(e){}
+    if (myEpoch !== remotePollEpoch || !remoteToken) return;
     /* ★ 九十二轮：轮询 700ms → 200ms。真机「按暂停后光标还走一两秒」根因是
        指令要等下一次轮询才被消费（最坏 700ms + 网络），不是逻辑错误。
        心跳频率同步从每 4 轮（≈2.8s）改为每 12 轮（≈2.4s），请求量基本不变。 */
     if ((++remotePingTick % 12) === 0) pingRemote();
   }, 200);
 }
-function stopRemotePoll(){ if (remotePollTimer){ clearInterval(remotePollTimer); remotePollTimer = null; } }
+function stopRemotePoll(){ remotePollEpoch++; if (remotePollTimer){ clearInterval(remotePollTimer); remotePollTimer = null; } }
 async function createRemoteSession(){
   const statusEl = document.getElementById('remotePlayerStatus');
   if (!canRemote()){ statusEl.textContent = isPro() ? t('remoteNoBackend') : t('remoteNeedPro'); return; }
