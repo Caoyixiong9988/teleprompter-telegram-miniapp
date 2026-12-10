@@ -1339,14 +1339,14 @@ const I18N = {
   scriptLimitToast:"免费版最多保存 {max} 篇讲稿；你现有的稿件都会保留，删除一篇后可再新建。升级 Pro 不限量。",
   timedReadTitle:"整篇 N 分钟读完（Pro）",
   timedReadEntry:"设置目标时长",
-  timedReadHint:"按目标时长自动反算整篇倍率，限制 0.5×–2×；语音跟随时不生效。",
+  timedReadHint:"按目标时长精准计算滚动速度，让整篇讲稿恰好在设定时间内读完；等效速度仅供参考，语音跟随时不生效。",
   timedStatsTitle:"当前讲稿估算",
   timedMinutesLabel:"目标分钟数",
   timedApply:"按目标时长播放",
   timedOff:"关闭此模式",
   timedNeedPro:"「N 分钟读完」是 Pro 增强功能；手动调速、正常语速刻度与一键恢复始终免费。",
-  timedOutOfRange:"目标时长超出可支持范围（倍率只能在 0.5×–2×），请调整目标分钟数。",
-  timedActive:"已启用：目标 {n} 分钟 · {x}×",
+  timedOutOfRange:"请输入有效的目标分钟数（大于 0）。",
+  timedActive:"已启用：目标 {n} 分钟读完（等效速度 {x}×）",
   timedCountRule:"计数口径：CJK 汉字／日文假名／韩文音节算 1 字，拉丁字母算 1 字符，数字与标点不计；基准中文 250 字/分、拉丁 600 字符/分。整篇时长 = CJK字数/250 + 拉丁字符数/600。",
   docTabAdd:"＋ 文档",
   docTabAddPro:"＋ 多文档（Pro）",
@@ -1359,7 +1359,7 @@ const I18N = {
   timedSrtNote:"SRT 时间码按当前阅读速度估算；使用正常语速时与本文字量模型同源。",
   normalSpeed:"正常语速（1×）",
   normalSpeedReset:"恢复正常语速（1×）",
-  proB7:"整篇 N 分钟读完（自动反算倍率，0.5×–2×）",
+  proB7:"整篇 N 分钟读完（精准按设定时间播完）",
   proB8:"高清视频导出（去水印）；标清带水印始终免费",
   recordQualitySd:"标清（免费 · 带水印）",
   recordQualityHd:"高清（Pro · 去水印）",
@@ -1679,14 +1679,14 @@ const I18N = {
   scriptLimitToast:"The free plan keeps up to {max} scripts. All your existing scripts are kept — delete one to add another, or upgrade to Pro for unlimited.",
   timedReadTitle:"Finish the whole script in N minutes (Pro)",
   timedReadEntry:"Set target duration",
-  timedReadHint:"Automatically derives one whole-script multiplier in the 0.5×–2× range; inactive during voice follow.",
+  timedReadHint:"Precisely calculates the scroll speed so the whole script finishes exactly at the target time; equivalent speed is indicative only, inactive during voice follow.",
   timedStatsTitle:"Current script estimate",
   timedMinutesLabel:"Target minutes",
   timedApply:"Play at target duration",
   timedOff:"Turn this mode off",
   timedNeedPro:"N-minute reading is a Pro enhancement; manual speed, the normal-speed mark and one-tap reset stay free.",
-  timedOutOfRange:"Target duration is outside the supported range (0.5×–2× only). Please choose another number of minutes.",
-  timedActive:"On: target {n} min · {x}×",
+  timedOutOfRange:"Please enter a valid number of minutes (greater than 0).",
+  timedActive:"On: finish in {n} min (equivalent speed {x}×)",
   timedCountRule:"Counting rule: CJK ideographs / Japanese kana / Korean syllables count as 1 character-unit; Latin letters count as 1 character; digits and punctuation are not counted. Baseline: Chinese 250 units/min, Latin 600 characters/min. Total minutes = CJK/250 + Latin/600.",
   docTabAdd:"＋ Document",
   docTabAddPro:"＋ Multiple docs (Pro)",
@@ -1699,7 +1699,7 @@ const I18N = {
   timedSrtNote:"SRT timecodes are estimated from the current reading speed; at normal speed they use the same text model.",
   normalSpeed:"Normal speed (1×)",
   normalSpeedReset:"Reset to normal speed (1×)",
-  proB7:"Finish the whole script in N minutes (auto multiplier, 0.5×–2×)",
+  proB7:"Finish the whole script in N minutes (precise target-time playback)",
   proB8:"HD video export without watermark; SD with watermark stays free",
   recordQualitySd:"SD (free · watermarked)",
   recordQualityHd:"HD (Pro · no watermark)",
@@ -2029,14 +2029,14 @@ const I18N = {
   scriptLimitToast:'In der Gratisversion kannst du höchstens {max} Skripte speichern; vorhandene Skripte bleiben erhalten, nach dem Löschen eines Skripts kannst du ein neues anlegen. Mit Pro unbegrenzt.',
   timedReadTitle:'Gesamten Text in N Minuten lesen (Pro)',
   timedReadEntry:'Zielzeit festlegen',
-  timedReadHint:'Berechnet automatisch einen Gesamtmultiplikator im Bereich 0,5×–2×; bei Sprachführung inaktiv.',
+  timedReadHint:'Berechnet die Scroll-Geschwindigkeit exakt, damit der gesamte Text zum Zielzeitpunkt fertig ist; Äquivalentgeschwindigkeit nur zur Orientierung, bei Sprachführung inaktiv.',
   timedStatsTitle:'Schätzung für das aktuelle Skript',
   timedMinutesLabel:'Zielminuten',
   timedApply:'Mit Zielzeit abspielen',
   timedOff:'Modus ausschalten',
   timedNeedPro:'„N Minuten lesen“ ist eine Pro-Funktion; manuelle Geschwindigkeit, Normaltempo-Marke und Zurücksetzen bleiben kostenlos.',
-  timedOutOfRange:'Die Zielzeit liegt außerhalb des unterstützten Bereichs (nur 0,5×–2×). Bitte andere Minuten wählen.',
-  timedActive:'Aktiv: Ziel {n} Min. · {x}×',
+  timedOutOfRange:'Bitte eine gültige Zielzeit eingeben (größer als 0).',
+  timedActive:'Aktiv: in {n} Min. fertig (Äquivalentgeschwindigkeit {x}×)',
   timedCountRule:'Zählweise: CJK-Zeichen / japanische Silben / koreanische Silben zählen als 1 Zeichen, lateinische Buchstaben als 1 Zeichen; Ziffern und Satzzeichen zählen nicht. Basis: Chinesisch 250 Zeichen/Min., Lateinisch 600 Zeichen/Min. Gesamtzeit = CJK/250 + Latein/600.',
   docTabAdd:'＋ Dokument',
   docTabAddPro:'＋ Mehrere Dokumente (Pro)',
@@ -2049,7 +2049,7 @@ const I18N = {
   timedSrtNote:'SRT-Zeitcodes werden aus der aktuellen Lesegeschwindigkeit geschätzt; bei Normaltempo gilt dasselbe Textmodell.',
   normalSpeed:'Normaltempo (1×)',
   normalSpeedReset:'Normaltempo wiederherstellen (1×)',
-  proB7:'Gesamten Text in N Minuten lesen (Multiplikator 0,5×–2×)',
+  proB7:'Gesamten Text in N Minuten lesen (präzise Zielzeit)',
   proB8:'HD-Videoexport ohne Wasserzeichen; SD mit Wasserzeichen bleibt kostenlos',
   recordQualitySd:'SD (kostenlos · mit Wasserzeichen)',
   recordQualityHd:'HD (Pro · ohne Wasserzeichen)',
@@ -2380,14 +2380,14 @@ const I18N = {
   scriptLimitToast:'La version gratuite permet d’enregistrer au maximum {max} scripts ; vos scripts existants sont conservés, vous pouvez en créer un nouveau après en avoir supprimé un. Avec Pro, illimité.',
   timedReadTitle:'Lire le texte entier en N minutes (Pro)',
   timedReadEntry:'Définir la durée cible',
-  timedReadHint:'Calcule automatiquement un multiplicateur global entre 0,5× et 2× ; inactif pendant le suivi vocal.',
+  timedReadHint:'Calcule précisément la vitesse de défilement pour que le texte entier soit terminé au moment prévu ; vitesse équivalente à titre indicatif, inactif pendant le suivi vocal.',
   timedStatsTitle:'Estimation du texte actuel',
   timedMinutesLabel:'Minutes cibles',
   timedApply:'Lire à la durée cible',
   timedOff:'Désactiver ce mode',
   timedNeedPro:'« Lire en N minutes » est une fonction Pro ; vitesse manuelle, repère de vitesse normale et réinitialisation restent gratuits.',
-  timedOutOfRange:'Durée cible hors limite (0,5×–2× uniquement). Choisissez un autre nombre de minutes.',
-  timedActive:'Activé : cible {n} min · {x}×',
+  timedOutOfRange:'Veuillez saisir une durée valide (supérieure à 0).',
+  timedActive:'Activé : lecture terminée en {n} min (vitesse équivalente {x}×)',
   timedCountRule:'Comptage : les sinogrammes CJK / kanas japonais / syllabes coréennes comptent pour 1 caractère, les lettres latines pour 1 caractère ; chiffres et ponctuation exclus. Référence : chinois 250 caractères/min, latin 600 caractères/min. Durée totale = CJK/250 + latin/600.',
   docTabAdd:'＋ Document',
   docTabAddPro:'＋ Documents multiples (Pro)',
@@ -2400,7 +2400,7 @@ const I18N = {
   timedSrtNote:'Les timecodes SRT sont estimés selon la vitesse de lecture actuelle ; à vitesse normale, ils utilisent le même modèle de texte.',
   normalSpeed:'Vitesse normale (1×)',
   normalSpeedReset:'Rétablir la vitesse normale (1×)',
-  proB7:'Lire le texte entier en N minutes (multiplicateur 0,5×–2×)',
+  proB7:'Lire le texte entier en N minutes (durée cible précise)',
   proB8:'Export vidéo HD sans filigrane ; SD avec filigrane toujours gratuit',
   recordQualitySd:'SD (gratuit · avec filigrane)',
   recordQualityHd:'HD (Pro · sans filigrane)',
@@ -2717,14 +2717,14 @@ const I18N = {
   scriptLimitToast:"無料プランで保存できる原稿は最大 {max} 件です。既存の原稿はすべて保持されます。1 件削除すると追加できます。Pro なら無制限です。",
   timedReadTitle:"原稿全体を N 分で読む（Pro）",
   timedReadEntry:"目標時間を設定",
-  timedReadHint:"0.5×–2× の範囲で全体の倍率を自動換算します。音声追従中は無効です。",
+  timedReadHint:"目標時間にちょうど原稿全体を読み終えるようスクロール速度を正確に計算します。等価速度は目安のみ、音声追従中は無効です。",
   timedStatsTitle:"現在の原稿の概算",
   timedMinutesLabel:"目標分数",
   timedApply:"目標時間で再生",
   timedOff:"このモードを解除",
   timedNeedPro:"「N 分で読む」は Pro 機能です。手動速度・通常速度の目盛り・ワンタップ復元は無料のままです。",
-  timedOutOfRange:"目標時間が対応範囲外です（0.5×–2× のみ）。別の分数を指定してください。",
-  timedActive:"有効：目標 {n} 分 · {x}×",
+  timedOutOfRange:"有効な目標分数（0 より大きい値）を入力してください。",
+  timedActive:"有効：目標 {n} 分で読み終え（等価速度 {x}×）",
   timedCountRule:"数え方：CJK 漢字／日本語かな／韓国語音節は 1 文字、ラテン文字は 1 文字、数字と句読点は数えません。基準は中国語 250 文字/分・ラテン文字 600 文字/分。全体時間 = CJK/250 + ラテン/600。",
   docTabAdd:"＋ 文档",
   docTabAddPro:"＋ 複数文档（Pro）",
@@ -2737,7 +2737,7 @@ const I18N = {
   timedSrtNote:"SRT のタイムコードは現在の読速から推定します。通常速度では同じ文字数モデルを使用します。",
   normalSpeed:"通常速度（1×）",
   normalSpeedReset:"通常速度に戻す（1×）",
-  proB7:"原稿全体を N 分で読む（倍率 0.5×–2×）",
+  proB7:"原稿全体を N 分で読む（目標時間を正確に遵守）",
   proB8:"高画質動画書き出し（透かしなし）；透かし付き標準画質は無料",
   recordQualitySd:"標準画質（無料 · 透かしあり）",
   recordQualityHd:"高画質（Pro · 透かしなし）",
@@ -3055,14 +3055,14 @@ const I18N = {
   scriptLimitToast:"무료 플랜은 최대 {max}개까지 저장할 수 있습니다. 기존 대본은 모두 그대로 보관되며, 하나를 삭제하면 다시 추가할 수 있습니다. Pro는 무제한입니다.",
   timedReadTitle:"전체 원고를 N분 안에 읽기 (Pro)",
   timedReadEntry:"목표 시간 설정",
-  timedReadHint:"0.5×–2× 범위에서 전체 배율을 자동으로 계산합니다. 음성 추적 중에는 적용되지 않습니다.",
+  timedReadHint:"목표 시간에 정확히 전체 원고를 다 읽도록 스크롤 속도를 정밀 계산합니다. 등가 속도는 참고용이며 음성 추적 중에는 적용되지 않습니다.",
   timedStatsTitle:"현재 원고 추정치",
   timedMinutesLabel:"목표 분",
   timedApply:"목표 시간으로 재생",
   timedOff:"이 모드 끄기",
   timedNeedPro:"「N분 안에 읽기」는 Pro 기능입니다. 수동 속도, 보통 속도 눈금, 원터치 복원은 계속 무료입니다.",
-  timedOutOfRange:"목표 시간이 지원 범위를 벗어났습니다(0.5×–2×만 가능). 다른 분을 선택하세요.",
-  timedActive:"사용 중: 목표 {n}분 · {x}×",
+  timedOutOfRange:"유효한 목표 분 수(0보다 큰 값)를 입력하세요.",
+  timedActive:"사용 중: 목표 {n}분에 완료 (등가 속도 {x}×)",
   timedCountRule:"계산 기준: CJK 한자/일본어 가나/한국어 음절은 1자, 라틴 문자는 1문자로 세며 숫자와 문장부호는 세지 않습니다. 기준 속도는 중국어 250자/분, 라틴 문자 600자/분입니다. 전체 시간 = CJK/250 + 라틴/600.",
   docTabAdd:"＋ 문서",
   docTabAddPro:"＋ 여러 문서 (Pro)",
@@ -3075,7 +3075,7 @@ const I18N = {
   timedSrtNote:"SRT 시간 코드는 현재 읽기 속도로 추정합니다. 보통 속도에서는 동일한 글자 수 모델을 사용합니다.",
   normalSpeed:"보통 속도(1×)",
   normalSpeedReset:"보통 속도로 복원(1×)",
-  proB7:"전체 원고를 N분 안에 읽기(배율 0.5×–2×)",
+  proB7:"전체 원고를 N분 안에 읽기(목표 시간 정밀 준수)",
   proB8:"고화질 동영상 내보내기(워터마크 없음); 워터마크가 있는 표준 화질은 무료",
   recordQualitySd:"표준 화질(무료 · 워터마크 있음)",
   recordQualityHd:"고화질(Pro · 워터마크 없음)",
@@ -3393,14 +3393,14 @@ const I18N = {
   scriptLimitToast:"Бесплатный план хранит до {max} сценариев. Все ваши текущие сценарии сохранены — удалите один, чтобы добавить новый, или перейдите на Pro без ограничений.",
   timedReadTitle:"Прочитать весь текст за N минут (Pro)",
   timedReadEntry:"Задать целевое время",
-  timedReadHint:"Автоматически рассчитывает общий множитель в диапазоне 0,5×–2×; не действует при голосовом слежении.",
+  timedReadHint:"Точно рассчитывает скорость прокрутки, чтобы весь текст был прочитан точно к целевому времени. Эквивалентная скорость указана ориентировочно; не действует при голосовом слежении.",
   timedStatsTitle:"Оценка текущего сценария",
   timedMinutesLabel:"Целевые минуты",
   timedApply:"Воспроизвести за заданное время",
   timedOff:"Выключить режим",
   timedNeedPro:"«Прочитать за N минут» — функция Pro; ручная скорость,метка нормальной скорости и сброс в один тап остаются бесплатными.",
-  timedOutOfRange:"Целевое время вне поддерживаемого диапазона (только 0,5×–2×). Выберите другое число минут.",
-  timedActive:"Включено: цель {n} мин · {x}×",
+  timedOutOfRange:"Введите корректное целевое время (больше 0).",
+  timedActive:"Включено: прочитать за {n} мин (эквивалентная скорость {x}×)",
   timedCountRule:"Правила счёта: иероглифы CJK / японская кана / корейские слоги считаются за 1 знак, латинские буквы — за 1 символ; цифры и знаки препинания не учитываются. База: китайский 250 знаков/мин, латиница 600 символов/мин. Общее время = CJK/250 + латиница/600.",
   docTabAdd:"＋ Документ",
   docTabAddPro:"＋ Несколько документов (Pro)",
@@ -3413,7 +3413,7 @@ const I18N = {
   timedSrtNote:"Таймкоды SRT оцениваются по текущей скорости чтения; при нормальной скорости используется та же модель текста.",
   normalSpeed:"Нормальная скорость (1×)",
   normalSpeedReset:"Вернуть нормальную скорость (1×)",
-  proB7:"Прочитать весь текст за N минут (множитель 0,5×–2×)",
+  proB7:"Прочитать весь текст за N минут (точное соблюдение времени)",
   proB8:"HD-видео без водяного знака; SD со знаком остаётся бесплатным",
   recordQualitySd:"SD (бесплатно · с водяным знаком)",
   recordQualityHd:"HD (Pro · без водяного знака)",
@@ -6178,16 +6178,40 @@ function readDurationMinutes(text){
   const c = countReadUnits(text);
   return c.cjk / PACE_CJK_PER_MIN + c.latin / PACE_LATIN_PER_MIN;
 }
-/** N 分钟读完的反算倍率；超出 0.5×–2× 时 clamp 并把 clamped 标记给调用方提示。 */
+/** 【一百零五轮】目标时长的字数口径估算：只用于「当前讲稿估算」展示，不再决定播放速度。
+ *  旧版这里把目标时长反算成相对正常语速的倍率并 clamp 到 0.5×–2×，短稿设长目标
+ *  （如 33 秒稿设 2 分钟 → 0.275×）直接被判「超出范围」拒绝——用户设了时长却不生效。
+ *  现改为：① 不再 clamp；② 实际播放速度改由 timedTargetPxPerSec() 按「真实滚动行程÷
+ *  目标秒数」精准计算，与字数估算/倍率彻底解耦。此函数保留仅为向后兼容与估算展示。 */
 function paceForTargetMinutes(text, minutes){
   const base = readDurationMinutes(text);
   const target = Number(minutes);
   if (!(base > 0) || !(target > 0) || !Number.isFinite(target)) {
-    return { ok: false, baseMinutes: base, multiplier: 1, clamped: false };
+    return { ok: false, baseMinutes: base, multiplier: 1, clamped: false, raw: NaN };
   }
   const raw = base / target;
-  const multiplier = Math.min(PACE_MAX_MUL, Math.max(PACE_MIN_MUL, raw));
-  return { ok: true, baseMinutes: base, multiplier, clamped: Math.abs(raw - multiplier) > 1e-9, raw };
+  return { ok: true, baseMinutes: base, multiplier: raw, clamped: false, raw };
+}
+/** 【一百零五轮核心】精准计时速度：让阅读头从开头走完整篇恰好用掉目标分钟数。
+ *  ★ 距离口径 = 阅读头真实行程 readEndContentY()（最后一行末尾），而不是全文高度、
+ *    也不是 maxOffset()（滚动行程）。因为「读完」的判据就是 readHeadContentY>=endY，
+ *    完成卡在那一刻弹；用 maxOffset 会少算最后一行尾部补白，实测慢 2.5%。
+ *    旧倍率制用 全文高度÷朗读秒数，短稿设长目标还会被 clamp 拒绝（33 秒稿设 2 分钟）。
+ *  ★ 未排版/词缓存未建立时 readEndContentY()=0，退回 maxOffset()，再退回全文高度，
+ *    保证 UI 展示与早期调用也有合理值；真实播放时词缓存已建，用精确的 endY。
+ *  ★ 字号/讲稿变化后这里每次动态取 endY，目标时长依旧精准（延伸 §8.82 教训）。 */
+function timedTargetPxPerSec(minutes){
+  const t = Number(minutes);
+  if (!(t > 0) || !Number.isFinite(t)) return null;
+  let dist = 0;
+  try { dist = readEndContentY(); } catch (e){ dist = 0; }
+  if (!(dist > 0)){
+    const travel = maxOffset();
+    dist = travel > 0 ? travel : Math.max(1, (scrollText && scrollText.offsetHeight) || 0);
+  }
+  if (!(dist > 0)) return null;
+  const v = dist / (t * 60);
+  return Number.isFinite(v) && v > 0 ? v : null;
 }
 /** 逐字宽测量：CJK 按全角、拉丁按实际字形，避免 90px/s 那种与排版无关的硬编码默认。 */
 function paceGlyphWidths(){
@@ -6224,13 +6248,18 @@ function normalPxPerSec(){
   const v = layoutPx / Math.max(1e-6, seconds);
   return Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 90;
 }
-/** 语音跟随不叠加 N 分钟模块；遥控倍率是独立的外部乘数。 */
+/** 【一百零五轮】目标时长是否生效（语音跟随时不叠加）。
+ *  注意：返回的是「相对正常语速的等效倍率」，仅用于 UI 展示（速度条文案），
+ *  真正驱动滚动的是 pxPerSec() 里的 timedTargetPxPerSec() 精准速度。
+ *  等效倍率 = 正常速度 / 精准速度，随字号/讲稿动态变化，故每次现算不缓存。 */
 function timedPaceMultiplier(){
   if (voiceFollowing) return 1;
   const tp = state.timedPace;
   if (!tp || !tp.enabled) return 1;
-  const m = Number(tp.multiplier);
-  return Number.isFinite(m) && m > 0 ? m : 1;
+  const precise = timedTargetPxPerSec(tp.minutes);
+  const normal = normalPxPerSec();
+  if (!(precise > 0) || !(normal > 0)) return 1;
+  return normal / precise; // 等效倍率：精准速度比正常快 → >1，慢 → <1
 }
 function applyNormalSpeed(){
   const v = normalPxPerSec();
@@ -6269,10 +6298,19 @@ function pxPerSec(){
   if (voiceFollowing && Number.isFinite(voiceScrollPx) && voiceScrollPx > 0){
     return voiceScrollPx * remoteSpeedMul; // 语音主导速度；遥控倍率仍可叠加
   }
+  /* ★ 一百零五轮（核心修复）：目标时长模式 = 精准计时，速度直接由
+     「实际滚动行程 ÷ 目标秒数」给出，与字数估算/正常语速/手动滑块解耦。
+     旧版走 base × timedPaceMultiplier()（倍率制）会在短稿设长目标时被 clamp 拒绝，
+     且即便不 clamp 也因按全文高度算而系统性快一屏。遥控倍率仍作为外部乘数叠加。 */
+  const tp = state.timedPace;
+  if (tp && tp.enabled && !voiceFollowing){
+    const precise = timedTargetPxPerSec(tp.minutes);
+    if (precise && precise > 0) return precise * remoteSpeedMul;
+  }
   const base = state.speedUnit === 'px'
     ? state.speedPx
     : (state.speedCpm / 60) * measureCharWidth(state.fontSize);
-  return base * remoteSpeedMul * timedPaceMultiplier();
+  return base * remoteSpeedMul;
 }
 /* ---------- 阅读位置：播放 / 暂停 / 滚动 / 点击定位共用同一个 offset ----------
    - 播放中：#app.playing 关掉原生滚动条，用 transform 平滑上移（offset 递增）。
@@ -9174,9 +9212,11 @@ function renderTimedUI(){
   const stats = document.getElementById('timedStats');
   if (stats) stats.textContent = c.cjk + ' 字 / ' + c.latin + ' 字符 · ' + fmtMinSec(base) + '（1×）';
   const summary = document.getElementById('timedReadSummary');
-  /* ★ 一百零二轮（问题5）：自动换算成分钟+秒展示，不再显示 "4 分钟" 这种丢秒的小数。 */
+  /* ★ 一百零二轮（问题5）：自动换算成分钟+秒展示，不再显示 "4 分钟" 这种丢秒的小数。
+     ★ 一百零五轮：等效倍率改为现算（字号/讲稿变化后仍与真实速度同源），且只作参考。 */
+  const eqMul = timedPaceMultiplier();
   if (summary) summary.textContent = tp.enabled
-    ? fmtMinSec(tp.minutes) + ' · ' + Math.round(tp.multiplier * 100) / 100 + '×'
+    ? fmtMinSec(tp.minutes) + ' · ' + Math.round(eqMul * 100) / 100 + '×'
     : fmtMinSec(base) + '（1×）';
   const need = document.getElementById('timedNeed');
   if (need) need.textContent = isPro() ? '' : t('timedNeedPro');
@@ -9196,7 +9236,7 @@ function renderTimedUI(){
   if (homeBtn){
     homeBtn.classList.toggle('pro-lock', !isPro());
     if (homeDur) homeDur.textContent = tp.enabled
-      ? fmtMinSec(tp.minutes) + ' · ' + Math.round(tp.multiplier * 100) / 100 + '×'
+      ? fmtMinSec(tp.minutes) + ' · ' + Math.round(eqMul * 100) / 100 + '×'
       : fmtMinSec(base) + '（1×）';
   }
 }
@@ -10107,13 +10147,15 @@ function applyTimedPace(){
   if (!isPro()){ openProSheetSafe(); return; }
   const inp = document.getElementById('timedMinutes');
   const minutes = inp ? Number(inp.value) : 0;
-  const content = getActiveContent();
-  const r = paceForTargetMinutes(content, minutes);
-  if (!r.ok){ toast(t('timedOutOfRange')); return; }
-  if (r.clamped){ toast(t('timedOutOfRange')); return; } // 只锁增强模式：拒绝超出 0.5×–2× 的目标
-  state.timedPace = { enabled: true, minutes: minutes, multiplier: r.multiplier };
+  /* ★ 一百零五轮：目标时长是「用户要花多久读完」，不再折算成倍率，也就没有 0.5×–2×
+     的天花板。只要输入是正数就接受——再短/再长的稿子都能精准按设定时间滚完。
+     只挡非法值（NaN / 0 / 负数 / 超出输入框 0.5–240 上限）。 */
+  if (!(minutes > 0) || !Number.isFinite(minutes) || minutes > 240){
+    toast(t('timedOutOfRange')); return;
+  }
+  state.timedPace = { enabled: true, minutes: minutes, multiplier: timedPaceMultiplier() };
   saveState(); renderTimedUI(); renderSpeedUI();
-  if (typeof toast === 'function') toast(fmt(t('timedActive'), { n: minutes, x: Math.round(r.multiplier * 100) / 100 }));
+  if (typeof toast === 'function') toast(fmt(t('timedActive'), { n: minutes, x: Math.round(timedPaceMultiplier() * 100) / 100 }));
 }
 function disableTimedPace(){
   state.timedPace = { enabled: false, minutes: 0, multiplier: 1 };

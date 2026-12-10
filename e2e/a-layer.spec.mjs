@@ -3576,8 +3576,8 @@ test('A41 九十六轮：字数模型 中文1000字≈4分 / 拉丁600≈1分 / 
       mix: countReadUnits(zh + la), mixMin: readDurationMinutes(zh + la),
       // 数字标点不计
       punct: countReadUnits('你好，世界！123 ABC'),
-      clampLow: paceForTargetMinutes(zh, 30),   // 1000字≈4分 / 30分 → 0.133× → clamp 0.5
-      clampHigh: paceForTargetMinutes(zh, 0.5), // 4/0.5=8× → clamp 2
+      clampLow: paceForTargetMinutes(zh, 30),   // 一百零五轮：不再 clamp，如实给 0.133×
+      clampHigh: paceForTargetMinutes(zh, 0.5), // 8×，不再 clamp（精准制无倍率天花板）
       exact: paceForTargetMinutes(zh, 4),       // ≈1×
     };
   });
@@ -3590,10 +3590,12 @@ test('A41 九十六轮：字数模型 中文1000字≈4分 / 拉丁600≈1分 / 
   expect(r.mixMin).toBeCloseTo(5, 6);                // 4 + 1 加权
   expect(r.punct.cjk).toBe(4);                        // 你好世界
   expect(r.punct.latin).toBe(3);                      // ABC，数字标点不计
-  expect(r.clampLow.multiplier).toBe(0.5);
-  expect(r.clampLow.clamped).toBe(true);
-  expect(r.clampHigh.multiplier).toBe(2);
-  expect(r.clampHigh.clamped).toBe(true);
+  /* 一百零五轮：目标时长改为精准计时制，倍率只做估算展示、不再 clamp，
+     短稿设长目标 / 长稿设短目标都如实返回等效倍率，不再判「超出范围」。 */
+  expect(r.clampLow.multiplier).toBeCloseTo(4/30, 6);
+  expect(r.clampLow.clamped).toBe(false);
+  expect(r.clampHigh.multiplier).toBeCloseTo(8, 6);
+  expect(r.clampHigh.clamped).toBe(false);
   expect(r.exact.multiplier).toBeCloseTo(1, 6);
   expect(r.exact.clamped).toBe(false);
 });
@@ -3627,14 +3629,15 @@ test('A42 九十六轮：免费态 N 分钟入口走 Pro 弹窗；手动调速 /
   expect(r.min, '基础调速下限不能被 Pro 模块收窄').toBe('5');
 });
 
-test('A43 九十六轮：Pro 态解锁 N 分钟反算倍率；语音跟随后不叠加', async ({ page }) => {
+test('A43 一百零五轮：Pro 态精准计时速度=阅读行程÷目标秒；语音不叠加；非法值拒绝', async ({ page }) => {
   await boot(page);
   await page.evaluate(() => {
     state.isPro = true;
     const st = document.getElementById('scrollText');
-    st.textContent = '中'.repeat(1000);
+    st.textContent = '中'.repeat(1200);
     st.dispatchEvent(new Event('input', { bubbles: true }));
-    document.getElementById('timedMinutes').value = '8';
+    readTokensDirty = true; buildReadTokens();
+    document.getElementById('timedMinutes').value = '4';
   });
   await page.click('#btnSettings');
   await page.click('#btnTimedRead');
@@ -3642,25 +3645,43 @@ test('A43 九十六轮：Pro 态解锁 N 分钟反算倍率；语音跟随后不
   const r = await page.evaluate(() => ({
     enabled: state.timedPace.enabled,
     minutes: state.timedPace.minutes,
-    mul: state.timedPace.multiplier,
     pxBefore: pxPerSec(),
+    precise: timedTargetPxPerSec(4),
+    endY: readEndContentY(),
     normalPx: normalPxPerSec(),
-    voiceOffMul: timedPaceMultiplier(),
   }));
-  // 1000字≈4分 / 8分 = 0.5×（边界内）
   expect(r.enabled).toBe(true);
-  expect(r.minutes).toBe(8);
-  expect(r.mul).toBeCloseTo(0.5, 2);
-  expect(r.pxBefore, '反算倍率必须真实作用于滚动速度').toBeLessThan(r.normalPx);
-  // 语音跟随时 N 分钟模块不生效
+  expect(r.minutes).toBe(4);
+  expect(r.pxBefore, 'pxPerSec 必须等于精准计时速度').toBeCloseTo(r.precise, 4);
+  expect(r.precise, '精准速度 = 阅读头行程 ÷ 目标秒').toBeCloseTo(r.endY / 240, 4);
+  // 语音跟随时 N 分钟模块不生效（倍率恒 1，pxPerSec 走语音分支）
   const voice = await page.evaluate(() => {
     voiceFollowing = true; voiceScrollPx = 100; remoteSpeedMul = 1;
     const off = timedPaceMultiplier();
+    const offPx = pxPerSec();
     voiceFollowing = false;
-    return { off, on: timedPaceMultiplier() };
+    return { off, on: timedPaceMultiplier(), offPx };
   });
   expect(voice.off, '语音跟随时 N 分钟模块必须不叠加').toBe(1);
-  expect(voice.on).toBeCloseTo(0.5, 2);
+  expect(voice.offPx, '语音跟随时速度由语音决定').toBeCloseTo(100, 4);
+  expect(voice.on).toBeGreaterThan(0);
+  // 短稿设超长目标（旧版会被 clamp 拒绝）：新语义必须接受，且速度精准
+  const longTarget = await page.evaluate(() => {
+    document.getElementById('timedMinutes').value = '30';
+    applyTimedPace();
+    return { enabled: state.timedPace.enabled, minutes: state.timedPace.minutes,
+      precise: timedTargetPxPerSec(30) };
+  });
+  expect(longTarget.enabled, '30 分钟目标必须被接受，不再有 0.5×–2× 天花板').toBe(true);
+  expect(longTarget.minutes).toBe(30);
+  expect(longTarget.precise, '精准速度 = 行程 ÷ 1800 秒').toBeCloseTo(r.endY / 1800, 4);
+  // 非法值（0 / 负）必须拒绝
+  const invalid = await page.evaluate(() => {
+    document.getElementById('timedMinutes').value = '0';
+    applyTimedPace();
+    return state.timedPace.minutes;
+  });
+  expect(invalid).toBe(30); // 保持上一次合法值
 });
 
 test('A44 九十六轮：正常语速 1× 刻度与 label 同源、遥控同口径', async ({ page }) => {
@@ -4668,4 +4689,39 @@ test('A79 一百零四轮：主页出现带文字的「设置目标时长」入�
   expect(r.label.length, '入口带文字（不是纯图标）').toBeGreaterThan(2);
   expect(/\d+\s*(min|分)/.test(r.duration) && /\d+\s*(s|秒)/.test(r.duration), '入口显示自动换算的分钟+秒').toBe(true);
   expect(r.inMain, '入口在主界面（非header非弹层）').toBe(true);
+});
+
+// ===== 第一百零五轮：目标时长精准计时制回归 =====
+test('A80 一百零五轮：目标 N 分钟让整篇恰好读完（真实推进含逐词缩放，误差<5%）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true;
+    const longText = '这是一段用于验证目标时长精准计时的讲稿文字包含足够多字数以产生真实阅读行程。'.repeat(30);
+    state.scripts = [{ id:'t', title:'T', titleKind:'custom', content:longText, updatedAt:1 }];
+    state.activeScriptId='t'; state.openTabs=['t']; state.docProgress={};
+    loadActiveIntoEditor(); applyPrompterStyle();
+    readTokensDirty = true; buildReadTokens();
+
+    const target = 1; // 1 分钟
+    const precise = timedTargetPxPerSec(target);
+    const endY = readEndContentY();
+    readHeadContentY = 0; offset = 0;
+    if (viewport) viewport.scrollTop = 0;
+
+    // 模拟真实 loop 推进：dt=1/60，逐词权重缩放（与 index.html loop 同源）
+    let simSec = 0, guard = 0;
+    const dt = 1/60;
+    while (readHeadContentY < endY && guard++ < 60*600){
+      const step = precise * dt * paceScaleForHead(readHeadContentY);
+      const bg = blankGapAhead(readHeadContentY);
+      readHeadContentY += bg ? Math.max(step, bg.nextTop - readHeadContentY) : step;
+      simSec += dt;
+    }
+    return { targetSec: target*60, simSec: Math.round(simSec*100)/100,
+      endY: Math.round(endY), precisePx: Math.round(precise*100)/100,
+      driftPct: Math.round((simSec-target*60)/(target*60)*10000)/100, guard };
+  });
+  expect(r.endY, '词缓存须建立，否则测的是空稿').toBeGreaterThan(1000);
+  expect(r.precisePx, '精准速度=阅读行程÷目标秒').toBeCloseTo(r.endY/r.targetSec, 0);
+  expect(Math.abs(r.driftPct), '读完耗时须落在目标时长 ±5% 内（逐词缩放固有波动）').toBeLessThan(5);
 });
