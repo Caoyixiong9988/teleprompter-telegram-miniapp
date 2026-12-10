@@ -1439,6 +1439,8 @@ const I18N = {
   saveToLibOk:"已保存到讲稿库",
   saveToLibEmpty:"讲稿是空的，无法保存",
   openFileSaved:"已打开并保存到讲稿库",
+  openFileLimit:"讲稿数量已达上限，新文件未打开（免费版 3 篇）；Pro 支持多文档标签，可同时打开多份文件。",
+  docClearedKept:"已清空提词区，讲稿库里的原文档保持原样",
   scriptNew:"＋ 新建讲稿",
   scriptCreated:"已新建讲稿，可修改标题和内容",
   scriptNewTitle:"新讲稿",
@@ -1764,6 +1766,8 @@ const I18N = {
   saveToLibOk:"Saved to your script library",
   saveToLibEmpty:"Nothing to save - the script is empty",
   openFileSaved:"Opened and saved to your script library",
+  openFileLimit:"Script limit reached - the new file was not opened (free plan: 3). Pro supports multiple document tabs.",
+  docClearedKept:"Teleprompter area cleared; the original document in your library is unchanged",
   scriptNew:"＋ New script",
   scriptCreated:"New script created — edit its title and content",
   scriptNewTitle:"New script",
@@ -2101,6 +2105,8 @@ const I18N = {
   saveToLibOk:'In der Skriptbibliothek gespeichert',
   saveToLibEmpty:'Nichts zu speichern - Skript ist leer',
   openFileSaved:'Datei geöffnet und in der Bibliothek gespeichert',
+  openFileLimit:'Skriptlimit erreicht - neue Datei nicht geöffnet (kostenlos: 3). Pro unterstützt mehrere Dokument-Tabs.',
+  docClearedKept:'Hinweisbereich geleert; das Originaldokument in der Bibliothek bleibt unverändert',
   scriptNew:'＋ Neues Skript',
   scriptCreated:'Neues Skript erstellt — Titel und Inhalt bearbeiten',
   scriptNewTitle:'Neues Skript',
@@ -2439,6 +2445,8 @@ const I18N = {
   saveToLibOk:'Enregistré dans la bibliothèque',
   saveToLibEmpty:'Rien à enregistrer - le script est vide',
   openFileSaved:'Fichier ouvert et enregistré dans la bibliothèque',
+  openFileLimit:'Limite de scripts atteinte - nouveau fichier non ouvert (gratuit : 3). Pro prend en charge plusieurs onglets.',
+  docClearedKept:'Zone de lecture vidée ; le document original de la bibliothèque est inchangé',
   scriptNew:'＋ Nouveau script',
   scriptCreated:'Nouveau script créé — modifiez le titre et le contenu',
   scriptNewTitle:'Nouveau script',
@@ -2763,6 +2771,8 @@ const I18N = {
   saveToLibOk:"原稿ライブラリに保存しました",
   saveToLibEmpty:"原稿が空のため保存できません",
   openFileSaved:"ファイルを開き、原稿ライブラリに保存しました",
+  openFileLimit:"原稿数の上限に達しました。新しいファイルは開いていません（無料版は3篇）。Proは複数ドキュメントのタブに対応します。",
+  docClearedKept:"テロンプター領域をクリアしました。ライブラリの元原稿はそのままです",
   scriptNew:"＋ 新しい原稿",
   scriptCreated:"新しい原稿を作成しました。タイトルと内容を編集できます",
   scriptNewTitle:"新しい原稿",
@@ -3088,6 +3098,8 @@ const I18N = {
   saveToLibOk:"대본 보관함에 저장했습니다",
   saveToLibEmpty:"대본이 비어 있어 저장할 수 없습니다",
   openFileSaved:"파일을 열어 대본 보관함에 저장했습니다",
+  openFileLimit:"대본 수 상한에 도달했습니다. 새 파일을 열지 않았습니다(무료 3편). Pro는 여러 문서 탭을 지원합니다.",
+  docClearedKept:"프롬프터 영역을 비웠습니다. 보관함의 원본 대본은 그대로입니다",
   scriptNew:"＋ 새 대본",
   scriptCreated:"새 대본을 만들었습니다. 제목과 내용을 수정하세요",
   scriptNewTitle:"새 대본",
@@ -3413,6 +3425,8 @@ const I18N = {
   saveToLibOk:"Сохранено в библиотеку сценариев",
   saveToLibEmpty:"Нечего сохранять — сценарий пуст",
   openFileSaved:"Файл открыт и сохранён в библиотеку",
+  openFileLimit:"Достигнут лимит сценариев - новый файл не открыт (бесплатно: 3). Pro поддерживает несколько вкладок.",
+  docClearedKept:"Область суфлёра очищена; оригинальный документ в библиотеке не изменён",
   scriptNew:"＋ Новый сценарий",
   scriptCreated:"Новый сценарий создан — отредактируйте заголовок и текст",
   scriptNewTitle:"Новый сценарий",
@@ -3636,6 +3650,7 @@ function setLang(l) {
   applyI18n();
 }
 function applyI18n() {
+  captureSpeedBase(); // 一百零一轮问题5：换语言会换示例稿，先记速度基准
   document.documentElement.lang = curLang;
   document.querySelectorAll('[data-i18n]').forEach(function (el) {
     const k = el.getAttribute('data-i18n');
@@ -3674,7 +3689,7 @@ function applyI18n() {
   // 用户自定标题（含导入文件名、手改过的）保持原样。旧逻辑只刷输入框且依赖 isDefault，
   // 一旦用户导入或改写内容，标题就永远停在首次生成时的语言。
   refreshScriptTitles();
-  if (typeof renderSpeedUI === 'function') renderSpeedUI();
+  rescaleSpeedForContentChange(speedBaseBefore);
   if (typeof renderRank === 'function') renderRank();
   if (typeof renderProState === 'function') renderProState();
   if (typeof renderVoiceUI === 'function') renderVoiceUI();
@@ -4426,6 +4441,7 @@ function reuseSameTitleScript(title, content){
     return String(x.title || '') === String(title || '') && String(x.content || '') === String(content || '');
   });
   if (!dup) return null;
+  if (typeof dup.sourceContent !== 'string') dup.sourceContent = String(dup.content || '');
   state.activeScriptId = dup.id;
   syncOpenTabsForNewScript(dup.id);
   saveState(); renderScriptList(); loadActiveIntoEditor();
@@ -4435,8 +4451,11 @@ function importTextAsNewScript(title, content){
   if (guardScriptLimit()) return null; // 防御：任何绕过入口的新建路径同样受额度约束
   const dup = reuseSameTitleScript(title, content);
   if (dup) return dup;
-  /* origin:'file' = 打开文件时自动新建的稿，清空后允许被回收（问题4） */
-  const s = { id: uid(), title: title, titleKind: 'custom', content: content, updatedAt: Date.now(), cloudId: null, origin: 'file' };
+  /* origin:'file' = 打开文件时自动新建的稿（守卫窗口内不放长逻辑） */
+  const s = { id: uid(), title: title, titleKind: 'custom', content: content,
+    updatedAt: Date.now(), cloudId: null, origin: 'file' };
+  /* 原件快照：清空提词区时还原讲稿库里的文档（一百零一轮问题3/4） */
+  s.sourceContent = String(content || '');
   state.scripts.push(s); state.activeScriptId = s.id;
   syncOpenTabsForNewScript(s.id); // 九十七轮：导入的新稿同步进多文档标签
   saveState(); renderScriptList(); loadActiveIntoEditor(); maybeSync();
@@ -4628,6 +4647,7 @@ async function handleOpenFile(file){
     /* ① 同内容讲稿已存在（含同一文件连点两次）→ 切过去，不新建 */
     const same = (state.scripts || []).find(function (s) { return norm(s.content) === text; });
     if (same){
+      if (typeof same.sourceContent !== 'string') same.sourceContent = String(same.content || '');
       if (same.id !== state.activeScriptId){
         if (playing) setPlaying(false);
         selectScript(same.id);
@@ -4646,6 +4666,8 @@ async function handleOpenFile(file){
          已被删空 —— 这时讲稿库里仍显示旧标题，用户就以为"文件没保存进去"。
          现在空稿打开文件一律改名为文件名，让库里一眼能看到它。 */
       s.title = r.title; s.titleKind = 'custom'; s.origin = 'file';
+      /* 写进空白工作稿同样要留原件快照，否则下一次清空会把这份文件毁掉。 */
+      s.sourceContent = String(r.text || '');
       saveState();
       if (typeof renderScriptList === 'function') renderScriptList();
       if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
@@ -4656,8 +4678,10 @@ async function handleOpenFile(file){
     }
     /* ③ 当前稿有内容 → 另存为新稿；额度满时才降级覆盖并明确说明篇数不变 */
     const s = importTextAsNewScript(r.title, r.text);
+    /* ★ 一百零一轮（问题1）：额度满时旧版偷偷把文件写进当前稿，
+       用户看到的就是"第二份文件把第一份清空了"。现在明确拒绝并说明原因。 */
     if (s) toast(t('openFileSaved'));
-    else if (writeImportIntoActiveScript(r.text)) toast(t('importIntoActive'));
+    else toast(t('openFileLimit'), 4200);
   } catch (err) {
     toast(t(IMPORT_ERR_KEYS[err && err.code] || 'importFailParse'), 4600);
   }
@@ -4668,7 +4692,43 @@ async function handleOpenFile(file){
    标记只在退出编辑/失焦时结算，绝不在逐字输入过程中切走用户正在写的稿子。 */
 let pendingEmptyRecycle = false;
 function isRecyclableEmptyShell(s){
-  return !!(s && s.origin === 'file' && !String(s.content || '').trim());
+  /* 有原件快照的稿子不能被"回收删除"：清空只是结束工作副本，
+     讲稿库里的原稿必须保留（一百零一轮问题3）。 */
+  return !!(s && s.origin === 'file' && !String(s.content || '').trim() &&
+    typeof s.sourceContent !== 'string');
+}
+/* ★ 一百零一轮（问题3/4）：清空 = 收起当前工作副本，不是删掉讲稿库里的文档。
+   有原件快照 → 还原原稿正文 + 切到一篇空白稿 + 从标签条移除该文档；
+   没有快照的历史空壳仍走旧回收逻辑。 */
+function detachClearedDoc(){
+  const s = activeScript();
+  if (!s || String(s.content || '').trim()) return false;
+  pendingEmptyRecycle = false;
+  const src = (typeof s.sourceContent === 'string') ? s.sourceContent : '';
+  if (!src.trim()) return recycleEmptyFileDoc();
+  s.content = src; s.updatedAt = Date.now(); delete s.origin;
+  let blank = (state.scripts || []).find(function (x) {
+    return x.id !== s.id && !String(x.content || '').trim() && x.titleKind !== 'custom';
+  });
+  if (!blank && !scriptLimitReached()){
+    blank = { id: uid(), title: t('scriptNewTitle'), titleKind: 'new',
+      content: '', updatedAt: Date.now(), cloudId: null };
+    state.scripts.push(blank);
+  }
+  if (blank){
+    state.activeScriptId = blank.id;
+    state.openTabs = (state.openTabs || []).filter(function (id) { return id !== s.id; });
+    if (state.openTabs.indexOf(blank.id) < 0) state.openTabs.push(blank.id);
+    if (state.docProgress) delete state.docProgress[s.id];
+  } else {
+    /* 免费额度已满：不新建，也不销毁原稿——标题还原默认即可。 */
+    s.title = t('scriptDefaultTitle'); s.titleKind = 'default';
+  }
+  saveState(); renderScriptList(); loadActiveIntoEditor(); renderDocTabs();
+  if (typeof clearStaleCardPreview === 'function') clearStaleCardPreview();
+  if (typeof maybeSync === 'function') maybeSync();
+  toast(t('docClearedKept'), 3200);
+  return true;
 }
 /* ★ 一百轮（真机问题4）：「打开文件」之后没有任何明确的保存反馈/按钮，
    用户不知道文件已经进了讲稿库。这里给一个显式操作：确认当前稿在库中、
@@ -4771,6 +4831,7 @@ function loadActiveIntoEditor(){
   const isDefault = Object.values(I18N).some(function (d) { return d.defaultScript === content; });
   if (scrollText) scrollText.dataset.isDefault = isDefault ? '1' : '0';
   if (typeof refreshEmptyHint === 'function') refreshEmptyHint();
+  if (typeof clearStaleCardPreview === 'function') clearStaleCardPreview();
 }
 // 渲染讲稿库列表（高亮当前、可切换/删除）
 function renderScriptList(){
@@ -4890,7 +4951,12 @@ function switchDocTab(id){
 // 打开一个新标签并切过去（Pro 门禁在调用方）：已在标签中则只切换
 function openDocTab(id){
   if (!docTabCanAdd()){ openProSheetSafe(); return; }
-  if (!state.scripts || !state.scripts.some(function (x) { return x.id === id; })) return;
+  const target = (state.scripts || []).find(function (x) { return x.id === id; });
+  if (!target) return;
+  /* ★ 一百零一轮（问题3/4）：从讲稿库「＋ 文档」打开时先留原件快照。
+     之后点「清空」只清掉提词区的工作副本，讲稿库里的原稿必须原样还在。 */
+  if (typeof target.sourceContent !== 'string' && String(target.content || '').trim())
+    target.sourceContent = String(target.content);
   if (state.openTabs.indexOf(id) < 0) { state.openTabs.push(id); saveState(); }
   switchDocTab(id);
   renderDocTabs();
@@ -5918,16 +5984,23 @@ function paceGlyphWidths(){
   } catch (e) { /* canvas 不可用：按字号兜底 */ }
   return { cjk: cwCjk, latin: cwLatin };
 }
-/** 正常语速（1×）对应的 px/s：按当前讲稿的字数结构与字号/行宽换算。 */
+/** 正常语速（1×）对应的 px/s。
+ *  ★ 一百零一轮（真机问题6）：旧版按【单字宽度】换算，字号放大 N 倍 →
+ *  每行容纳字数变少、行数又随字号增加，全文像素高度约按 N² 增长，而速度只按 N
+ *  增长，于是「正常语速」读完同一篇的时间随字号线性变长（实测 44px→88px 用时×2）。
+ *  改口径：速度 = 当前排版下的【全文像素高度 ÷ 正常朗读秒数】。
+ *  字号变大 → 全文更高、速度同比变大，读完所需秒数恒定；这正是"1×"该有的含义。 */
 function normalPxPerSec(){
   const c = countReadUnits(getActiveContent());
-  const widths = paceGlyphWidths();
   const units = c.total > 0 ? c.total : PACE_CJK_PER_MIN;
   const cjk = c.total > 0 ? c.cjk : PACE_CJK_PER_MIN;
   const latin = c.total > 0 ? c.latin : 0;
-  const pxPerUnit = (cjk * widths.cjk + latin * widths.latin) / units;
-  const charsPerSec = units / (60 * (cjk / PACE_CJK_PER_MIN + latin / PACE_LATIN_PER_MIN));
-  const v = pxPerUnit * charsPerSec;
+  const seconds = 60 * (cjk / PACE_CJK_PER_MIN + latin / PACE_LATIN_PER_MIN);
+  /* jsdom / 未排版时 offsetHeight 为 0：退回旧的字宽估算，避免除零与 0 速度。 */
+  const widths = paceGlyphWidths();
+  const fallbackPx = (cjk * widths.cjk + latin * widths.latin);
+  const layoutPx = (scrollText && scrollText.offsetHeight > 0) ? scrollText.offsetHeight : fallbackPx;
+  const v = layoutPx / Math.max(1e-6, seconds);
   return Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 90;
 }
 /** 语音跟随不叠加 N 分钟模块；遥控倍率是独立的外部乘数。 */
@@ -5941,7 +6014,10 @@ function timedPaceMultiplier(){
 function applyNormalSpeed(){
   const v = normalPxPerSec();
   if (state.speedUnit === 'px') state.speedPx = v;
-  else state.speedCpm = Math.round(v / Math.max(0.1, paceGlyphWidths().latin) * 60 * 100) / 100;
+  /* ★ 一百零一轮（问题5）：换算必须与 pxPerSec()/renderSpeedUI() 用同一个字宽口径。
+     旧版这里用 paceGlyphWidths().latin，条上的刻度却用 measureCharWidth()，
+     两种字宽不同 → 切语言改了示例稿后白点与「正常语速」刻度永远对不齐。 */
+  else state.speedCpm = Math.round(v / Math.max(0.1, measureCharWidth(state.fontSize)) * 60 * 100) / 100;
   state.speedAutoNormal = true;
   if (typeof renderSpeedUI === 'function') renderSpeedUI();
   if (typeof renderTimedUI === 'function') renderTimedUI();
@@ -5952,6 +6028,21 @@ function applyNormalSpeed(){
 function refreshAutoNormal(){
   if (state.speedAutoNormal) applyNormalSpeed();
   else { renderSpeedUI(); renderTimedUI(); }
+}
+/* ★ 一百零一轮（问题5/6）：字号/语言/讲稿内容变化后，重算"正常语速"基准，
+   并按同一比例迁移用户手动设定的速度——手动态保持的是【倍率】而不是旧版那串
+   已经失效的绝对像素数。这样 1.12× 在换字号、换语言后仍是 1.12×。 */
+let speedBaseBefore = 0;
+function captureSpeedBase(){ speedBaseBefore = normalPxPerSec(); }
+function rescaleSpeedForContentChange(oldNormal){
+  const nn = normalPxPerSec();
+  if (state.speedAutoNormal){ applyNormalSpeed(); return; }
+  if (oldNormal > 0 && nn > 0){
+    const r = nn / oldNormal;
+    if (state.speedUnit === 'px') state.speedPx = Math.round(state.speedPx * r * 100) / 100;
+    else state.speedCpm = Math.round(state.speedCpm * r * 100) / 100;
+  }
+  renderSpeedUI(); renderTimedUI(); saveState();
 }
 function pxPerSec(){
   if (voiceFollowing && Number.isFinite(voiceScrollPx) && voiceScrollPx > 0){
@@ -9108,6 +9199,16 @@ function renderCardFooter(ctx, opt){
   }
 }
 
+/* ★ 一百零一轮（问题2）：换稿/清空后，上一张卡片的 PNG 仍留在 cardPreview.src，
+   若浮层因任何原因再次显示，用户看到的就是"空稿却弹出了上一篇内容的卡片"。
+   换稿和清空时统一撤掉旧图并收起浮层。 */
+function clearStaleCardPreview(){
+  try {
+    if (cardOverlay && !cardOverlay.classList.contains('hidden')) cardOverlay.classList.add('hidden');
+    if (cardPreview) cardPreview.removeAttribute('src');
+    cardDataUrl = '';
+  } catch (e) {}
+}
 function generateCard(){
   /* ★ 一百轮：空稿不该生成一张空白卡（真机截图：点🎴弹出一张只有页脚的空卡）。
      规则与「空稿不能播放」一致——没有内容就没有可分享的东西。 */
@@ -9795,11 +9896,14 @@ if (btnSyncNow) btnSyncNow.addEventListener('click', function(){
 function changeFontSize(px){
   const v = Math.max(24, Math.min(96, Math.round(+px || 44)));
   if (v === state.fontSize) return;
+  const speedBaseBefore = normalPxPerSec(); // ★ 一百零一轮：必须在改字号前取旧基准
   state.fontSize = v;
   if (setFontSize) setFontSize.value = String(v);
   if (setFontSizeLabel) setFontSizeLabel.textContent = v + 'px';
   readTokensDirty = true;              // 字号变了，逐词高亮的每个词屏幕坐标要重算
-  applyPrompterStyle(); refreshAutoNormal(); saveState();
+  applyPrompterStyle();
+  rescaleSpeedForContentChange(speedBaseBefore); // 自动态重算 1×；手动态保持倍率
+  saveState();
   // 字号变了，暂停态那个"起点指示"的坐标也失效：重画（播放态同理）
   if (playing) updateReadMark(true); else hideReadMark();
 }
@@ -10802,7 +10906,7 @@ function init(){
     exitMainEditModeDOM();
     // ★ 一百轮：键盘删空后点「完成」才结算回收——此刻用户已经停手，
     // 不会像逐字输入时那样把正在写的稿子切走。
-    if (pendingEmptyRecycle && typeof recycleEmptyFileDoc === 'function') recycleEmptyFileDoc();
+    if (pendingEmptyRecycle && typeof detachClearedDoc === 'function') detachClearedDoc();
     // BUG4/5：删行/刷新后点完成，用 caret（或已记录的意图偏移）重画起点黄块
     if (typeof showCaretStartMark === 'function') showCaretStartMark();
   }
@@ -10876,7 +10980,7 @@ function init(){
     scrollText.addEventListener('blur', function(){
       if (!pendingEmptyRecycle) return;
       setTimeout(function(){
-        if (pendingEmptyRecycle && typeof recycleEmptyFileDoc === 'function') recycleEmptyFileDoc();
+        if (pendingEmptyRecycle && typeof detachClearedDoc === 'function') detachClearedDoc();
       }, 320);
     });
   }
@@ -11023,7 +11127,7 @@ function init(){
     commitMainEdit('');
     /* ★ 九十九轮（真机问题4）：清空之后回收「打开文件自动新建、现已空」的稿子，
        否则那个文件名会一直挂在提词区上方，反复打开/清空还会越积越多。 */
-    const recycled = recycleEmptyFileDoc();
+    const recycled = detachClearedDoc();
     if (!recycled && scrollText) scrollText.focus();
   });
   if (quickDone) quickDone.addEventListener('click', leaveEditMode);

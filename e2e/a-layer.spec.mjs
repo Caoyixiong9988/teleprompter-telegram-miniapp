@@ -4038,6 +4038,7 @@ test('A57 九十九轮：打开文件→清空，空壳文档被回收，文件�
     saveState(); loadActiveIntoEditor();
 
     await handleOpenFile(new File(['CCCC 待清空'], '7.txt', { type: 'text/plain' }));
+    const openedId = state.activeScriptId;
     const beforeClear = { count: state.scripts.length, titles: state.scripts.map(function (s) { return s.title; }) };
 
     document.getElementById('btnQuickClear').click();
@@ -4048,15 +4049,19 @@ test('A57 九十九轮：打开文件→清空，空壳文档被回收，文件�
       active: activeScript().title,
       tabs: (state.openTabs || []).length,
       content: String(activeScript().content || ''),
+      kept: String((state.scripts.find(function (s) { return s.id === openedId; }) || {}).content || ''),
+      newTitle: t('scriptNewTitle'),
       docTabsText: (document.getElementById('docTabs') || {}).textContent || '',
     };
     return { beforeClear, afterClear };
   });
   expect(r.beforeClear.count, '前置：打开文件后确实是两篇').toBe(2);
-  expect(r.afterClear.count, '清空后那次自动新建的空壳稿必须被回收').toBe(1);
-  expect(r.afterClear.titles).toEqual(['默认讲稿']);
-  expect(r.afterClear.active, '应切回上一个标签').toBe('默认讲稿');
-  expect(r.afterClear.content, '另一个稿子的内容不受影响').toContain('原有的一篇稿子');
+  /* 一百零一轮语义变更：清空 = 结束工作副本，讲稿库里的原稿必须保留。 */
+  expect(r.afterClear.count, '原稿保留 + 新建空白工作稿').toBe(3);
+  expect(r.afterClear.titles).toContain('7');
+  expect(r.afterClear.kept, '被打开文档的原稿正文不能跟着清空').toContain('CCCC');
+  expect(r.afterClear.active, '应切到一篇空白工作稿').toBe(r.afterClear.newTitle);
+  expect(r.afterClear.content, '当前提词区必须是空的').toBe('');
   expect(r.afterClear.docTabsText, '标签条不得再挂着那个文件名').not.toContain('7');
 });
 
@@ -4102,6 +4107,7 @@ test('A59 一百轮：键盘全选删空并失焦后，文件名不再挂在空�
     state.scripts = [{ id: 'd', title: '默认讲稿', titleKind: 'default', content: '原有的一篇稿子', updatedAt: 0, cloudId: null }];
     state.activeScriptId = 'd'; state.openTabs = ['d']; saveState(); loadActiveIntoEditor();
     await handleOpenFile(new File(['AAAA 文件内容'], '4.txt', { type: 'text/plain' }));
+    const openedId = state.activeScriptId;
     const afterOpen = { count: state.scripts.length, title: activeScript().title };
     // 用户是键盘全选删除，不是点「清空」按钮
     const ed = document.getElementById('scrollText');
@@ -4116,15 +4122,18 @@ test('A59 一百轮：键盘全选删空并失焦后，文件名不再挂在空�
         count: state.scripts.length,
         titles: state.scripts.map(function (s) { return s.title; }),
         active: activeScript().title,
+        kept: String((state.scripts.find(function (s) { return s.id === openedId; }) || {}).content || ''),
+        newTitle: t('scriptNewTitle'),
         tabsText: (document.getElementById('docTabs') || {}).textContent || '',
       },
     };
   });
   expect(r.afterOpen.title).toBe('4');
   expect(r.beforeBlur.title, '还在输入时绝不能把稿子切走').toBe('4');
-  expect(r.afterBlur.count, '失焦后空壳稿必须被回收').toBe(1);
-  expect(r.afterBlur.titles).toEqual(['默认讲稿']);
-  expect(r.afterBlur.active).toBe('默认讲稿');
+  /* 一百零一轮语义变更：键盘删空同样只结束工作副本，库里原稿保持原样。 */
+  expect(r.afterBlur.count).toBe(3);
+  expect(r.afterBlur.kept, '被打开文档的原稿正文不能跟着删空').toContain('AAAA');
+  expect(r.afterBlur.active).toBe(r.afterBlur.newTitle);
   expect(r.afterBlur.tabsText, '标签条不得再挂着文件名').not.toContain('4');
 });
 
@@ -4232,4 +4241,157 @@ test('A63 一百轮：遥控 pause→play 不再被迟到的 selectionchange 锚
   expect(r.implicit.caret, '没有手势的 selectionchange 不能产生播放起点').toBe(null);
   expect(r.p2.offset, '第二次 pause→play 必须从暂停位置续播').toBe(r.p1.offset);
   expect(r.p2.head, '阅读头也不许前移').toBe(r.p1.head);
+});
+
+/* ★ 一百零一轮：真机第四轮六项（多文件 / 空稿卡片旧图 / 清空连带删原稿 /
+   标签残留 / 切语言速度错位 / 放大字号用时翻倍） */
+
+test('A64 一百零一轮：Pro 连续打开两份文件各自成标签，切回第一份内容还在', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    state.isPro = true;
+    state.scripts = [{ id: 'base', title: '默认讲稿', titleKind: 'default', content: '原始台词。\n', updatedAt: 0 }];
+    state.activeScriptId = 'base'; state.openTabs = ['base']; loadActiveIntoEditor(); renderDocTabs();
+    const mk = (n, t) => new File([t], n, { type: 'text/plain' });
+    await handleOpenFile(mk('甲.txt', '甲文件台词第一行。\n甲文件第二行。'));
+    await handleOpenFile(mk('乙.txt', '乙文件台词第一行。\n乙文件第二行。'));
+    const tabs = state.openTabs.slice();
+    const names = Array.from(document.querySelectorAll('#docTabs .doc-tab-name')).map(x => x.textContent);
+    switchDocTab(state.scripts.find(s => s.title === '甲').id);
+    return { titles: state.scripts.map(s => s.title), tabs, names,
+      expectedDefault: t('scriptDefaultTitle'),
+      active: activeScript().title, editor: String(document.getElementById('scrollText').textContent),
+      count: state.scripts.length };
+  });
+  expect(r.titles).toEqual(['默认讲稿', '甲', '乙']);
+  expect(r.tabs).toHaveLength(3);
+  expect(r.names).toEqual([r.expectedDefault, '甲', '乙']);
+  expect(r.active, '切回第一个文件标签必须真的切过去').toBe('甲');
+  expect(r.editor).toContain('甲文件台词第一行');
+});
+
+test('A65 一百零一轮：免费额度满时新文件不静默覆盖当前稿，明确提示 Pro 多文档', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    state.isPro = false;
+    state.scripts = [
+      { id: 'a', title: '稿A', titleKind: 'custom', content: 'AAA 原稿内容', updatedAt: 0 },
+      { id: 'b', title: '稿B', titleKind: 'custom', content: 'BBB 原稿内容', updatedAt: 0 },
+      { id: 'c', title: '稿C', titleKind: 'custom', content: 'CCC 原稿内容', updatedAt: 0 },
+    ];
+    state.activeScriptId = 'c'; state.openTabs = ['c']; loadActiveIntoEditor();
+    const before = String(activeScript().content);
+    await handleOpenFile(new File(['DDD 新文件内容'], '丁.txt', { type: 'text/plain' }));
+    return { before, after: String(activeScript().content), count: state.scripts.length,
+      msg: t('openFileLimit') };
+  });
+  expect(r.count, '额度满不得新建').toBe(3);
+  expect(r.after, '旧版会把新文件写进当前稿，表现为"第二份把第一份清空了"').toBe(r.before);
+  expect(r.msg).toContain('Pro');
+});
+
+test('A66 一百零一轮：换稿/清空后卡片浮层里的旧图必须清掉', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.scripts = [{ id: 'a', title: '甲', titleKind: 'custom', content: '甲的正文', updatedAt: 0 }];
+    state.activeScriptId = 'a'; loadActiveIntoEditor();
+    document.getElementById('btnCard').click();
+    const generated = (document.getElementById('cardPreview').src || '').startsWith('data:image');
+    const ov = document.getElementById('cardOverlay');
+    state.scripts.push({ id: 'b', title: '乙', titleKind: 'custom', content: '', updatedAt: 0 });
+    state.activeScriptId = 'b'; loadActiveIntoEditor();
+    return { generated, hiddenAfterSwitch: ov.classList.contains('hidden'),
+      srcAfterSwitch: document.getElementById('cardPreview').getAttribute('src') };
+  });
+  expect(r.generated, '前置：确实生成过一张卡片').toBe(true);
+  expect(r.hiddenAfterSwitch, '换到空稿后旧卡片浮层必须收起').toBe(true);
+  expect(r.srcAfterSwitch, '旧图必须撤掉，否则空稿点卡片会露出上一篇内容').toBe(null);
+});
+
+test('A67 一百零一轮：＋文档打开后再清空，讲稿库原稿保留、标签移除，反复操作不残留文件名', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    state.isPro = true;
+    state.scripts = [{ id: 'base', title: '默认讲稿', titleKind: 'default', content: '原始台词。', updatedAt: 0 }];
+    state.activeScriptId = 'base'; state.openTabs = ['base']; loadActiveIntoEditor();
+    const mk = (n) => new File([n + '文件的正文内容，非常重要，不能丢。\n'.repeat(10)], n + '.txt', { type: 'text/plain' });
+    const opened = [];
+    for (const n of ['甲', '乙', '丙']){
+      await handleOpenFile(mk(n));
+      opened.push({ id: state.activeScriptId, title: activeScript().title, content: String(activeScript().content) });
+      document.getElementById('btnQuickClear').click();
+      document.getElementById('scrollText').dispatchEvent(new Event('blur'));
+      await new Promise(res => setTimeout(res, 380));
+    }
+    return {
+      opened,
+      preserved: opened.map(x => {
+        const s = state.scripts.find(y => y.id === x.id);
+        return !!(s && String(s.content) === x.content);
+      }),
+      tabNames: Array.from(document.querySelectorAll('#docTabs .doc-tab-name')).map(x => x.textContent),
+      emptyEditor: String(document.getElementById('scrollText').textContent).trim() === '',
+      activeTitle: activeScript().title,
+    };
+  });
+  expect(r.preserved.every(Boolean), '三份被打开又清空的文档，原稿正文都必须原样保留').toBe(true);
+  expect(r.tabNames, '清空后文件名不能再留在标签条').not.toContain('甲');
+  expect(r.tabNames).not.toContain('乙');
+  expect(r.tabNames).not.toContain('丙');
+  expect(r.emptyEditor, '提词区本身必须是空的').toBe(true);
+});
+
+test('A68 一百零一轮：切换界面语言后速度白点与「正常语速」刻度仍重合', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    setLang('zh');
+    state.scripts = [{ id: 'd', title: '默认讲稿', titleKind: 'default', content: t('defaultScript'), updatedAt: 0 }];
+    state.activeScriptId = 'd'; state.openTabs = ['d'];
+    scrollText.dataset.isDefault = '1'; loadActiveIntoEditor();
+    state.speedUnit = 'px'; state.speedAutoNormal = true; applyNormalSpeed(); renderSpeedUI();
+    const snap = () => {
+      const bar = document.getElementById('speedBar');
+      const tick = document.getElementById('speedNormalTick');
+      return { ratio: Number(bar.value) / normalPxPerSec(),
+        tick: parseFloat(tick.style.left),
+        expect: (normalPxPerSec() - Number(bar.min)) / (Number(bar.max) - Number(bar.min)) * 100 };
+    };
+    const zh = snap();
+    setLang('en');
+    const en = snap();
+    setLang('zh');
+    return { zh, en };
+  });
+  expect(Math.abs(r.zh.ratio - 1), '中文态当前速度=1×').toBeLessThan(0.01);
+  expect(Math.abs(r.en.ratio - 1), '切英文后白点必须跟着正常语速迁移，不能停在旧速度').toBeLessThan(0.01);
+  expect(Math.abs(r.en.tick - r.en.expect), '刻度与白点必须同一位置').toBeLessThan(0.01);
+});
+
+test('A69 一百零一轮：字号放大后「正常语速」读完时长恒定，手动态倍率也不漂移', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    setLang('zh');
+    state.scripts = [{ id: 'f', title: '长稿', titleKind: 'custom',
+      content: '天哪，我们居然建立了60个讲稿，比我原来小的50个讲稿要多10个，看来讲稿的数量是没有上限的，这个逻辑我也不知道对不对，所以我要问一下。\n'.repeat(3),
+      updatedAt: 0 }];
+    state.activeScriptId = 'f'; state.openTabs = ['f']; loadActiveIntoEditor();
+    state.speedUnit = 'px'; state.speedAutoNormal = true; applyNormalSpeed();
+    const rows = [];
+    for (const fs of [28, 44, 64, 88]){
+      changeFontSize(fs);
+      rows.push({ fs, px: Math.round(scrollText.offsetHeight), speed: normalPxPerSec(),
+        secs: Math.round(scrollText.offsetHeight / normalPxPerSec() * 10) / 10 });
+    }
+    // 手动 1.5×：换字号后倍率必须保持
+    changeFontSize(44); applyNormalSpeed();
+    state.speedAutoNormal = false; state.speedPx = normalPxPerSec() * 1.5;
+    const before = state.speedPx / normalPxPerSec();
+    changeFontSize(88);
+    const after = state.speedPx / normalPxPerSec();
+    return { rows, before, after };
+  });
+  const times = r.rows.map(x => x.secs);
+  expect(Math.max(...times) - Math.min(...times), '字号 28→88 的读完秒数必须基本一致').toBeLessThan(0.5);
+  expect(r.rows[3].speed, '字号越大正常语速的 px/s 应随之提高').toBeGreaterThan(r.rows[0].speed * 2);
+  expect(Math.abs(r.after - r.before), '手动态换字号后仍保持同一倍率').toBeLessThan(0.02);
 });

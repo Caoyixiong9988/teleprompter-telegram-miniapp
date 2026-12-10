@@ -2252,6 +2252,36 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 **Play / iOS 复用点**：Android 原生线的回收统一放 `TextWatcher.afterTextChanged` 打标、`onFocusChanged(false)` 结算，别只在「清空」Button 的 `OnClick` 里做；`ACTION_OPEN_DOCUMENT` 打开后要有明确的「存入资料库」动作与可见列表，不能靠隐式入库；空稿时分享卡片/生成海报直接禁用按钮并提示，不生成空白图；`OnItemSelectedListener` / `setText` 触发的选区变化必须和手指点击区分（手势标志位），否则下次播放会从旧 `selectionStart` 续播；iOS 线 `UITextViewDelegate.textViewDidChange` 同理，`SFSpeechRecognizer` + 原生提词视图没有 `selectionchange` 这类隐式事件，但任何"记住上次播放位置"的逻辑都要区分「用户手动拖动」与「程序重设 contentOffset」。
 
 
+### 8.81 文档工作副本 vs 库原件 / 字号与语速口径（2026-12-10）
+
+**现象（真机第四轮 6 项）**：① Pro 连续打开两份文件，感觉第二份把第一份清空了；② 空稿点 🎴 仍弹出上一篇内容的卡片；③ 「＋文档」打开后再清空，库里那篇文档正文跟着没了；④ 反复打开/清空后文件名仍留在标签条；⑤ 切中英文后速度白点与「正常语速」刻度错位；⑥ 字号放大后速度条数值变大，但同一篇读完用时约翻倍。
+
+**根因（探针 `output/probe-r101.cjs` 硬数据）**
+1. 多文件本身在 Pro 态是好的（探针 `titles=['默认讲稿','甲','乙']`、`openTabs` 3 个、切回甲内容仍在），真正会发生"第二份覆盖第一份"的是**免费额度已满**路径：`importTextAsNewScript()` 返回 `null` 后旧代码 `else writeImportIntoActiveScript()` 静默改写当前稿。免费态只有 1 个标签，看起来就是"清空了前一份"。
+2. `generateCard()` 的空稿守卫本身有效（`ret=false`、浮层不弹），但 `cardPreview.src` 还留着上一张 PNG（`previewLen=240514`）；换稿/清空后浮层一旦被别的代码路径显示，就是"空稿弹出上一篇内容的卡"。
+3/4. 九十九/一百轮的 `recycleEmptyFileDoc()` 把"清空"理解成**删除文档**：`origin='file'` 的空壳直接 `state.scripts.filter()` 删掉。用户从「＋文档」打开的是库里已有稿（没有 `origin`），清空后既不删除也不还原 → 文件名和空稿一起挂在标签上；探针连开三份再清空，库里只剩 1 篇、内容全丢。
+5. `applyI18n()` 切语言时把示例稿换成另一种语言（`defaultScript` 中文 10 字 → 英文 23 字），`normalPxPerSec()` 变了，但只调了 `renderSpeedUI()` 没有重算 `state.speedPx`：探针 `zh speedPx=183.33 / normal=183.33`，`en speedPx=183.33 / normal=217.04`，白点 0.84× 而刻度在 53.68%，必然错位。另 `applyNormalSpeed()` 转 CPM 用 `paceGlyphWidths().latin`，刻度与 `pxPerSec()` 却用 `measureCharWidth()`，两套字宽也制造同向偏差。
+6. 旧 `normalPxPerSec()` 按**单字宽度**换算：字号 ×N 时每行容纳字数减少、行数又增加，全文像素高度约按 N² 增长（`fs28→88`：scrollHeight 871→9283，×10.6），而速度只按字宽 ×N（116.67→366.67），于是同一篇的"1× 读完时长"随字号线性变长。
+
+**修法**
+1. 额度满时**不再静默覆盖**：`handleOpenFile()` 第三条路径 `importTextAsNewScript()` 返回 null 就 `toast(openFileLimit)` 说明免费 3 篇 + Pro 多标签，绝不写进当前稿。Pro 路径保持多标签追加（A64 锁定三标签与切回内容）。
+2. 换稿/清空统一 `clearStaleCardPreview()`：收起浮层、`cardPreview.removeAttribute('src')`、`cardDataUrl=''`；`loadActiveIntoEditor()` 也调用它，杜绝旧图复用。
+3/4. 引入**原件快照 + 工作副本**语义：打开文件 / `reuseSameTitleScript` / `openDocTab` 时给文档打 `sourceContent`；清空（按钮、键盘删空、失焦结算三入口共用 `detachClearedDoc()`）时先把 `s.content` 还原为快照，再切到一篇空白稿、把该文档从 `openTabs` 移除。库里原稿一字不动，标签条不再挂文件名。无快照的历史空壳仍走旧回收逻辑，向下兼容。
+5. `applyI18n()` 在换内容前 `captureSpeedBase()`，换完调 `rescaleSpeedForContentChange()`；`applyNormalSpeed()` 的 CPM 换算统一改用 `measureCharWidth()`，与刻度、`pxPerSec()` 同源。
+6. `normalPxPerSec()` 改为「**当前排版全文像素高度 ÷ 正常朗读秒数**」，并按同一比例迁移手动速度（`changeFontSize()` 前后都取基准）：`fs28/44/64/88` 的 `scrollHeight/speed` 全部 = 40.3 秒，字号无关；手动 1.5× 换字号后仍 1.5×。
+
+**通用判据（跨项目）**
+- **"打开文档"和"文档原件"必须是两份状态**：若只有一份可变对象，"清空工作区"必然毁掉原件。至少要有 `sourceContent` 快照或明确的只读原件 + 可写工作副本；否则用户一定会抱怨"清空把库里的稿子也清了"。
+- **"清空"的语义要问清楚是清工作区还是删实体**：内容、标题、标签、库实体是四套状态（§8.79 已立）。清空工作区只动内容/标签，库实体必须保留；只有显式「删除文档」才能动实体。
+- **同一状态有多个入口时，修一个入口等于没修**：§8.80 的教训在按钮清空 / 键盘删空 / 失焦三条路径上再次应验；这轮把三条统一收敛到 `detachClearedDoc()`。
+- **额度/门禁失败的分支绝不能"降级成静默覆盖"**：用户宁可看到"没打开，原因是 X"，也不要看到"前一份消失了"。`guardXxx()` 返回 true 之后必须有 `return`，不能继续走写入路径。
+- **缓存的图片/预览属于视图状态**：内容换了要一起失效，否则"空稿弹旧卡片"这类 bug 从生成函数里查不出来——生成函数是对的，展示的是上一帧。
+- **"速度"必须声明口径**：px/s、字/分、倍率三者之间只能有一个换算函数。两套 `measureCharWidth` / `paceGlyphWidths` 并用，就会出现"白点与刻度错位"；写进单测断言（滑块值/正常速度 = 1，刻度位置按同一 min/max 反算）。
+- **字号是排版参数，不应改变阅读时长**：如果"正常语速"是时间概念，px/s 必须由**当前排版的总像素距离**反推，不能由单字宽度反推（换行会让总高度二次增长）。验证方法：改字号后断言 `scrollHeight / normalPxPerSec()` 恒定，而不是断言速度值恒定。
+- **源码守卫 `[\s\S]{0,N}` 第三次应验**：`applyI18n` 开头加 5 行注释就把 2600 字窗口打挂。解法仍是把新逻辑抽成外部函数，函数体内只留一行短调用（§8.76/§8.80 同款）。
+
+**Play / iOS 复用点**：Android 原生线用 `Uri` 打开文档时保留一份只读 `sourceBytes`/字符串快照，清空 `EditText` 只清工作副本，关闭标签时不要 `delete(document)`；`ACTION_OPEN_DOCUMENT` 达到免费篇数上限直接弹 Pro 页并 `return`，绝不 `setText()` 覆盖当前稿；卡片/海报的 `Bitmap` 缓存必须在文档切换时置空。阅读速度用 `TextView` 的 `Layout.height` 或 `getLineCount()*lineHeight` 反推 px/s，别用 `paint.measureText("字")` 乘字号；界面语言切换会换示例文本，速度基准必须在文本替换后重算。iOS 线同理：`UIDocumentPickerViewController` 打开后留 `String` 快照，`UITextView.text=""` 不删 Core Data 实体；`normalSpeed = contentSize.height / readingSeconds`，`UIFont` 变化后按同一公式重算，手动倍率按 `newNormal/oldNormal` 迁移。
+
 - [Telegram_MiniApp_spike与跨项目复用.md](./Telegram_MiniApp_spike与跨项目复用.md)：2026-11-29 spike——「Mini App 能否打开 + 核心提词能否跑通」的本地验证结论、同步 SDK 阻塞解析的踩坑、Telegram 约束与 Play 线复用映射。
 - [无障碍与质量审计工具.md](./无障碍与质量审计工具.md)：axe / Lighthouse 的用途、审计记录、修复清单。
 - [GitHub注册与CI门禁.md](./GitHub注册与CI门禁.md)：GitHub 注册、迁仓、云端门禁生效方式。
