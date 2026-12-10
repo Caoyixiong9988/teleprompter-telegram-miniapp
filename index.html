@@ -1090,12 +1090,12 @@
       <div class="pro-plans">
         <div class="pro-plan selected" id="proPlanMonth" data-plan="month" role="button" tabindex="0" aria-pressed="true">
           <div class="pro-plan-name" data-i18n="proMonth">月付</div>
-          <div class="pro-plan-price"><b id="proPriceMonth">1</b> ⭐<span data-i18n="proPerMonth">/月</span></div>
+          <div class="pro-plan-price"><b id="proPriceMonth">400</b> ⭐<span data-i18n="proPerMonth">/月</span></div>
         </div>
         <div class="pro-plan featured" id="proPlanYear" data-plan="year" role="button" tabindex="0" aria-pressed="false">
           <div class="pro-plan-badge" data-i18n="proYearSave">省 2 个月</div>
           <div class="pro-plan-name" data-i18n="proYear">年付</div>
-          <div class="pro-plan-price"><b id="proPriceYear">1</b> ⭐<span data-i18n="proPerYear">/年</span></div>
+          <div class="pro-plan-price"><b id="proPriceYear">4000</b> ⭐<span data-i18n="proPerYear">/年</span></div>
         </div>
       </div>
 
@@ -1290,13 +1290,9 @@ const CONFIG = {
   // 接入 TMA 广告网络（TMAds / Adexium / Monetag 等）后置为 true，
   // 并用对应 SDK 把素材注入 #adSlotSettings（设置面板底部）/ #adSlotCard（成片卡页底部）。
   AD_SLOTS_ENABLED: false,
-  // Pro 定价（Telegram Stars）：月付 1⭐ / 年付 1⭐ 均为真机实测临时价（2026-12-11 起年付同降）。
-  // 用户完成年订阅实测后须把月付恢复 400、年付恢复 4000，并与服务端 STARS_PRODUCTS 对齐后重部署 Pages + Worker。
-  PRO_PRICE_MONTH_STARS: 1,
-  PRO_PRICE_YEAR_STARS: 1,
-  // ★ 2026-12-11 临时调试开关：当前账号 11-30 买的月付今天要测退款，需放开「已 Pro 不能再买」拦截，
-  //   以便再用 1⭐ 买年订阅做随时 debug。true=Pro 仍可进收银台；实测结束必须改回 false 恢复防重复购买。
-  TEMP_ALLOW_PRO_REBUY: true,
+  // Pro 定价（Telegram Stars）：月付 400⭐ / 年付 4000⭐，与服务端 STARS_PRODUCTS 严格对齐。
+  PRO_PRICE_MONTH_STARS: 400,
+  PRO_PRICE_YEAR_STARS: 4000,
   // ★ 第三十一轮（真机「朗读约两秒光标才动」取证）：诊断开关。
   //   true 时语音面板状态行下方多一行数字：AC 状态 / 首次采样耗时 / 首采 rms /
   //   首片发出耗时 / 首个锚点耗时 / 光标首次起走耗时。用于区分三种假设：
@@ -9866,9 +9862,7 @@ function renderProState(){
   // 支付进行中（payInFlight）不覆盖「打开收银台中…」文案。
   const cta = document.getElementById('btnProCta');
   if (cta && !payInFlight) {
-    // ★ 临时开关打开时：即便已 Pro 也不禁用 CTA，文案保持「升级 Pro」，让用户能再买年订阅（测退款/debug）。
-    //   恢复时把 CONFIG.TEMP_ALLOW_PRO_REBUY 改回 false，这里自动回到「已解锁→禁用」的防重复购买语义。
-    if (isPro() && !CONFIG.TEMP_ALLOW_PRO_REBUY) {
+    if (isPro()) {
       cta.disabled = true;
       cta.textContent = t('proStatusOn');
     } else {
@@ -9950,9 +9944,7 @@ async function confirmProAfterPay(){
 
 async function openProCheckout(){
   if (payInFlight) return;
-  // ★ 临时开关打开时跳过 Pro 早退：当前账号需再买年订阅做退款测试/debug。
-  //   恢复时把 CONFIG.TEMP_ALLOW_PRO_REBUY 改回 false 即回到「杜绝重复购买」。
-  if (isPro() && !CONFIG.TEMP_ALLOW_PRO_REBUY){ toast(t('proStatusOn')); return; }
+  if (isPro()){ toast(t('proStatusOn')); return; } // 已是 Pro：不再调收银台，杜绝重复购买
   const btn = document.getElementById('btnProCta');
   const tg = tgWebApp();
   if (!CONFIG.API_BASE){ toast(t('payNoBackend')); return; }
@@ -11223,7 +11215,7 @@ function init(){
       if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); choose(); }
     });
   });
-  setProPlan('month'); // 默认选中月付，避免误点直接买年付
+  setProPlan('month'); // 默认选中月付，避免误点直接买 4000⭐ 年付
   // 本地预览 Pro 效果（仅本地无后端时显示；生产环境隐藏，Pro 状态以服务端为准）
   const devPreview = document.getElementById('btnProDevPreview');
   if (devPreview) devPreview.addEventListener('click', function () {

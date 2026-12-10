@@ -6,6 +6,14 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-11（第一百零九轮）chore — 年订阅入账确认后恢复生产价 400/4000
+
+- 生产 D1 `teleprompter-credits` 查证年订阅已入账：`payments_stars` id=2 / 1⭐ / completed / 2026-12-11 07:10:35；`users_pro` 为 `pro_year` / 1⭐ / charge_id 与支付记录一致 / 到期 2027-12-11 07:10:35；`refunds` 表无记录。
+- 恢复生产定价：前端 `CONFIG.PRO_PRICE_MONTH_STARS/YEAR_STARS` 与页面初始显示改回 400 / 4000；服务端 `STARS_PRODUCTS.pro_month/pro_year.stars` 同步；`TEMP_ALLOW_PRO_REBUY` 临时开关连同两处放行分支一并删除，恢复「已 Pro 禁用 CTA + 收银台早退」的防重复购买语义。
+- 测试同步：`test-pro-status.mjs` 与 `test_i18n_real.mjs` 价格断言改回 400/4000；`test-checkout.mjs` 第 7 项回到无开关语义，14b 改写为生产语义守卫（已 Pro 的 CTA 禁用且点击不进收银台）。
+- 门禁：收银台 17/17、单测 188/188、iOS 守卫 413/413、双引擎 E2E 308/308。Worker + Pages 均已重新部署，线上带 cache-bust 参数确认 400/4000 且临时开关 0 处残留。
+- 本次是运营调价收尾而非 bug，跨项目手册 §8 不新增条目；完整恢复清单与查证结果见 `.workbuddy/memory/2026-12-11.md`。
+
 ## 2026-12-11（第一百零八轮）chore — 年付临时降到 1⭐ 供真机购买年订阅
 
 - Pro 年订阅从 4000⭐ 临时降到 1⭐（月付已是 1⭐ 实测临时价），让用户以 1⭐ 买下年订阅、长期解锁 Pro 以便随时真机 debug。前端 `CONFIG.PRO_PRICE_YEAR_STARS` 与页面初始值、服务端 `STARS_PRODUCTS.pro_year.stars`、两处价格断言均已同步。

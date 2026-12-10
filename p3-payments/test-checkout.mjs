@@ -280,27 +280,16 @@ test('14) 防重复点击：收银台未回调时只下一单', async () => {
   assert.equal(btn.disabled, true);
 });
 
-test('14b) 临时复购开关：开=已 Pro 仍可下单；关=已 Pro 早退防重复购买', async () => {
-  // 用 ev 直接切开关，与当前 CONFIG 值无关，两种语义都能验。
+test('14b) 生产语义守卫：已 Pro 的 CTA 禁用且不进入收银台（临时复购开关已移除）', async () => {
   reset();
-  ev('CONFIG.TEMP_ALLOW_PRO_REBUY = true; state.isPro = true; renderProState();');
-  assert.equal(btn.disabled, false, '开关开：已 Pro 的 CTA 不禁用');
-  assert.equal(btn.textContent, ev('t("proCta")'), '开关开：CTA 显示升级文案');
+  assert.equal(ev('typeof CONFIG.TEMP_ALLOW_PRO_REBUY'), 'undefined', '临时复购开关已从产品代码移除');
+  ev('state.isPro = true; renderProState();');
+  assert.equal(btn.disabled, true, '已 Pro：CTA 禁用');
+  assert.equal(btn.textContent, ev('t("proStatusOn")'), '已 Pro：显示已解锁');
   let opened = null;
   invoiceHandler = (link, cb) => { opened = link; cb('cancelled'); };
   btn.click(); await tick();
-  assert.equal(opened, 'https://t.me/invoice/TEST_LINK', '开关开：已 Pro 仍能进入收银台');
-
-  reset();
-  ev('CONFIG.TEMP_ALLOW_PRO_REBUY = false; state.isPro = true; renderProState();');
-  assert.equal(btn.disabled, true, '开关关：已 Pro 的 CTA 禁用');
-  assert.equal(btn.textContent, ev('t("proStatusOn")'), '开关关：CTA 显示已解锁');
-  opened = null;
-  invoiceHandler = (link, cb) => { opened = link; };
-  btn.click(); await tick();
-  assert.equal(opened, null, '开关关：已 Pro 不进入收银台（防重复购买）');
-
-  ev('CONFIG.TEMP_ALLOW_PRO_REBUY = true;'); // 复原为仓库当前值，避免影响后续用例
+  assert.equal(opened, null, '已 Pro：点击不进入收银台（防重复购买）');
 });
 
 test('15) openInvoice 抛异常：按钮恢复并提示客户端不兼容', async () => {
