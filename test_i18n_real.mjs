@@ -151,7 +151,7 @@ console.log(errors.length ? errors.join('\n') : '无');
 const p1 = taEn.includes('Paste your script here') && taJa.includes('ここに原稿を貼り付け') && taCustom === '自定义中文讲稿-保留';
 const p2 = closeByBackdrop && closeByEsc;
 const p3 = adHidden;
-const p4 = proOpened && priceM === '1' && priceY === '4000' && proTitleEn === 'Pro Membership' && proCloseByBackdrop;  // 月付 1⭐ 为 2026-11-30 真机实测临时价
+const p4 = proOpened && priceM === '1' && priceY === '1' && proTitleEn === 'Pro Membership' && proCloseByBackdrop;  // 月/年付 1⭐ 均为真机实测临时价
 const p0 = errors.length === 0;
 const p5 = pickRuOk && htmlLangRu && taRu.includes('Вставьте сценарий') && uiSpeedRu === 'Скорость' && scrollRu.includes('Вставьте сценарий');
 const p6 = keySetOk;
