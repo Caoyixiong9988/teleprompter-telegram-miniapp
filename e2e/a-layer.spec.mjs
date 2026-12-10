@@ -3729,7 +3729,8 @@ test('A46 九十七轮：免费态显示锁定＋入口、无多标签，点＋�
   }));
   expect(free.addLocked, '免费态＋必须是锁定样式').toBe(true);
   expect(free.tabCount, '免费态不得显示已打开的多标签').toBe(0);
-  expect(free.tabs).toBe(1);
+  // 一百零三轮：冷启动清空全部打开的文件名（openTabs 归零），免费态本就不显示标签
+  expect(free.tabs).toBe(0);
   expect(free.addText).toContain('Pro');
   await page.click('#btnDocTabAdd');
   expect(await page.evaluate(() => !document.getElementById('proSheet').classList.contains('hidden')),
@@ -4405,7 +4406,7 @@ test('A69 一百零一轮：字号放大后「正常语速」读完时长恒定�
 });
 
 
-test('A70 一百零二轮：冷启动（新会话）收敛多标签到当前一篇，但讲稿正文全部保留', async ({ page }) => {
+test('A70 一百零三轮：冷启动（关机重启）清空全部打开的文件名并回默认稿，但讲稿正文全部保留', async ({ page }) => {
   await boot(page);
   const r = await page.evaluate(() => {
     state.isPro = true;
@@ -4419,17 +4420,47 @@ test('A70 一百零二轮：冷启动（新会话）收敛多标签到当前一�
     saveState();
     // 模拟冷启动：清掉会话标记后重新 loadState
     sessionStorage.removeItem('sd_session_boot');
-    loadState(); renderDocTabs();
+    loadState(); renderDocTabs(); refreshCurrentScriptTitle();
+    const act = state.scripts.find(x => x.id === state.activeScriptId);
     return { openTabs: state.openTabs.slice(), active: state.activeScriptId,
+      activeTitleKind: act && act.titleKind,
+      header: document.getElementById('currentScriptTitle').textContent,
+      defaultTitle: scriptTitleOf(state.scripts[0]),
       progress: Object.keys(state.docProgress), kept: state.scripts.length,
+      contents: state.scripts.map(x => x.content),
       rendered: document.querySelectorAll('#docTabs .doc-tab').length,
       bootFlag: sessionStorage.getItem('sd_session_boot') };
   });
-  expect(r.openTabs, '重启后只留当前一篇，残留标签被清').toEqual(['b']);
+  expect(r.openTabs, '重启后全部打开的文件名被清空').toEqual([]);
+  expect(r.rendered, 'DOM 不渲染任何标签').toBe(0);
+  expect(r.active, '重启后回到默认稿').toBe('d');
+  expect(r.activeTitleKind, '当前稿为默认稿，顶部不残留用户自定义名').toBe('default');
+  expect(r.header, '顶部标题=默认稿名（随语言），不是上次打开的自定义名').toBe(r.defaultTitle);
   expect(r.progress, '重启后进度表清空').toEqual([]);
-  expect(r.kept, '讲稿库正文必须全部保留').toBe(3);
-  expect(r.rendered, 'DOM 只渲染一个标签').toBe(1);
+  expect(r.kept, '讲稿库文档实体全部保留（数据安全红线）').toBe(3);
+  expect(r.contents, '讲稿正文逐字保留').toEqual(['默认稿','AAA','BBB']);
   expect(r.bootFlag).toBe('1');
+});
+
+test('A76 一百零三轮：会话内打开多个文档，台词区上方列出全部文件名', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true;
+    state.scripts = [
+      { id: 'd', title: '默认', titleKind: 'default', content: '默认稿', updatedAt: 1 },
+      { id: 'a', title: '甲稿', titleKind: 'custom', content: 'AAA', updatedAt: 2 },
+      { id: 'b', title: '乙稿', titleKind: 'custom', content: 'BBB', updatedAt: 3 },
+    ];
+    state.activeScriptId = 'b'; state.openTabs = []; state.docProgress = {};
+    // 会话内逐个打开（不重载），模拟用户 opened 多个文件
+    openDocTab('d'); openDocTab('a'); openDocTab('b');
+    renderDocTabs();
+    return { tabs: state.openTabs.slice(),
+      names: [...document.querySelectorAll('#docTabs .doc-tab-name')].map(e => e.textContent),
+      defaultTitle: scriptTitleOf(state.scripts[0]) };
+  });
+  expect(r.tabs).toEqual(['d','a','b']);
+  expect(r.names, '台词区上方把打开过的三个文件名全列出来').toEqual([r.defaultTitle,'甲稿','乙稿']);
 });
 
 test('A71 一百零二轮：会话内刷新不误清多标签（冷启动判据不误伤切走再回来）', async ({ page }) => {

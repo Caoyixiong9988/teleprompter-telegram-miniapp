@@ -5384,12 +5384,14 @@ function loadState(){
   if (!state.activeScriptId || !state.scripts.some(function (x) { return x.id === state.activeScriptId; })) {
     state.activeScriptId = state.scripts[0].id;
   }
-  // 九十七轮：openTabs/docProgress 向后兼容 + 清理已删除文档的残留，且当前稿必在标签内。
-  if (!Array.isArray(state.openTabs) || !state.openTabs.length) state.openTabs = [state.activeScriptId];
+  /* 九十七轮：openTabs/docProgress 向后兼容 + 清理已删除文档的残留。
+     ★ 一百零三轮：空数组是合法状态——「冷启动清空全部打开过的文件名」后必须保持空，
+     所以只在字段类型不对时补默认；有标签时才保证当前稿在其中，空标签不再被复活。 */
+  if (!Array.isArray(state.openTabs)) state.openTabs = [state.activeScriptId];
   state.openTabs = state.openTabs.filter(function (id) {
     return state.scripts.some(function (x) { return x.id === id; });
   });
-  if (state.openTabs.indexOf(state.activeScriptId) < 0) state.openTabs.push(state.activeScriptId);
+  if (state.openTabs.length && state.openTabs.indexOf(state.activeScriptId) < 0) state.openTabs.push(state.activeScriptId);
   if (!state.docProgress || typeof state.docProgress !== 'object' || Array.isArray(state.docProgress)) state.docProgress = {};
   // 老版本没有这两个字段；undefined 不能被当成「用户手动调速过」
   if (typeof state.speedAutoNormal !== 'boolean') state.speedAutoNormal = true;
@@ -5400,13 +5402,18 @@ function loadState(){
     minutes: Number(tp.minutes) || 0,
     multiplier: Number(tp.multiplier) > 0 ? Number(tp.multiplier) : 1,
   };
-  /* ★ 一百零二轮（问题1）：真机关机重启 = 新会话 → 回到干净态，只留当前一篇标签，
-     清掉上次打开残留的文档名/标签；但讲稿库里的文档正文一律保留（数据安全红线）。
-     会话内刷新/切走再回来不触发，多文档进度照常恢复。 */
-  if (isColdSession() && state.openTabs.length > 1){
-    const keep = state.activeScriptId;
-    state.openTabs = [keep];
+  /* ★ 一百零三轮（用户逻辑确认）：会话工作区 —— 没关机重启前，打开过哪些文件就在台词区
+     上方把名字全列出来；真关机重启 = 冷会话 → 清空全部打开的文档名（标签条归零），
+     并回到默认稿，避免顶部标题还挂着上次打开稿的自定义名字。
+     ⚠ 两条边界：① 只清 openTabs/docProgress 这类「打开工作区」状态，
+     state.scripts 里的文档实体与正文一律保留（数据安全红线，绝不删稿）；
+     ② sessionStorage 只能近似「关机重启」——强制退出/后台被回收也会清空，这是 WebView
+     能拿到的最接近信号，会话内刷新/切走再回来不触发。 */
+  if (isColdSession()){
+    state.openTabs = [];
     state.docProgress = {};
+    const def = (state.scripts || []).find(function (x) { return x.titleKind === 'default'; }) || state.scripts[0];
+    if (def) state.activeScriptId = def.id;
   }
   ensureLocalId(); // 本机 ID：老用户升级也自动补发一次
 }

@@ -2317,3 +2317,31 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 - **源码守卫硬编码 DOM 子元素列表是脆弱的（第四次应验）**：给 quick controls 组加按钮会打挂 `join(',')==='btnReadMarkWrap,...'` 断言。改断言为「关键 ID 都存在 + 前 N 个顺序不变」，不要为迁就守卫删新功能（§8.76/§8.80/§8.81 同款教训）。
 
 **Play / iOS 复用点**：Android 原生线用 `SharedPreferences` 存多标签状态、`onSaveInstanceState`/`savedInstanceState` 对应会话内刷新；真冷启动（进程被杀后重建）要区分 `savedInstanceState==null`，此时收敛 `openTabs` 到当前一篇但保留 Room 里的文档正文。编辑器插入走 `EditText.getSelectionStart()` 先存 int 再 `text.insert(pos, content)`，别在弹 `BottomSheet` 后才读光标。存稿另存用新 `id` + `insert()`，绝不 `UPDATE ... WHERE title=?`。换行/字号变化后用 `Layout.getLineForOffset(charIndex)` 把阅读头重新定位到同一个字符索引。iOS 同理：`UserDefaults` 存 openTabs、`NSUserActivity` 区分冷启动；`UITextView.selectedRange.location` 先存再 `insertText`；`Core Data` 另存新建托管对象；字号变化后按 `NSAttributedString` 的字符索引重新算 `contentOffset`（`boundingRect` 反推），时长用 `分钟+秒` 本地化格式（`NSDateComponentsFormatter` 或 `unitMinute/unitSecond` 等价键）。
+
+### 8.83 会话工作区 vs 库原件：冷启动「清空全部打开的文件名」的正确落地（2026-12-10）
+
+**现象**：用户提出一条产品规则——「没关机重启前，把打开过的所有文件名在台词区上方显示；关机重启后，清除全部文件名」。要求先验证逻辑是否正确再动手。
+
+**逻辑验证结论（先验证再写码）**：方向正确，但有两处必须钉死的边界，否则会误伤上一轮已拍板的数据安全红线：
+1. 「清除」的宾语只能是**会话工作区状态**（`openTabs` 标签名 + `docProgress` 进度），**绝不能是讲稿库文档实体**（`state.scripts`）。上一轮 §8.82 已明确「清空只清工作区、不删库原件」，本轮若把 openTabs 的语义扩大成「删文档」就是自我推翻。
+2. WebView 里**无法真正检测「关机重启」**：只能用 `sessionStorage` 哨兵近似「冷会话」。强制退出 App、后台被系统回收、进程重建都会清空 sessionStorage → 同样判为冷启动。这是**能力上限**而非 bug，须如实告知用户，不要承诺「只有真关机才清」。
+3. 补充语义：标签归零后顶部 `#currentScriptTitle` 若还挂着上次打开稿的自定义名，等于「名字没清干净」。所以冷启动必须**同时把 activeScriptId 回退到默认稿**（`titleKind==='default'` 优先），标题才会变成随语言的系统默认名。
+
+**根因（上一轮实现的具体偏差）**：§8.82 的冷启动分支写的是 `if (isColdSession() && openTabs.length > 1){ openTabs=[activeScriptId]; docProgress={}; }` —— 只收敛到当前一篇，**留了一个标签、也留了自定义稿的标题**，且 `loadState()` 开头的归一化 `if (!Array.isArray(openTabs) || !openTabs.length) openTabs=[activeScriptId]` 与「清空到 0」直接冲突（下次 loadState 会把空数组复活成 1 个）。
+
+**修法**：
+- `loadState()` 归一化改为「**只在字段类型不对时补默认**」：`if (!Array.isArray(state.openTabs)) ...`；「当前稿必在标签内」也加 `state.openTabs.length &&` 前置条件 → 空数组是**合法终态**，不再被复活。
+- 冷启动分支改为无条件 `if (isColdSession()){ openTabs=[]; docProgress={}; activeScriptId=默认稿.id; }`，去掉 `length > 1` 门槛（只有 1 个标签时也要清）。
+- 讲稿库 `state.scripts` 一个字段都不碰：冷启动后 3 篇稿逐字保留（E2E 断言 `contents` 数组）。
+
+**验证**：探针 `output/probe-r103.cjs` 用两个 browser context 模拟「会话内」与「关机重启」：会话内 3 个文件名全列出、刷新后仍 3 个；冷启动后标签 0 个、active 回落默认稿、进度表空、3 篇正文与标题全在。E2E A70 改写为新语义（清空而非留 1）+ 新增 A76（会话内累积列出全部名），A71（会话内刷新不误清）保持通过。
+
+**通用判据（跨项目可复用）**：
+- **「清空」先分清宾语**：工作区视图状态（可清、会话级）vs 数据实体（不可清、持久级）。用户说「清除全部 X」时，X 指屏幕上那份列表，不等于底层记录；删实体前必须拿到二次确认。
+- **无法从 Web 层检测的真机事件（关机重启、进程被杀、网络切换）只能用近似哨兵**，交付时要明确写出「哪些情况会误触发」，不能把近似包装成精确。
+- **状态归一化和业务清空会打架**：`loadState` 的「缺省补值」不能无条件覆盖业务上合法的空值。判据：空数组若是合法终态，补值条件必须收窄到「类型不对/字段缺失」，且「必填成员」断言要加 `length>0` 前置。
+- **清空视图状态时要检查所有「影子显示位」**：标签清了但顶部标题还挂着旧名字 = 用户仍认为没清干净；凡同一实体的名字出现在 N 处，清空语义必须覆盖 N 处或显式定义只清哪一处。
+- **回退到默认项要按稳定标记（`titleKind==='default'`）而非数组顺序**，语言切换后系统标题随 i18n 变，测试断言要用 `scriptTitleOf()` 派生，别写死中文串。
+- **「先验证逻辑再写码」时，输出要包含「方向对 + 边界 N 条」的结构**，而不是简单答「对/错」——用户要的是可执行的判定，不是二元结论。
+
+**Play / iOS 复用点**：两个平台都无「关机重启」事件，若做「本次打开的文件列表」，一律用 session 级哨兵 + 只清视图状态；Play Android 原生线可用 `onCreate` 判冷启动（比 WebView 精确），但同样不要删库里的文档；iOS 若走 WKWebView 与本项目同构，直接复用 `sessionStorage` 判据与「默认稿标记回退」写法。
