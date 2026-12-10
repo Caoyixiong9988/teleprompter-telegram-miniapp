@@ -4427,7 +4427,7 @@ test('A69 一百零一轮：字号放大后「正常语速」读完时长恒定�
 });
 
 
-test('A70 一百零三轮：冷启动（关机重启）清空全部打开的文件名并回默认稿，但讲稿正文全部保留', async ({ page }) => {
+test('A70 一百零七轮：冷启动清空多文档标签，但保留最后打开稿的文件名与正文', async ({ page }) => {
   await boot(page);
   const r = await page.evaluate(() => {
     state.isPro = true;
@@ -4444,6 +4444,7 @@ test('A70 一百零三轮：冷启动（关机重启）清空全部打开的文�
     loadState(); renderDocTabs(); refreshCurrentScriptTitle();
     const act = state.scripts.find(x => x.id === state.activeScriptId);
     return { openTabs: state.openTabs.slice(), active: state.activeScriptId,
+      lastOpened: state.lastOpenedScriptId,
       activeTitleKind: act && act.titleKind,
       header: document.getElementById('currentScriptTitle').textContent,
       defaultTitle: scriptTitleOf(state.scripts[0]),
@@ -4452,11 +4453,12 @@ test('A70 一百零三轮：冷启动（关机重启）清空全部打开的文�
       rendered: document.querySelectorAll('#docTabs .doc-tab').length,
       bootFlag: sessionStorage.getItem('sd_session_boot') };
   });
-  expect(r.openTabs, '重启后全部打开的文件名被清空').toEqual([]);
-  expect(r.rendered, 'DOM 不渲染任何标签').toBe(0);
-  expect(r.active, '重启后回到默认稿').toBe('d');
-  expect(r.activeTitleKind, '当前稿为默认稿，顶部不残留用户自定义名').toBe('default');
-  expect(r.header, '顶部标题=默认稿名（随语言），不是上次打开的自定义名').toBe(r.defaultTitle);
+  expect(r.openTabs, '冷启动清空多文档标签列表').toEqual([]);
+  expect(r.rendered, 'DOM 不渲染任何多文档标签').toBe(0);
+  expect(r.active, '冷启动仍停留在最后一次打开的稿').toBe('b');
+  expect(r.lastOpened, '最后一次打开的稿被持久化').toBe('b');
+  expect(r.activeTitleKind, '当前稿仍是用户自定义文件').toBe('custom');
+  expect(r.header, '提词器上方显示最后打开稿的文件名').toBe('第60新');
   expect(r.progress, '重启后进度表清空').toEqual([]);
   expect(r.kept, '讲稿库文档实体全部保留（数据安全红线）').toBe(3);
   expect(r.contents, '讲稿正文逐字保留').toEqual(['默认稿','AAA','BBB']);
@@ -4822,4 +4824,88 @@ test('A83 一百零六轮：读到讲稿结尾秒表自动停止并定格，重�
   expect(r.text1, '定格读数有值').not.toBe('00:00.0');
   expect(r.text2, '停表后读数不变').toBe(r.text1);
   expect(r.replay, '重播从零开始').toBeLessThan(50);
+});
+
+test('A84 一百零七轮：目标时长分秒输入，留空按 0，精准速度按总秒数', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    state.isPro = true;
+    const st = document.getElementById('scrollText');
+    st.textContent = '中'.repeat(1200);
+    st.dispatchEvent(new Event('input', { bubbles: true }));
+    readTokensDirty = true; buildReadTokens();
+  });
+  const half = await page.evaluate(() => {
+    const mi = document.getElementById('timedMinutes');
+    const se = document.getElementById('timedSeconds');
+    mi.value = ''; se.value = '30'; // 分钟留空 = 0
+    applyTimedPace();
+    return { enabled: state.timedPace.enabled, minutes: state.timedPace.minutes,
+      precise: timedTargetPxPerSec(state.timedPace.minutes), endY: readEndContentY(),
+      home: document.getElementById('timedHomeDuration').textContent,
+      expected: fmtMinSec(state.timedPace.minutes) };
+  });
+  expect(half.enabled, '只填 30 秒也应生效').toBe(true);
+  expect(half.minutes, '30 秒 = 0.5 分钟').toBeCloseTo(0.5, 6);
+  expect(half.precise, '速度 = 阅读行程 ÷ 30 秒').toBeCloseTo(half.endY / 30, 4);
+  expect(half.home, '主页入口显示分秒（语言无关）').toContain(half.expected);
+
+  const mixed = await page.evaluate(() => {
+    document.getElementById('timedMinutes').value = '2';
+    document.getElementById('timedSeconds').value = '15';
+    applyTimedPace();
+    const r = { minutes: state.timedPace.minutes,
+      precise: timedTargetPxPerSec(state.timedPace.minutes), endY: readEndContentY() };
+    openTimedSheet(); // 重新打开应回填 2 分 15 秒
+    r.prefillM = document.getElementById('timedMinutes').value;
+    r.prefillS = document.getElementById('timedSeconds').value;
+    return r;
+  });
+  expect(mixed.minutes, '2 分 15 秒 = 2.25 分钟').toBeCloseTo(2.25, 6);
+  expect(mixed.precise, '速度 = 阅读行程 ÷ 135 秒').toBeCloseTo(mixed.endY / 135, 4);
+  expect([mixed.prefillM, mixed.prefillS]).toEqual(['2', '15']);
+
+  const edge = await page.evaluate(() => {
+    const mi = document.getElementById('timedMinutes');
+    const se = document.getElementById('timedSeconds');
+    mi.value = ''; se.value = ''; applyTimedPace();
+    const bothBlank = state.timedPace.minutes;
+    mi.value = '1'; se.value = '90'; applyTimedPace(); // 90 秒折算为 1 分 30 秒
+    return { bothBlank, after: state.timedPace.minutes };
+  });
+  expect(edge.bothBlank, '两个都留空 = 0，非法，保持原值').toBeCloseTo(2.25, 6);
+  expect(edge.after, '秒数超过 59 按总秒折算，不二次量化').toBeCloseTo(2.5, 6);
+});
+
+test('A85 一百零七轮：关闭再打开 Mini App，提词区与顶部文件名都是最后打开那篇', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    state.isPro = true;
+    state.scripts = [
+      { id: 'd', title: '默认', titleKind: 'default', content: '默认稿', updatedAt: 1 },
+      { id: 'b', title: '乙稿.txt', titleKind: 'custom', content: '乙稿正文内容', updatedAt: 2 },
+    ];
+    state.activeScriptId = 'b'; state.openTabs = ['d', 'b']; state.docProgress = { d: 100, b: 200 };
+    saveState();
+    sessionStorage.removeItem('sd_session_boot'); // 模拟关闭 Mini App 后 WebView 重建
+  });
+  await page.reload();
+  const r = await page.evaluate(() => ({
+    active: state.activeScriptId,
+    lastOpened: state.lastOpenedScriptId,
+    header: document.getElementById('currentScriptTitle').textContent,
+    content: document.getElementById('scrollText').textContent,
+    tabs: state.openTabs.slice(),
+    progress: Object.keys(state.docProgress),
+    kept: state.scripts.map(x => x.content),
+    renderedTabs: document.querySelectorAll('#docTabs .doc-tab').length,
+  }));
+  expect(r.active, '重新打开仍停在最后打开稿').toBe('b');
+  expect(r.lastOpened, '最后打开稿 id 持久化到 localStorage').toBe('b');
+  expect(r.header, '提词器上方显示文件名').toBe('乙稿.txt');
+  expect(r.content, '提词区内容即该稿正文').toBe('乙稿正文内容');
+  expect(r.tabs, '冷启动不复活多文档标签').toEqual([]);
+  expect(r.progress, '冷启动清空阅读进度表').toEqual([]);
+  expect(r.kept, '讲稿库正文全部保留').toEqual(['默认稿', '乙稿正文内容']);
+  expect(r.renderedTabs, '标签条无残留').toBe(0);
 });

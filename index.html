@@ -123,6 +123,13 @@
   }
   .timed-watch.running{color:var(--primary); border-color:var(--primary);}
   .timed-watch-value{min-width:54px; text-align:right;}
+  /* 一百零七轮：目标时长分秒并排，窄屏也不换行导致键盘遮挡输入框 */
+  .timed-duration-row{display:flex; align-items:center; gap:8px;}
+  .timed-duration-unit{font-size:13px; color:var(--muted); white-space:nowrap;}
+  .timed-duration-row input[type=number]{
+    flex:1; min-width:0; padding:10px; border:1px solid var(--line);
+    border-radius:10px; background:#fff; color:var(--text);
+  }
   #viewport{
     flex:1; min-height:0; position:relative; background:#ffffff;
     /* 默认（浏览 / 暂停 / 编辑）常显滚动条：长稿可自由滚动查看全部内容；
@@ -1245,9 +1252,16 @@
         <label data-i18n="timedStatsTitle">当前讲稿估算</label>
         <div class="status-line" id="timedStats">—</div>
       </div>
+      <!-- 一百零七轮：分钟 + 秒两个输入框；任一留空按 0 计，总秒数驱动精准计时。
+           font-size:16px 是 iOS 防聚焦缩放的硬要求（本仓既有判据）。 -->
       <div class="field">
-        <label for="timedMinutes" data-i18n="timedMinutesLabel">目标分钟数</label>
-        <input type="number" id="timedMinutes" min="0.5" max="240" step="0.5" value="4" style="width:100%; padding:10px; border:1px solid var(--line); border-radius:10px; font-size:15px;" />
+        <label data-i18n="timedDurationLabel">目标时长（分钟 / 秒，留空按 0 计）</label>
+        <div class="timed-duration-row">
+          <label class="timed-duration-unit" for="timedMinutes" data-i18n="timedMinutesLabel">目标分钟数</label>
+          <input type="number" id="timedMinutes" min="0" max="240" step="1" value="4" placeholder="0" inputmode="numeric" style="font-size:16px;" />
+          <label class="timed-duration-unit" for="timedSeconds" data-i18n="timedSecondsLabel">目标秒数</label>
+          <input type="number" id="timedSeconds" min="0" max="59" step="1" value="0" placeholder="0" inputmode="numeric" style="font-size:16px;" />
+        </div>
       </div>
       <div class="hint" id="timedHint" data-i18n="timedReadHint"></div>
       <div class="row">
@@ -1360,12 +1374,14 @@ const I18N = {
   timedStopwatch:"秒表",
   timedReadHint:"按目标时长精准计算滚动速度，让整篇讲稿恰好在设定时间内读完；等效速度仅供参考，语音跟随时不生效。",
   timedStatsTitle:"当前讲稿估算",
+  timedDurationLabel:"目标时长（分钟 / 秒，留空按 0 计）",
   timedMinutesLabel:"目标分钟数",
+  timedSecondsLabel:"目标秒数",
   timedApply:"按目标时长播放",
   timedOff:"关闭此模式",
   timedNeedPro:"「N 分钟读完」是 Pro 增强功能；手动调速、正常语速刻度与一键恢复始终免费。",
-  timedOutOfRange:"请输入有效的目标分钟数（大于 0）。",
-  timedActive:"已启用：目标 {n} 分钟读完（等效速度 {x}×）",
+  timedOutOfRange:"请输入有效的目标时长（分钟和秒合计大于 0）。",
+  timedActive:"已启用：目标 {n} 读完（等效速度 {x}×）",
   timedCountRule:"计数口径：CJK 汉字／日文假名／韩文音节算 1 字，拉丁字母算 1 字符，数字与标点不计；基准中文 250 字/分、拉丁 600 字符/分。整篇时长 = CJK字数/250 + 拉丁字符数/600。",
   docTabAdd:"＋ 文档",
   docTabAddPro:"＋ 多文档（Pro）",
@@ -1701,12 +1717,14 @@ const I18N = {
   timedStopwatch:"Stopwatch",
   timedReadHint:"Precisely calculates the scroll speed so the whole script finishes exactly at the target time; equivalent speed is indicative only, inactive during voice follow.",
   timedStatsTitle:"Current script estimate",
+  timedDurationLabel:"Target duration (minutes / seconds, blank = 0)",
   timedMinutesLabel:"Target minutes",
+  timedSecondsLabel:"Target seconds",
   timedApply:"Play at target duration",
   timedOff:"Turn this mode off",
   timedNeedPro:"N-minute reading is a Pro enhancement; manual speed, the normal-speed mark and one-tap reset stay free.",
-  timedOutOfRange:"Please enter a valid number of minutes (greater than 0).",
-  timedActive:"On: finish in {n} min (equivalent speed {x}×)",
+  timedOutOfRange:"Please enter a valid target duration (minutes plus seconds greater than 0).",
+  timedActive:"On: finish in {n} (equivalent speed {x}×)",
   timedCountRule:"Counting rule: CJK ideographs / Japanese kana / Korean syllables count as 1 character-unit; Latin letters count as 1 character; digits and punctuation are not counted. Baseline: Chinese 250 units/min, Latin 600 characters/min. Total minutes = CJK/250 + Latin/600.",
   docTabAdd:"＋ Document",
   docTabAddPro:"＋ Multiple docs (Pro)",
@@ -2052,12 +2070,14 @@ const I18N = {
   timedStopwatch:'Stoppuhr',
   timedReadHint:'Berechnet die Scroll-Geschwindigkeit exakt, damit der gesamte Text zum Zielzeitpunkt fertig ist; Äquivalentgeschwindigkeit nur zur Orientierung, bei Sprachführung inaktiv.',
   timedStatsTitle:'Schätzung für das aktuelle Skript',
+  timedDurationLabel:'Zielzeit (Minuten / Sekunden, leer = 0)',
   timedMinutesLabel:'Zielminuten',
+  timedSecondsLabel:'Zielsekunden',
   timedApply:'Mit Zielzeit abspielen',
   timedOff:'Modus ausschalten',
   timedNeedPro:'„N Minuten lesen“ ist eine Pro-Funktion; manuelle Geschwindigkeit, Normaltempo-Marke und Zurücksetzen bleiben kostenlos.',
-  timedOutOfRange:'Bitte eine gültige Zielzeit eingeben (größer als 0).',
-  timedActive:'Aktiv: in {n} Min. fertig (Äquivalentgeschwindigkeit {x}×)',
+  timedOutOfRange:'Bitte eine gültige Zielzeit eingeben (Minuten plus Sekunden größer als 0).',
+  timedActive:'Aktiv: in {n} fertig (Äquivalentgeschwindigkeit {x}×)',
   timedCountRule:'Zählweise: CJK-Zeichen / japanische Silben / koreanische Silben zählen als 1 Zeichen, lateinische Buchstaben als 1 Zeichen; Ziffern und Satzzeichen zählen nicht. Basis: Chinesisch 250 Zeichen/Min., Lateinisch 600 Zeichen/Min. Gesamtzeit = CJK/250 + Latein/600.',
   docTabAdd:'＋ Dokument',
   docTabAddPro:'＋ Mehrere Dokumente (Pro)',
@@ -2404,12 +2424,14 @@ const I18N = {
   timedStopwatch:'Chronometre',
   timedReadHint:'Calcule précisément la vitesse de défilement pour que le texte entier soit terminé au moment prévu ; vitesse équivalente à titre indicatif, inactif pendant le suivi vocal.',
   timedStatsTitle:'Estimation du texte actuel',
+  timedDurationLabel:'Duree cible (minutes / secondes, vide = 0)',
   timedMinutesLabel:'Minutes cibles',
+  timedSecondsLabel:'Secondes cibles',
   timedApply:'Lire à la durée cible',
   timedOff:'Désactiver ce mode',
   timedNeedPro:'« Lire en N minutes » est une fonction Pro ; vitesse manuelle, repère de vitesse normale et réinitialisation restent gratuits.',
-  timedOutOfRange:'Veuillez saisir une durée valide (supérieure à 0).',
-  timedActive:'Activé : lecture terminée en {n} min (vitesse équivalente {x}×)',
+  timedOutOfRange:'Veuillez saisir une durée cible valide (minutes plus secondes superieures a 0).',
+  timedActive:'Activé : lecture terminée en {n} (vitesse équivalente {x}×)',
   timedCountRule:'Comptage : les sinogrammes CJK / kanas japonais / syllabes coréennes comptent pour 1 caractère, les lettres latines pour 1 caractère ; chiffres et ponctuation exclus. Référence : chinois 250 caractères/min, latin 600 caractères/min. Durée totale = CJK/250 + latin/600.',
   docTabAdd:'＋ Document',
   docTabAddPro:'＋ Documents multiples (Pro)',
@@ -2742,12 +2764,14 @@ const I18N = {
   timedStopwatch:"ストップウォッチ",
   timedReadHint:"目標時間にちょうど原稿全体を読み終えるようスクロール速度を正確に計算します。等価速度は目安のみ、音声追従中は無効です。",
   timedStatsTitle:"現在の原稿の概算",
+  timedDurationLabel:"目標時間（分 / 秒、空欄は 0）",
   timedMinutesLabel:"目標分数",
+  timedSecondsLabel:"目標秒数",
   timedApply:"目標時間で再生",
   timedOff:"このモードを解除",
   timedNeedPro:"「N 分で読む」は Pro 機能です。手動速度・通常速度の目盛り・ワンタップ復元は無料のままです。",
-  timedOutOfRange:"有効な目標分数（0 より大きい値）を入力してください。",
-  timedActive:"有効：目標 {n} 分で読み終え（等価速度 {x}×）",
+  timedOutOfRange:"有効な目標時間（分と秒の合計が 0 より大きい値）を入力してください。",
+  timedActive:"有効：目標 {n} で読み終え（等価速度 {x}×）",
   timedCountRule:"数え方：CJK 漢字／日本語かな／韓国語音節は 1 文字、ラテン文字は 1 文字、数字と句読点は数えません。基準は中国語 250 文字/分・ラテン文字 600 文字/分。全体時間 = CJK/250 + ラテン/600。",
   docTabAdd:"＋ 文档",
   docTabAddPro:"＋ 複数文档（Pro）",
@@ -3081,12 +3105,14 @@ const I18N = {
   timedStopwatch:"스톱워치",
   timedReadHint:"목표 시간에 정확히 전체 원고를 다 읽도록 스크롤 속도를 정밀 계산합니다. 등가 속도는 참고용이며 음성 추적 중에는 적용되지 않습니다.",
   timedStatsTitle:"현재 원고 추정치",
+  timedDurationLabel:"목표 시간(분 / 초, 비워 두면 0)",
   timedMinutesLabel:"목표 분",
+  timedSecondsLabel:"목표 초",
   timedApply:"목표 시간으로 재생",
   timedOff:"이 모드 끄기",
   timedNeedPro:"「N분 안에 읽기」는 Pro 기능입니다. 수동 속도, 보통 속도 눈금, 원터치 복원은 계속 무료입니다.",
-  timedOutOfRange:"유효한 목표 분 수(0보다 큰 값)를 입력하세요.",
-  timedActive:"사용 중: 목표 {n}분에 완료 (등가 속도 {x}×)",
+  timedOutOfRange:"유효한 목표 시간(분과 초의 합이 0보다 큰 값)을 입력하세요.",
+  timedActive:"사용 중: 목표 {n}에 완료 (등가 속도 {x}×)",
   timedCountRule:"계산 기준: CJK 한자/일본어 가나/한국어 음절은 1자, 라틴 문자는 1문자로 세며 숫자와 문장부호는 세지 않습니다. 기준 속도는 중국어 250자/분, 라틴 문자 600자/분입니다. 전체 시간 = CJK/250 + 라틴/600.",
   docTabAdd:"＋ 문서",
   docTabAddPro:"＋ 여러 문서 (Pro)",
@@ -3420,12 +3446,14 @@ const I18N = {
   timedStopwatch:"Секундомер",
   timedReadHint:"Точно рассчитывает скорость прокрутки, чтобы весь текст был прочитан точно к целевому времени. Эквивалентная скорость указана ориентировочно; не действует при голосовом слежении.",
   timedStatsTitle:"Оценка текущего сценария",
+  timedDurationLabel:"Целевое время (минуты / секунды, пусто = 0)",
   timedMinutesLabel:"Целевые минуты",
+  timedSecondsLabel:"Целевые секунды",
   timedApply:"Воспроизвести за заданное время",
   timedOff:"Выключить режим",
   timedNeedPro:"«Прочитать за N минут» — функция Pro; ручная скорость,метка нормальной скорости и сброс в один тап остаются бесплатными.",
-  timedOutOfRange:"Введите корректное целевое время (больше 0).",
-  timedActive:"Включено: прочитать за {n} мин (эквивалентная скорость {x}×)",
+  timedOutOfRange:"Введите корректное целевое время (минуты плюс секунды больше 0).",
+  timedActive:"Включено: прочитать за {n} (эквивалентная скорость {x}×)",
   timedCountRule:"Правила счёта: иероглифы CJK / японская кана / корейские слоги считаются за 1 знак, латинские буквы — за 1 символ; цифры и знаки препинания не учитываются. База: китайский 250 знаков/мин, латиница 600 символов/мин. Общее время = CJK/250 + латиница/600.",
   docTabAdd:"＋ Документ",
   docTabAddPro:"＋ Несколько документов (Pro)",
@@ -3880,6 +3908,9 @@ const defaultState = {
     { id: 'default', title: t('scriptDefaultTitle'), titleKind: 'default', content: t('defaultScript'), updatedAt: 0, cloudId: null }
   ],
   activeScriptId: 'default',
+  /* 一百零七轮：最后一次打开的文稿 id。写入 localStorage，关闭 Mini App 再打开仍能
+     把这篇的标题显示在提词器上方、正文载入提词区；与 openTabs（会话内打开列表）分开。 */
+  lastOpenedScriptId: 'default',
   /* 九十七轮：Pro 多文档标签条。openTabs=同时打开的文档 id 数组（免费态恒为 1 个，标签条隐藏）；
      docProgress={scriptId: offset} 记住每篇读到哪里，切走不丢进度。两者都是本机状态，不进云同步契约（§2.1 只存 5 字段）。 */
   openTabs: ['default'],
@@ -5411,6 +5442,11 @@ function isColdSession(){
 }
 function saveState(){
   try {
+    /* 一百零七轮：按「保存时刻的当前稿」记最后打开文件，挂在这里而不是各切换入口，
+       因为新增/导入/另存/选标签/关闭标签等 N 个入口都会汇流到 saveState。 */
+    if (state.activeScriptId && (state.scripts || []).some(function (x) { return x.id === state.activeScriptId; })){
+      state.lastOpenedScriptId = state.activeScriptId;
+    }
     localStorage.setItem(LS_KEY, JSON.stringify(state));
     storageWarned = false; // 恢复正常后允许下次再提示
   } catch(e){
@@ -5440,6 +5476,10 @@ function loadState(){
   if (!state.activeScriptId || !state.scripts.some(function (x) { return x.id === state.activeScriptId; })) {
     state.activeScriptId = state.scripts[0].id;
   }
+  /* 一百零七轮：老数据没有 lastOpenedScriptId → 用当前稿兜底；指向已删文档则回退当前稿。 */
+  if (!state.lastOpenedScriptId || !state.scripts.some(function (x) { return x.id === state.lastOpenedScriptId; })) {
+    state.lastOpenedScriptId = state.activeScriptId;
+  }
   /* 九十七轮：openTabs/docProgress 向后兼容 + 清理已删除文档的残留。
      ★ 一百零三轮：空数组是合法状态——「冷启动清空全部打开过的文件名」后必须保持空，
      所以只在字段类型不对时补默认；有标签时才保证当前稿在其中，空标签不再被复活。 */
@@ -5458,9 +5498,10 @@ function loadState(){
     minutes: Number(tp.minutes) || 0,
     multiplier: Number(tp.multiplier) > 0 ? Number(tp.multiplier) : 1,
   };
-  /* ★ 一百零三轮（用户逻辑确认）：会话工作区 —— 没关机重启前，打开过哪些文件就在台词区
-     上方把名字全列出来；真关机重启 = 冷会话 → 清空全部打开的文档名（标签条归零），
-     并回到默认稿，避免顶部标题还挂着上次打开稿的自定义名字。
+  /* ★ 一百零三轮：会话工作区 —— 没关机重启前，打开过哪些文件就在台词区上方把名字全列出来。
+     ★ 一百零七轮（用户新指令）：关闭 Mini App 再打开时提词区仍保留最后打开的正文，
+     因此顶部也必须显示这一篇的文件名。冷会话只清 openTabs/docProgress（多文档标签条归零），
+     activeScriptId 改用持久化的 lastOpenedScriptId，不再强制回默认稿。
      ⚠ 两条边界：① 只清 openTabs/docProgress 这类「打开工作区」状态，
      state.scripts 里的文档实体与正文一律保留（数据安全红线，绝不删稿）；
      ② sessionStorage 只能近似「关机重启」——强制退出/后台被回收也会清空，这是 WebView
@@ -5468,8 +5509,11 @@ function loadState(){
   if (isColdSession()){
     state.openTabs = [];
     state.docProgress = {};
-    const def = (state.scripts || []).find(function (x) { return x.titleKind === 'default'; }) || state.scripts[0];
-    if (def) state.activeScriptId = def.id;
+    const last = (state.scripts || []).find(function (x) { return x.id === state.lastOpenedScriptId; });
+    const keep = last
+      || (state.scripts || []).find(function (x) { return x.titleKind === 'default'; })
+      || state.scripts[0];
+    if (keep) state.activeScriptId = keep.id;
   }
   ensureLocalId(); // 本机 ID：老用户升级也自动补发一次
 }
@@ -10213,29 +10257,48 @@ btnSpeedUnit.addEventListener('click', function(){
 });
 
 /* ---------- 九十六轮：N 分钟读完（独立 Pro 模块，语音跟随不叠加）---------- */
+/** 【一百零七轮】把分钟/秒两个输入框读成总秒数。
+ *  ★ 空串按 0 计（用户明确要求「空着都默认为零」）；NaN / 负数拒绝。
+ *  ★ 秒数允许超过 59 并折算进总秒数——用户给的是结果，不能因输入框 max 二次量化。
+ *  ★ 上限沿用既有 240 分钟，避免 999 分钟之类的手滑输入让速度小到滚不动。 */
+function timedInputsSeconds(){
+  const mi = document.getElementById('timedMinutes');
+  const se = document.getElementById('timedSeconds');
+  const rawM = mi ? String(mi.value).trim() : '';
+  const rawS = se ? String(se.value).trim() : '';
+  const m = rawM === '' ? 0 : Number(rawM);
+  const s = rawS === '' ? 0 : Number(rawS);
+  if (!Number.isFinite(m) || !Number.isFinite(s) || m < 0 || s < 0) return null;
+  const total = Math.round(m * 60 + s);
+  if (!(total > 0) || total > 240 * 60) return null;
+  return total;
+}
 function openTimedSheet(){
   const sheet = document.getElementById('timedSheet');
   if (!sheet) return;
   if (!isPro()){ openProSheetSafe(); return; } // 免费态绝不静默失效：走既有 Pro 升级弹窗
-  const inp = document.getElementById('timedMinutes');
-  if (inp && state.timedPace && state.timedPace.minutes > 0) inp.value = state.timedPace.minutes;
+  /* 回填按总秒拆成整分+余秒；未设过目标时给 4 分 0 秒这个旧默认值。 */
+  const total = Math.max(0, Math.round((Number(state.timedPace && state.timedPace.minutes) || 0) * 60)) || 240;
+  const mi = document.getElementById('timedMinutes');
+  const se = document.getElementById('timedSeconds');
+  if (mi) mi.value = Math.floor(total / 60);
+  if (se) se.value = total % 60;
   renderTimedUI();
   sheet.classList.remove('hidden');
 }
 function applyTimedPace(){
   if (!isPro()){ openProSheetSafe(); return; }
-  const inp = document.getElementById('timedMinutes');
-  const minutes = inp ? Number(inp.value) : 0;
+  const total = timedInputsSeconds();
   /* ★ 一百零五轮：目标时长是「用户要花多久读完」，不再折算成倍率，也就没有 0.5×–2×
-     的天花板。只要输入是正数就接受——再短/再长的稿子都能精准按设定时间滚完。
-     只挡非法值（NaN / 0 / 负数 / 超出输入框 0.5–240 上限）。 */
-  if (!(minutes > 0) || !Number.isFinite(minutes) || minutes > 240){
+     的天花板。一百零七轮：分钟+秒合计 > 0 即接受，空输入按 0，只有非法/超限才拒绝。 */
+  if (total === null){
     toast(t('timedOutOfRange')); return;
   }
+  const minutes = total / 60;
   state.timedPace = { enabled: true, minutes: minutes, multiplier: timedPaceMultiplier() };
   timedWatchReset(); // 一百零六轮：每次重新设定目标时长即开启新一轮计时
   saveState(); renderTimedUI(); renderSpeedUI();
-  if (typeof toast === 'function') toast(fmt(t('timedActive'), { n: minutes, x: Math.round(timedPaceMultiplier() * 100) / 100 }));
+  if (typeof toast === 'function') toast(fmt(t('timedActive'), { n: fmtMinSec(minutes), x: Math.round(timedPaceMultiplier() * 100) / 100 }));
 }
 function disableTimedPace(){
   state.timedPace = { enabled: false, minutes: 0, multiplier: 1 };

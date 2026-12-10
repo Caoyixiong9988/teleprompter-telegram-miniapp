@@ -2429,3 +2429,27 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 - 注意 E2E 里读取全局 `reachedEnd` 要在重播前快照：重播分支会把这个全局标志清掉，晚读会得到 false（本轮踩过）。
 - iOS WKWebView 上 `performance.now()` 与 `classList.toggle` 无兼容问题；`data-i18n` 只挂在秒表内层文案节点，不挂整个 `role=timer` 容器，避免整体覆盖文本把读数冲掉。
 
+### 8.87 用户填「结果」就别用输入控件二次量化；冷启动要分清工作区与当前稿（2026-12-10）
+
+**需求**：①目标时长只让填分钟数，应改成分钟+秒两个框，空着都按 0；②关闭 Mini App 再打开，提词区还有上次文稿正文但上方没有文件名，要保留最后打开的文件名。
+
+**实现位置**：`index.html` 的 `#timedSheet`（`timedInputsSeconds()` / `openTimedSheet()` / `applyTimedPace()`）、`defaultState.lastOpenedScriptId`、`saveState()`、`loadState()` 冷启动分支、`refreshCurrentScriptTitle()`；七语新增 `timedDurationLabel` / `timedSecondsLabel`。
+
+**关键设计**：
+- 分秒输入统一读成**总秒数**（`m*60+s`）再除以 60 存进既有 `state.timedPace.minutes`，不动 §8.85 的精准计时执行模型。空串显式转 0；负数/NaN/合计 0/超 240 分钟才拒绝。秒数填 90 折成 1 分 30 秒，而不是因输入框 `max=59` 把明确输入打回。
+- 回填把总秒拆成 `floor(total/60)` 与 `total%60`；未设过目标给旧默认 4 分 0 秒。toast / 主页入口继续走 `fmtMinSec()`，语义变更同步清掉七语里「X 分钟读完」的旧单位。
+- 「最后打开的文件」与「会话内打开过哪些文件」是两种状态：`lastOpenedScriptId` 写 localStorage，`openTabs`/`docProgress` 是会话工作区。冷启动只清后者，`activeScriptId` 改用持久化的 lastOpenedScriptId，因此正文和顶部文件名一致。
+- 标记写在 `saveState()` 里而不是每个切稿入口：新建/导入/另存/选标签/关标签/云同步回填都会汇流到这里，避免 §8.86 那种“挂入口漏入口”。
+
+**通用判据**：
+1. **输入框的空值语义要先定义再解析**：`Number('')===0` 看似省事，但混着 `NaN`/负数时会静默通过；显式 `raw==='' ? 0 : Number(raw)` 才是“空着按零”。
+2. **用户填的是结果（总用时），不要因为控件分段就分段校验**：分秒两个框只是录入便利，执行模型只认总秒数；`max=59` 只作输入建议，超出仍折算。
+3. **“冷启动清空”要精确到字段**：清空工作区（多标签/进度）不等于把当前稿退回默认稿。正文已经恢复了却把标题退回默认，就是两种状态被同一个 if 一起清掉。
+4. **跨会话状态挂在汇流点**：本仓切当前稿至少有 8 处赋值，逐处补写必然漏；`saveState()` 是唯一稳定汇流点。
+
+**Playwright / iOS 复用点**：
+- A84 用 evaluate 直接改两个输入框再调 `applyTimedPace()`，断言 30 秒→0.5 分、2 分 15 秒→2.25 分、90 秒→2.5 分、双空保持原值，并断言 reopen 回填值；主页时长断言不要写死中文「0分30秒」，改用 `fmtMinSec(state.timedPace.minutes)`（本轮踩过：测试环境默认 en 显示 `0 min 30 s`）。
+- A85 用真 `page.reload()` 而不是手动调 `loadState()`：reload 前 `sessionStorage.removeItem('sd_session_boot')` 模拟 WebView 重建，断言顶部标题、提词区正文、标签条清空、讲稿库正文全保留。
+- A70 从“冷启动回默认稿”改判为“保留最后打开稿”，说明跨项目文档里的旧结论被新需求覆盖时要同步改测试名与断言，不能只改实现。
+- iOS 源码守卫新增两条：分秒双输入框 + 空值解析函数存在；`lastOpenedScriptId` 与冷启动按该 id 还原的源码断言。
+
