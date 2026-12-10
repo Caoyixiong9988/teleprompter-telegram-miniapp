@@ -4725,3 +4725,101 @@ test('A80 一百零五轮：目标 N 分钟让整篇恰好读完（真实推进�
   expect(r.precisePx, '精准速度=阅读行程÷目标秒').toBeCloseTo(r.endY/r.targetSec, 0);
   expect(Math.abs(r.driftPct), '读完耗时须落在目标时长 ±5% 内（逐词缩放固有波动）').toBeLessThan(5);
 });
+
+// ===== 第一百零六轮：目标时长秒表 =====
+test('A81 一百零六轮：目标时长按钮后紧邻可见秒表，初值 00:00.0', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true;
+    const home = document.getElementById('btnTimedReadHome');
+    const wrap = document.getElementById('timedStopwatch');
+    const val = document.getElementById('timedStopwatchValue');
+    return {
+      sibling: !!(wrap && home && wrap.previousElementSibling === home),
+      row: !!(wrap && home && wrap.closest('.timed-home-row') && home.closest('.timed-home-row') === wrap.closest('.timed-home-row')),
+      visible: wrap ? getComputedStyle(wrap).display !== 'none' : false,
+      text: val ? val.textContent.trim() : '',
+      role: wrap ? wrap.getAttribute('role') : '',
+    };
+  });
+  expect(r.sibling, '秒表紧跟在目标时长按钮后面').toBe(true);
+  expect(r.row, '两者同一行，不被挤到下一行').toBe(true);
+  expect(r.visible, '秒表可见').toBe(true);
+  expect(r.text, '初值为零').toBe('00:00.0');
+  expect(r.role, '语义为计时器').toBe('timer');
+});
+
+test('A82 一百零六轮：设目标后播放起表，暂停冻结、续播累计', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    state.isPro = true;
+    const longText = '用于验证秒表启停的讲稿内容需要有足够长度产生真实阅读行程。'.repeat(40);
+    state.scripts = [{ id:'t', title:'T', titleKind:'custom', content:longText, updatedAt:1 }];
+    state.activeScriptId='t'; state.openTabs=['t']; state.docProgress={};
+    loadActiveIntoEditor(); applyPrompterStyle();
+    readTokensDirty = true; buildReadTokens();
+    state.timedPace = { enabled:true, minutes:10, multiplier:1 };
+    renderTimedUI();
+    const before = timedWatchNow();
+    const textBefore = document.getElementById('timedStopwatchValue').textContent;
+    const started = startPlayingFromIntent();
+    const running = timedWatchSince > 0;
+    await new Promise(r => setTimeout(r, 160));
+    const afterPlay = timedWatchNow();
+    const textDuring = document.getElementById('timedStopwatchValue').textContent;
+    togglePlay();
+    const pausedSince = timedWatchSince;
+    const pausedAt = timedWatchNow();
+    await new Promise(r => setTimeout(r, 160));
+    const afterPause = timedWatchNow();
+    startPlayingFromIntent();
+    await new Promise(r => setTimeout(r, 140));
+    const afterResume = timedWatchNow();
+    setPlaying(false);
+    return { before, textBefore, started, running, afterPlay, textDuring, pausedSince, pausedAt, afterPause, afterResume };
+  });
+  expect(r.before, '设目标后、播放前秒表为零').toBe(0);
+  expect(r.started && r.running, '点播放后秒表开始走').toBe(true);
+  expect(r.afterPlay, '播放期间累计真实时间').toBeGreaterThan(80);
+  expect(r.textDuring, '播放中秒表可见地走字').not.toBe(r.textBefore);
+  expect(r.pausedSince, '暂停后不在走').toBe(0);
+  expect(Math.abs(r.afterPause - r.pausedAt), '暂停期间读数冻结').toBeLessThan(20);
+  expect(r.afterResume, '续播继续累计').toBeGreaterThan(r.pausedAt + 50);
+});
+
+test('A83 一百零六轮：读到讲稿结尾秒表自动停止并定格，重播清零', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    state.isPro = true;
+    const longText = '这是一段用于验证读完自动停表的讲稿文字确保有足够的阅读行程。'.repeat(30);
+    state.scripts = [{ id:'t', title:'T', titleKind:'custom', content:longText, updatedAt:1 }];
+    state.activeScriptId='t'; state.openTabs=['t']; state.docProgress={};
+    loadActiveIntoEditor(); applyPrompterStyle();
+    readTokensDirty = true; buildReadTokens();
+    state.timedPace = { enabled:true, minutes:5, multiplier:1 };
+    renderTimedUI();
+    startPlayingFromIntent();
+    await new Promise(r => setTimeout(r, 120));
+    const before = timedWatchNow();
+    // 直接把阅读头推过末尾，再手动驱动一帧真实 loop（与线上 loop 同源），
+    // 避免定时器环境下 rAF 调度不稳定导致的假阴性。
+    readHeadContentY = readEndContentY() + 2;
+    loop(performance.now() + 16);
+    const after = timedWatchNow();
+    const stopped = !playing && timedWatchSince === 0 && reachedEnd;
+    const reachedAtEnd = reachedEnd; // 必须在重播前快照：重播会把全局标志清掉
+    const text1 = document.getElementById('timedStopwatchValue').textContent;
+    await new Promise(r => setTimeout(r, 140));
+    const text2 = document.getElementById('timedStopwatchValue').textContent;
+    startPlayingFromIntent();
+    const replay = timedWatchNow();
+    setPlaying(false);
+    return { before, after, stopped, reachedEnd: reachedAtEnd, text1, text2, replay };
+  });
+  expect(r.reachedEnd, '到达讲稿结尾').toBe(true);
+  expect(r.stopped, '结尾自动停表').toBe(true);
+  expect(r.after, '停表前确实累计了时间').toBeGreaterThan(50);
+  expect(r.text1, '定格读数有值').not.toBe('00:00.0');
+  expect(r.text2, '停表后读数不变').toBe(r.text1);
+  expect(r.replay, '重播从零开始').toBeLessThan(50);
+});

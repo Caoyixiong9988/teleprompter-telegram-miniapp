@@ -2405,3 +2405,27 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 - E2E 用 `page.evaluate` 直接读 `timedTargetPxPerSec()` 与 `pxPerSec()` 的关系断言同源（`A43`），再用模拟 loop（dt=1/60 + paceScaleForHead）统计真实读完耗时对目标的偏差（`A80`，±5%），双引擎各跑一遍。
 - 更新 `A41` 的 clamp 断言（不再 clamp，短稿长目标如实返回 0.133×/8×）；`A43` 从"存 0.5 倍率"改为"精准速度=行程÷目标秒 + 语音不叠加 + 非法值拒绝"。
 - iOS WKWebView 上 `getBoundingClientRect` / Range 布局正常，词缓存 `buildReadTokens()` 能建立 `readLines`，`readEndContentY()` 可用；若某真机环境词缓存未建，`timedTargetPxPerSec` 回退 maxOffset，仍大致精准但不做零误差承诺。
+
+### 8.86 目标时长按钮旁秒表：计时器要挂在状态机而不是按钮入口（2026-12-10）
+
+**需求**：用户要在「目标时长」按钮后面加一个秒表，设定目标时长后点播放启动，读到讲稿结尾自动停止。
+
+**实现位置**：`index.html` 主页 `.timed-home-row`（目标时长按钮 + `#timedStopwatch`）、`timedWatchMs/timedWatchSince/timedWatchNow/fmtTimedWatch/renderTimedWatch/start|pause|reset`、播放状态机 `setPlaying()`、滚到底分支 `loop()` 的 `finished`。
+
+**关键设计**：
+- 秒表累计的是**真实墙钟时间**（`performance.now()` 差值），不是 RAF 帧数 × `dt`：标签页被后台节流时不会少算，且与目标分钟数同单位，可直接对照。
+- 起停挂在 `setPlaying(on)` 的 `false→true` / `true→false` 边沿：遥控播放、键盘空格、自动续播等所有入口都汇流到这里，避免“挂按钮漏入口”。起表额外要求 `state.timedPace.enabled && !voiceFollowing`（目标时长与语音跟随互斥）。
+- 暂停冻结、续播继续；自然读完由 `finished` 分支调 `setPlaying(false)` 自动停表并定格；重播（`reachedEnd` 分支）、刷新、换稿/清空（`resetReadHighlight`）、关闭/重设目标时长都清零。
+- 显示节流到 10Hz（`timedWatchLastPaint`），避免每帧写 DOM；`role="timer"` + 可见文字作为可访问名，不塞与可见文字冲突的 `aria-label`。
+
+**通用判据**：
+1. **凡是“用户点播放才开始”的副作用，挂播放状态转移边沿，不要挂按钮 click**；本仓同一播放状态有 ▶ 按钮、遥控、键盘、语音停顿恢复等 N 个入口，挂入口必漏 N−1。
+2. **计时器的时间轴必须与展示单位同源**：用户设的是“几分钟读完”，秒表就用真实经过秒数累计；不要用 RAF `dt` 累加（后台节流会少算），也不要用字数估算（与完成判据不同源，§8.85 的教训）。
+3. **一个计时生命周期要有明确的四个边界**：开始（播且模式开）、暂停（冻结）、自然结束（定格）、作废（换稿/重设/停止）都要显式处理，否则会出现“停了还在走”或“重播接着上一轮读数”。
+4. **可见计时器必须真的可见地走字**：只在 start/pause 瞬间刷新 DOM 会让用户以为秒表坏了；本轮加 10Hz 节流刷新并由 E2E 断言播放前后文本真的变化。
+
+**Playwright / iOS 复用点**：
+- A81 断言秒表是目标时长按钮的紧邻兄弟且同一行、可见、`role=timer`、初值 `00:00.0`；A82 断言起表/暂停冻结/续播累计 + 可见文本变化；A83 把阅读头推过 `readEndContentY()` 后手动驱动一帧真 `loop()`（避免 evaluate 内 rAF 调度不稳定造成假阴性），断言自动停表、读数定格、重播清零。
+- 注意 E2E 里读取全局 `reachedEnd` 要在重播前快照：重播分支会把这个全局标志清掉，晚读会得到 false（本轮踩过）。
+- iOS WKWebView 上 `performance.now()` 与 `classList.toggle` 无兼容问题；`data-i18n` 只挂在秒表内层文案节点，不挂整个 `role=timer` 容器，避免整体覆盖文本把读数冲掉。
+

@@ -112,6 +112,17 @@
   .timed-home-entry .timed-home-duration{color:var(--muted); font-variant-numeric:tabular-nums;}
   .timed-home-entry.pro-lock{border-color:var(--primary);}
   .timed-home-entry.pro-lock .timed-home-label,.timed-home-entry.pro-lock .timed-home-duration{color:var(--primary);}
+  /* 一百零六轮：秒表紧跟目标时长按钮，同一行显示；只在目标时长模式播放时累计。 */
+  .timed-home-row{display:flex; align-items:center; gap:8px; margin:0 12px;}
+  .timed-home-row .timed-home-entry{margin:0;}
+  .timed-watch{
+    flex:0 0 auto; display:inline-flex; align-items:center; gap:5px;
+    padding:6px 9px; border:1px solid var(--line); border-radius:10px;
+    background:var(--panel); color:var(--muted); font-size:13px;
+    font-variant-numeric:tabular-nums; white-space:nowrap;
+  }
+  .timed-watch.running{color:var(--primary); border-color:var(--primary);}
+  .timed-watch-value{min-width:54px; text-align:right;}
   #viewport{
     flex:1; min-height:0; position:relative; background:#ffffff;
     /* 默认（浏览 / 暂停 / 编辑）常显滚动条：长稿可自由滚动查看全部内容；
@@ -646,11 +657,18 @@
   <!-- 不设 aria-label：按钮可见文字（⏱ + 设置目标时长 + 时长）本身就是可访问名称。
        若硬塞 aria-label="读一篇文档的时间"会与可见文本不一致，触发 axe 的
        label-content-name-mismatch 无障碍退化。说明性文案放 title。 -->
-  <button type="button" id="btnTimedReadHome" class="timed-home-entry" data-i18n-title="timedReadTitle">
-    <span class="timed-home-icon" aria-hidden="true">⏱</span>
-    <span class="timed-home-label" data-i18n="timedReadEntry">设置目标时长</span>
-    <span class="timed-home-duration" id="timedHomeDuration"></span>
-  </button>
+  <div class="timed-home-row">
+    <button type="button" id="btnTimedReadHome" class="timed-home-entry" data-i18n-title="timedReadTitle">
+      <span class="timed-home-icon" aria-hidden="true">⏱</span>
+      <span class="timed-home-label" data-i18n="timedReadEntry">设置目标时长</span>
+      <span class="timed-home-duration" id="timedHomeDuration"></span>
+    </button>
+    <!-- 一百零六轮：目标时长秒表。设定目标后点播放开始走，读到结尾自动停；暂停冻结、续播继续。 -->
+    <span class="timed-watch" id="timedStopwatch" role="timer" data-i18n-title="timedStopwatch" title="秒表">
+      <span class="timed-watch-label" data-i18n="timedStopwatch">秒表</span>
+      <span class="timed-watch-value" id="timedStopwatchValue">00:00.0</span>
+    </span>
+  </div>
 
   <!-- <main> 地标：页面主体就是提词区；tabindex=0 让纯键盘用户也能聚焦并用方向键滚动 -->
   <main id="viewport" tabindex="0" aria-label="讲稿内容">
@@ -1339,6 +1357,7 @@ const I18N = {
   scriptLimitToast:"免费版最多保存 {max} 篇讲稿；你现有的稿件都会保留，删除一篇后可再新建。升级 Pro 不限量。",
   timedReadTitle:"整篇 N 分钟读完（Pro）",
   timedReadEntry:"设置目标时长",
+  timedStopwatch:"秒表",
   timedReadHint:"按目标时长精准计算滚动速度，让整篇讲稿恰好在设定时间内读完；等效速度仅供参考，语音跟随时不生效。",
   timedStatsTitle:"当前讲稿估算",
   timedMinutesLabel:"目标分钟数",
@@ -1679,6 +1698,7 @@ const I18N = {
   scriptLimitToast:"The free plan keeps up to {max} scripts. All your existing scripts are kept — delete one to add another, or upgrade to Pro for unlimited.",
   timedReadTitle:"Finish the whole script in N minutes (Pro)",
   timedReadEntry:"Set target duration",
+  timedStopwatch:"Stopwatch",
   timedReadHint:"Precisely calculates the scroll speed so the whole script finishes exactly at the target time; equivalent speed is indicative only, inactive during voice follow.",
   timedStatsTitle:"Current script estimate",
   timedMinutesLabel:"Target minutes",
@@ -2029,6 +2049,7 @@ const I18N = {
   scriptLimitToast:'In der Gratisversion kannst du höchstens {max} Skripte speichern; vorhandene Skripte bleiben erhalten, nach dem Löschen eines Skripts kannst du ein neues anlegen. Mit Pro unbegrenzt.',
   timedReadTitle:'Gesamten Text in N Minuten lesen (Pro)',
   timedReadEntry:'Zielzeit festlegen',
+  timedStopwatch:'Stoppuhr',
   timedReadHint:'Berechnet die Scroll-Geschwindigkeit exakt, damit der gesamte Text zum Zielzeitpunkt fertig ist; Äquivalentgeschwindigkeit nur zur Orientierung, bei Sprachführung inaktiv.',
   timedStatsTitle:'Schätzung für das aktuelle Skript',
   timedMinutesLabel:'Zielminuten',
@@ -2380,6 +2401,7 @@ const I18N = {
   scriptLimitToast:'La version gratuite permet d’enregistrer au maximum {max} scripts ; vos scripts existants sont conservés, vous pouvez en créer un nouveau après en avoir supprimé un. Avec Pro, illimité.',
   timedReadTitle:'Lire le texte entier en N minutes (Pro)',
   timedReadEntry:'Définir la durée cible',
+  timedStopwatch:'Chronometre',
   timedReadHint:'Calcule précisément la vitesse de défilement pour que le texte entier soit terminé au moment prévu ; vitesse équivalente à titre indicatif, inactif pendant le suivi vocal.',
   timedStatsTitle:'Estimation du texte actuel',
   timedMinutesLabel:'Minutes cibles',
@@ -2717,6 +2739,7 @@ const I18N = {
   scriptLimitToast:"無料プランで保存できる原稿は最大 {max} 件です。既存の原稿はすべて保持されます。1 件削除すると追加できます。Pro なら無制限です。",
   timedReadTitle:"原稿全体を N 分で読む（Pro）",
   timedReadEntry:"目標時間を設定",
+  timedStopwatch:"ストップウォッチ",
   timedReadHint:"目標時間にちょうど原稿全体を読み終えるようスクロール速度を正確に計算します。等価速度は目安のみ、音声追従中は無効です。",
   timedStatsTitle:"現在の原稿の概算",
   timedMinutesLabel:"目標分数",
@@ -3055,6 +3078,7 @@ const I18N = {
   scriptLimitToast:"무료 플랜은 최대 {max}개까지 저장할 수 있습니다. 기존 대본은 모두 그대로 보관되며, 하나를 삭제하면 다시 추가할 수 있습니다. Pro는 무제한입니다.",
   timedReadTitle:"전체 원고를 N분 안에 읽기 (Pro)",
   timedReadEntry:"목표 시간 설정",
+  timedStopwatch:"스톱워치",
   timedReadHint:"목표 시간에 정확히 전체 원고를 다 읽도록 스크롤 속도를 정밀 계산합니다. 등가 속도는 참고용이며 음성 추적 중에는 적용되지 않습니다.",
   timedStatsTitle:"현재 원고 추정치",
   timedMinutesLabel:"목표 분",
@@ -3393,6 +3417,7 @@ const I18N = {
   scriptLimitToast:"Бесплатный план хранит до {max} сценариев. Все ваши текущие сценарии сохранены — удалите один, чтобы добавить новый, или перейдите на Pro без ограничений.",
   timedReadTitle:"Прочитать весь текст за N минут (Pro)",
   timedReadEntry:"Задать целевое время",
+  timedStopwatch:"Секундомер",
   timedReadHint:"Точно рассчитывает скорость прокрутки, чтобы весь текст был прочитан точно к целевому времени. Эквивалентная скорость указана ориентировочно; не действует при голосовом слежении.",
   timedStatsTitle:"Оценка текущего сценария",
   timedMinutesLabel:"Целевые минуты",
@@ -5797,6 +5822,41 @@ let finishCardTimer = null;
    这正是"点击定位后续播没从所选位置开始"的根因。改用显式标志：只有 loop 真的滚到底
    才置位；任何显式定位 / 刷新 / 改稿都会清除。 */
 let reachedEnd = false;
+/* ★ 一百零六轮：目标时长秒表。只累计「目标时长模式开启 + 正在播放 + 非语音跟随」的
+   真实墙钟时间，因此读数可与设定的目标分钟直接对照；暂停冻结、续播继续、读完定格。
+   timedWatchSince=0 表示未在走；非 0 是 performance.now() 的起算点。 */
+let timedWatchMs = 0;
+let timedWatchSince = 0;
+let timedWatchLastPaint = 0; // 秒表显示节流：10Hz 刷新足够，避免每帧写 DOM
+function timedWatchNow(){
+  return timedWatchMs + (timedWatchSince ? (performance.now() - timedWatchSince) : 0);
+}
+function fmtTimedWatch(ms){
+  const total = Math.max(0, ms) / 1000;
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = Math.floor(total % 60);
+  const d = Math.floor((ms % 1000) / 100);
+  const mm = String(h ? m : m + h * 60).padStart(2, '0');
+  const ss = String(s).padStart(2, '0');
+  return h ? (h + ':' + mm + ':' + ss) : (mm + ':' + ss + '.' + d);
+}
+function renderTimedWatch(){
+  const el = document.getElementById('timedStopwatchValue');
+  if (el) el.textContent = fmtTimedWatch(timedWatchNow());
+  const wrap = document.getElementById('timedStopwatch');
+  if (wrap) wrap.classList.toggle('running', timedWatchSince > 0);
+}
+function timedWatchStart(){
+  if (!timedWatchSince) timedWatchSince = performance.now(); // 续播保留已累计时长
+  timedWatchLastPaint = 0;
+  renderTimedWatch();
+}
+function timedWatchPause(){
+  if (timedWatchSince){ timedWatchMs += performance.now() - timedWatchSince; timedWatchSince = 0; }
+  renderTimedWatch();
+}
+function timedWatchReset(){ timedWatchMs = 0; timedWatchSince = 0; renderTimedWatch(); }
 /* 用户在「暂停 / 浏览」态主动放置的文本光标（caret）字符偏移。
    ▶ 开始时若该值有效，播放起点以它为准（"以当前光标位置为准"），消费后清空。
    每次进入暂停态都会清空，避免把暂停瞬间残留的旧 caret 误当成用户新意图。 */
@@ -6418,6 +6478,7 @@ function resetReadHighlight(){
   // 内容整体换过 → 旧的"已读完/已计数"状态不再成立（否则新内容一播放就被判读完）
   reachedEnd = false;
   readCounted = false;
+  timedWatchReset(); // 一百零六轮：换稿后秒表归零，不沿用上一篇的用时
 }
 /* 应用高亮强度档：strong=强底色 / subtle=淡下划线。只切 class，不动几何坐标。 */
 function applyReadMarkStrength(){
@@ -6940,7 +7001,13 @@ function updateReadMark(force, allowPaused){
   } catch (e){ hideReadMark(); }
 }
 function setPlaying(on, keepMark){
+  const wasPlaying = playing;
   playing = !!on;
+  /* 一百零六轮：秒表挂在播放状态本身，而不是只挂在 ▶ 按钮入口——遥控播放、
+     键盘空格、自动续播等所有入口都经过这里，挂入口必漏其余入口。
+     起表条件：目标时长模式开启且不是语音跟随（两者互斥）。 */
+  if (playing && !wasPlaying && state.timedPace && state.timedPace.enabled && !voiceFollowing) timedWatchStart();
+  else if (!playing && wasPlaying) timedWatchPause(); // 暂停/读完/停止一律冻结，不清零
   const ap = document.getElementById('app');
   if (ap) ap.classList.toggle('playing', playing);
   if (playing){
@@ -6987,6 +7054,7 @@ function placeCaretAtStartDOM(){
 }
 function resetReadPosition(){
   offset = 0; readCounted = false; reachedEnd = false;
+  timedWatchReset(); // 一百零六轮：刷新=新一轮，秒表清零
   caretSeekOffset = 0; // 刷新按钮：明确从开头（caret 归零处）开始播放
   if (viewport) viewport.scrollTop = 0;
   setPlaying(false);
@@ -7153,6 +7221,15 @@ function loop(ts){
   const dt = (ts - lastTs) / 1000;
   lastTs = ts;
   if (playing){
+    /* 一百零六轮：秒表必须在播放中可见地走字，不能只在起停瞬间跳变。
+       用墙钟而不是 RAF 的 dt 累计，后台标签页被节流时也不会少算真实用时。 */
+    if (timedWatchSince){
+      const watchNow = performance.now();
+      if (!timedWatchLastPaint || watchNow - timedWatchLastPaint >= 100){
+        timedWatchLastPaint = watchNow;
+        renderTimedWatch();
+      }
+    }
     // ★ iOS 真机修复：语音跟随模式下，阅读头位置【只】由 voiceOnResult 的文本匹配驱动，
     //   loop 绝不自动步进。旧版这里用 voiceScrollPx 每帧推进，一旦 iOS interim 累积文本
     //   把语速估成几百倍，几帧就把阅读头推到 endY → 立即弹完成卡（用户实测现象）。
@@ -7481,6 +7558,7 @@ function startPlayingFromIntent(){
     if (reachedEnd){
       // 读完重播：文稿回到顶端，阅读头锚点对齐第一个词
       offset = 0;
+      timedWatchReset(); // 一百零六轮：重播是新一轮计时，不能接着上一轮的读数
       ensureReadTokens();
       anchorReadHeadToToken(0);
       readCounted = false; reachedEnd = false;
@@ -9239,6 +9317,7 @@ function renderTimedUI(){
       ? fmtMinSec(tp.minutes) + ' · ' + Math.round(eqMul * 100) / 100 + '×'
       : fmtMinSec(base) + '（1×）';
   }
+  renderTimedWatch(); // 一百零六轮：切语言/状态重绘时同步秒表读数与运行态
 }
 
 /* ---------- 结果卡（Canvas） ---------- */
@@ -10154,11 +10233,13 @@ function applyTimedPace(){
     toast(t('timedOutOfRange')); return;
   }
   state.timedPace = { enabled: true, minutes: minutes, multiplier: timedPaceMultiplier() };
+  timedWatchReset(); // 一百零六轮：每次重新设定目标时长即开启新一轮计时
   saveState(); renderTimedUI(); renderSpeedUI();
   if (typeof toast === 'function') toast(fmt(t('timedActive'), { n: minutes, x: Math.round(timedPaceMultiplier() * 100) / 100 }));
 }
 function disableTimedPace(){
   state.timedPace = { enabled: false, minutes: 0, multiplier: 1 };
+  timedWatchReset(); // 一百零六轮：关掉模式即停表并归零
   saveState(); renderTimedUI(); renderSpeedUI();
 }
 const btnTimedRead = document.getElementById('btnTimedRead');

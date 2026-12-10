@@ -37,6 +37,8 @@ check('九十六轮新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','r
 check('九十七轮多文档标签新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['docTabAdd','docTabAddPro','docTabClose','docTabLast','docTabSwitch','docTabOpen','docTabPickerTitle','docTabPickerHint'].every(k=>!!I18N[l][k]))`));
 check('一百零二轮五连修新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['unitMinute','unitSecond','docTabInsertAtCaret','docTabInsertAtCaretHint','docTabInserted','saveNameTitle','saveNameHint','saveNameLabel','saveNamePh','saveNameConfirm','saveNameEmpty'].every(k=>!!I18N[l][k] && I18N[l][k].length>0))`));
 check('编辑/播放/语音/兜底/定位新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['editPasteOk','editNoScroll','resetDone','voiceUnavailable','pasteFallbackHint','pasteFallbackPh','pasteFallbackInsert','pasteFallbackCancel','playPaused','playResumed','seekDone','seekPlaying'].every(k=>!!I18N[l][k]))`));
+check('一百零六轮秒表键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>!!I18N[l].timedStopwatch && I18N[l].timedStopwatch.length>0)`));
+check('一百零六轮秒表挂在目标时长按钮后且启停逻辑内建', /id="timedStopwatch"/.test(html) && /id="btnTimedReadHome"[\s\S]{0,900}id="timedStopwatch"/.test(html) && /function timedWatchStart/.test(html) && /function timedWatchPause/.test(html));
 check('SUPPORTED_LANGS 为 zh,en,de,fr,ja,ko,ru', ev(`SUPPORTED_LANGS.join(',')==='zh,en,de,fr,ja,ko,ru'`));
 const langSel = doc.getElementById('langSelect');
 check('语言下拉含 Deutsch 与 Français',
