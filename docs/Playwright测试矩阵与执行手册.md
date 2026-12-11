@@ -2473,3 +2473,37 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 
 **Playwright / iOS 复用点**：A86 直接写 `state.proExpiresAt` 再 `renderProState()`，断言日期可见且退款后清空；A87 用 boot 注入的 `window.__tgLinks` 断言点击真按钮只打开一次 paysupport 深链、免费态不打开。单测 c2 用 stub `sendMessage` 断言受理确认有回且账本零写入；注意 mock DB 的 `getProStatus` 可能抛错，后端要 try/catch 兜住，否则 webhook 500。
 
+### 8.89 付款/退款/Pro 门禁全链路：外部退款要对账，权益缓存要回前台刷新（2026-12-11）
+
+**现象**：用户认为自己已成功收到两次退款，但账户里两笔订阅付款仍显示 `completed`；退款记录看不出对应哪一笔缴款；「我的设定」仍显示 Pro 到 2027-12-10/11；Pro CTA 变灰但语音跟随、目标时长、遥控仍可用；iPhone 关机重启后提词区有正文却没有文档名（只见顶部「默认讲稿」）。
+
+**根因**：
+1. **退款是带外事件**：本地只有 `/admin/refund` → `refundStarPayment` 成功后的落账路径；Telegram/客服侧完成的外部退款没有 webhook 回到 Worker，`payments_stars` 与 `users_pro` 当然还是旧值。
+2. **支付行不自带订单身份**：老表只有 charge_id / stars / created_at，没有 product_id / expires_at；退款表也没有商品、原支付时间、订单短号，用户和运营都无法回答「退的是哪一笔」。
+3. **`/paysupport` 不带订单号**：深链只有固定 `paysupport`，Bot 无法区分两笔订阅；回执还用 `toISOString().slice(0,10)` 显示 UTC 日期，中国大陆本地日期少一天。
+4. **Pro 状态只在初始化/支付确认时拉一次**：`state.isPro` 是 localStorage 缓存，页面不关就一直是 true；所有门禁虽然都走 `isPro()`，但 `isPro()` 只读这个陈旧缓存。
+5. **冷启动标题只在顶栏**：`activeScript()` 与正文一致，但文件名只写 `#currentScriptTitle`；打开 Pro 面板/刘海遮挡时看不到。导入文件到空白默认稿时也没有把默认稿改成文件名。
+
+**修法**：
+- 生产 D1 显式迁移（`schema.sql` + `tools/r111-migration.sql` / `r111-migration-tokens.sql`）：`payments_stars` 加 `product_id/expires_at` 并从 `users_pro` 回填；`refunds` 加 `product_id/payment_created_at/order_short/source`；新增 `refund_requests` 与 `refund_link_tokens`。
+- 每笔支付（积分包与 Pro 订阅）写入时都带商品与到期时间；`recordRefundTxn()` 把订单身份复制进退款审计，按 charge_id 精确 `DELETE users_pro`，并把对应 pending 申请结案。
+- `reconcileExternalRefunds()` 调 `getStarTransactions`，用「`id` 与原支付相同且 `amount<0`」识别退款；`/payments/pro-status` 查状态前先对该用户做一次限页对账，命中即按 charge_id 落账；管理后台新增「同步外部退款」按钮（只认账，绝不再次调用退款 API）。
+- `/start paysupport_<短token>`：服务端签发 10 位 token 映射 charge_id，Bot 反查后写 `refund_requests`，回执显示订单短号、商品、Stars、北京时间到期日；未带 token 时仍可受理但不绑定订单。
+- 前端 `isPro()` 保守化：生产态必须同时有正的、未过期的服务端 `proExpiresAt`；`applyProDowngrade()` 在权威状态转 false 时统一停语音跟随、关目标时长、断遥控、清到期与订单字段；可见性变化 / Telegram `visibilityChanged` / focus / 60 秒周期都会重新拉权威状态，打开 Pro 面板前也拉一次。
+- 提词区上方新增 `#activeDocName`，与顶栏共用 `refreshCurrentScriptTitle()`；整篇导入文件时把空白默认稿改名为文件名并存 `sourceContent`。
+
+**通用判据**：
+1. **第三方退款/撤销是带外事件，不能等 webhook**：只要平台允许在开发者系统之外退款，就必须有「交易流对账」闭环；关联键用平台返回的稳定 id（本例 refund transaction id == 原 charge_id），不要用金额/时间/用户去猜。
+2. **订单要自描述**：支付落库那一刻就写入 product_id / expires_at / 订单短号；事后靠订阅表反推只能救一部分历史数据，且会在多订单覆盖时失真。
+3. **本地权益缓存不是权威**：跨分钟级会话、切后台回前台、进入付费面板前都要重验；网络失败才保留缓存，「缓存 true 但没有权威到期时间」要按非 Pro 处理，宁可短暂保守。
+4. **降级要收口正在运行的功能状态**：只把 UI 变灰不够；正在跑的语音/目标时长/遥控会话必须由状态边沿统一停掉，否则用户看到「已解锁」却能继续用 Pro 功能。
+5. **Telegram `start` 参数 ≤64 字符**：长 charge_id 不能直接塞深链；用服务端签发短 token 反查，且 token 必须绑定 user_id 与有效期。
+6. **时间显示要和用户看到的本地日期同源**：服务端 UTC 毫秒戳用 `toISOString().slice(0,10)` 会跨时区差一天；本线统一按中国大陆本地日期展示。
+7. **申请 ≠ 退款**：`paysupport` 只写申请单和回执；任何自动调用 `refundStarPayment` 的实现都要视为不可逆高危路径，必须人工确认。
+8. **“显示文档名”要落在用户看的区域**：顶栏被面板遮住时等于没显示；把名字与正文放在同一视觉区域，且冷启动只清工作区不清当前稿。
+
+**Playwright / iOS 复用点**：
+- 单测 c3 用 stub `sendMessage` 断言带 charge_id 的申请写 `refund_requests`、回执为北京时间且账本零副作用；c4 断言短 token（10 字符）能反查完整 charge_id；f 用负金额交易模拟外部退款，断言 `pro:false`、支付行 `refunded`、退款审计带 product/orderShort/source；f2 断言 `/admin/reconcile` 门禁与幂等。
+- E2E A88 冷启动后同时断言顶栏与 `#activeDocName`；A89 用 `/payments/pro-status` 桩返回 `pro:false`，断言 `isPro/canVoiceFollow/canRemote/recordingQualityOptions` 全部收口且目标时长模式关闭；A90 断言「有缓存 true 但无权威到期时间」按非 Pro；A91 断言深链只带 10 位短 token。
+- iOS 守卫新增 4 条源码断言：提词区内文档名双写、Pro 到期判据+统一降级、退款深链不带长 charge_id、前台可见性刷新。生产 D1 的 `ALTER TABLE` 不会由 `CREATE TABLE IF NOT EXISTS` 自动补列，迁移脚本与 `schema.sql` 必须同时维护。
+

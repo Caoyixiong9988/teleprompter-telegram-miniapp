@@ -1625,6 +1625,9 @@ test('A8 遥控：建会话 → 轮询应用指令 → 控制端发指令 → �
   await page.evaluate(() => {
     CONFIG.API_BASE = 'https://fake.test';
     state.isPro = true;
+    // 一百一十一轮：生产态门禁要求服务端权威到期时间，旧 mock 缺字段会误判为免费态。
+    state.proExpiresAt = Date.now() + 86400000;
+    state.proChargeId = 'charge_remote_test';
     renderRemoteUI();
   });
 
@@ -4956,4 +4959,108 @@ test('A87 一百一十轮：退款入口是真按钮，点击打开 Bot 的 pays
   expect(r.links.length, '已 Pro 点击打开一次 Bot 聊天').toBe(1);
   expect(r.links[0], '走 openTelegramLink 且带 paysupport 启动参数')
     .toMatch(/^https:\/\/t\.me\/Dfb9988bot\?start=paysupport$/);
+});
+
+test('A88 一百一十一轮：冷启动后提词区正上方也显示最后打开文档名', async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    state.isPro = true;
+    state.scripts = [
+      { id: 'd', title: '默认', titleKind: 'default', content: '默认稿', updatedAt: 1 },
+      { id: 'c', title: '路演稿.txt', titleKind: 'custom', content: '路演正文', updatedAt: 2 },
+    ];
+    state.activeScriptId = 'c'; state.lastOpenedScriptId = 'c';
+    state.openTabs = ['d', 'c']; saveState();
+    sessionStorage.removeItem('sd_session_boot');
+  });
+  await page.reload();
+  const r = await page.evaluate(() => ({
+    top: document.getElementById('currentScriptTitle').textContent,
+    inView: document.getElementById('activeDocName').textContent,
+    content: document.getElementById('scrollText').textContent,
+  }));
+  expect(r.content).toBe('路演正文');
+  expect(r.top).toBe('路演稿.txt');
+  expect(r.inView, '提词区上方也有文件名，不只靠顶栏').toBe('路演稿.txt');
+});
+
+test('A89 一百一十一轮：服务端权威退款态刷新后，所有 Pro 门禁一起关闭', async ({ page }) => {
+  await boot(page);
+  await page.route('https://fake.test/**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ pro: false, expiresAt: 0, chargeId: '', refundToken: '' }),
+  }));
+  const r = await page.evaluate(async () => {
+    CONFIG.API_BASE = 'https://fake.test';
+    state.isPro = true;
+    state.proExpiresAt = Date.now() + 86400000;
+    state.proChargeId = 'charge_old';
+    state.proRefundToken = 'OLDTOKEN1';
+    state.timedPace = { enabled: true, minutes: 4, multiplier: 1 };
+    renderProState();
+    const before = {
+      pro: isPro(), voice: canVoiceFollow(), remote: canRemote(),
+      hiRes: recordingQualityOptions().hiRes,
+    };
+    await checkProStatus();
+    document.getElementById('btnTimedReadHome').click();
+    return {
+      before,
+      after: {
+        pro: isPro(), voice: canVoiceFollow(), remote: canRemote(),
+        hiRes: recordingQualityOptions().hiRes,
+        expiry: state.proExpiresAt, charge: state.proChargeId, token: state.proRefundToken,
+        timedEnabled: state.timedPace.enabled,
+        expiryHidden: document.getElementById('proExpiry').hidden,
+        timedHidden: document.getElementById('timedSheet').classList.contains('hidden'),
+        proSheetOpen: !document.getElementById('proSheet').classList.contains('hidden'),
+      },
+    };
+  });
+  expect(r.before.pro && r.before.voice && r.before.remote && r.before.hiRes).toBe(true);
+  expect(r.after.pro, '权威退款态后 isPro=false').toBe(false);
+  expect(r.after.voice, '语音跟随关闭').toBe(false);
+  expect(r.after.remote, '遥控关闭').toBe(false);
+  expect(r.after.hiRes, '高清导出关闭').toBe(false);
+  expect(r.after.expiry).toBe(0);
+  expect(r.after.charge).toBe('');
+  expect(r.after.token).toBe('');
+  expect(r.after.timedEnabled, '目标时长模式随退款关闭').toBe(false);
+  expect(r.after.expiryHidden, '旧到期日不再显示').toBe(true);
+  expect(r.after.timedHidden, '免费态点目标时长不打开 Pro 面板').toBe(true);
+  expect(r.after.proSheetOpen, '改走升级弹窗').toBe(true);
+});
+
+test('A90 一百一十一轮：生产态缓存 isPro=true 但无权威到期时间时按非 Pro 处理', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    CONFIG.API_BASE = 'https://fake.test';
+    state.isPro = true; state.proExpiresAt = 0;
+    const stale = isPro();
+    state.proExpiresAt = Date.now() + 86400000;
+    const valid = isPro();
+    return { stale, valid };
+  });
+  expect(r.stale, '旧缓存没有到期时间，不能继续解锁 Pro').toBe(false);
+  expect(r.valid, '有权威到期时间才允许 Pro').toBe(true);
+});
+
+test('A91 一百一十一轮：退款按钮带服务端短 token，不把长 charge_id 塞进 start 参数', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const btn = document.getElementById('btnProRefund');
+    state.isPro = true;
+    state.proExpiresAt = Date.now() + 86400000;
+    state.proChargeId = 'charge_' + 'x'.repeat(120);
+    state.proRefundToken = 'ABC234HGJK';
+    btn.click();
+    const withToken = window.__tgLinks.slice();
+    state.proRefundToken = '';
+    btn.click();
+    return { withToken, all: window.__tgLinks.slice() };
+  });
+  expect(r.withToken.length).toBe(1);
+  expect(r.withToken[0]).toMatch(/^https:\/\/t\.me\/Dfb9988bot\?start=paysupport_ABC234HGJK$/);
+  expect(r.withToken[0].length < 120).toBe(true);
+  expect(r.all[1]).toMatch(/^https:\/\/t\.me\/Dfb9988bot\?start=paysupport$/);
 });

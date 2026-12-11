@@ -14,8 +14,11 @@
  *   GET  /payments/verify    ADMIN_SECRET 门禁；运营对账
  *   GET  /admin              ADMIN_SECRET 门禁；Stars 对账 + 退款操作界面（含退款按钮）
  *   GET  /admin/summary      ADMIN_SECRET 门禁；对账 JSON
- *   GET  /admin/refunds      ADMIN_SECRET 门禁；可退款交易列表 JSON
+ *   GET  /admin/refunds      ADMIN_SECRET 门禁；可退款交易列表 JSON（带订单身份）
  *   POST /admin/refund       ADMIN_SECRET 门禁；全额退款并原子撤销 Pro / 扣回积分
+ *   GET  /admin/refund-records ADMIN_SECRET 门禁；退款审计记录（带被退订单身份）
+ *   GET  /admin/refund-requests ADMIN_SECRET 门禁；用户退款申请（带 charge_id）
+ *   POST /admin/reconcile    ADMIN_SECRET 门禁；从 Telegram 交易流同步外部退款（不主动退款）
  *
  * 合规：Stars 只经 Telegram 官方；积分仅平台发放、用户只消耗；无 P2P 转账 / 无赌博。
  * 退款铁律：必须等 Bot API refundStarPayment 返回 ok:true，才写本地撤销；
@@ -46,6 +49,61 @@ export function botApiUrl(env, method){
   const testSegment = (flag === '1' || flag === 'true' || flag === 'test') ? 'test/' : '';
   return `${base}/bot${env.BOT_TOKEN}/${testSegment}${method}`;
 }
+
+/* 一百一十一轮：订单身份与对账工具。
+   Telegram Stars 的退款交易与原支付共用同一个 id（amount 为负），因此 charge_id
+   是唯一可靠的「退款 ↔ 缴款」关联键；chargeId 前 8 + 后 4 位作为人工可念的订单短号。 */
+const REFUND_TOKEN_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function makeRefundToken(){
+  const bytes = new Uint8Array(10);
+  try {
+    if (globalThis.crypto && globalThis.crypto.getRandomValues) globalThis.crypto.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  } catch (e) { for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256); }
+  return Array.from(bytes, (b) => REFUND_TOKEN_ALPHABET[b % REFUND_TOKEN_ALPHABET.length]).join('');
+}
+function orderShortOf(chargeId){
+  const v = String(chargeId || '');
+  if (!v) return '-';
+  return v.length <= 12 ? v : v.slice(0, 8) + '…' + v.slice(-4);
+}
+function productLabel(productId){
+  const p = String(productId || '');
+  if (p === 'pro_month') return 'Pro 月付';
+  if (productId === 'pro_year') return 'Pro 年付';
+  if (p === 'credits_starter') return '积分 Starter';
+  if (p === 'credits_pro') return '积分 Pro';
+  if (p === 'credits_ultra') return '积分 Ultra';
+  return p || '历史订单（未记录商品）';
+}
+function botDate(ms){
+  const n = Number(ms);
+  if (!(n > 0) || !Number.isFinite(n)) return '-';
+  try {
+    return new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai', year: 'numeric', month: 'long', day: 'numeric',
+    }).format(new Date(n));
+  } catch (e) {
+    return new Date(n).toISOString().slice(0, 10);
+  }
+}
+/** 从 getStarTransactions 返回里抽出「已完成的退款交易」；仅凭 id + 负金额识别。 */
+export function extractRefundTransactions(payload){
+  const list = payload && Array.isArray(payload.transactions) ? payload.transactions : [];
+  const out = [];
+  for (const tx of list){
+    if (!tx || tx.pending || tx.failed) continue;
+    const raw = tx.amount;
+    const amount = Number(raw && typeof raw === 'object' ? raw.amount : raw);
+    if (!(amount < 0)) continue;
+    const id = String(tx.id || '');
+    if (!id) continue;
+    out.push({ id, stars: Math.abs(amount), date: Number(tx.date || 0) * 1000 });
+  }
+  return out;
+}
+const RECONCILE_STATE = new Map();
+const RECONCILE_TTL_MS = 60 * 1000;
 
 // ── D1 Store 适配器（实现 payments-core 的 Store 接口 + ledger-core 的 Store 接口）──
 class D1PaymentsStore {
@@ -96,14 +154,14 @@ class D1PaymentsStore {
    * 与支付行 INSERT 一起放进同一个 D1 batch（事务原子）；tg_payment_charge_id 唯一约束
    * 保证重复回调命中 UNIQUE → 整批回滚 → 识别为 duplicate，绝不二次发放。
    */
-  async recordPaymentAndGrantTxn({ userId, chargeId, stars, creditsGranted }) {
+  async recordPaymentAndGrantTxn({ userId, chargeId, stars, creditsGranted, productId, expiresAt }) {
     const now = Date.now();
     try {
       await this.db.batch([
-        // 1) 支付行（UNIQUE 是幂等硬保证）
+        // 1) 支付行（UNIQUE 是幂等硬保证）；一百一十一轮：自带订单身份，退款/对账不再靠猜
         this.db.prepare(
-          'INSERT INTO payments_stars (user_id, tg_payment_charge_id, provider, stars, credits_granted, status, created_at) VALUES (?,?,?,?,?,?,?)'
-        ).bind(userId, chargeId, 'telegram_stars', stars, creditsGranted, 'completed', now),
+          'INSERT INTO payments_stars (user_id, tg_payment_charge_id, provider, stars, credits_granted, status, created_at, product_id, expires_at) VALUES (?,?,?,?,?,?,?,?,?)'
+        ).bind(userId, chargeId, 'telegram_stars', stars, creditsGranted, 'completed', now, productId || null, expiresAt || null),
         // 2) ensureUser（与 grant 一致）
         this.db.prepare('INSERT OR IGNORE INTO users_credits (user_id, balance, created_at, updated_at) VALUES (?,0,?,?)')
           .bind(userId, now, now),
@@ -128,7 +186,7 @@ class D1PaymentsStore {
   async getPaymentHistory(userId, limit = 50) {
     const rows = await this.db
       .prepare(
-        'SELECT id, user_id, tg_payment_charge_id, provider, stars, credits_granted, status, created_at FROM payments_stars WHERE user_id = ? ORDER BY id DESC LIMIT ?'
+        'SELECT id, user_id, tg_payment_charge_id, provider, stars, credits_granted, status, created_at, product_id, expires_at FROM payments_stars WHERE user_id = ? ORDER BY id DESC LIMIT ?'
       )
       .bind(userId, limit)
       .all();
@@ -138,7 +196,7 @@ class D1PaymentsStore {
   async getRecentPayments(limit = 20) {
     const rows = await this.db
       .prepare(
-        'SELECT id, user_id, tg_payment_charge_id, provider, stars, credits_granted, status, created_at FROM payments_stars ORDER BY id DESC LIMIT ?'
+        'SELECT id, user_id, tg_payment_charge_id, provider, stars, credits_granted, status, created_at, product_id, expires_at FROM payments_stars ORDER BY id DESC LIMIT ?'
       )
       .bind(limit)
       .all();
@@ -160,6 +218,7 @@ class D1PaymentsStore {
     const rows = await this.db
       .prepare(
         'SELECT p.user_id, p.product_id, p.charge_id, p.stars, p.expires_at, p.created_at, ' +
+        'pay.product_id AS payment_product_id, pay.expires_at AS payment_expires_at, ' +
         'pay.created_at AS purchased_at, ' +
         'CASE WHEN r.id IS NOT NULL THEN 1 ELSE 0 END AS refunded ' +
         'FROM users_pro p ' +
@@ -174,7 +233,7 @@ class D1PaymentsStore {
 
   /** 最近交易按 user_id / chargeId 过滤（admin 演练用；不新增表）。 */
   async getRecentPaymentsFiltered({ userId, chargeId, limit = 50 } = {}) {
-    let sql = 'SELECT id, user_id, tg_payment_charge_id, provider, stars, credits_granted, status, created_at FROM payments_stars WHERE 1=1';
+    let sql = 'SELECT id, user_id, tg_payment_charge_id, provider, stars, credits_granted, status, created_at, product_id, expires_at FROM payments_stars WHERE 1=1';
     const binds = [];
     if (userId) { sql += ' AND CAST(user_id AS TEXT) = ?'; binds.push(String(userId)); }
     if (chargeId) { sql += ' AND tg_payment_charge_id = ?'; binds.push(String(chargeId)); }
@@ -193,8 +252,8 @@ class D1PaymentsStore {
     try {
       await this.db.batch([
         this.db.prepare(
-          'INSERT INTO payments_stars (user_id, tg_payment_charge_id, provider, stars, credits_granted, status, created_at) VALUES (?,?,?,?,?,?,?)'
-        ).bind(userId, chargeId, 'telegram_stars', stars, 0, 'completed', now),
+          'INSERT INTO payments_stars (user_id, tg_payment_charge_id, provider, stars, credits_granted, status, created_at, product_id, expires_at) VALUES (?,?,?,?,?,?,?,?,?)'
+        ).bind(userId, chargeId, 'telegram_stars', stars, 0, 'completed', now, productId, expiresAt),
         this.db.prepare(
           'INSERT INTO users_pro (user_id, product_id, charge_id, stars, expires_at, created_at) VALUES (?,?,?,?,?,?) ' +
           'ON CONFLICT(user_id) DO UPDATE SET product_id=excluded.product_id, charge_id=excluded.charge_id, stars=excluded.stars, expires_at=excluded.expires_at, created_at=excluded.created_at'
@@ -212,20 +271,22 @@ class D1PaymentsStore {
 
   async getProStatus(userId) {
     const row = await this.db
-      .prepare('SELECT user_id, product_id, expires_at FROM users_pro WHERE user_id = ?')
+      .prepare('SELECT user_id, product_id, charge_id, expires_at, created_at FROM users_pro WHERE user_id = ?')
       .bind(userId)
       .first();
     if (!row) return { pro: false };
     const now = Date.now();
-    if (row.expires_at && row.expires_at <= now) return { pro: false, expired: true };
-    return { pro: true, productId: row.product_id, expiresAt: row.expires_at };
+    if (row.expires_at && row.expires_at <= now) return { pro: false, expired: true, chargeId: row.charge_id || '' };
+    return { pro: true, productId: row.product_id, expiresAt: row.expires_at,
+      chargeId: row.charge_id || '', purchasedAt: row.created_at || 0,
+      orderShort: orderShortOf(row.charge_id) };
   }
 
   // ── 退款相关 ──────────────────────────────────────────────
   async getPaymentByChargeId(chargeId) {
     const row = await this.db
       .prepare(
-        'SELECT id, user_id, tg_payment_charge_id, stars, credits_granted, status, created_at FROM payments_stars WHERE tg_payment_charge_id = ?'
+        'SELECT id, user_id, tg_payment_charge_id, stars, credits_granted, status, created_at, product_id, expires_at FROM payments_stars WHERE tg_payment_charge_id = ?'
       )
       .bind(chargeId)
       .first();
@@ -243,24 +304,33 @@ class D1PaymentsStore {
    * 调用前必须已确认 Bot API refundStarPayment 返回 ok:true —— 平台没退钱，绝不撤权益。
    * Pro 按 charge_id 精确撤销；积分只扣回仍在余额里的部分，不追成负数、不产生用户间转账。
    */
-  async recordRefundTxn({ payment, forced }) {
+  async recordRefundTxn({ payment, forced, source }) {
     const now = Date.now();
     const balance = await this.getBalance(payment.user_id);
     const creditsToRevoke = revokeAmount(balance, payment.credits_granted);
     const proRow = await this.db
-      .prepare('SELECT user_id FROM users_pro WHERE charge_id = ?')
+      .prepare('SELECT user_id, product_id, expires_at FROM users_pro WHERE charge_id = ?')
       .bind(payment.tg_payment_charge_id)
       .first();
     const proRevoked = proRow ? 1 : 0;
+    // 订单身份优先取支付行（新数据必有）；老数据回退到 users_pro；都没有就留空，绝不猜商品。
+    const productId = payment.product_id || (proRow && proRow.product_id) || null;
+    const expiresAt = payment.expires_at || (proRow && proRow.expires_at) || null;
+    const paymentCreatedAt = payment.created_at || now;
+    const orderShort = orderShortOf(payment.tg_payment_charge_id);
 
     const stmts = [
       this.db.prepare("UPDATE payments_stars SET status = 'refunded' WHERE tg_payment_charge_id = ?")
         .bind(payment.tg_payment_charge_id),
       this.db.prepare(
-        'INSERT INTO refunds (user_id, tg_payment_charge_id, stars, credits_revoked, pro_revoked, forced, created_at) VALUES (?,?,?,?,?,?,?)'
-      ).bind(payment.user_id, payment.tg_payment_charge_id, payment.stars, creditsToRevoke, proRevoked, forced ? 1 : 0, now),
+        'INSERT INTO refunds (user_id, tg_payment_charge_id, stars, credits_revoked, pro_revoked, forced, created_at, product_id, payment_created_at, order_short, source) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
+      ).bind(payment.user_id, payment.tg_payment_charge_id, payment.stars, creditsToRevoke,
+        proRevoked, forced ? 1 : 0, now, productId, paymentCreatedAt, orderShort, source || 'admin'),
       // 精确按 charge_id 撤销：用户若随后买了更长订阅覆盖了 users_pro 行，退旧单不会误撤当前有效订阅
       this.db.prepare('DELETE FROM users_pro WHERE charge_id = ?').bind(payment.tg_payment_charge_id),
+      // 申请单随退款关闭；同一笔重复申请也一并结案，避免后台一直显示 pending。
+      this.db.prepare("UPDATE refund_requests SET status = 'done' WHERE charge_id = ? AND status = 'pending'")
+        .bind(payment.tg_payment_charge_id),
     ];
     if (creditsToRevoke > 0) {
       stmts.push(
@@ -278,6 +348,66 @@ class D1PaymentsStore {
       if (/UNIQUE|unique|constraint/i.test(msg)) return { ok: false, duplicate: true };
       throw e;
     }
+  }
+
+  /** 退款申请（申请≠退款，零资金/权益副作用）。 */
+  async recordRefundRequest({ userId, chargeId, productId, source }) {
+    const now = Date.now();
+    await this.db.prepare(
+      'INSERT INTO refund_requests (user_id, charge_id, product_id, source, status, created_at) VALUES (?,?,?,?,?,?)'
+    ).bind(String(userId), String(chargeId), productId || null, source || 'bot', 'pending', now).run();
+    return { ok: true, createdAt: now };
+  }
+
+  /** 为当前 Pro 订单签发 ≤64 字符的退款深链 token；同订单复用，30 天有效。 */
+  async issueRefundToken({ userId, chargeId, productId }) {
+    if (!chargeId) return '';
+    const now = Date.now();
+    const old = await this.db.prepare(
+      'SELECT token FROM refund_link_tokens WHERE user_id = ? AND charge_id = ? AND expires_at > ? ORDER BY created_at DESC LIMIT 1'
+    ).bind(String(userId), String(chargeId), now).first();
+    if (old && old.token) return String(old.token);
+    const token = makeRefundToken();
+    await this.db.prepare(
+      'INSERT INTO refund_link_tokens (token, user_id, charge_id, product_id, created_at, expires_at) VALUES (?,?,?,?,?,?)'
+    ).bind(token, String(userId), String(chargeId), productId || null, now,
+      now + 30 * 24 * 3600 * 1000).run();
+    return token;
+  }
+
+  /** Bot 收到 ?start=paysupport_<token> 后反查订单；必须校验 user_id 与有效期。 */
+  async resolveRefundToken(token, userId) {
+    const row = await this.db.prepare(
+      'SELECT user_id, charge_id, product_id, expires_at FROM refund_link_tokens WHERE token = ?'
+    ).bind(String(token)).first();
+    if (!row || String(row.user_id) !== String(userId)) return null;
+    if (!(row.expires_at > Date.now())) return null;
+    return row;
+  }
+
+  async getRefundRequests(limit = 50) {
+    const rows = await this.db.prepare(
+      'SELECT id, user_id, charge_id, product_id, source, status, created_at FROM refund_requests ORDER BY id DESC LIMIT ?'
+    ).bind(limit).all();
+    return rows.results ?? [];
+  }
+
+  /** 已成功退款的审计记录：每条自带被退订单身份。 */
+  async getRefundHistory(limit = 50) {
+    const rows = await this.db.prepare(
+      'SELECT id, user_id, tg_payment_charge_id, stars, credits_revoked, pro_revoked, forced, created_at, product_id, payment_created_at, order_short, source ' +
+      'FROM refunds ORDER BY id DESC LIMIT ?'
+    ).bind(limit).all();
+    return rows.results ?? [];
+  }
+
+  /** 对账用：仍未被本地标记为退款的 charge_id 清单。 */
+  async getPendingChargeIds(userId = '') {
+    let sql = "SELECT tg_payment_charge_id, product_id FROM payments_stars WHERE status != 'refunded'";
+    const binds = [];
+    if (userId) { sql += ' AND CAST(user_id AS TEXT) = ?'; binds.push(String(userId)); }
+    const rows = await this.db.prepare(sql).bind(...binds).all();
+    return rows.results ?? [];
   }
 }
 
@@ -362,21 +492,57 @@ async function handleWebhook(request, env) {
     return json({ ok: true, duplicate: !!res.duplicate, creditsGranted: res.creditsGranted });
   }
 
-  // 一百一十轮：Pro 面板「申请退款」按钮打开 Bot 的 ?start=paysupport 深链。
-  // 收到这条命令回一条受理确认，让用户知道申请已送达；真正退款仍由管理员在 /admin
-  // 按 charge_id 人工操作——这里绝不自动 refundStarPayment（误退款不可逆）。
+  // 一百一十一轮：退款深链必须携带 charge_id，申请才能精确到某一笔缴款。
+  // 收到命令只写「申请单」+ 回执；绝不自动 refundStarPayment（误退款不可逆）。
   const refundText = msg && typeof msg.text === 'string' ? msg.text.trim() : '';
-  if (msg && /^\/(?:start\s+)?paysupport\b/i.test(refundText)) {
-    let status = { pro: false, expiresAt: 0 };
+  const pm = refundText.match(/^\/(?:start\s+)?paysupport(?:[_\s]+([A-Za-z0-9_\-]{6,256}))?\b/i);
+  if (msg && pm) {
+    let chargeId = String(pm[1] || '').trim();
     const rUid = String((msg.from && msg.from.id) || '');
-    if (rUid && env.DB) {
-      try { status = await new D1PaymentsStore(env.DB).getProStatus(rUid); }
-      catch (e) { status = { pro: false, expiresAt: 0 }; }
+    const store = env.DB ? new D1PaymentsStore(env.DB) : null;
+    // 短 token 是 Telegram start 参数的安全载体；长 id 仍兼容历史消息/人工发送。
+    if (store && chargeId && chargeId.length < 20) {
+      try {
+        const resolved = await store.resolveRefundToken(chargeId, rUid);
+        if (resolved && resolved.charge_id) chargeId = String(resolved.charge_id);
+      } catch (e) { chargeId = ''; }
     }
-    const when = status.expiresAt ? new Date(status.expiresAt).toISOString().slice(0, 10) : '-';
-    const reply = status.pro
-      ? 'Refund request received. Your Pro is valid until ' + when + '. Full Stars refund is available within 14 days of purchase; an admin will process it shortly.\n退款申请已收到：当前 Pro 有效期至 ' + when + '，购买后 14 天内可全额退还 Stars，管理员会尽快处理。'
-      : 'Refund request received, but no active Pro subscription was found for this account.\n退款申请已收到，但当前账号没有有效的 Pro 订阅。';
+    let status = { pro: false, expiresAt: 0 };
+    if (store && rUid) {
+      try { status = await store.getProStatus(rUid); } catch (e) { status = { pro: false, expiresAt: 0 }; }
+    }
+    let payment = null;
+    let recorded = false;
+    if (store && chargeId) {
+      try { payment = await store.getPaymentByChargeId(chargeId); } catch (e) { payment = null; }
+    }
+    const owned = !!(payment && String(payment.user_id) === rUid);
+    if (store && owned) {
+      try {
+        await store.recordRefundRequest({
+          userId: rUid, chargeId,
+          productId: payment.product_id || status.productId || null,
+          source: 'bot',
+        });
+        recorded = true;
+      } catch (e) { recorded = false; }
+    }
+    const when = status.expiresAt ? botDate(status.expiresAt) : '-';
+    const order = payment
+      ? orderShortOf(chargeId) + '｜' + productLabel(payment.product_id) + '｜' + payment.stars + ' Stars'
+      : '';
+    let reply;
+    if (chargeId && !owned) {
+      reply = '退款申请无法匹配该订单，请从 Pro 面板重新点击「申请退款」。\nRefund request could not match that order; please open the Pro panel and tap the refund button again.';
+    } else if (owned && status.pro && String(status.chargeId || '') === chargeId) {
+      reply = '退款申请已收到，已绑定订单 ' + order + '。当前 Pro 有效期至 ' + when + '；购买后 14 天内可全额退还 Stars，管理员会核对这笔订单后处理。\nRefund request received for order ' + order + '. Pro is valid until ' + when + '.';
+    } else if (owned) {
+      reply = '退款申请已收到，已绑定历史订单 ' + order + '。该订单当前不是有效 Pro 订阅，管理员会核对后处理。\nRefund request received for historical order ' + order + '.';
+    } else if (status.pro) {
+      reply = '退款申请已收到，但未带订单号，已按当前 Pro 记录受理（有效期至 ' + when + '）。请从 Pro 面板重新点击按钮以绑定具体订单。\nRefund request received without an order id; please tap the refund button in the Pro panel to bind one.';
+    } else {
+      reply = '退款申请已收到，但当前账号没有找到匹配的订单或有效 Pro 订阅。\nRefund request received, but no matching order or active Pro was found.';
+    }
     try {
       if (env.BOT_TOKEN && msg.chat && msg.chat.id) {
         await fetch(botApiUrl(env, 'sendMessage'), {
@@ -386,7 +552,8 @@ async function handleWebhook(request, env) {
         });
       }
     } catch (e) {}
-    return json({ ok: true, refund_support: true, pro: !!status.pro });
+    return json({ ok: true, refund_support: true, pro: !!status.pro,
+      chargeId: chargeId || '', refundRequestRecorded: recorded, orderShort: owned ? orderShortOf(chargeId) : '' });
   }
 
   // 其它更新（普通消息等）忽略
@@ -515,6 +682,9 @@ async function handleRefundList(request, env) {
       creditsGranted: r.credits_granted,
       status: r.status,
       createdAt: r.created_at,
+      productId: r.product_id || '',
+      expiresAt: r.expires_at || 0,
+      orderShort: orderShortOf(r.tg_payment_charge_id),
       refundable: r.status !== 'refunded' && e.ok,
       expired: e.reason === 'refund_window_expired',
       daysLeft: e.daysLeft ?? 0,
@@ -540,6 +710,8 @@ async function handleAdminProUsers(request, env) {
     expiresAt: r.expires_at,
     active: !(r.expires_at && r.expires_at <= now),
     refunded: !!r.refunded,
+    paymentProductId: r.payment_product_id || r.product_id || '',
+    orderShort: orderShortOf(r.charge_id),
   }));
   return json({ ok: true, items });
 }
@@ -593,7 +765,7 @@ async function handleRefund(request, env) {
   }
 
   // 2) 平台已确认退款，才原子撤销本地 Pro 权益与积分
-  const res = await store.recordRefundTxn({ payment, forced: !!e.forced });
+  const res = await store.recordRefundTxn({ payment, forced: !!e.forced, source: 'admin' });
   if (!res.ok) return json({ error: 'already_refunded' }, 409);
   return json({
     ok: true,
@@ -603,7 +775,113 @@ async function handleRefund(request, env) {
     creditsRevoked: res.creditsRevoked,
     proRevoked: res.proRevoked,
     forced: !!e.forced,
+    productId: payment.product_id || '',
+    orderShort: orderShortOf(chargeId),
   });
+}
+
+/* 一百一十一轮：把 Telegram 侧已经发生的外部退款同步回本地账本。
+   注意这里只「认账」，不调用 refundStarPayment，不会重复退钱。 */
+export async function reconcileExternalRefunds(env, { userId = '', maxPages = 3, force = false } = {}) {
+  const out = { ok: false, scanned: 0, recorded: 0, skipped: 0, reason: '', cached: false };
+  const key = userId || '*';
+  const now = Date.now();
+  const cached = RECONCILE_STATE.get(key);
+  if (!force && cached && now - cached.at < RECONCILE_TTL_MS) {
+    return Object.assign({}, cached.result, { cached: true });
+  }
+  if (!env || !env.DB || !env.BOT_TOKEN || env.BOT_TOKEN === '__BOT_TOKEN_PLACEHOLDER__') {
+    out.reason = 'not_configured';
+    return out;
+  }
+  const store = new D1PaymentsStore(env.DB);
+  let pending;
+  try { pending = await store.getPendingChargeIds(userId); }
+  catch (e) { out.reason = 'db_failed'; return out; }
+  const wanted = new Set(pending.map((r) => String(r.tg_payment_charge_id)));
+  if (!wanted.size) {
+    out.ok = true; out.need = false;
+    RECONCILE_STATE.set(key, { at: now, result: out });
+    return out;
+  }
+  let offset = 0;
+  for (let page = 0; page < maxPages; page++) {
+    let data;
+    try {
+      const url = botApiUrl(env, 'getStarTransactions') +
+        '?offset=' + encodeURIComponent(offset) + '&limit=100';
+      const resp = await fetch(url);
+      data = await resp.json();
+    } catch (e) {
+      out.reason = 'bot_api_failed';
+      break;
+    }
+    if (!data || !data.ok) {
+      out.reason = (data && data.description) || 'bot_api_rejected';
+      break;
+    }
+    const txList = (data.result && Array.isArray(data.result.transactions)) ? data.result.transactions : [];
+    out.scanned += txList.length;
+    for (const tx of extractRefundTransactions(data.result || data)) {
+      if (!wanted.has(tx.id)) { out.skipped++; continue; }
+      let payment;
+      try { payment = await store.getPaymentByChargeId(tx.id); } catch (e) { payment = null; }
+      if (!payment || payment.status === 'refunded') { out.skipped++; continue; }
+      try {
+        let hasRefund = null;
+        try { hasRefund = await store.getRefundByChargeId(tx.id); } catch (e) { hasRefund = null; }
+        if (hasRefund) { out.skipped++; continue; }
+        const rec = await store.recordRefundTxn({
+          payment, forced: false, source: 'telegram_reconcile',
+        });
+        if (rec.ok) out.recorded++; else out.skipped++;
+      } catch (e) { out.skipped++; }
+      wanted.delete(tx.id);
+    }
+    const next = data.result && data.result.next_offset;
+    if (next === undefined || next === null || String(next) === String(offset)) break;
+    offset = next;
+    if (userId && !wanted.size) break;
+  }
+  out.ok = !out.reason;
+  RECONCILE_STATE.set(key, { at: Date.now(), result: out });
+  return out;
+}
+
+async function handleAdminReconcile(request, env) {
+  const auth = await requireAdmin(request, env);
+  if (!auth.ok) return json({ error: 'forbidden' }, 403);
+  const body = await readJson(request);
+  const userId = String(body.userId || '').trim();
+  const result = await reconcileExternalRefunds(env, { userId, maxPages: 20, force: true });
+  return json({ ok: result.ok, result });
+}
+
+async function handleAdminRefundRecords(request, env) {
+  const auth = await requireAdmin(request, env);
+  if (!auth.ok) return json({ error: 'forbidden' }, 403);
+  const rows = await new D1PaymentsStore(env.DB).getRefundHistory(100);
+  const items = (rows || []).map((r) => ({
+    id: r.id, userId: r.user_id, chargeId: r.tg_payment_charge_id,
+    orderShort: r.order_short || orderShortOf(r.tg_payment_charge_id),
+    productId: r.product_id || '', stars: r.stars,
+    creditsRevoked: r.credits_revoked, proRevoked: !!r.pro_revoked,
+    forced: !!r.forced, source: r.source || 'admin',
+    createdAt: r.created_at, paymentCreatedAt: r.payment_created_at || 0,
+  }));
+  return json({ ok: true, items });
+}
+
+async function handleAdminRefundRequests(request, env) {
+  const auth = await requireAdmin(request, env);
+  if (!auth.ok) return json({ error: 'forbidden' }, 403);
+  const rows = await new D1PaymentsStore(env.DB).getRefundRequests(100);
+  const items = (rows || []).map((r) => ({
+    id: r.id, userId: r.user_id, chargeId: r.charge_id,
+    orderShort: orderShortOf(r.charge_id), productId: r.product_id || '',
+    source: r.source, status: r.status, createdAt: r.created_at,
+  }));
+  return json({ ok: true, items });
 }
 
 // 平台对账 + 退款操作页面（HTML 仪表盘，ADMIN_SECRET 门禁）
@@ -635,9 +913,11 @@ async function handleAdminPage(request, env) {
         ? '<span class="warn">超 ' + REFUND_WINDOW_DAYS + ' 天</span> ' : '';
       action = tag + '<button class="rf" data-charge="' + esc(r.tg_payment_charge_id) + '">退款</button>';
     }
-    return '<tr><td>' + esc(r.user_id) + '</td><td>' + esc(r.stars) + '</td><td>' + esc(r.credits_granted) +
-      '</td><td>' + esc(r.status) + '</td><td>' + esc(new Date(r.created_at).toISOString()) +
-      '</td><td>' + (e.daysLeft ?? 0) + '</td><td>' + (refunded ? '否' : (e.ok ? '是' : '需强制')) + '</td><td>' + action + '</td></tr>';
+    return '<tr><td>' + esc(r.user_id) + '</td><td>' + esc(orderShortOf(r.tg_payment_charge_id)) +
+      '<br><span style="color:#888">' + esc(productLabel(r.product_id)) + '</span></td><td>' + esc(r.stars) +
+      '</td><td>' + esc(r.credits_granted) + '</td><td>' + esc(r.status) + '</td><td>' +
+      esc(new Date(r.created_at).toISOString()) + '</td><td>' + (e.daysLeft ?? 0) + '</td><td>' +
+      (refunded ? '否' : (e.ok ? '是' : '需强制')) + '</td><td>' + action + '</td></tr>';
   }).join('');
 
   // 当前 Pro 用户清单：服务端首屏直出，退款成功后由前端再次拉取 /admin/pro-users 即时刷新
@@ -648,8 +928,24 @@ async function handleAdminPage(request, env) {
       esc(new Date(r.purchased_at ?? r.created_at).toISOString()) + '</td><td>' +
       esc(new Date(r.expires_at).toISOString()) + '</td><td>' +
       (active ? '<span class="done">有效</span>' : '<span class="warn">已到期</span>') + '</td><td>' +
-      esc(r.charge_id) + '</td><td>' + (r.refunded ? '<span class="warn">是</span>' : '否') + '</td></tr>';
+      esc(orderShortOf(r.charge_id)) + '</td><td>' + esc(r.charge_id) + '</td><td>' +
+      (r.refunded ? '<span class="warn">是</span>' : '否') + '</td></tr>';
   }).join('');
+
+  // 一百一十一轮：退款记录与申请单都带订单身份，避免「退了哪一笔」靠猜。
+  const refundRows = await store.getRefundHistory(100);
+  const refundHtml = (refundRows || []).map((r) =>
+    '<tr><td>' + esc(r.user_id) + '</td><td>' + esc(r.order_short || orderShortOf(r.tg_payment_charge_id)) +
+    '</td><td>' + esc(productLabel(r.product_id)) + '</td><td>' + esc(r.stars) + '</td><td>' +
+    (r.pro_revoked ? '<span class="done">是</span>' : '否') + '</td><td>' + esc(r.credits_revoked) +
+    '</td><td>' + esc(new Date(r.created_at).toISOString()) + '</td><td>' + esc(r.source || 'admin') + '</td></tr>'
+  ).join('');
+  const requestRows = await store.getRefundRequests(100);
+  const requestHtml = (requestRows || []).map((r) =>
+    '<tr><td>' + esc(r.user_id) + '</td><td>' + esc(orderShortOf(r.charge_id)) + '</td><td>' +
+    esc(productLabel(r.product_id)) + '</td><td>' + esc(r.status) + '</td><td>' +
+    esc(new Date(r.created_at).toISOString()) + '</td><td>' + esc(r.charge_id) + '</td></tr>'
+  ).join('');
 
   const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Stars 对账与退款</title>
@@ -668,7 +964,9 @@ label.force{font-size:.85rem;display:inline-flex;gap:.4rem;align-items:center}
 .filters{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;margin:.8rem 0;font-size:.85rem}
 .filters input{padding:.4rem .6rem;border:1px solid #ccc;border-radius:6px;font-size:.85rem}
 .filters button{background:#2c6ecb;color:#fff;border:0;border-radius:6px;padding:.4rem .9rem;cursor:pointer;font-size:.85rem}
-h3{margin-top:1.6rem}#proTable td,#proTable th{font-size:.82rem}</style></head>
+h3{margin-top:1.6rem}#proTable td,#proTable th{font-size:.82rem}
+button.sync{background:#2c6ecb;color:#fff;border:0;border-radius:6px;padding:.35rem .8rem;cursor:pointer;font-size:.85rem}
+</style></head>
 <body><h1>Telegram Stars 对账与退款</h1>
 <div class="kpi">
 <div><b>${total}</b><span>总笔数</span></div>
@@ -679,23 +977,30 @@ h3{margin-top:1.6rem}#proTable td,#proTable th{font-size:.82rem}</style></head>
 <div class="note">
 <b class="hl">退款规则：购买后 ${REFUND_WINDOW_DAYS} 天内无条件全额退款。</b>每笔交易都在「剩余天数」列显示窗口剩余，并显示是否可直接退；超出窗口需勾选下方「强制」并留痕。<br>
 点击退款后先调用 Telegram <code>refundStarPayment</code>；<b>只有平台确认退款成功</b>，才会撤销该笔授予的 Pro 权益、扣回仍未使用的积分，并写入退款审计。<b>平台没退钱绝不撤权益。</b><br>
-客户通过 <code>/paysupport</code> 申请后，请在此页面按支付号操作；管理密钥仅本次会话有效，地址栏已自动清除，刷新请重新带 <code>?adminSecret=...</code> 打开。
+客户通过 Pro 面板「申请退款」按钮带订单号申请后，请在此页面按订单短号/支付号操作；<b>Telegram 侧外部退款可用「同步外部退款」按钮对账入账</b>（只认账，不会重复退款）。管理密钥仅本次会话有效，地址栏已自动清除，刷新请重新带 <code>?adminSecret=...</code> 打开。
 </div>
 <div id="msg"></div>
 <label class="force"><input type="checkbox" id="forceChk"> 强制退款（超过 ${REFUND_WINDOW_DAYS} 天，留痕）</label>
+<button class="sync" id="btnReconcile">同步外部退款</button>
 <h3>当前 Pro 用户</h3>
-<table id="proTable"><thead><tr><th>用户 ID</th><th>套餐</th><th>购买时间(UTC)</th><th>到期(UTC)</th><th>有效状态</th><th>chargeId</th><th>已退款</th></tr></thead>
-<tbody id="proBody">${proHtml || '<tr><td colspan="7">暂无 Pro 用户</td></tr>'}</tbody></table>
-<p style="color:#888;font-size:.8rem">数据来源：users_pro + payments_stars + refunds，无新增表、无定时任务。退款成功后本表由前端即时刷新；有效状态与 /payments/pro-status 同源（以 expires_at 为准）。</p>
+<table id="proTable"><thead><tr><th>用户 ID</th><th>套餐</th><th>购买时间(UTC)</th><th>到期(UTC)</th><th>有效状态</th><th>订单短号</th><th>chargeId</th><th>已退款</th></tr></thead>
+<tbody id="proBody">${proHtml || '<tr><td colspan="8">暂无 Pro 用户</td></tr>'}</tbody></table>
+<p style="color:#888;font-size:.8rem">数据来源：users_pro + payments_stars + refunds + refund_requests。退款成功后本表由前端即时刷新；有效状态与 /payments/pro-status 同源（以 expires_at 为准）。</p>
 <h3>最近 20 笔</h3>
 <div class="filters">
 <label>按 user_id 过滤：<input id="filterUser" placeholder="数字用户 ID"></label>
 <label>按 chargeId 过滤：<input id="filterCharge" placeholder="支付号" style="width:220px"></label>
 <button id="btnFilter">查询</button><button id="btnFilterClear">清除</button>
 </div>
-<table id="txTable"><thead><tr><th>用户 ID</th><th>Stars</th><th>积分</th><th>状态</th><th>时间(UTC)</th><th>剩余天数</th><th>可退</th><th>操作</th></tr></thead>
-<tbody id="txBody">${rows || '<tr><td colspan="8">暂无记录</td></tr>'}</tbody></table>
+<table id="txTable"><thead><tr><th>用户 ID</th><th>订单短号/商品</th><th>Stars</th><th>积分</th><th>状态</th><th>时间(UTC)</th><th>剩余天数</th><th>可退</th><th>操作</th></tr></thead>
+<tbody id="txBody">${rows || '<tr><td colspan="9">暂无记录</td></tr>'}</tbody></table>
 <p style="color:#888;font-size:.8rem">内部积分 ≠ Stars ≠ 法币；不可提现、不可转账、不可交易。退款后用户端 Pro 状态由 /payments/pro-status 自动降为 false。</p>
+<h3>退款记录（每次成功退款对应哪一笔缴款）</h3>
+<table id="refundTable"><thead><tr><th>用户 ID</th><th>订单短号</th><th>商品</th><th>Stars</th><th>Pro 撤销</th><th>积分扣回</th><th>退款时间(UTC)</th><th>来源</th></tr></thead>
+<tbody id="refundBody">${refundHtml || '<tr><td colspan="8">暂无退款记录</td></tr>'}</tbody></table>
+<h3>退款申请（带订单号）</h3>
+<table id="reqTable"><thead><tr><th>用户 ID</th><th>订单短号</th><th>商品</th><th>状态</th><th>申请时间(UTC)</th><th>chargeId</th></tr></thead>
+<tbody id="reqBody">${requestHtml || '<tr><td colspan="6">暂无退款申请</td></tr>'}</tbody></table>
 <script>
 var ADMIN = ${adminLiteral};
 var WINDOW_DAYS = ${REFUND_WINDOW_DAYS};
@@ -718,12 +1023,55 @@ async function refreshProUsers() {
       return '<tr><td>' + escHtml(u.userId) + '</td><td>' + escHtml(u.productId) + '</td><td>' +
         escHtml(new Date(u.purchasedAt).toISOString()) + '</td><td>' + escHtml(new Date(u.expiresAt).toISOString()) +
         '</td><td>' + (u.active ? '<span class="done">有效</span>' : '<span class="warn">已到期</span>') +
-        '</td><td>' + escHtml(u.chargeId) + '</td><td>' + (u.refunded ? '<span class="warn">是</span>' : '否') + '</td></tr>';
-    }).join('') : '<tr><td colspan="7">暂无 Pro 用户</td></tr>';
+        '</td><td>' + escHtml(u.orderShort) + '</td><td>' + escHtml(u.chargeId) +
+        '</td><td>' + (u.refunded ? '<span class="warn">是</span>' : '否') + '</td></tr>';
+    }).join('') : '<tr><td colspan="8">暂无 Pro 用户</td></tr>';
     var kpi = document.querySelectorAll('.kpi b');
     if (kpi.length >= 4) kpi[3].textContent = (d.items || []).length;
   } catch (e) { /* 刷新失败不阻断退款结果展示 */ }
 }
+
+// 一百一十一轮：退款申请 / 退款审计即时刷新，保证订单短号与商品始终可见
+async function refreshRefundViews() {
+  try {
+    var [rr, rq] = await Promise.all([
+      fetch('/admin/refund-records?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' }).then(function (r) { return r.json(); }),
+      fetch('/admin/refund-requests?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' }).then(function (r) { return r.json(); }),
+    ]);
+    var rb = document.getElementById('refundBody');
+    if (rb && rr && rr.ok) rb.innerHTML = (rr.items || []).length ? rr.items.map(function (x) {
+      return '<tr><td>' + escHtml(x.userId) + '</td><td>' + escHtml(x.orderShort) + '</td><td>' +
+        escHtml(x.productId || '历史订单') + '</td><td>' + escHtml(x.stars) + '</td><td>' +
+        (x.proRevoked ? '是' : '否') + '</td><td>' + escHtml(x.creditsRevoked) + '</td><td>' +
+        escHtml(new Date(x.createdAt).toISOString()) + '</td><td>' + escHtml(x.source) + '</td></tr>';
+    }).join('') : '<tr><td colspan="8">暂无退款记录</td></tr>';
+    var qb = document.getElementById('reqBody');
+    if (qb && rq && rq.ok) qb.innerHTML = (rq.items || []).length ? rq.items.map(function (x) {
+      return '<tr><td>' + escHtml(x.userId) + '</td><td>' + escHtml(x.orderShort) + '</td><td>' +
+        escHtml(x.productId || '历史订单') + '</td><td>' + escHtml(x.status) + '</td><td>' +
+        escHtml(new Date(x.createdAt).toISOString()) + '</td><td>' + escHtml(x.chargeId) + '</td></tr>';
+    }).join('') : '<tr><td colspan="6">暂无退款申请</td></tr>';
+  } catch (e) { /* 刷新失败不阻断主流程 */ }
+}
+
+document.getElementById('btnReconcile').addEventListener('click', async function () {
+  if (!confirm('从 Telegram 交易流同步外部退款？\\n只认账，不会再次向用户退款；命中后按 chargeId 精确撤销 Pro 与积分。')) return;
+  var btn = this;
+  btn.disabled = true;
+  msg.style.color = '#888'; msg.textContent = '正在同步 Telegram 交易流…';
+  try {
+    var r = await fetch('/admin/reconcile', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-secret': ADMIN },
+      body: JSON.stringify({})
+    });
+    var d = await r.json();
+    if (!r.ok || !d.ok) throw new Error((d && d.error) || r.status);
+    msg.style.color = '#1f9d55';
+    msg.textContent = '对账完成：扫描 ' + (d.result.scanned || 0) + ' 笔，新入账退款 ' + (d.result.recorded || 0) + ' 笔';
+    await Promise.all([refreshProUsers(), refreshRefundViews()]);
+  } catch (e) { msg.style.color = '#c0392b'; msg.textContent = '对账失败：' + (e && e.message ? e.message : e); }
+  btn.disabled = false;
+});
 
 // 最近交易按 user_id / chargeId 过滤：复用 /admin/refunds 的过滤参数，渲染口径与首屏一致
 document.getElementById('btnFilter').addEventListener('click', async function () {
@@ -741,11 +1089,12 @@ document.getElementById('btnFilter').addEventListener('click', async function ()
       var action = x.status === 'refunded' ? '<span class="done">已退款</span>'
         : (x.refundable ? '<button class="rf" data-charge="' + escHtml(x.chargeId) + '">退款</button>'
           : ((x.expired ? '<span class="warn">超 ' + WINDOW_DAYS + ' 天</span> ' : '') + '<span class="warn">需强制</span>'));
-      return '<tr><td>' + escHtml(x.userId) + '</td><td>' + escHtml(x.stars) + '</td><td>' +
-        escHtml(x.creditsGranted) + '</td><td>' + escHtml(x.status) + '</td><td>' +
+      return '<tr><td>' + escHtml(x.userId) + '</td><td>' + escHtml(x.orderShort) +
+        '<br><span style="color:#888">' + escHtml(x.productId || '历史订单') + '</span></td><td>' +
+        escHtml(x.stars) + '</td><td>' + escHtml(x.creditsGranted) + '</td><td>' + escHtml(x.status) + '</td><td>' +
         escHtml(new Date(x.createdAt).toISOString()) + '</td><td>' + x.daysLeft + '</td><td>' +
         (x.status === 'refunded' ? '否' : (x.refundable ? '是' : '需强制')) + '</td><td>' + action + '</td></tr>';
-    }).join('') : '<tr><td colspan="8">没有匹配的交易</td></tr>';
+    }).join('') : '<tr><td colspan="9">没有匹配的交易</td></tr>';
     msg.style.color = '#1f9d55';
     msg.textContent = '已筛选 ' + (d.items || []).length + ' 笔（窗口 ' + d.windowDays + ' 天）';
   } catch (e) { msg.style.color = '#c0392b'; msg.textContent = '查询失败：' + (e && e.message ? e.message : e); }
@@ -761,7 +1110,8 @@ document.addEventListener('click', async function (ev) {
   if (!btn) return;
   var chargeId = btn.getAttribute('data-charge');
   var force = document.getElementById('forceChk').checked;
-  if (!confirm('确认全额退还这笔 Stars 支付？\\n支付号：' + chargeId +
+  if (!confirm('确认全额退还这笔 Stars 支付？\\n支付号：' + chargeId + '\\n订单短号：' +
+    chargeId.slice(0, 8) + '…' + chargeId.slice(-4) +
     '\\n退款成功后将立即撤销该笔授予的 Pro 权益（用户端 /payments/pro-status 降为 false），' +
     '并扣回该笔发放的未使用积分（已消耗部分不追成负数）。此操作不可撤销。' +
     (force ? '\\n【强制】已超过 ' + WINDOW_DAYS + ' 天窗口，将写入审计留痕。' : ''))) return;
@@ -784,7 +1134,7 @@ document.addEventListener('click', async function (ev) {
     msg.textContent = '退款成功：' + d.stars + ' Stars｜撤销 Pro：' + (d.proRevoked ? '是' : '否') +
       '｜扣回积分：' + d.creditsRevoked + (d.forced ? '｜强制留痕' : '');
     btn.outerHTML = '<span class="done">已退款</span>';
-    refreshProUsers(); // 即时刷新 Pro 用户清单
+    await Promise.all([refreshProUsers(), refreshRefundViews()]); // 即时刷新用户清单 + 退款审计
   } catch (err) {
     msg.style.color = '#c0392b';
     msg.textContent = '网络错误：' + (err && err.message ? err.message : err);
@@ -834,7 +1184,22 @@ async function handle(request, env) {
     const a = await authUser(initData, env);
     if (!a.ok) return json({ error: a.error }, a.status);
     const store = new D1PaymentsStore(env.DB);
-    return json(await store.getProStatus(a.userId));
+    // 一百一十一轮：外部/后台退款不会走我们的 webhook；每次查权威状态时先按 Telegram
+    // 交易流对账，命中退款立即按 charge_id 精确撤权益，再返回状态。
+    let reconciled = 0;
+    try {
+      const rec = await reconcileExternalRefunds(env, { userId: a.userId, maxPages: 3 });
+      reconciled = rec.recorded || 0;
+    } catch (e) {}
+    const status = await store.getProStatus(a.userId);
+    if (status.pro && status.chargeId) {
+      try {
+        status.refundToken = await store.issueRefundToken({
+          userId: a.userId, chargeId: status.chargeId, productId: status.productId,
+        });
+      } catch (e) { status.refundToken = ''; }
+    }
+    return json(Object.assign({}, status, { reconciled }));
   }
 
   if (path === '/payments/verify') {
@@ -862,6 +1227,18 @@ async function handle(request, env) {
   if (path === '/admin/refund') {
     if (request.method !== 'POST') return json({ error: 'method_not_post' }, 405);
     return handleRefund(request, env);
+  }
+  if (path === '/admin/reconcile') {
+    if (request.method !== 'POST') return json({ error: 'method_not_post' }, 405);
+    return handleAdminReconcile(request, env);
+  }
+  if (path === '/admin/refund-records') {
+    if (request.method !== 'GET') return json({ error: 'method_not_get' }, 405);
+    return handleAdminRefundRecords(request, env);
+  }
+  if (path === '/admin/refund-requests') {
+    if (request.method !== 'GET') return json({ error: 'method_not_get' }, 405);
+    return handleAdminRefundRequests(request, env);
   }
 
   return json({ error: 'not_found' }, 404);

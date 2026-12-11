@@ -12,7 +12,7 @@
  *   本模块刻意不提供任何"转账 / 提现 / 押注"能力。
  *
  * ── Store 接口（由 adapter 实现）─────────────────────────────
- *   recordPaymentAndGrantTxn({userId, chargeId, stars, creditsGranted})
+ *   recordPaymentAndGrantTxn({userId, chargeId, stars, creditsGranted, productId, expiresAt})
  *        -> Promise<{inserted:boolean, duplicate?:boolean}>
  *           MUST be atomic: 支付行 + 积分发放（写 users_credits / credits_ledger）
  *           在同一事务内完成；tg_payment_charge_id 重复时返回 {duplicate:true} 且不二次发放。
@@ -82,7 +82,13 @@ export async function processSuccessfulPayment(store, { userId, chargeId, stars,
     return { ok: false, reason: 'unknown_product', creditsGranted: 0 };
   }
   const creditsGranted = product.credits;
-  const res = await store.recordPaymentAndGrantTxn({ userId, chargeId, stars, creditsGranted });
+  // 一百一十一轮：每笔支付都写入订单身份（商品 + 订阅到期），退款/对账时才能精确对应。
+  const expiresAt = product.kind === 'pro'
+    ? Date.now() + (productId === 'pro_year' ? 365 : 30) * 24 * 3600 * 1000
+    : null;
+  const res = await store.recordPaymentAndGrantTxn({
+    userId, chargeId, stars, creditsGranted, productId, expiresAt,
+  });
   return { ok: true, duplicate: !!res.duplicate, creditsGranted };
 }
 

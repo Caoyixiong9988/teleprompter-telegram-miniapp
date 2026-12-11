@@ -57,7 +57,11 @@ function mockFetch() {
       return { ok: true, json: async () => ({ invoiceLink: 'https://t.me/invoice/TEST_LINK', productId: 'pro_month', stars: 1 }) };
     }
     if (String(url).includes('/payments/pro-status')) {
-      return { ok: true, json: async () => ({ pro: proStatusValue }) };
+      // 一百一十一轮：服务端真实契约包含权威到期时间与 chargeId；旧 mock 只有 pro:true
+      // 会被新的保守门禁判为旧缓存，测试必须跟随真实协议。
+      return { ok: true, json: async () => (proStatusValue
+        ? { pro: true, expiresAt: Date.now() + 86400000, chargeId: 'test_charge', refundToken: 'TESTTOKEN1' }
+        : { pro: false }) };
     }
     return { ok: false, json: async () => ({}) };
   };
@@ -83,6 +87,9 @@ function reset() {
     PAY_CONFIRM.delays = [0, 0, 0, 0];
     payInFlight = false;
     state.isPro = false;
+    state.proExpiresAt = 0;
+    state.proChargeId = '';
+    state.proRefundToken = '';
     setProPlan('month');
   `);
   btn.disabled = false;
@@ -283,7 +290,7 @@ test('14) 防重复点击：收银台未回调时只下一单', async () => {
 test('14b) 生产语义守卫：已 Pro 的 CTA 禁用且不进入收银台（临时复购开关已移除）', async () => {
   reset();
   assert.equal(ev('typeof CONFIG.TEMP_ALLOW_PRO_REBUY'), 'undefined', '临时复购开关已从产品代码移除');
-  ev('state.isPro = true; renderProState();');
+  ev('state.isPro = true; state.proExpiresAt = Date.now() + 86400000; state.proChargeId = "charge_test"; renderProState();');
   assert.equal(btn.disabled, true, '已 Pro：CTA 禁用');
   assert.equal(btn.textContent, ev('t("proStatusOn")'), '已 Pro：显示已解锁');
   let opened = null;

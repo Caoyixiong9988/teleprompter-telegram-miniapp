@@ -42,7 +42,11 @@ CREATE TABLE IF NOT EXISTS payments_stars (
   stars                INTEGER NOT NULL,            -- 用户支付的 Telegram Stars 数量
   credits_granted      INTEGER NOT NULL,            -- 平台据此发放的内部积分
   status               TEXT    NOT NULL DEFAULT 'completed',
-  created_at           INTEGER NOT NULL
+  created_at           INTEGER NOT NULL,
+  -- 一百一十一轮：订单身份。每笔支付必须自带商品与授权到期时间，
+  -- 否则用户在有多笔订阅时无法判断「退款申请/退款记录对应哪一笔缴款」。
+  product_id           TEXT,                        -- pro_month | pro_year | credits_*
+  expires_at           INTEGER                      -- 该笔订阅的到期时间戳(ms)；非订阅为 NULL
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_payments_charge ON payments_stars(tg_payment_charge_id);
@@ -85,11 +89,43 @@ CREATE TABLE IF NOT EXISTS refunds (
   credits_revoked      INTEGER NOT NULL DEFAULT 0,
   pro_revoked          INTEGER NOT NULL DEFAULT 0,
   forced               INTEGER NOT NULL DEFAULT 0,
-  created_at           INTEGER NOT NULL
+  created_at           INTEGER NOT NULL,
+  -- 一百一十一轮：退款记录自带被退订单的完整身份（即使原支付行状态变化也能对账）
+  product_id           TEXT,
+  payment_created_at   INTEGER,
+  order_short          TEXT,
+  source               TEXT    NOT NULL DEFAULT 'admin'   -- admin | paysupport_request
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS uniq_refunds_charge ON refunds(tg_payment_charge_id);
 CREATE INDEX IF NOT EXISTS idx_refunds_user ON refunds(user_id, id DESC);
+
+-- 一百一十一轮：退款申请记录。用户点「申请退款」后由 Bot webhook 写入，
+-- 每条申请都带 charge_id（精确到某一笔缴款），管理员可据此在处理时选中正确订单。
+-- 注意：申请≠退款，本表不产生任何资金/权益副作用。
+CREATE TABLE IF NOT EXISTS refund_requests (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    TEXT    NOT NULL,
+  charge_id  TEXT    NOT NULL,
+  product_id TEXT,
+  source     TEXT    NOT NULL DEFAULT 'bot',
+  status     TEXT    NOT NULL DEFAULT 'pending',  -- pending | done | rejected
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_refund_requests_user ON refund_requests(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_refund_requests_charge ON refund_requests(charge_id);
+
+-- 一百一十一轮：Telegram start 参数上限 64 字符，charge_id 远超该长度。
+-- 服务端签发短 token（10 位）映射到具体订单，Bot 收到深链后反查 charge_id。
+CREATE TABLE IF NOT EXISTS refund_link_tokens (
+  token      TEXT    PRIMARY KEY,
+  user_id    TEXT    NOT NULL,
+  charge_id  TEXT    NOT NULL,
+  product_id TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_refund_link_tokens_user ON refund_link_tokens(user_id, charge_id);
 
 -- ---------------------------------------------------------------------------
 -- 2026-11-10：P4 悬赏改稿已下线（依据《产品宪法 · 所有 APP 共同底线》）。

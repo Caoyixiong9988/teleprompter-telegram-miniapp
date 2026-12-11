@@ -44,6 +44,10 @@ check('一百零七轮目标时长分秒双输入 + 空值归零解析', /id="ti
 check('一百零七轮最后打开稿持久化，冷启动不强制回默认稿', /lastOpenedScriptId/.test(html) && /x\.id === state\.lastOpenedScriptId/.test(html));
 check('一百一十轮到期日期与退款入口键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['proExpiry','proRefundCta','proRefundGuide','proRefundNone'].every(k=>!!I18N[l][k] && I18N[l][k].length>0))`));
 check('一百一十轮退款真按钮与到期日期入 UI', /id="btnProRefund"[^>]*data-i18n="proRefundCta"/.test(html) && /id="proExpiry"/.test(html) && /function openProRefundSupport/.test(html) && /function formatProExpiryDate/.test(html));
+check('一百一十一轮提词区内文档名与顶栏双写', /id="activeDocName"/.test(html) && /getElementById\('activeDocName'\)/.test(html) && /function refreshCurrentScriptTitle/.test(html));
+check('一百一十一轮 Pro 门禁含服务端到期时间判据与统一降级', /function isPro\(\)[\s\S]{0,420}state\.proExpiresAt/.test(html) && /function applyProDowngrade/.test(html) && /stopVoiceFollow\(\)/.test(html) && /disableTimedPace\(\)/.test(html) && /stopRemoteSession\(\)/.test(html));
+check('一百一十一轮退款深链只带短 token，绝不塞长 charge_id', /proRefundToken/.test(html) && /paysupport_\x27 \+ encodeURIComponent/.test(html) && !/paysupport_\x27 \+ encodeURIComponent\(state\.proChargeId/.test(html));
+check('一百一十一轮 Pro 状态回前台/可见性/周期刷新', /visibilitychange/.test(html) && /visibilityChanged/.test(html) && /setInterval\(refreshProOnShow, 60000\)/.test(html));
 check('SUPPORTED_LANGS 为 zh,en,de,fr,ja,ko,ru', ev(`SUPPORTED_LANGS.join(',')==='zh,en,de,fr,ja,ko,ru'`));
 const langSel = doc.getElementById('langSelect');
 check('语言下拉含 Deutsch 与 Français',

@@ -44,12 +44,16 @@ function makeMockDB() {
   const users = new Map();    // userId -> {balance,created_at,updated_at}
   const ledger = [];          // {id,user_id,delta,reason,ref_type,ref_id,created_at}
   const payments = new Map(); // chargeId -> row
-  let lid = 1, pid = 1;
+  const usersPro = new Map(); // userId -> pro row（一百一十一轮对账测试用）
+  const refunds = [];
+  const refundRequests = [];
+  const refundLinkTokens = new Map();
+  let lid = 1, pid = 1, rid = 1;
 
   function exec(sql, p) {
     const r = {};
     if (sql.includes('INSERT INTO payments_stars')) {
-      const [userId, chargeId, , stars, credits, , created_at] = p;
+      const [userId, chargeId, , stars, credits, , created_at, productId, expiresAt] = p;
       // 唯一约束：重复 charge_id 抛错（模拟 D1 UNIQUE 失败 → 整批回滚）
       if (payments.has(chargeId)) {
         throw new Error('UNIQUE constraint failed: payments_stars.tg_payment_charge_id');
@@ -57,8 +61,84 @@ function makeMockDB() {
       payments.set(chargeId, {
         id: pid++, user_id: userId, tg_payment_charge_id: chargeId,
         provider: 'telegram_stars', stars, credits_granted: credits, status: 'completed', created_at,
+        product_id: productId || null, expires_at: expiresAt || null,
       });
       r.changes = 1;
+    } else if (sql.includes('INSERT INTO users_pro')) {
+      const [userId, productId, chargeId, stars, expiresAt, createdAt] = p;
+      usersPro.set(String(userId), {
+        user_id: String(userId), product_id: productId, charge_id: chargeId,
+        stars, expires_at: expiresAt, created_at: createdAt,
+      });
+      r.changes = 1;
+    } else if (sql.includes('FROM users_pro p')) {
+      r.results = [...usersPro.values()].map(function (u) {
+        const pay = payments.get(u.charge_id);
+        return Object.assign({}, u, {
+          purchased_at: pay ? pay.created_at : u.created_at,
+          payment_product_id: pay ? pay.product_id : null,
+          refunded: refunds.some((x) => x.tg_payment_charge_id === u.charge_id),
+        });
+      }).slice(0, p[0] || 100);
+    } else if (sql.includes('DELETE FROM users_pro')) {
+      for (const [uid, row] of usersPro) {
+        if (row.charge_id === p[0]) { usersPro.delete(uid); r.changes = 1; break; }
+      }
+    } else if (sql.includes('FROM users_pro WHERE charge_id')) {
+      r.row = [...usersPro.values()].find((x) => x.charge_id === String(p[0])) || null;
+    } else if (sql.includes('FROM users_pro')) {
+      const row = usersPro.get(String(p[0]));
+      r.row = row || null;
+    } else if (sql.includes('INSERT INTO refund_requests')) {
+      const [userId, chargeId, productId, source, status, createdAt] = p;
+      refundRequests.push({
+        id: refundRequests.length + 1, user_id: String(userId), charge_id: String(chargeId),
+        product_id: productId || null, source: source || 'bot', status: status || 'pending', created_at: createdAt,
+      });
+      r.changes = 1;
+    } else if (sql.includes('INSERT INTO refund_link_tokens')) {
+      const [token, userId, chargeId, productId, createdAt, expiresAt] = p;
+      refundLinkTokens.set(String(token), {
+        token: String(token), user_id: String(userId), charge_id: String(chargeId),
+        product_id: productId || null, created_at: createdAt, expires_at: expiresAt,
+      });
+      r.changes = 1;
+    } else if (sql.includes('SELECT token FROM refund_link_tokens')) {
+      const [userId, chargeId, now] = p;
+      const row = [...refundLinkTokens.values()].find(function (x) {
+        return x.user_id === String(userId) && x.charge_id === String(chargeId) && x.expires_at > now;
+      });
+      r.row = row || null;
+    } else if (sql.includes('FROM refund_link_tokens')) {
+      r.row = refundLinkTokens.get(String(p[0])) || null;
+    } else if (sql.includes('UPDATE refund_requests')) {
+      for (const row of refundRequests) {
+        if (row.charge_id === p[0] && row.status === 'pending') { row.status = 'done'; r.changes = 1; }
+      }
+    } else if (sql.includes('FROM refund_requests')) {
+      r.results = refundRequests.slice().reverse().slice(0, p[0] || 50);
+    } else if (sql.includes('INSERT INTO refunds')) {
+      const [userId, chargeId, stars, creditsRevoked, proRevoked, forced, createdAt,
+        productId, paymentCreatedAt, orderShort, source] = p;
+      if (refunds.some((x) => x.tg_payment_charge_id === chargeId)) {
+        throw new Error('UNIQUE constraint failed: refunds.tg_payment_charge_id');
+      }
+      refunds.push({
+        id: rid++, user_id: String(userId), tg_payment_charge_id: String(chargeId), stars,
+        credits_revoked: creditsRevoked, pro_revoked: proRevoked, forced, created_at: createdAt,
+        product_id: productId || null, payment_created_at: paymentCreatedAt || null,
+        order_short: orderShort || '', source: source || 'admin',
+      });
+      r.changes = 1;
+    } else if (sql.includes('FROM refunds')) {
+      const cid = p && typeof p[0] === 'string' && !Number.isInteger(p[0]) ? p[0] : '';
+      r.results = cid
+        ? refunds.filter((x) => x.tg_payment_charge_id === cid)
+        : refunds.slice().reverse().slice(0, (p && p[0]) || 50);
+      if (cid) r.row = r.results[0] || null;
+    } else if (sql.includes("UPDATE payments_stars SET status = 'refunded'")) {
+      const row = payments.get(p[0]);
+      if (row) { row.status = 'refunded'; r.changes = 1; }
     } else if (sql.includes('INSERT OR IGNORE INTO users_credits')) {
       const [userId, , ca, ua] = p;
       if (!users.has(userId)) users.set(userId, { balance: 0, created_at: ca, updated_at: ua });
@@ -84,6 +164,13 @@ function makeMockDB() {
     } else if (sql.includes('FROM payments_stars WHERE user_id')) {
       const [userId, limit] = p;
       r.results = [...payments.values()].filter((x) => x.user_id === userId).sort((a, b) => b.id - a.id).slice(0, limit);
+    } else if (sql.includes('SELECT tg_payment_charge_id, product_id FROM payments_stars')) {
+      const uid = p[0] ? String(p[0]) : '';
+      r.results = [...payments.values()]
+        .filter((x) => x.status !== 'refunded' && (!uid || String(x.user_id) === uid))
+        .map((x) => ({ tg_payment_charge_id: x.tg_payment_charge_id, product_id: x.product_id || null }));
+    } else if (sql.includes('FROM payments_stars WHERE tg_payment_charge_id')) {
+      r.row = payments.get(String(p[0])) || null;
     } else if (sql.includes('FROM payments_stars')) {
       const [limit] = p;
       r.results = [...payments.values()].sort((a, b) => b.id - a.id).slice(0, limit);
@@ -111,16 +198,25 @@ function makeMockDB() {
       users: structuredClone(users),
       ledger: structuredClone(ledger),
       payments: structuredClone(payments),
-      lid, pid,
+      usersPro: structuredClone(usersPro),
+      refunds: structuredClone(refunds),
+      refundRequests: structuredClone(refundRequests),
+      refundLinkTokens: structuredClone(refundLinkTokens),
+      lid, pid, rid,
     };
   }
   function restore(s) {
     // 用新引用替换，使闭包内后续读取看到回滚后的状态
     users.clear(); ledger.length = 0; payments.clear();
+    usersPro.clear(); refunds.length = 0; refundRequests.length = 0; refundLinkTokens.clear();
     for (const [k, v] of s.users) users.set(k, v);
     for (const v of s.ledger) ledger.push(v);
     for (const [k, v] of s.payments) payments.set(k, v);
-    lid = s.lid; pid = s.pid;
+    for (const [k, v] of s.usersPro) usersPro.set(k, v);
+    for (const v of s.refunds) refunds.push(v);
+    for (const v of s.refundRequests) refundRequests.push(v);
+    for (const [k, v] of s.refundLinkTokens) refundLinkTokens.set(k, v);
+    lid = s.lid; pid = s.pid; rid = s.rid;
   }
 
   async function batch(stmts) {
@@ -143,6 +239,13 @@ function makeMockDB() {
     paymentCount: () => payments.size,
     ledgerCount: () => ledger.length,
     hasPayment: (cid) => payments.has(cid),
+    paymentStatus: (cid) => payments.get(cid)?.status || '',
+    seedPro: (uid, row) => usersPro.set(String(uid), Object.assign({
+      user_id: String(uid), product_id: 'pro_year', charge_id: 'seed_charge',
+      stars: 4000, expires_at: Date.now() + 86400000, created_at: Date.now(),
+    }, row)),
+    refunds: () => refunds.slice(),
+    refundRequests: () => refundRequests.slice(),
   };
 }
 
@@ -151,6 +254,7 @@ const ENV = { DB: makeMockDB(), BOT_TOKEN, ADMIN_SECRET, WEBHOOK_SECRET };
 // ── stub Bot API（createInvoiceLink）──
 let realFetch;
 const sentMessages = [];
+let starTransactions = { ok: true, result: { transactions: [] } };
 before(() => {
   realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts) => {
@@ -159,6 +263,9 @@ before(() => {
         ok: true,
         json: async () => ({ ok: true, result: 'https://t.me/invoice/FAKE_LINK_123' }),
       };
+    }
+    if (typeof url === 'string' && url.includes('getStarTransactions')) {
+      return { ok: true, json: async () => starTransactions };
     }
     if (typeof url === 'string' && url.includes('sendMessage')) {
       sentMessages.push({ url, body: JSON.parse((opts && opts.body) || '{}') });
@@ -364,4 +471,155 @@ test('平台对账 admin 门禁：无/错 ADMIN_SECRET → 403', async () => {
   assert.equal(noSecretPage.status, 403);
   const wrong = await worker.fetch(new Request('https://x/admin/summary?adminSecret=bad'), { ADMIN_SECRET: 'good' }, {});
   assert.equal(wrong.status, 403);
+});
+
+
+test('c3) 一百一十一轮：paysupport 带 chargeId → 写申请单、回执绑定订单、日期为北京时间', async () => {
+  sentMessages.length = 0;
+  const chargeId = 'charge_r111_order_abcdef123456';
+  const expiresAt = Date.UTC(2027, 11, 10, 23, 10, 35); // UTC 12-10，北京 12-11
+  // 先让支付行真实入账（订单必须由缴款唯一标识），再覆盖权威到期时间做日期断言
+  const seed = await worker.fetch(new Request('https://x/payments/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': WEBHOOK_SECRET },
+    body: JSON.stringify({
+      update_id: 29, message: { from: { id: 888888 }, successful_payment: {
+        currency: 'XTR', total_amount: 4000,
+        telegram_payment_charge_id: chargeId, invoice_payload: 'pro_year',
+      } },
+    }),
+  }), ENV);
+  assert.equal((await seed.json()).pro, true);
+  ENV.DB.seedPro('888888', {
+    product_id: 'pro_year', charge_id: chargeId, stars: 4000,
+    expires_at: expiresAt, created_at: Date.UTC(2026, 11, 10, 1, 0, 0),
+  });
+  const req = () => new Request('https://x/payments/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': WEBHOOK_SECRET },
+    body: JSON.stringify({
+      update_id: 30,
+      message: {
+        message_id: 2, chat: { id: 888888 }, from: { id: 888888 },
+        text: '/start paysupport_' + chargeId,
+      },
+    }),
+  });
+  const r = await worker.fetch(req(), ENV);
+  assert.equal(r.status, 200);
+  const d = await r.json();
+  assert.equal(d.refund_support, true);
+  assert.equal(d.chargeId, chargeId);
+  assert.equal(d.refundRequestRecorded, true);
+  assert.equal(ENV.DB.refundRequests().length, 1);
+  assert.equal(ENV.DB.refundRequests()[0].charge_id, chargeId);
+  assert.equal(ENV.DB.refundRequests()[0].product_id, 'pro_year');
+  assert.match(sentMessages[0].body.text, /2027年12月11日/);
+  assert.doesNotMatch(sentMessages[0].body.text, /2027-12-10/);
+  assert.equal(ENV.DB.paymentCount() >= 1, true, '申请不等于退款，不产生支付/退款账本写入');
+  assert.equal(ENV.DB.refunds().length, 0);
+});
+
+test('f) 一百一十一轮：Telegram 外部退款对账 → 精确撤销该 charge 的 Pro，退款记录带订单身份', async () => {
+  sentMessages.length = 0;
+  const chargeId = 'charge_r111_external_refund_xyz';
+  const createdAt = Date.now() - 2 * 86400000;
+  ENV.DB.seedPro('999999', {
+    product_id: 'pro_month', charge_id: chargeId, stars: 400,
+    expires_at: Date.now() + 10 * 86400000, created_at: createdAt,
+  });
+  // 支付行直接 seed 到 mock DB，模拟历史 webhook 已入账
+  const seedResp = await worker.fetch(new Request('https://x/payments/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': WEBHOOK_SECRET },
+    body: JSON.stringify({
+      update_id: 31, message: { from: { id: 999999 }, successful_payment: {
+        currency: 'XTR', total_amount: 400,
+        telegram_payment_charge_id: chargeId, invoice_payload: 'pro_month',
+      } },
+    }),
+  }), ENV);
+  assert.equal((await seedResp.json()).pro, true);
+
+  starTransactions = { ok: true, result: { transactions: [
+    { id: chargeId, amount: -400, date: Math.floor(Date.now() / 1000) },
+  ] } };
+  const valid = await signInitData(BOT_TOKEN, 999999);
+  const statusResp = await worker.fetch(
+    new Request('https://x/payments/pro-status?initData=' + encodeURIComponent(valid)), ENV);
+  assert.equal(statusResp.status, 200);
+  const status = await statusResp.json();
+  assert.equal(status.pro, false, '外部退款同步后 Pro 必须关闭');
+  assert.equal(status.reconciled, 1);
+
+  const rec = ENV.DB.refunds();
+  assert.equal(rec.length, 1);
+  assert.equal(rec[0].tg_payment_charge_id, chargeId);
+  assert.equal(rec[0].product_id, 'pro_month');
+  assert.equal(rec[0].source, 'telegram_reconcile');
+  assert.equal(rec[0].order_short, chargeId.slice(0, 8) + '…' + chargeId.slice(-4));
+  assert.equal(ENV.DB.paymentStatus(chargeId), 'refunded', '支付行也必须标记为已退款');
+  const adminResp = await worker.fetch(new Request(
+    'https://x/admin/refund-records?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), ENV);
+  assert.equal(adminResp.status, 200);
+  const admin = await adminResp.json();
+  assert.equal(admin.items[0].productId, 'pro_month');
+  assert.equal(admin.items[0].orderShort, rec[0].order_short);
+
+  starTransactions = { ok: true, result: { transactions: [] } };
+});
+
+test('f2) 一百一十一轮：admin/reconcile 403 门禁 + 重复对账不重复入账', async () => {
+  let r = await worker.fetch(new Request('https://x/admin/reconcile', { method: 'POST' }), {
+    DB: ENV.DB, BOT_TOKEN, ADMIN_SECRET: 'bad', WEBHOOK_SECRET,
+  });
+  assert.equal(r.status, 403);
+  const before = ENV.DB.refunds().length;
+  r = await worker.fetch(new Request('https://x/admin/reconcile', {
+    method: 'POST', headers: { 'x-admin-secret': ADMIN_SECRET },
+    body: JSON.stringify({}),
+  }), ENV);
+  assert.equal(r.status, 200);
+  assert.equal(ENV.DB.refunds().length, before, '已入账退款不会重复写审计');
+});
+
+test('c4) 一百一十一轮：短 token 深链可反查完整 chargeId（start 参数不超 64 字符）', async () => {
+  sentMessages.length = 0;
+  starTransactions = { ok: true, result: { transactions: [] } };
+  const chargeId = 'charge_r111_short_token_1234567890';
+  const seed = await worker.fetch(new Request('https://x/payments/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': WEBHOOK_SECRET },
+    body: JSON.stringify({
+      update_id: 32, message: { from: { id: 777777 }, successful_payment: {
+        currency: 'XTR', total_amount: 4000,
+        telegram_payment_charge_id: chargeId, invoice_payload: 'pro_year',
+      } },
+    }),
+  }), ENV);
+  assert.equal((await seed.json()).pro, true);
+  const valid = await signInitData(BOT_TOKEN, 777777);
+  const st = await worker.fetch(
+    new Request('https://x/payments/pro-status?initData=' + encodeURIComponent(valid)), ENV);
+  const stj = await st.json();
+  assert.equal(stj.pro, true);
+  assert.equal(stj.refundToken.length, 10);
+  assert.ok(stj.refundToken.length <= 64);
+
+  const r = await worker.fetch(new Request('https://x/payments/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': WEBHOOK_SECRET },
+    body: JSON.stringify({
+      update_id: 33,
+      message: {
+        message_id: 3, chat: { id: 777777 }, from: { id: 777777 },
+        text: '/start paysupport_' + stj.refundToken,
+      },
+    }),
+  }), ENV);
+  const d = await r.json();
+  assert.equal(d.chargeId, chargeId, '短 token 必须反查回完整订单号');
+  const reqs = ENV.DB.refundRequests();
+  assert.equal(reqs[reqs.length - 1].charge_id, chargeId);
+  assert.equal(reqs[reqs.length - 1].user_id, '777777');
 });

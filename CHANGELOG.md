@@ -6,6 +6,15 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-11（第一百一十一轮）fix — 付款/退款/Pro 门禁全链路：外部退款对账 + 订单绑定 + 状态刷新
+
+- **订单与退款可对账**：生产 D1 补 `payments_stars.product_id/expires_at`、`refunds.product_id/payment_created_at/order_short/source`，新增 `refund_requests` 与 `refund_link_tokens`；每笔支付写入时自带商品与到期时间，退款审计原样保留被退订单身份。后台「当前 Pro 用户 / 最近交易 / 退款记录 / 退款申请」按订单短号与商品展示。
+- **外部退款自动认账**：新增 `getStarTransactions` 对账（退款交易的 `id` 与原支付相同、`amount<0`），`/payments/pro-status` 查询前按用户限页对账，后台提供「同步外部退款」按钮；只认账、绝不再次调用 `refundStarPayment`。命中即按 charge_id 精确撤销 Pro 与积分，重复对账幂等。
+- **退款申请绑定订单**：Pro 面板按钮改为打开带服务端 10 位短 token 的 Bot 深链（Telegram `start` 参数上限 64 字符，长 charge_id 不能直接塞）；Bot 反查 charge_id 后写申请单，回执显示订单短号、商品、Stars 与中国大陆本地到期日期，修复 UTC 日期少一天。
+- **Pro 门禁收口**：`isPro()` 在生产态必须同时有未过期的服务端 `proExpiresAt`；权威状态转 false 时统一停语音跟随、关目标时长、断遥控、清到期/订单字段。切回前台、Telegram `visibilityChanged`、focus、每 60 秒与打开 Pro 面板前都会重拉权威状态，修复「退款后 CTA 变灰但 Pro 功能仍可用」。
+- **冷启动文档名**：提词区正上方新增 `#activeDocName`，与顶栏共用标题刷新；整篇导入文件时空白默认稿自动改名为文件名，重启后正文与文件名同源可见。
+- **验证**：全量单测 193/193、iOS 守卫 419/419、双引擎 E2E 320/320（新增 A88–A91，A8 按新权威状态契约补齐）；支付单测新增 c3/c4/f/f2 覆盖带单申请、短 token 反查、外部退款对账与后台门禁。经验写入跨项目手册 §8.89。
+
 ## 2026-12-11（第一百一十轮）feat — Pro 面板显示到期日期；退款假链接改成真申请入口
 
 - Pro 权益页新增订阅到期日期（服务端 `/payments/pro-status` 的 `expiresAt` 为权威源，按界面语言格式化显示；退款/到期后同步清空）。

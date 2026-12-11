@@ -166,7 +166,10 @@ test('checkProStatus 以服务端为唯一真相：回写 false / 回写 true / 
   assert.equal(afterRefund, false, '退款/降级必须把本地 true 回写成 false');
   assert.equal(ev('state.isPro'), false, '并落盘，刷新后不反弹');
 
-  w.fetch = async () => ({ json: async () => ({ pro: true }) });
+  w.fetch = async () => ({ json: async () => ({
+    pro: true, expiresAt: Date.now() + 86400000,
+    chargeId: 'charge_quota_test', refundToken: 'QUOTATEST1',
+  }) });
   const afterBuy = await ev('(async () => { await checkProStatus(); return isPro(); })()');
   assert.equal(afterBuy, true, '购买成功应回写 true');
 

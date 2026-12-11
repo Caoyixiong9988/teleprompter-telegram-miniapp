@@ -64,6 +64,9 @@
   /* 当前讲稿标题（主界面可见）：让用户一眼看到正在读哪一篇，空标题时不占位 */
   #currentScriptTitle{font-size:12px; color:var(--primary); font-weight:600; margin-top:3px; line-height:1.2;}
   #currentScriptTitle:empty{display:none;}
+  /* 一百一十一轮：提词区正上方常驻当前文档名，关机重启后也一眼可见 */
+  .active-doc-name{font-size:12px;font-weight:700;color:var(--primary);line-height:1.2;padding:2px 10px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .active-doc-name:empty{display:none;}
   /* 字数/计次徽标：主界面常驻，输入时即时反馈够不够"计一次"的门槛。
      low=未达标用暖橙提示还差多少；ok=达标用主色，暗示读完会计次弹卡。 */
   /* 低状态橙字需满足 4.5:1 对比度：#b26a00 实测 4.23 不过 axe，加深到 #995a00（≈5.6:1） */
@@ -677,6 +680,8 @@
     </span>
   </div>
 
+  <!-- 一百一十一轮：当前文稿名直接落在提词区上方，冷启动保留正文时同步保留名字 -->
+  <div id="activeDocName" class="active-doc-name" aria-live="polite"></div>
   <!-- <main> 地标：页面主体就是提词区；tabindex=0 让纯键盘用户也能聚焦并用方向键滚动 -->
   <main id="viewport" tabindex="0" aria-label="讲稿内容">
     <div id="scrollText" contenteditable="true" role="textbox" aria-multiline="true" aria-label="讲稿编辑区" spellcheck="false" autocapitalize="off" data-i18n-title="editHint"></div>
@@ -3962,7 +3967,9 @@ const defaultState = {
   finishCard: true, // 一篇读完自动弹完成卡（可关，避免打扰）
   reads: 0, // 完整读完讲稿的次数（驱动免费头衔 + 完成卡；本地保存，不上传）
   isPro: false, // Pro 会员状态（本地缓存；生产以 /payments/pro-status 为准）
-  proExpiresAt: 0 // 一百一十轮：服务端权威到期毫秒时间戳，仅 Pro 态有效；退款/到期后清 0
+  proExpiresAt: 0, // 一百一十轮：服务端权威到期毫秒时间戳，仅 Pro 态有效；退款/到期后清 0
+  proChargeId: '', // 一百一十一轮：当前 Pro 由哪一笔 charge_id 授予（退款申请要绑定订单）
+  proRefundToken: '' // 一百一十一轮：服务端签发的短 token，Telegram start 参数不能塞长 charge_id
 };
 
 // ── 多讲稿助手（数据模型：state.scripts = [{id,title,content,updatedAt,cloudId}]）──
@@ -4675,9 +4682,15 @@ function importTextAsNewScript(title, content){
  * 用户实测：在讲稿库选中「默认讲稿」后点导入，旧实现因为编辑器里没有光标
  * 就走了「新建」分支，凭空多出一篇讲稿。修复后导入目标恒为 activeScript()：
  * 想导入到新讲稿，请先点「新建讲稿」并选中它，再导入。 */
-function writeImportIntoActiveScript(text){
+function writeImportIntoActiveScript(text, sourceTitle){
   const s = activeScript();
   if (!s) return null; // 极端兜底：理论上至少保留一篇讲稿
+  /* 一百一十一轮：整篇导入文件时，空白默认稿直接改成文件名；
+     否则用户关机重启后只会看到「默认讲稿」，而不是他打开的那份文件。 */
+  if (sourceTitle && !String(s.content || '').trim()) {
+    s.title = String(sourceTitle).slice(0, 60); s.titleKind = 'custom'; s.origin = 'file';
+    s.sourceContent = String(text || '');
+  }
   resetCaretIntentForContentSwap(); // 整篇替换：旧的"从哪个字开始"意图作废
   if (scrollText) { scrollText.textContent = text; readTokensDirty = true; }
   commitImportedEdit(text); // 统一提交：数据模型 + 文本框 + 样式 + 保存 + 同步
@@ -4828,7 +4841,7 @@ async function handleImportFile(file){
     // 想导入成新讲稿：点「打开文件」（另存为新稿并自动载入），不用先新建。
     if (insertImportedTextAtCaret(r.text)) toast(t('importInserted'));
     else if (insertImportedTextIntoTextarea(r.text)) toast(t('importInserted'));
-    else if (writeImportIntoActiveScript(r.text)) toast(t('importIntoActive'));
+    else if (writeImportIntoActiveScript(r.text, r.title)) toast(t('importIntoActive'));
   } catch (err) {
     // 失败原因要留够时间看清：文案本身长，2 秒容易被忽略成「点了没反应」
     toast(t(IMPORT_ERR_KEYS[err && err.code] || 'importFailParse'), 4600);
@@ -5042,10 +5055,13 @@ function selectScript(id){
 
 // 主界面当前讲稿标题：与设置页标题框共用 scriptTitleOf（随语言刷新系统标题、保留用户标题）
 function refreshCurrentScriptTitle(){
-  const el = document.getElementById('currentScriptTitle');
-  if (!el) return;
   const s = activeScript();
-  el.textContent = s ? scriptTitleOf(s) : '';
+  const title = s ? scriptTitleOf(s) : '';
+  const top = document.getElementById('currentScriptTitle');
+  if (top) top.textContent = title;
+  // 一百一十一轮：提词区正上方也显示同一文件名，避免顶栏被面板/刘海遮住时看不到名字。
+  const inView = document.getElementById('activeDocName');
+  if (inView) inView.textContent = title;
 }
 /* 标题输入框专用取值：用户把标题删空后必须保持空，绝不能回退成「新讲稿」。
    真机 bug：删空标题 → 云同步 800ms 后 syncScripts 调 loadActiveIntoEditor →
@@ -9411,7 +9427,28 @@ function wrapText(ctx, text, maxWidth){
   return lines;
 }
 /* ---------- Pro 状态与成片卡导出选项 ---------- */
-function isPro(){ return state.isPro === true; }
+/* 一百一十一轮：生产环境必须同时有「服务端权威到期时间」才算 Pro。
+   仅靠本地缓存 true 会在退款后继续解锁语音/目标时长/遥控目标，这正是用户实测到的门禁异常。 */
+function isPro(){
+  if (state.isPro !== true) return false;
+  if (CONFIG.API_BASE && isTelegramWebApp && isTelegramWebApp()){
+    const exp = Number(state.proExpiresAt);
+    if (!(exp > 0) || exp <= Date.now()) return false;
+  }
+  return true;
+}
+/* Pro 被退款/到期/后台撤销时，所有 Pro 功能一起收口：
+   副作用挂状态边沿，不挂某几个按钮入口。 */
+function applyProDowngrade(){
+  if (typeof stopVoiceFollow === 'function') stopVoiceFollow();
+  if (state.timedPace && state.timedPace.enabled && typeof disableTimedPace === 'function') disableTimedPace();
+  if (typeof remoteToken !== 'undefined' && remoteToken && typeof stopRemoteSession === 'function') stopRemoteSession();
+  if (typeof disconnectRemote === 'function') disconnectRemote();
+  state.isPro = false; state.proExpiresAt = 0; state.proChargeId = ''; state.proRefundToken = '';
+  saveState();
+  renderProState();
+  if (typeof renderSyncStatus === 'function') renderSyncStatus();
+}
 
 // 成片卡导出选项：免费版带水印、1× 分辨率；Pro 版去水印、2× 高清。
 // 抽成纯函数便于单测（jsdom 无 canvas，不依赖绘图）。
@@ -9936,12 +9973,19 @@ async function checkProStatus(){
     // 否则界面会残留一个已经失效的到期日。仅成功响应才改写缓存。
     const expiresAt = pro && Number(j.expiresAt) > 0 && Number.isFinite(Number(j.expiresAt))
       ? Number(j.expiresAt) : 0;
-    if (state.isPro !== pro || (state.proExpiresAt || 0) !== expiresAt) {
-      state.isPro = pro; state.proExpiresAt = expiresAt; saveState();
+    const chargeId = pro ? String(j.chargeId || j.charge_id || '') : '';
+    const refundToken = pro ? String(j.refundToken || '') : '';
+    const wasPro = isPro();
+    if (state.isPro !== pro || (state.proExpiresAt || 0) !== expiresAt ||
+        (state.proChargeId || '') !== chargeId || (state.proRefundToken || '') !== refundToken) {
+      state.isPro = pro; state.proExpiresAt = expiresAt;
+      state.proChargeId = chargeId; state.proRefundToken = refundToken;
+      saveState();
     }
-    renderProState();
+    if (!pro && (state.isPro || wasPro)) applyProDowngrade();
+    else renderProState();
     if (typeof renderSyncStatus === 'function') renderSyncStatus(); // 付费态变化后刷新云同步按钮三态
-    return { ok: true, pro };
+    return { ok: true, pro, chargeId, refundToken };
   } catch(e){ renderProState(); return { ok: false, pro: null }; }
 }
 
@@ -9985,7 +10029,10 @@ function tgWebApp(){ return (window.Telegram && window.Telegram.WebApp) || null;
    普通 window.open 在 Telegram WKWebView 里会被拦。 */
 function openProRefundSupport(){
   if (!isPro()){ toast(t('proRefundNone')); return; }
-  const url = 'https://t.me/' + (CONFIG.BOT_USERNAME || 'Dfb9988bot') + '?start=paysupport';
+  // 一百一十一轮：Telegram start 参数上限 64 字符，charge_id 远超；用服务端短 token 绑定订单。
+  const token = String(state.proRefundToken || '').trim();
+  const start = token && token.length <= 64 ? 'paysupport_' + encodeURIComponent(token) : 'paysupport';
+  const url = 'https://t.me/' + (CONFIG.BOT_USERNAME || 'Dfb9988bot') + '?start=' + start;
   try {
     const tg = tgWebApp();
     if (tg && typeof tg.openTelegramLink === 'function'){
@@ -11273,6 +11320,8 @@ function init(){
   document.getElementById('proPriceYear').textContent = CONFIG.PRO_PRICE_YEAR_STARS;
   document.getElementById('btnOpenPro').addEventListener('click', function () {
     document.getElementById('proSheet').classList.remove('hidden');
+    // 一百一十一轮：面板刚打开就拉一次权威状态，退款后的旧缓存不会继续显示已解锁。
+    checkProStatus();
   });
   document.getElementById('btnClosePro').addEventListener('click', function () {
     document.getElementById('proSheet').classList.add('hidden');
@@ -11825,6 +11874,22 @@ function init(){
   verifyInitData();
   checkProStatus();
   renderProState();
+  /* 一百一十一轮：已打开页面在退款/后台撤销后必须重新拉取权威状态。
+     挂页面可见性与 Telegram 的 visibilityChanged 事件，而不是只挂初始化。 */
+  const refreshProOnShow = function () {
+    if (CONFIG.API_BASE && isTelegramWebApp()) checkProStatus();
+  };
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') refreshProOnShow();
+  });
+  window.addEventListener('focus', refreshProOnShow);
+  try {
+    const tgw = window.Telegram && window.Telegram.WebApp;
+    if (tgw && typeof tgw.onEvent === 'function') {
+      tgw.onEvent('visibilityChanged', function (e) { if (!e || e.isVisible !== false) refreshProOnShow(); });
+    }
+  } catch (e) {}
+  if (CONFIG.API_BASE && isTelegramWebApp()) setInterval(refreshProOnShow, 60000);
   /* ★ 三十七轮：页面加载【不再】发空闲预热 —— 三十六轮的空闲预热定时器已整体删除。
      四轮实测：预热从未成功（诊断行「预热」始终没有 warmMs 耗时），却让 ASR 往返
      从 1369ms 恶化到 5726ms。客户端 abort() 无法取消服务端已排队的推理，「让位」是假的。 */

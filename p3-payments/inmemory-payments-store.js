@@ -53,7 +53,7 @@ export class InMemoryPaymentsStore {
    * 内存实现：先按 charge_id 去重；未重复则调用 P2 ledger-core.grant 发放积分，
    * 再写入支付行。grant 只用正整数，不会失败；两步在同一事件循环内完成。
    */
-  async recordPaymentAndGrantTxn({ userId, chargeId, stars, creditsGranted }) {
+  async recordPaymentAndGrantTxn({ userId, chargeId, stars, creditsGranted, productId, expiresAt }) {
     if (this.payments.has(chargeId)) {
       return { inserted: false, duplicate: true };
     }
@@ -74,6 +74,8 @@ export class InMemoryPaymentsStore {
       credits_granted: creditsGranted,
       status: 'completed',
       created_at: Date.now(),
+      product_id: productId || null,   // 一百一十一轮：订单身份
+      expires_at: expiresAt || null,
     });
     return { inserted: true };
   }
@@ -107,6 +109,8 @@ export class InMemoryPaymentsStore {
       credits_granted: 0,
       status: 'completed',
       created_at: Date.now(),
+      product_id: productId || null,   // 一百一十一轮：订单身份
+      expires_at: expiresAt || null,
     });
     this.pro = this.pro || new Map();
     // charge_id 记录「是哪笔支付授予的订阅」，退款时按此精确撤销（与 D1 版一致）
@@ -138,6 +142,41 @@ export class InMemoryPaymentsStore {
 
   getPaymentByChargeId(chargeId) {
     return this.payments.get(chargeId) || null;
+  }
+
+  // 一百一十一轮：申请/退款审计（纯内存镜像，仅测试用；绝不产生资金副作用）
+  recordRefundRequest({ userId, chargeId, productId, source }) {
+    this.refundRequests = this.refundRequests || [];
+    const row = {
+      id: this.refundRequests.length + 1, user_id: String(userId), charge_id: String(chargeId),
+      product_id: productId || null, source: source || 'bot', status: 'pending', created_at: Date.now(),
+    };
+    this.refundRequests.push(row);
+    return { ok: true, createdAt: row.created_at };
+  }
+  getRefundRequests() { return (this.refundRequests || []).slice(); }
+  issueRefundToken({ userId, chargeId, productId }) {
+    this.refundLinkTokens = this.refundLinkTokens || new Map();
+    const now = Date.now();
+    for (const row of this.refundLinkTokens.values()) {
+      if (row.user_id === String(userId) && row.charge_id === String(chargeId) && row.expires_at > now) return row.token;
+    }
+    const token = Math.random().toString(36).slice(2, 12).toUpperCase().padEnd(10, 'A');
+    this.refundLinkTokens.set(token, {
+      token, user_id: String(userId), charge_id: String(chargeId),
+      product_id: productId || null, created_at: now, expires_at: now + 30 * 86400000,
+    });
+    return token;
+  }
+  resolveRefundToken(token, userId) {
+    const row = this.refundLinkTokens && this.refundLinkTokens.get(String(token));
+    if (!row || row.user_id !== String(userId) || !(row.expires_at > Date.now())) return null;
+    return row;
+  }
+  getRefundHistory() { return (this.refunds || []).slice(); }
+  getPendingChargeIds(userId = '') {
+    return [...this.payments.values()].filter((p) =>
+      p.status !== 'refunded' && (!userId || String(p.user_id) === String(userId)));
   }
 
   getProStatus(userId) {
