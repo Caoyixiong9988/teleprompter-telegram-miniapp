@@ -169,6 +169,16 @@ function makeMockDB() {
       r.results = [...payments.values()]
         .filter((x) => x.status !== 'refunded' && (!uid || String(x.user_id) === uid))
         .map((x) => ({ tg_payment_charge_id: x.tg_payment_charge_id, product_id: x.product_id || null }));
+    } else if (sql.includes('SELECT tg_payment_charge_id, product_id, created_at FROM payments_stars')) {
+      const [uid, since] = p;
+      const row = [...payments.values()]
+        .filter((x) => String(x.user_id) === String(uid) && x.status === 'completed' &&
+          Number(x.created_at) >= Number(since) && String(x.product_id || '').startsWith('pro_'))
+        .sort((a, b) => Number(b.created_at) - Number(a.created_at))[0] || null;
+      r.row = row ? {
+        tg_payment_charge_id: row.tg_payment_charge_id,
+        product_id: row.product_id || '', created_at: row.created_at,
+      } : null;
     } else if (sql.includes('FROM payments_stars WHERE tg_payment_charge_id')) {
       r.row = payments.get(String(p[0])) || null;
     } else if (sql.includes('FROM payments_stars')) {
@@ -541,16 +551,28 @@ test('f) 一百一十一轮：Telegram 外部退款对账 → 精确撤销该 ch
   }), ENV);
   assert.equal((await seedResp.json()).pro, true);
 
-  starTransactions = { ok: true, result: { transactions: [
-    { id: chargeId, amount: -400, date: Math.floor(Date.now() / 1000) },
-  ] } };
   const valid = await signInitData(BOT_TOKEN, 999999);
+  const beforeResp = await worker.fetch(
+    new Request('https://x/payments/pro-status?initData=' + encodeURIComponent(valid)), ENV);
+  const before = await beforeResp.json();
+  assert.equal(before.canRefund, true, '未退款时退款按钮判据为真');
+
+  // Bot API 事务：amount 恒正；退款 = outgoing（有 receiver 无 source），id == 原 charge_id
+  starTransactions = { ok: true, result: { transactions: [
+    { id: chargeId, amount: 400, date: Math.floor(Date.now() / 1000), receiver: { type: 'user', id: 999999 } },
+  ] } };
+  // 上一轮 pro-status 已缓存「无退款」；这里用 admin 强制对账绕过 60 秒缓存。
+  const forceRec = await worker.fetch(new Request('https://x/admin/reconcile', {
+    method: 'POST', headers: { 'x-admin-secret': ADMIN_SECRET },
+    body: JSON.stringify({ userId: '999999' }),
+  }), ENV);
+  assert.equal((await forceRec.json()).result.recorded, 1);
   const statusResp = await worker.fetch(
     new Request('https://x/payments/pro-status?initData=' + encodeURIComponent(valid)), ENV);
   assert.equal(statusResp.status, 200);
   const status = await statusResp.json();
   assert.equal(status.pro, false, '外部退款同步后 Pro 必须关闭');
-  assert.equal(status.reconciled, 1);
+  assert.equal(status.canRefund, false, '退款后不能再申请退款');
 
   const rec = ENV.DB.refunds();
   assert.equal(rec.length, 1);
@@ -565,6 +587,19 @@ test('f) 一百一十一轮：Telegram 外部退款对账 → 精确撤销该 ch
   const admin = await adminResp.json();
   assert.equal(admin.items[0].productId, 'pro_month');
   assert.equal(admin.items[0].orderShort, rec[0].order_short);
+
+  const reqBefore = ENV.DB.refundRequests().length;
+  const r2 = await worker.fetch(new Request('https://x/payments/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': WEBHOOK_SECRET },
+    body: JSON.stringify({ update_id: 34, message: {
+      message_id: 4, chat: { id: 999999 }, from: { id: 999999 },
+      text: '/start paysupport_' + before.refundToken,
+    } }),
+  }), ENV);
+  assert.equal((await r2.json()).ok, true);
+  assert.match(sentMessages[sentMessages.length - 1].body.text, /已经完成退款|already been refunded/);
+  assert.equal(ENV.DB.refundRequests().length, reqBefore, '已退款订单不得再写申请单');
 
   starTransactions = { ok: true, result: { transactions: [] } };
 });

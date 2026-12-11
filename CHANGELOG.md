@@ -6,6 +6,14 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-11（第一百一十二轮）fix — 外部退款对账生效、退款入口收口、空稿不再残留文档名
+
+- **找到退款不落账真因**：此前对账用 `amount < 0` 判退款，那是 MTProto/TDLib 口径；Bot API 的 `StarTransaction.amount` 恒为正，退款靠 `receiver` 且无 `source`，交易 `id` 与原 charge_id 相同。改为 Bot API 口径后，`getStarTransactions` 的退款能正确命中并按 charge_id 精确撤销 Pro、改支付状态、结案申请单；`pro-status` 对账页数提到 20。
+- **退款后不再显示有效期/不再可申请**：服务端返回 `canRefund`（当前 Pro + 未退且在 14 天内的支付行），前端只有 `canRefund=true` 且有短 token 才显示「申请退款」按钮；退款后按钮隐藏、事件级兜底不打开 Bot。Bot 对已退款订单直接回「已退款不可重复申请」，不再写申请单。
+- **Pro 权益统一收口**：权威 `pro:false` 时 `applyProDowngrade()` 同时停语音跟随、关目标时长、断遥控，并清空到期时间/charge_id/短 token/canRefund；免费态多文档、目标时长、遥控、高清导出全部不可进。
+- **空稿不残留文件名**：顶栏与提词区上方标题同源，在正文为空时一起清空；多文档标签条不再为空稿渲染标签；逐字删空即时重绘，不必等退出编辑。
+- **验证**：全量单测 193/193、支付单测 22/22、iOS 守卫 421/421、定向 E2E 10/10、全量双引擎 E2E 324/324 全绿。经验入跨项目手册 §8.91。
+
 ## 2026-12-11（隔离 spike）docs — Telegram WebView 摄像头 + 高清录制+提词最小闭环验证
 
 - **隔离、未上线、不碰生产**：新建 `spike/hd-record/`（实验页 + 验证脚本 + 报告），生产单文件 `index.html` 未改；不写悬浮（§8.75 已永久放弃）、不新增付费墙、不接收银台，`Entitlements.enabled` 仅为内部档位开关（默认关=标清），与 Stars/Pro 无关。

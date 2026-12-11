@@ -2530,4 +2530,29 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 
 **真机复测**：见 `spike/hd-record/REPORT.md` §7 的 11 步清单，以及同目录 `GO-NOGO.md` 的 30 分钟三闸门决策卡（闸门1 摄像头 → 闸门2 成片 → 闸门3 交付；闸门1 FAIL 立即止损转原生线，闸门3 FAIL 是缺后端不是技术否决）。实验页内置可见「内部测试开关：开启高清档」checkbox 供真机切档，非付费墙、不收费；spike 本地文件 Telegram 打不开，须单独传公网 HTTPS 并新建测试 bot 的 `/newapp` 指向它，不改生产 bot URL。**机型/iOS/Android+Telegram 版本由真机执行者回填；未回填前 A/B/D 一律保持「待验证」。**
 
+### 8.91 外部退款对账失效：Bot API 金额恒正 + 方向字段，退款后入口/权益/标题三处收口（2026-12-11）
+
+**现象**：用户称两笔 Stars 已退，但 Pro 面板仍显示 2027-12-11 到期、「申请退款」按钮仍可点，语音跟随/目标时长/遥控等 Pro 功能继续可用；清空提词区后，顶栏标签与区上方标题仍残留旧文档名。
+
+**根因**：
+1. §8.89 的外部退款对账用「`amount < 0`」判退款，这是 **MTProto/TDLib 口径**。Bot API 的 `StarTransaction.amount` **恒为正整数**，方向靠 `source`（incoming 付款）/ `receiver`（outgoing 退款）区分；因此 `extractRefundTransactions()` 永远返回空，本地 `users_pro` 一直没被撤销，服务端继续返回 `pro:true`。
+2. 退款入口只看 `isPro()`；缓存的 Pro 未撤销时按钮自然还在。申请单已 pending 两条，Bot 也没有「该订单已退款」的兜底回复。
+3. 文档名双写（顶栏 + `#activeDocName`）是 §8.89 为满足真机可见性加的，但清空正文时 `commitMainEdit()` 没有触发标题/标签重绘，空稿仍能挂着旧文件名。
+
+**修法**：
+- 对账判据改为 Bot API 口径：`tx.receiver && !tx.source` 即退款，`id` 与原 `telegram_payment_charge_id` 相同；`amount` 只取绝对值。`/payments/pro-status` 自动对账页数从 3 提到 20；`recordRefundTxn()` 照旧按 charge_id 精确撤 Pro、改支付状态、结案申请。
+- 服务端新增 `canRefund` 权威判据：当前 Pro + 存在「已完成、未退款、14 天内、product_id LIKE pro_%」的支付行；`/payments/pro-status` 返回 `canRefund` / `refundChargeId` / `refundToken`。Bot 收到 `paysupport` 时若订单已 `refunded`，不再写申请单并明确回「已退款不可重复申请」。
+- 前端 `state.canRefund` 只有服务端 `true` 且有短 token 才显示退款按钮；`applyProDowngrade()` 同步清空 `canRefund/refundChargeId`，事件级再兜底一次，避免「按钮隐藏但仍能触发」。
+- `refreshCurrentScriptTitle()` 在正文为空时顶栏与区内标题同时清空；`renderDocTabs()` 不为空稿渲染标签；`commitMainEdit()` 每次内容变化都重绘标题与标签，逐字删空不必等退出编辑。
+
+**通用判据**：
+1. **同一平台不同 API 层字段语义会变**：MTProto 的负数金额不能套到 Bot API；对接前先确认「方向是符号表达还是字段表达」，否则对账代码会静默空跑且不报错。
+2. **对账失败必须可观测**：`scanned/recorded/skipped/reason` 要返回并在 admin 展示；只写「成功时才落账」而不说明「为什么没落账」，会让人误以为平台没退。
+3. **退款入口是权益的子集，不是独立开关**：撤销权益时把 `canRefund` 一起清零，服务端和事件处理都要兜底；否则“能点但不能退”会持续骚扰用户。
+4. **双写 UI 必须在同一状态边沿收口**：为了可见性新增的第二处标题，必须和第一处共用刷新函数；正文清空属于状态变化，不能只在切稿/退出编辑时结算。
+
+**Playwright / iOS 复用点**：单测 f 用 `receiver:{type:'user'}` + 正数 amount 模拟真实 Bot API 退款，断言 `pro:false / canRefund:false / refunded 审计 / 已退款订单不再写申请单`；f2 断言 force 对账幂等。E2E A87/A91 补 `canRefund=true` 才能点；A92 桩 `canRefund:false` 断言按钮隐藏且点击无效；A93 用真 `btnQuickClear` 点击断言顶栏、区上方与标签三处都不残留。iOS 守卫新增两条源码断言（canRefund 收口、空稿标题清零）。
+
+**线上恢复路径**：部署后用户重新打开 Mini App（或 admin 点「同步外部退款」）即触发按真实交易流对账；`pro-status` 返回 `pro:false` 后前端所有 Pro 功能自动关闭，无需用户手动清缓存。
+
 

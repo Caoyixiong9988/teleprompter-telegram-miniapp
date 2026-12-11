@@ -87,7 +87,7 @@ function botDate(ms){
     return new Date(n).toISOString().slice(0, 10);
   }
 }
-/** 从 getStarTransactions 返回里抽出「已完成的退款交易」；仅凭 id + 负金额识别。 */
+/** Bot API 的 amount 恒为正数；退款是 outgoing（有 receiver、无 source），id 与原 charge_id 相同。 */
 export function extractRefundTransactions(payload){
   const list = payload && Array.isArray(payload.transactions) ? payload.transactions : [];
   const out = [];
@@ -95,7 +95,9 @@ export function extractRefundTransactions(payload){
     if (!tx || tx.pending || tx.failed) continue;
     const raw = tx.amount;
     const amount = Number(raw && typeof raw === 'object' ? raw.amount : raw);
-    if (!(amount < 0)) continue;
+    if (!(amount > 0)) continue;
+    // Bot API: source=incoming（用户付款），receiver=outgoing（退款/提现）。退款 id 与原付款 charge_id 一致。
+    if (!tx.receiver || tx.source) continue;
     const id = String(tx.id || '');
     if (!id) continue;
     out.push({ id, stars: Math.abs(amount), date: Number(tx.date || 0) * 1000 });
@@ -409,6 +411,22 @@ class D1PaymentsStore {
     const rows = await this.db.prepare(sql).bind(...binds).all();
     return rows.results ?? [];
   }
+
+  /** 当前仍可申请退款的订单：已完成、未退款、14 天内；只认支付行，不靠缓存猜。 */
+  async getRefundablePayment(userId, now = Date.now()) {
+    const since = now - REFUND_WINDOW_DAYS * 86400000;
+    const row = await this.db.prepare(
+      "SELECT tg_payment_charge_id, product_id, created_at FROM payments_stars " +
+      "WHERE CAST(user_id AS TEXT) = ? AND status = 'completed' AND created_at >= ? " +
+      "AND product_id LIKE 'pro_%' ORDER BY created_at DESC LIMIT 1"
+    ).bind(String(userId), since).first();
+    if (!row || !row.tg_payment_charge_id) return null;
+    return {
+      tg_payment_charge_id: String(row.tg_payment_charge_id),
+      product_id: row.product_id || '',
+      created_at: Number(row.created_at || 0),
+    };
+  }
 }
 
 // ── HTTP 工具 ──────────────────────────────────────────────
@@ -517,7 +535,8 @@ async function handleWebhook(request, env) {
       try { payment = await store.getPaymentByChargeId(chargeId); } catch (e) { payment = null; }
     }
     const owned = !!(payment && String(payment.user_id) === rUid);
-    if (store && owned) {
+    // 已退款订单不能再写申请单；canRefund 由 pro-status 权威给出，这里做服务端兜底。
+    if (store && owned && payment.status !== 'refunded') {
       try {
         await store.recordRefundRequest({
           userId: rUid, chargeId,
@@ -534,6 +553,8 @@ async function handleWebhook(request, env) {
     let reply;
     if (chargeId && !owned) {
       reply = '退款申请无法匹配该订单，请从 Pro 面板重新点击「申请退款」。\nRefund request could not match that order; please open the Pro panel and tap the refund button again.';
+    } else if (owned && payment && payment.status === 'refunded') {
+      reply = '该订单已经完成退款，不能重复申请；Pro 权益已关闭。\nThis order has already been refunded; Pro benefits are closed and a second request is not accepted.';
     } else if (owned && status.pro && String(status.chargeId || '') === chargeId) {
       reply = '退款申请已收到，已绑定订单 ' + order + '。当前 Pro 有效期至 ' + when + '；购买后 14 天内可全额退还 Stars，管理员会核对这笔订单后处理。\nRefund request received for order ' + order + '. Pro is valid until ' + when + '.';
     } else if (owned) {
@@ -720,8 +741,8 @@ async function handleAdminProUsers(request, env) {
  * 执行全额退款。顺序不可调换：
  *   1) 鉴权 → 2) 查单 / 幂等 / 14 天窗口 → 3) 调 Bot API refundStarPayment
  *   4) 只有第 3 步 ok:true 才 recordRefundTxn 撤销 Pro + 扣回积分 + 写审计
- * Telegram Stars 销售为 final，平台不会自动退款；也没有 chargeback webhook，
- * 因此「同意退款」这件事只能在后台由管理员点按钮触发，这里就是那个落点。
+ * 管理员主动退款走这里；平台侧带外退款没有 webhook，统一由 reconcileExternalRefunds
+ * 按 getStarTransactions 的 outgoing 交易（id==原 charge_id）对账入账，绝不重复退钱。
  */
 async function handleRefund(request, env) {
   const auth = await requireAdmin(request, env);
@@ -1188,14 +1209,22 @@ async function handle(request, env) {
     // 交易流对账，命中退款立即按 charge_id 精确撤权益，再返回状态。
     let reconciled = 0;
     try {
-      const rec = await reconcileExternalRefunds(env, { userId: a.userId, maxPages: 3 });
+      const rec = await reconcileExternalRefunds(env, { userId: a.userId, maxPages: 20 });
       reconciled = rec.recorded || 0;
     } catch (e) {}
     const status = await store.getProStatus(a.userId);
-    if (status.pro && status.chargeId) {
+    // 退款入口的权威判据：当前 Pro + 存在未退且仍在 14 天窗口内的支付行。
+    // 退款落账后支付行变 refunded，canRefund=false，前端按钮必须消失。
+    let refundable = null;
+    try { refundable = await store.getRefundablePayment(a.userId); } catch (e) {}
+    status.canRefund = !!(status.pro && refundable);
+    status.refundChargeId = refundable ? refundable.tg_payment_charge_id : '';
+    if (status.pro && (status.chargeId || status.refundChargeId)) {
       try {
         status.refundToken = await store.issueRefundToken({
-          userId: a.userId, chargeId: status.chargeId, productId: status.productId,
+          userId: a.userId,
+          chargeId: status.chargeId || status.refundChargeId,
+          productId: status.productId || (refundable && refundable.product_id) || '',
         });
       } catch (e) { status.refundToken = ''; }
     }

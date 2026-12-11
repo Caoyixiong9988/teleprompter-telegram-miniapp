@@ -4950,6 +4950,9 @@ test('A87 一百一十轮：退款入口是真按钮，点击打开 Bot 的 pays
     const whenFree = window.__tgLinks.slice();
     state.isPro = true;
     state.proExpiresAt = Date.now() + 86400000;
+    state.canRefund = true;
+    state.proRefundToken = 'REFUND01';
+    btn.hidden = false;
     btn.click();
     return { tag, label, whenFree, links: window.__tgLinks.slice() };
   });
@@ -4958,7 +4961,7 @@ test('A87 一百一十轮：退款入口是真按钮，点击打开 Bot 的 pays
   expect(r.whenFree.length, '免费态不打开退款链接').toBe(0);
   expect(r.links.length, '已 Pro 点击打开一次 Bot 聊天').toBe(1);
   expect(r.links[0], '走 openTelegramLink 且带 paysupport 启动参数')
-    .toMatch(/^https:\/\/t\.me\/Dfb9988bot\?start=paysupport$/);
+    .toMatch(/^https:\/\/t\.me\/Dfb9988bot\?start=paysupport_REFUND01$/);
 });
 
 test('A88 一百一十一轮：冷启动后提词区正上方也显示最后打开文档名', async ({ page }) => {
@@ -5053,6 +5056,7 @@ test('A91 一百一十一轮：退款按钮带服务端短 token，不把长 cha
     state.proExpiresAt = Date.now() + 86400000;
     state.proChargeId = 'charge_' + 'x'.repeat(120);
     state.proRefundToken = 'ABC234HGJK';
+    state.canRefund = true;
     btn.click();
     const withToken = window.__tgLinks.slice();
     state.proRefundToken = '';
@@ -5062,5 +5066,62 @@ test('A91 一百一十一轮：退款按钮带服务端短 token，不把长 cha
   expect(r.withToken.length).toBe(1);
   expect(r.withToken[0]).toMatch(/^https:\/\/t\.me\/Dfb9988bot\?start=paysupport_ABC234HGJK$/);
   expect(r.withToken[0].length < 120).toBe(true);
-  expect(r.all[1]).toMatch(/^https:\/\/t\.me\/Dfb9988bot\?start=paysupport$/);
+  expect(r.all.length, '无短 token / 无 canRefund 不得再打开退款聊天').toBe(1);
+});
+
+test('A92 一百一十二轮：退款后权威状态使退款按钮消失，免费态不再可申请', async ({ page }) => {
+  await boot(page);
+  await page.route('https://fake.test/**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ pro: false, expiresAt: 0, canRefund: false, refundToken: '' }),
+  }));
+  const r = await page.evaluate(async () => {
+    CONFIG.API_BASE = 'https://fake.test';
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000;
+    state.canRefund = true; state.proRefundToken = 'OLDTOKEN1';
+    renderProState();
+    const before = document.getElementById('btnProRefund').hidden;
+    await checkProStatus();
+    const btn = document.getElementById('btnProRefund');
+    btn.click();
+    return { before, after: btn.hidden, links: window.__tgLinks.slice(), canRefund: state.canRefund };
+  });
+  expect(r.before, 'Pro 且有可退订单时按钮可见').toBe(false);
+  expect(r.after, '退款后按钮隐藏').toBe(true);
+  expect(r.canRefund, '权威 canRefund 清零').toBe(false);
+  expect(r.links.length, '隐藏后再点也不打开 Bot').toBe(0);
+});
+
+test('A93 一百一十二轮：讲稿清空后顶栏、提词区与标签条都不残留文档名', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000;
+    state.scripts = [
+      { id: 'a', title: '甲稿.txt', titleKind: 'custom', content: '甲正文', updatedAt: 1 },
+      { id: 'b', title: '乙稿', titleKind: 'custom', content: '', updatedAt: 2 },
+    ];
+    state.activeScriptId = 'a'; state.openTabs = ['a', 'b'];
+    loadActiveIntoEditor(); renderDocTabs();
+    const before = {
+      top: document.getElementById('currentScriptTitle').textContent,
+      inView: document.getElementById('activeDocName').textContent,
+      tabs: document.querySelectorAll('#docTabs .doc-tab-name').length,
+    };
+    document.getElementById('btnQuickClear').click();
+    return {
+      before,
+      after: {
+        top: document.getElementById('currentScriptTitle').textContent,
+        inView: document.getElementById('activeDocName').textContent,
+        tabs: Array.from(document.querySelectorAll('#docTabs .doc-tab-name')).map((n) => n.textContent),
+        content: document.getElementById('scrollText').textContent,
+      },
+    };
+  });
+  expect(r.before.top).toBe('甲稿.txt');
+  expect(r.before.tabs, '空稿本来就不显示标签').toBe(1);
+  expect(r.after.content.trim(), '正文已清空').toBe('');
+  expect(r.after.top, '顶栏不残留').toBe('');
+  expect(r.after.inView, '提词区上方不残留').toBe('');
+  expect(r.after.tabs, '标签条不残留空稿名').toEqual([]);
 });

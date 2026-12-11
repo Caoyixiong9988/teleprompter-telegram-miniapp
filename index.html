@@ -1128,7 +1128,7 @@
       </div>
 
       <div class="hint" data-i18n="proRefund">14 天无理由退款：购买后 14 天内可申请全额退还 Stars。</div>
-      <button class="btn" type="button" id="btnProRefund" data-i18n="proRefundCta" style="margin-top:8px;">申请退款（14 天内）</button>
+      <button class="btn" type="button" id="btnProRefund" data-i18n="proRefundCta" style="margin-top:8px;" hidden>申请退款（14 天内）</button>
       <div class="hint" data-i18n="proNote">价格以 Telegram Stars 结算；Pro 为功能解锁，非自动续费订阅。</div>
       <div class="hint" id="proStatusBadge" style="color:var(--primary); font-weight:600; margin-top:6px;"></div>
       <div class="hint" id="proExpiry" hidden style="color:var(--primary); font-weight:600; margin-top:6px;"></div>
@@ -3969,7 +3969,9 @@ const defaultState = {
   isPro: false, // Pro 会员状态（本地缓存；生产以 /payments/pro-status 为准）
   proExpiresAt: 0, // 一百一十轮：服务端权威到期毫秒时间戳，仅 Pro 态有效；退款/到期后清 0
   proChargeId: '', // 一百一十一轮：当前 Pro 由哪一笔 charge_id 授予（退款申请要绑定订单）
-  proRefundToken: '' // 一百一十一轮：服务端签发的短 token，Telegram start 参数不能塞长 charge_id
+  proRefundToken: '', // 一百一十一轮：服务端签发的短 token，Telegram start 参数不能塞长 charge_id
+  canRefund: false, // 一百一十二轮：服务端权威判据，只有「当前 Pro + 未退订单仍在 14 天内」才为 true
+  refundChargeId: '' // 一百一十二轮：可申请退款的那笔订单（仅用于排查/展示，不放深链）
 };
 
 // ── 多讲稿助手（数据模型：state.scripts = [{id,title,content,updatedAt,cloudId}]）──
@@ -5056,7 +5058,8 @@ function selectScript(id){
 // 主界面当前讲稿标题：与设置页标题框共用 scriptTitleOf（随语言刷新系统标题、保留用户标题）
 function refreshCurrentScriptTitle(){
   const s = activeScript();
-  const title = s ? scriptTitleOf(s) : '';
+  // 一百一十二轮：提词区已清空就不再显示任何文档名；顶栏与区内标题同源，不能一处清一处留。
+  const title = (s && String(s.content || '').trim()) ? scriptTitleOf(s) : '';
   const top = document.getElementById('currentScriptTitle');
   if (top) top.textContent = title;
   // 一百一十一轮：提词区正上方也显示同一文件名，避免顶栏被面板/刘海遮住时看不到名字。
@@ -5085,6 +5088,8 @@ function loadActiveIntoEditor(){
   const st = document.getElementById('setScriptTitle');
   if (st) st.value = scriptTitleInputValue(s);
   if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
+  // 一百一十二轮：正文变化后标签条同步重绘——空稿不挂标签，写入内容后标签恢复。
+  if (typeof renderDocTabs === 'function') renderDocTabs();
   if (typeof renderReadCharsBadge === 'function') renderReadCharsBadge();
   const isDefault = Object.values(I18N).some(function (d) { return d.defaultScript === content; });
   if (scrollText) scrollText.dataset.isDefault = isDefault ? '1' : '0';
@@ -5324,7 +5329,8 @@ function renderDocTabs(){
   }
   (state.openTabs || []).forEach(function (id) {
     const s = (state.scripts || []).find(function (x) { return x.id === id; });
-    if (!s) return;
+    // 一百一十二轮：空稿不显示标签名，避免「清空提词区」后仍挂着旧文件名。
+    if (!s || !String(s.content || '').trim()) return;
     const tab = document.createElement('div');
     tab.className = 'doc-tab' + (id === state.activeScriptId ? ' active' : '');
     const name = document.createElement('span');
@@ -9445,6 +9451,7 @@ function applyProDowngrade(){
   if (typeof remoteToken !== 'undefined' && remoteToken && typeof stopRemoteSession === 'function') stopRemoteSession();
   if (typeof disconnectRemote === 'function') disconnectRemote();
   state.isPro = false; state.proExpiresAt = 0; state.proChargeId = ''; state.proRefundToken = '';
+  state.canRefund = false; state.refundChargeId = '';
   saveState();
   renderProState();
   if (typeof renderSyncStatus === 'function') renderSyncStatus();
@@ -9936,6 +9943,12 @@ function renderProState(){
     if (date) { expiry.textContent = fmt(t('proExpiry'), { date: date }); expiry.hidden = false; }
     else { expiry.textContent = ''; expiry.hidden = true; }
   }
+  // 一百一十二轮：退款申请入口必须随权威权益收口。退款后 pro=false / canRefund=false / 无短 token，
+  // 三者任一不满足都隐藏按钮，避免「已退款还留着一个能点的申请退款」。
+  const refundBtn = document.getElementById('btnProRefund');
+  if (refundBtn) {
+    refundBtn.hidden = !(isPro() && state.canRefund === true && !!String(state.proRefundToken || '').trim());
+  }
   const devBtn = document.getElementById('btnProDevPreview');
   if (devBtn) {
     // 默认隐藏；仅「未配置后端 + 显式 ?dev=1」时开放，避免任何人一键解锁 Pro
@@ -9975,17 +9988,22 @@ async function checkProStatus(){
       ? Number(j.expiresAt) : 0;
     const chargeId = pro ? String(j.chargeId || j.charge_id || '') : '';
     const refundToken = pro ? String(j.refundToken || '') : '';
+    // 一百一十二轮：退款后 canRefund 必须变 false；只有服务端确认「Pro 有效且有可退订单」才显示退款按钮。
+    const canRefund = pro && j.canRefund === true && !!refundToken;
+    const refundChargeId = canRefund ? String(j.refundChargeId || chargeId || '') : '';
     const wasPro = isPro();
     if (state.isPro !== pro || (state.proExpiresAt || 0) !== expiresAt ||
-        (state.proChargeId || '') !== chargeId || (state.proRefundToken || '') !== refundToken) {
+        (state.proChargeId || '') !== chargeId || (state.proRefundToken || '') !== refundToken ||
+        state.canRefund !== canRefund || (state.refundChargeId || '') !== refundChargeId) {
       state.isPro = pro; state.proExpiresAt = expiresAt;
       state.proChargeId = chargeId; state.proRefundToken = refundToken;
+      state.canRefund = canRefund; state.refundChargeId = refundChargeId;
       saveState();
     }
     if (!pro && (state.isPro || wasPro)) applyProDowngrade();
     else renderProState();
     if (typeof renderSyncStatus === 'function') renderSyncStatus(); // 付费态变化后刷新云同步按钮三态
-    return { ok: true, pro, chargeId, refundToken };
+    return { ok: true, pro, chargeId, refundToken, canRefund };
   } catch(e){ renderProState(); return { ok: false, pro: null }; }
 }
 
@@ -10028,7 +10046,10 @@ function tgWebApp(){ return (window.Telegram && window.Telegram.WebApp) || null;
    真正的退款由管理员在 /admin 按 charge_id 操作。Mini App 内必须用 openTelegramLink，
    普通 window.open 在 Telegram WKWebView 里会被拦。 */
 function openProRefundSupport(){
-  if (!isPro()){ toast(t('proRefundNone')); return; }
+  // 一百一十二轮：服务端确认已退款/无可退订单后，按钮已隐藏；这里再做事件级兜底。
+  if (!isPro() || state.canRefund !== true || !String(state.proRefundToken || '').trim()){
+    toast(t('proRefundNone')); return;
+  }
   // 一百一十一轮：Telegram start 参数上限 64 字符，charge_id 远超；用服务端短 token 绑定订单。
   const token = String(state.proRefundToken || '').trim();
   const start = token && token.length <= 64 ? 'paysupport_' + encodeURIComponent(token) : 'paysupport';
@@ -11472,6 +11493,9 @@ function init(){
     if (setScript) setScript.value = text;
     if (scrollText) scrollText.dataset.isDefault = '0';
     refreshEmptyHint();
+    // 一百一十二轮：逐字删空也走同一套标题收口，不等退出编辑才消失。
+    if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
+    if (typeof renderDocTabs === 'function') renderDocTabs();
     // 保持当前阅读位置，不再「一改字就跳回开头」；内容变短时做一次钳制
     offset = clampOffset(offset);
     if (!playing) viewport.scrollTop = offset;
