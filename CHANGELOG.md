@@ -6,6 +6,14 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-11（第一百一十四轮）fix — 退款状态取证与人工确认落账（Telegram 交易流无退款记录）
+
+- **问题**：用户称两笔订单均已退款，但生产账本仍是 `completed` + `users_pro=pro_year`，Pro 面板有效期、退款按钮、语音跟随/目标时长/遥控全部照常可用。
+- **取证**：临时诊断入口直连 `getStarTransactions`，生产返回 **2 条付款交易（source=user、receiver=null），0 条退款交易**。此前对账判据没有错——Telegram 平台侧确实没有退款；用户看到的「退款申请已收到」只是受理回执。
+- **修法**：按用户明确确认，对两笔 `charge_id` 精确落账：`payments_stars.status=refunded`、`users_pro` 清零、`refunds` 写入两条带订单短号/商品/原购买时间的审计（`source=user_confirmed`）、5 条 `refund_requests` 全部 `closed`。临时诊断路由/表/secret 已全部删除并重新部署干净 Worker。
+- **前端无需改码**：`pro:false` 会触发 `applyProDowngrade()` 关闭全部 Pro 功能并清空退款入口判据；服务端 `canRefund=false` 后按钮隐藏。用户重新打开 Mini App 即可看到免费态。
+- **验证**：全量单测、支付单测、iOS 守卫、i18n/jsdom 与双引擎 E2E 全绿；生产 D1 复核两笔 `refunded` / `users_pro=0` / `refunds=2` / 申请单已结案。经验入跨项目手册 §8.93。
+
 ## 2026-12-11（第一百一十三轮）fix — 退款回执不再展示旧有效期；设置编辑/插入光标/另存为标题三修
 
 - **退款反馈纠错**：Bot 申请受理回执不再写「当前 Pro 有效期至 2027-12-11」——申请不等于退款完成，旧日期在退款落账后就是错误信息。改为「订单已绑定、管理员核对、退款成功后 Pro 自动关闭」；后台退款或交易流对账真正落账后，机器人主动回一条「退款已完成，Pro 权益已关闭」，发送失败不影响账本。

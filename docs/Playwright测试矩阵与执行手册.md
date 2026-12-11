@@ -2578,4 +2578,21 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 3. **同一实体的多个显示位必须同一状态边沿刷新**：正文/标题/标签三者由同一 active id 派生，任何一条改数据的路径都要走同一刷新函数；只改数据不刷 UI 时，用户看到的是"功能没生效"。
 4. **另存为要换位而不是追加**：新稿替换当前工作位，原稿只留库；不替换会让标签条继续顶旧名字，用户判定为"没保存成功"。
 
+### 8.93 退款到底有没有发生：必须查平台交易流，别把「申请受理」当「退款成功」（2026-12-11）
+
+**现象**：用户坚称「我已退款、没有权益了」，但生产 D1 里两笔 `payments_stars` 仍是 `completed`、`users_pro` 仍为 `pro_year`、`refunds` 0 行；前端仍显示 Pro 有效期、退款按钮可点、语音跟随/目标时长/遥控可用。连修三轮代码（对账判据、canRefund 收口、applyProDowngrade）都没让状态变免费。
+
+**根因（取证结论）**：临时诊断入口直接调 `getStarTransactions` 落库原始交易，生产上只返回 **2 条交易，全部是 `source.type=user` / `receiver=null` 的付款**，**没有任何退款交易**。也就是说 Telegram 平台侧根本没有这笔退款——用户看到的是 Bot 回执「退款申请已收到」，那是受理不是到账。自动对账找不到退款是正确行为，不是判据错；代码把「未发生的退款」硬查出来才会是 bug。
+
+**修法**：
+1. 不猜判据，先取证：临时给 Worker 加 `x-diag-secret` 保护的诊断路由，把 `getStarTransactions` 的原始交易字段（id/amount/date/source/receiver/keys）写入 D1 诊断表；部署 → 调一次 → 读表 → 删除路由/表/secret。诊断代码绝不留在生产。
+2. 用户明确确认「这两笔已退款、权益清零」后，按 `charge_id` 精确落账：两笔 `payments_stars` 改 `refunded`，`DELETE users_pro`，按原订单身份写 `refunds`（`source='user_confirmed'`、`order_short=前8+后4`、`payment_created_at` 原值），所有 `refund_requests` 置 `closed`。备份落账前行到 `output/r114-before.json`。
+3. 前端逻辑保持不变：`canRefund === true` 才显示退款按钮；`pro:false` 触发 `applyProDowngrade()` 停语音跟随/目标时长/遥控并清 charge_id、短 token、到期日。服务端权威状态一旦为免费，所有 Pro 门禁一起关闭。
+
+**通用判据**：
+- 「用户说已退款」≠「平台已退款」。退款是带外事件，唯一权威是平台交易流；没有退款交易就没有任何本地代码能把它查出来。
+- 对账函数返回空、账本没变化、界面没降级，三者一致时优先怀疑「事件根本没发生」，别继续改判据。
+- 人工确认落账必须精确到 `charge_id`，并写清楚 `source`，与自动对账的审计可区分；不可逆副作用要有用户明确确认。
+- 临时诊断入口必须带独立 secret、用完立刻删代码 + 删表 + 删 secret，并重新部署干净版本。
+
 **Playwright / iOS 复用点**：单测 c2/f 断言申请回执不含 `有效期至/valid until/2027`，并断言退款落账后有 `退款已完成/Refund completed` 通知；E2E A94 用 `mousedown` 抓文末偏移、随后人为把 selection 移到开头再 click，断言插入落在文末且快照清零；A95 断言设置页输入后上方文件名即时出现；A96 断言另存为后 active id/顶栏/区上方/标签全为新名且旧稿正文不变。iOS 守卫新增"三处文稿状态同源"与"设置页编辑/改名/退出均刷新标题"两条源码断言。
