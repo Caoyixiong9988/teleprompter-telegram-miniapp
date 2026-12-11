@@ -5125,3 +5125,93 @@ test('A93 一百一十二轮：讲稿清空后顶栏、提词区与标签条都�
   expect(r.after.inView, '提词区上方不残留').toBe('');
   expect(r.after.tabs, '标签条不残留空稿名').toEqual([]);
 });
+
+test('A94 一百一十三轮：插入到光标在按钮失焦前固化位置，不落到开头', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000;
+    state.scripts = [
+      { id: 'a', title: '原稿.txt', titleKind: 'custom', content: '甲乙丙丁戊己庚辛壬癸', updatedAt: 1 },
+      { id: 'b', title: '插入稿.txt', titleKind: 'custom', content: '【插入】', updatedAt: 2 },
+    ];
+    state.activeScriptId = 'a'; state.openTabs = ['a'];
+    loadActiveIntoEditor(); renderDocTabs();
+    const el = document.getElementById('scrollText');
+    const sel = window.getSelection();
+    const end = document.createRange();
+    end.selectNodeContents(el); end.collapse(false);
+    sel.removeAllRanges(); sel.addRange(end);
+    const btn = document.getElementById('btnInsertDocAtCaret');
+    // 真机顺序：touchstart/mousedown 时还在文末，click 时 iOS 把选区甩回开头
+    btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    const captured = pendingInsertCaret;
+    const wrong = document.createRange();
+    wrong.selectNodeContents(el); wrong.collapse(true);
+    sel.removeAllRanges(); sel.addRange(wrong);
+    btn.click();
+    // 按数据顺序取第二篇的「插入到光标」，不写死本地化文案
+    const rows = document.querySelectorAll('#docPickerList .script-row');
+    const insertBtn = rows[1] && rows[1].querySelectorAll('button')[1];
+    if (insertBtn) insertBtn.click();
+    return { captured, content: el.textContent, pending: pendingInsertCaret };
+  });
+  expect(r.captured, '按钮按下时抓到文末偏移').toBe(10);
+  expect(r.content, '插入内容必须落在原光标处而不是开头').toBe('甲乙丙丁戊己庚辛壬癸【插入】');
+  expect(r.pending, '插入后光标快照清零').toBe(-1);
+});
+
+test('A95 一百一十三轮：设置页编辑讲稿后完成，提词区上方同步显示文件名', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.scripts = [
+      { id: 'a', title: '甲稿.txt', titleKind: 'custom', content: '', updatedAt: 1 },
+    ];
+    state.activeScriptId = 'a'; state.openTabs = ['a'];
+    loadActiveIntoEditor(); renderDocTabs();
+    const before = document.getElementById('activeDocName').textContent;
+    const ta = document.getElementById('setScript');
+    ta.value = '设置页新写的正文';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('btnCloseSettings').click();
+    return {
+      before,
+      after: document.getElementById('activeDocName').textContent,
+      top: document.getElementById('currentScriptTitle').textContent,
+      content: document.getElementById('scrollText').textContent,
+    };
+  });
+  expect(r.before, '空稿本来不显示文件名').toBe('');
+  expect(r.content).toBe('设置页新写的正文');
+  expect(r.after, '提词区上方文件名随正文即时出现').toBe('甲稿.txt');
+  expect(r.top, '顶栏同源').toBe('甲稿.txt');
+});
+
+test('A96 一百一十三轮：另存为新讲稿后标签与标题都显示新名，旧稿正文保留', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000;
+    state.scripts = [
+      { id: 'a', title: '旧稿.txt', titleKind: 'custom', content: '旧正文', updatedAt: 1 },
+    ];
+    state.activeScriptId = 'a'; state.openTabs = ['a'];
+    loadActiveIntoEditor(); renderDocTabs();
+    document.getElementById('btnQuickSaveLib').click();
+    document.getElementById('saveNameInput').value = '新稿.txt';
+    document.getElementById('btnSaveNameConfirm').click();
+    return {
+      activeId: state.activeScriptId,
+      after: document.getElementById('activeDocName').textContent,
+      top: document.getElementById('currentScriptTitle').textContent,
+      tabs: Array.prototype.slice.call(document.querySelectorAll('#docTabs .doc-tab-name'))
+        .map(function (n) { return n.textContent; }),
+      old: state.scripts.find(function (x) { return x.id === 'a'; }).content,
+      current: activeScript().content,
+    };
+  });
+  expect(r.activeId, '活动稿切换到新稿').not.toBe('a');
+  expect(r.after, '提词区上方显示新稿名').toBe('新稿.txt');
+  expect(r.top, '顶栏显示新稿名').toBe('新稿.txt');
+  expect(r.tabs, '标签条只留新名，不残留旧名').toEqual(['新稿.txt']);
+  expect(r.old, '旧稿正文没有被改掉').toBe('旧正文');
+  expect(r.current).toBe('旧正文');
+});

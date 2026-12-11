@@ -4985,13 +4985,23 @@ function confirmSaveAsNamed(){
   const s = { id: uid(), title: name, titleKind: 'custom', content: pendingSaveAsContent,
     updatedAt: Date.now(), cloudId: null };
   s.sourceContent = String(pendingSaveAsContent);
+  /* 一百一十三轮（问题4）：先记住被打开的旧稿 id。另存为后必须用新稿替换它
+     在当前标签位上的位置，否则标签条继续顶着旧名字（正文/激活稿却已经是新稿）。 */
+  const oldId = state.activeScriptId;
   state.scripts.push(s);
   /* ★ 一百零四轮（问题1）：「另存为」= 以新名字继续工作。旧版只 push 新稿，
      当前激活稿/标签仍停在旧稿 → 标签栏显示旧名、关掉旧标签连编辑内容一起丢。
      现在把新稿设为当前：加入标签条、停播、切换激活、恢复进度；旧稿原样留在库里。 */
   if (playing) setPlaying(false);
-  if (state.openTabs && isPro() && state.openTabs.indexOf(s.id) < 0) state.openTabs.push(s.id);
+  if (state.openTabs && isPro()) {
+    const at = state.openTabs.indexOf(oldId);
+    if (at >= 0) state.openTabs.splice(at, 1, s.id);
+    else if (state.openTabs.indexOf(s.id) < 0) state.openTabs.push(s.id);
+  }
   if (typeof selectScript === 'function') selectScript(s.id);
+  /* selectScript 已刷新标题，这里再显式兜一次：即便未来有人改了它的调用顺序，
+     「保存为新讲稿」之后屏幕上也只会看到新名字。 */
+  if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
   if (typeof renderDocTabs === 'function') renderDocTabs();
   saveState();
   if (typeof renderQuickLibList === 'function') renderQuickLibList();
@@ -5242,9 +5252,37 @@ function closeDocTab(id){
 /* ★ 一百零二轮（问题2）：打开选择器前记住 caret 字符偏移——点面板按钮会让提词区失焦，
    selection 丢失；必须先存下插入点，插入时才能准确落到用户点中的位置。 */
 let pendingInsertCaret = -1;
+let pendingInsertArmed = false;
+/* 一百一十三轮（问题3）：点按钮会让 contenteditable 失焦，iOS 上选区常被甩回开头，
+   于是插入落到 0。改为在 pointerdown/mousedown/touchstart 阶段先抓选区，
+   并把字符偏移固化下来；等选择器里点「插入到光标」时直接用这份快照。 */
+function capturedCaretOffset(){
+  if (typeof importCaretValid === 'function' && importCaretValid() && scrollText){
+    try {
+      const pre = document.createRange();
+      pre.selectNodeContents(scrollText);
+      pre.setEnd(importCaretRange.endContainer, importCaretRange.endOffset);
+      return (pre.toString() || '').length;
+    } catch (e) {}
+  }
+  if (importTextareaCaret && setScript){
+    const v = String(setScript.value || '');
+    const n = Number(importTextareaCaret.start);
+    if (Number.isFinite(n)) return Math.max(0, Math.min(v.length, n));
+  }
+  return -1;
+}
+function captureDocInsertCaret(){
+  captureImportCaret();
+  const at = capturedCaretOffset();
+  /* 失焦后才到达的 mousedown 会抓不到选区：绝不能用 -1 覆盖先前 touchstart
+     已经抓到的真实光标，否则又退回「插到开头」。 */
+  if (at >= 0) { pendingInsertCaret = at; pendingInsertArmed = true; }
+}
 function openDocTabPicker(mode){
   if (!docTabCanAdd()){ openProSheetSafe(); return; }
-  pendingInsertCaret = (mode === 'insert' && typeof caretCharOffset === 'function') ? caretCharOffset() : -1;
+  if (pendingInsertArmed) pendingInsertArmed = false;  // 入口按钮已提前抓过，不再用失焦后的错选区覆盖
+  else { pendingInsertCaret = -1; captureDocInsertCaret(); } // 「＋ 文档」进来也要留一份光标快照
   if (typeof renderDocPickerList === 'function') renderDocPickerList(mode);
   const sheet = document.getElementById('docPickerSheet');
   if (sheet) sheet.classList.remove('hidden');
@@ -5268,6 +5306,7 @@ function insertDocAtCaret(id){
   readTokensDirty = true;
   if (typeof resetReadHighlight === 'function') resetReadHighlight();
   pendingInsertCaret = -1;
+  pendingInsertArmed = false;
   offset = clampOffset(at);
   if (viewport) viewport.scrollTop = offset;
   refreshAutoNormal();
@@ -10347,7 +10386,13 @@ btnPlay.addEventListener('click', togglePlay);
 btnReset.addEventListener('click', resetScroll);
 btnSettings.addEventListener('click', function(){ settingsSheet.classList.remove('hidden'); });
 /* 顶部/底部两个"完成"共用同一关闭路径，避免以后只改一处。 */
-function closeSettingsSheet(){ settingsSheet.classList.add('hidden'); }
+function closeSettingsSheet(){
+  settingsSheet.classList.add('hidden');
+  /* 一百一十三轮（问题2）：点「完成」退出设置时做最后一次同源同步，
+     防止 iOS 输入法合成末帧只改了数据、没来得及重绘标题与标签。 */
+  if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
+  if (typeof renderDocTabs === 'function') renderDocTabs();
+}
 btnCloseSettings.addEventListener('click', closeSettingsSheet);
 const btnCloseSettingsTop = document.getElementById('btnCloseSettingsTop');
 if (btnCloseSettingsTop) btnCloseSettingsTop.addEventListener('click', closeSettingsSheet);
@@ -10473,6 +10518,11 @@ setScript.addEventListener('input', function(e){
   setActiveContent(e.target.value);
   scrollText.textContent = getActiveContent();
   scrollText.dataset.isDefault = '0'; // 用户已编辑，视为自定义内容，不再随语言切换示例稿
+  /* 一百一十三轮（问题2）：设置页编辑后，正文与文件名必须同帧刷新。
+     旧路径只写数据与提词 DOM，不刷标题 —— 用户在设置里把空稿写成正文后，
+     提词区上方仍是空白，看起来像"文件名丢了"。 */
+  if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
+  if (typeof renderDocTabs === 'function') renderDocTabs();
   offset = clampOffset(offset);
   if (!playing) viewport.scrollTop = offset;
   applyPrompterStyle();
@@ -10486,6 +10536,9 @@ if (setScriptTitle) setScriptTitle.addEventListener('input', function(e){
   setActiveTitle(e.target.value);
   const s = activeScript();
   if (s) s.titleKind = 'custom';   // 用户亲自改过的标题：语言切换时保持原样
+  /* 改名当帧生效：顶栏、提词区上方与标签条都走同一个 scriptTitleOf 口径。 */
+  if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
+  if (typeof renderDocTabs === 'function') renderDocTabs();
   renderScriptList(); debounceSave(); maybeSyncDebounced();
 });
 const btnNewScript = document.getElementById('btnNewScript');
@@ -11436,7 +11489,12 @@ function init(){
   }
   // 九十七轮：Pro 多文档标签条事件 + 选取面板
   const btnDocTabAdd = document.getElementById('btnDocTabAdd');
-  if (btnDocTabAdd) btnDocTabAdd.addEventListener('click', openDocTabPicker);
+  if (btnDocTabAdd) {
+    ['pointerdown', 'mousedown', 'touchstart'].forEach(function (ev) {
+      btnDocTabAdd.addEventListener(ev, captureDocInsertCaret, { passive: true });
+    });
+    btnDocTabAdd.addEventListener('click', openDocTabPicker);
+  }
   const btnCloseDocPicker = document.getElementById('btnCloseDocPicker');
   if (btnCloseDocPicker) btnCloseDocPicker.addEventListener('click', closeDocPicker);
   const docPickerSheet = document.getElementById('docPickerSheet');
@@ -11750,7 +11808,12 @@ function init(){
   }
   if (quickCopy) quickCopy.addEventListener('click', copyActiveScriptText);
   const btnInsertDocAtCaret = document.getElementById('btnInsertDocAtCaret');
-  if (btnInsertDocAtCaret) btnInsertDocAtCaret.addEventListener('click', function(){ openDocTabPicker('insert'); });
+  if (btnInsertDocAtCaret) {
+    ['pointerdown', 'mousedown', 'touchstart'].forEach(function (ev) {
+      btnInsertDocAtCaret.addEventListener(ev, captureDocInsertCaret, { passive: true });
+    });
+    btnInsertDocAtCaret.addEventListener('click', function(){ openDocTabPicker('insert'); });
+  }
   const quickSaveLib = document.getElementById('btnQuickSaveLib');
   if (quickSaveLib) quickSaveLib.addEventListener('click', saveActiveToLibrary);
   const btnSaveNameConfirm = document.getElementById('btnSaveNameConfirm');

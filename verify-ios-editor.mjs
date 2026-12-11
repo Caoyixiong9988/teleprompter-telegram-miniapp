@@ -50,6 +50,15 @@ check('一百一十一轮退款深链只带短 token，绝不塞长 charge_id', 
 check('一百一十一轮 Pro 状态回前台/可见性/周期刷新', /visibilitychange/.test(html) && /visibilityChanged/.test(html) && /setInterval\(refreshProOnShow, 60000\)/.test(html));
 check('一百一十二轮退款入口随 canRefund 权威收口', html.includes('state.canRefund') && html.includes('refundBtn.hidden = !(isPro() && state.canRefund') && html.includes('state.canRefund !== true'));
 check('一百一十二轮空稿不残留文档名', html.includes("const title = (s && String(s.content || '').trim()) ? scriptTitleOf(s) : '';") && html.includes("if (!s || !String(s.content || '').trim()) return;"));
+check('一百一十三轮三处文稿状态同源',
+  html.includes('function captureDocInsertCaret()') &&
+  html.includes('pendingInsertArmed = false') &&
+  html.includes("['pointerdown', 'mousedown', 'touchstart'].forEach(function (ev)") &&
+  html.includes('const oldId = state.activeScriptId;') &&
+  html.includes("currentScriptTitle')"));
+check('一百一十三轮设置页编辑/改名/退出均刷新标题',
+  /setScript\.addEventListener\('input'[\s\S]{0,600}refreshCurrentScriptTitle\(\)[\s\S]{0,120}renderDocTabs\(\);[\s\S]{0,120}offset = clampOffset\(offset\);/.test(html) &&
+  /function closeSettingsSheet\(\)\{\s*settingsSheet\.classList\.add\('hidden'\);[\s\S]{0,240}refreshCurrentScriptTitle\(\)/.test(html));
 check('SUPPORTED_LANGS 为 zh,en,de,fr,ja,ko,ru', ev(`SUPPORTED_LANGS.join(',')==='zh,en,de,fr,ja,ko,ru'`));
 const langSel = doc.getElementById('langSelect');
 check('语言下拉含 Deutsch 与 Français',

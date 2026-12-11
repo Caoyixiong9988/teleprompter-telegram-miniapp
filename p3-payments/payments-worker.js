@@ -87,6 +87,24 @@ function botDate(ms){
     return new Date(n).toISOString().slice(0, 10);
   }
 }
+/** 退款真正落到平台后，主动给用户一条完成回执；发送失败不影响账本。 */
+async function notifyRefundCompleted(env, userId, chargeId, source){
+  const uid = Number(userId || 0);
+  if (!env || !env.BOT_TOKEN || env.BOT_TOKEN === '__BOT_TOKEN_PLACEHOLDER__' ||
+      !Number.isSafeInteger(uid) || uid <= 0) return false;
+  const text =
+    '退款已完成，订单 ' + orderShortOf(chargeId) + ' 的 Pro 权益已关闭。\n' +
+    'Refund completed. Pro benefits for order ' + orderShortOf(chargeId) + ' are now closed.';
+  try {
+    const resp = await fetch(botApiUrl(env, 'sendMessage'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: uid, text }),
+    });
+    const data = await resp.json();
+    return !!(data && data.ok);
+  } catch (e) { return false; }
+}
 /** Bot API 的 amount 恒为正数；退款是 outgoing（有 receiver、无 source），id 与原 charge_id 相同。 */
 export function extractRefundTransactions(payload){
   const list = payload && Array.isArray(payload.transactions) ? payload.transactions : [];
@@ -546,7 +564,6 @@ async function handleWebhook(request, env) {
         recorded = true;
       } catch (e) { recorded = false; }
     }
-    const when = status.expiresAt ? botDate(status.expiresAt) : '-';
     const order = payment
       ? orderShortOf(chargeId) + '｜' + productLabel(payment.product_id) + '｜' + payment.stars + ' Stars'
       : '';
@@ -556,11 +573,13 @@ async function handleWebhook(request, env) {
     } else if (owned && payment && payment.status === 'refunded') {
       reply = '该订单已经完成退款，不能重复申请；Pro 权益已关闭。\nThis order has already been refunded; Pro benefits are closed and a second request is not accepted.';
     } else if (owned && status.pro && String(status.chargeId || '') === chargeId) {
-      reply = '退款申请已收到，已绑定订单 ' + order + '。当前 Pro 有效期至 ' + when + '；购买后 14 天内可全额退还 Stars，管理员会核对这笔订单后处理。\nRefund request received for order ' + order + '. Pro is valid until ' + when + '.';
+      // 一百一十三轮：受理回执不能再展示退款前的 Pro 有效期——用户看到的
+      // 「有效期至 2027-12-11」会在退款完成后立刻变成错误信息。
+      reply = '退款申请已收到，已绑定订单 ' + order + '。管理员会核对这笔订单并处理；退款成功后 Pro 权益会自动关闭，无需再次申请。\nRefund request received for order ' + order + '. An admin will review it; Pro benefits close automatically once the refund completes.';
     } else if (owned) {
       reply = '退款申请已收到，已绑定历史订单 ' + order + '。该订单当前不是有效 Pro 订阅，管理员会核对后处理。\nRefund request received for historical order ' + order + '.';
     } else if (status.pro) {
-      reply = '退款申请已收到，但未带订单号，已按当前 Pro 记录受理（有效期至 ' + when + '）。请从 Pro 面板重新点击按钮以绑定具体订单。\nRefund request received without an order id; please tap the refund button in the Pro panel to bind one.';
+      reply = '退款申请已收到，但未带订单号；请从 Pro 面板重新点击按钮以绑定具体订单。管理员核对后会处理，退款成功后 Pro 权益自动关闭。\nRefund request received without an order id; please tap the refund button in the Pro panel to bind one.';
     } else {
       reply = '退款申请已收到，但当前账号没有找到匹配的订单或有效 Pro 订阅。\nRefund request received, but no matching order or active Pro was found.';
     }
@@ -788,6 +807,7 @@ async function handleRefund(request, env) {
   // 2) 平台已确认退款，才原子撤销本地 Pro 权益与积分
   const res = await store.recordRefundTxn({ payment, forced: !!e.forced, source: 'admin' });
   if (!res.ok) return json({ error: 'already_refunded' }, 409);
+  await notifyRefundCompleted(env, payment.user_id, chargeId, 'admin');
   return json({
     ok: true,
     chargeId,
@@ -855,7 +875,10 @@ export async function reconcileExternalRefunds(env, { userId = '', maxPages = 3,
         const rec = await store.recordRefundTxn({
           payment, forced: false, source: 'telegram_reconcile',
         });
-        if (rec.ok) out.recorded++; else out.skipped++;
+        if (rec.ok) {
+          out.recorded++;
+          await notifyRefundCompleted(env, payment.user_id, tx.id, 'telegram_reconcile');
+        } else out.skipped++;
       } catch (e) { out.skipped++; }
       wanted.delete(tx.id);
     }

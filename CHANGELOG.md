@@ -6,6 +6,16 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-11（第一百一十三轮）fix — 退款回执不再展示旧有效期；设置编辑/插入光标/另存为标题三修
+
+- **退款反馈纠错**：Bot 申请受理回执不再写「当前 Pro 有效期至 2027-12-11」——申请不等于退款完成，旧日期在退款落账后就是错误信息。改为「订单已绑定、管理员核对、退款成功后 Pro 自动关闭」；后台退款或交易流对账真正落账后，机器人主动回一条「退款已完成，Pro 权益已关闭」，发送失败不影响账本。
+- **设置页编辑标题**：textarea 输入、标题改名、点「完成」退出设置三个边沿统一刷新顶栏、提词区上方文件名与文档标签；从空稿写正文时文件名即时出现，不再需要切稿才显示。
+- **插入到光标落点**：按钮失焦会让 iOS WKWebView 把 selection 甩回开头。新增 `captureDocInsertCaret()`，在 pointerdown/mousedown/touchstart 阶段固化光标字符偏移；后续 click 和选择器点击都使用这份快照，后到的失效事件不得覆盖。
+- **另存为新讲稿标题**：新稿替换当前标签位上的旧稿 id，并显式刷新标题与标签；旧稿正文保留在讲稿库。顶栏、提词区上方、标签条现在都显示新稿名。
+- **验证**：全量单测 193/193、支付单测 17/17、iOS 守卫 423/423、定向 E2E A94/A95/A96 双引擎 6/6、全量双引擎 E2E 330/330。经验入跨项目手册 §8.92。
+- **涉及文件**：`index.html`、`p3-payments/payments-worker.js`、`p3-payments/test-payments.mjs`、`e2e/a-layer.spec.mjs`、`verify-ios-editor.mjs`、跨项目手册、`CHANGELOG.md`。
+- **部署**：Worker `teleprompter-monolith` Version `aa6dbac5-372d-47ef-8e97-9122b0a871a7`；Pages 预览 `9e305dec.teleprompter-49y.pages.dev`。线上前端源码确认新函数与 400/4000 价格存在、临时复购开关为 0；`/api/health` 正常。
+
 ## 2026-12-11（第一百一十二轮）fix — 外部退款对账生效、退款入口收口、空稿不再残留文档名
 
 - **找到退款不落账真因**：此前对账用 `amount < 0` 判退款，那是 MTProto/TDLib 口径；Bot API 的 `StarTransaction.amount` 恒为正，退款靠 `receiver` 且无 `source`，交易 `id` 与原 charge_id 相同。改为 Bot API 口径后，`getStarTransactions` 的退款能正确命中并按 charge_id 精确撤销 Pro、改支付状态、结案申请单；`pro-status` 对账页数提到 20。

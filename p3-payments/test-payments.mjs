@@ -524,8 +524,9 @@ test('c3) 一百一十一轮：paysupport 带 chargeId → 写申请单、回执
   assert.equal(ENV.DB.refundRequests().length, 1);
   assert.equal(ENV.DB.refundRequests()[0].charge_id, chargeId);
   assert.equal(ENV.DB.refundRequests()[0].product_id, 'pro_year');
-  assert.match(sentMessages[0].body.text, /2027年12月11日/);
-  assert.doesNotMatch(sentMessages[0].body.text, /2027-12-10/);
+  assert.match(sentMessages[0].body.text, /退款申请已收到|Refund request received/);
+  assert.doesNotMatch(sentMessages[0].body.text, /有效期至|valid until|2027/,
+    '申请受理回执不能再展示退款前的 Pro 到期日');
   assert.equal(ENV.DB.paymentCount() >= 1, true, '申请不等于退款，不产生支付/退款账本写入');
   assert.equal(ENV.DB.refunds().length, 0);
 });
@@ -567,6 +568,8 @@ test('f) 一百一十一轮：Telegram 外部退款对账 → 精确撤销该 ch
     body: JSON.stringify({ userId: '999999' }),
   }), ENV);
   assert.equal((await forceRec.json()).result.recorded, 1);
+  assert.ok(sentMessages.some((m) => /退款已完成|Refund completed/.test(m.body.text)),
+    '退款落账后必须主动回一条完成通知，不再让旧有效期留在用户视野');
   const statusResp = await worker.fetch(
     new Request('https://x/payments/pro-status?initData=' + encodeURIComponent(valid)), ENV);
   assert.equal(statusResp.status, 200);
