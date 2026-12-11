@@ -2507,3 +2507,27 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 - E2E A88 冷启动后同时断言顶栏与 `#activeDocName`；A89 用 `/payments/pro-status` 桩返回 `pro:false`，断言 `isPro/canVoiceFollow/canRemote/recordingQualityOptions` 全部收口且目标时长模式关闭；A90 断言「有缓存 true 但无权威到期时间」按非 Pro；A91 断言深链只带 10 位短 token。
 - iOS 守卫新增 4 条源码断言：提词区内文档名双写、Pro 到期判据+统一降级、退款深链不带长 charge_id、前台可见性刷新。生产 D1 的 `ALTER TABLE` 不会由 `CREATE TABLE IF NOT EXISTS` 自动补列，迁移脚本与 `schema.sql` 必须同时维护。
 
+### 8.90 隔离 spike：Telegram WebView 摄像头 + 高清录制+提词闭环 —— 代码层 8/8，真机 A/B/D 全待验证（2026-12-11）
+
+**现象**：高清导出 Pro 门禁已落地（§8.74），但录制链路从未真机验证，属于「门禁先行、能力未证」的顺序倒置（§8.77）。用户要求隔离 spike 回答核心问题：Telegram Mini App WebView 能否调摄像头，并做出高清录制+提词的最小闭环。约束：不改生产 `index.html`、不写悬浮（§8.75 已永久放弃）、不新增付费墙/不接收银台、`Entitlements.enabled` 保持同一份业务代码（默认关=标清）。
+
+**根因（为什么必须隔离且先证能力）**：
+1. 旧 `modules/recording/recording.js` 的 canvas **只 `drawImage(video)` 从不写文字**（§8.77 的 `textDrawn=false`），成片根本不含提词——「录制闭环」在提词器产品里其实断了半条。
+2. 门禁的正确性（高清该不该收费）与功能的可用性（WebView 到底能不能录）是两件事（§8.77）；门禁先行会让付费墙后面是空的。
+3. 本机无真机、无 Telegram 客户端；桌面 Chromium 假设备、桌面 WebKit 都 ≠ Telegram 真机 WebView，极易把模拟结果误写成真机结论。
+
+**修法（隔离 spike，不碰生产）**：新建 `spike/hd-record/`：`index.html` 单文件实验页（能力探测 + 错误名分类 + `getUserMedia` 抓流 + canvas 逐帧 `drawImage+fillText` 合成 + `captureStream+MediaRecorder` 成片 + `Entitlements.enabled` 内部档位开关）、`verify-code-level.mjs`（Playwright Chromium 假摄像头 + 桌面 WebKit 探测）、`report.json`（机器结果，`deviceClass=emulated`）、`REPORT.md`（A–E 逐条回答 + 11 步真机复测清单）。关键实现：① canvas 逐帧 `fillText` 写提词（修掉旧版 `textDrawn=false`）；② 速度模型同源复刻生产 `PACE_CJK_PER_MIN=250 / PACE_LATIN_PER_MIN=600 / countReadUnits / normalPxPerSec / pxPerSec`，5 向量自测证明口径一致，`offset += pxPerSec×dt` 与生产阅读头同一时间轴；③ `MediaRecorder.start(1000)` timeslice 规避 WebKit Bug 315091（iOS 26/27 mp4 不传 timeslice 会 13–16s 后视频冻结）；④ 错误名覆盖 NotAllowed/NotFound/NotReadable/TypeError 等；⑤ 交付路径只探测不接后端。代码层 8/8 通过：假设备 1280×720@20fps、成片 321169B video/mp4、白字像素占比 3.45%（证明文字真进画面）。
+
+**通用判据**：
+- **代码层闭环通过 ≠ 真机能力可用**：无真机时必须把结论拆成「代码层已验证 / 待真机验证」两栏，`deviceClass` 恒标 `emulated`；桌面 WebKit 探测不到 `getUserMedia` 既不能证明 iOS 有也不能证明没有。
+- **平台能力二元问题决定投入方向**：A（能否调摄像头）是存亡问题，B（清晰度）、D（交付）是体验问题；先花 30 分钟真机探针回答 A，拿到流再做交付后端，拿不到立即止损转 Play Android 原生线 / iOS 原生线 / 第二台设备遥控（§8.75 替代路径）。
+- **成片是否含目标内容要像素级验证**：只看 `textDrawn` 标志或 blob 非空不够，采样画布白字占比才证明「文字真进画面」；旧 spike 的 `textDrawn=false` 说明结构性漏画不会被状态字段发现。
+- **增强模块的滚动必须与主引擎同源换算**：提词入画复用生产的常量与公式并自测，不另起时间轴；否则录制里文字速度与主界面不一致。
+- **iOS 媒体能力外部证据会互相矛盾**（WKWebView 无 MediaRecorder 的问答 vs iOS 26/27 Safari mp4 能用但有冻结 bug），环境不同不可互证，只能真机定论；timeslice=1000 是低成本通用防御。
+- **门禁先行是顺序倒置**：§8.77 已判定门禁成立但顺序错；本轮补「先证能力」，不给空付费墙继续铺后端。
+
+**Play / iOS 复用点**：Play Android 原生线有 `SYSTEM_ALERT_WINDOW` + MediaRecorder，悬浮+录制两条都成立，可直接复用「canvas 合成提词 + 速度同源」思路；iOS 原生线用 AVFoundation，无 WKWebView 的 MediaRecorder 不确定性，但同样要守住「提词速度口径与阅读引擎一致」。三线共同纪律：验收顺序 = 真机摄像头 → 720p+ 与编码器 → 成片存下/分享 → 才谈 Pro 门禁。
+
+**真机复测**：见 `spike/hd-record/REPORT.md` §7 的 11 步清单，以及同目录 `GO-NOGO.md` 的 30 分钟三闸门决策卡（闸门1 摄像头 → 闸门2 成片 → 闸门3 交付；闸门1 FAIL 立即止损转原生线，闸门3 FAIL 是缺后端不是技术否决）。实验页内置可见「内部测试开关：开启高清档」checkbox 供真机切档，非付费墙、不收费；spike 本地文件 Telegram 打不开，须单独传公网 HTTPS 并新建测试 bot 的 `/newapp` 指向它，不改生产 bot URL。**机型/iOS/Android+Telegram 版本由真机执行者回填；未回填前 A/B/D 一律保持「待验证」。**
+
+

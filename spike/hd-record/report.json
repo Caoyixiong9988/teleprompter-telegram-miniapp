@@ -1,0 +1,276 @@
+{
+  "deviceClass": "emulated (NOT a real Telegram WebView)",
+  "generatedAt": "2026-12-11T02:44:46.846Z",
+  "note": "假摄像头/桌面 WebKit 的代码层验证；不得当作真机结论。",
+  "chromium": {
+    "deviceClass": "Chromium desktop + --use-fake-device-for-media-stream",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
+    "capability": {
+      "at": "2026-12-11T02:44:48.299Z",
+      "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
+      "isSecureContext": true,
+      "protocol": "http:",
+      "hostname": "127.0.0.1",
+      "hasMediaDevices": true,
+      "gumType": "function",
+      "mediaRecorderType": "function",
+      "hasCaptureStream": true,
+      "hasWebCodecs": true,
+      "hasTelegramSDK": false,
+      "tgVersion": null,
+      "hasDownloadFile": false,
+      "mimes": {
+        "video/mp4;codecs=avc1.42E01E,mp4a.40.2": true,
+        "video/mp4": true,
+        "video/webm;codecs=vp9,opus": true,
+        "video/webm;codecs=vp8,opus": true,
+        "video/webm": true
+      }
+    },
+    "stream": {
+      "videoTracks": 1,
+      "audioTracks": 1,
+      "settings": {
+        "aspectRatio": 1.7777777777777777,
+        "deviceId": "1ff246e54503f100da37c09c829255ca0fb16ea037449f24620d75aa8af83105",
+        "exposureMode": "manual",
+        "exposureTime": 50,
+        "focusDistance": 50,
+        "focusMode": "manual",
+        "frameRate": 20,
+        "groupId": "80fb267f2bb85b67e92bc0a0e9de95251b9629486cf3ab384b4c8b5d484c51ec",
+        "height": 720,
+        "resizeMode": "none",
+        "screenPixelRatio": 1,
+        "width": 1280
+      }
+    },
+    "composite": {
+      "textDrawn": true,
+      "canvas": {
+        "width": 720,
+        "height": 1280
+      },
+      "quality": {
+        "tier": "sd",
+        "width": 720,
+        "height": 1280,
+        "bitrate": 2000000,
+        "watermark": true,
+        "fps": 30
+      },
+      "units": {
+        "cjk": 22,
+        "latin": 7,
+        "total": 29
+      },
+      "fontPx": 30,
+      "lineHeight": 45,
+      "lines": 2,
+      "contentHeightPx": 90,
+      "scrollWindowPx": 538,
+      "normalPxPerSec": 15.05,
+      "effectivePxPerSec": 15.05,
+      "cpm": 54.73,
+      "offsetPx": 0.25,
+      "finished": true
+    },
+    "recorder": {
+      "chosenMime": "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+      "videoBitsPerSecond": 2000000,
+      "captureStreamTracks": 1,
+      "timesliceMs": 1000,
+      "timesliceReason": "WebKit bug 315091: iOS 26/27 上 mp4 不传 timeslice 会在 13~16s 后冻结视频轨；start(1000) 已验证规避"
+    },
+    "blob": {
+      "type": "video/mp4",
+      "size": 322134
+    },
+    "whitePixels": {
+      "white": 2382,
+      "total": 69120,
+      "ratio": 0.03446180555555556
+    },
+    "pageErrors": [],
+    "delivery": {
+      "sdkDownloadFile": {
+        "available": false,
+        "acceptsLocalBlob": false,
+        "note": "downloadFile 只接受公网 HTTPS URL；本地 blob 必须先上传到公网，不能直接存相册",
+        "headersNeeded": [
+          "Content-Disposition: attachment; filename=\"clip.mp4\"",
+          "Access-Control-Allow-Origin: https://web.telegram.org"
+        ]
+      },
+      "botReturn": {
+        "note": "bot sendVideo multipart 上限 50MB；URL 方式 20MB；bot 下载 20MB",
+        "gap": "本 spike 未接后端、未上传、不收费"
+      },
+      "iosFilesApp": {
+        "gap": "需原生桥（UIDocumentInteractionController / 文件 App）或 downloadFile 落到 Files；WKWebView 无直接相册写权限"
+      },
+      "android": {
+        "note": "Android 内置浏览器（Chromium 内核）通常可选 blob→download 或分享 intent；真机待测"
+      }
+    }
+  },
+  "webkit": {
+    "deviceClass": "Playwright WebKit desktop（≠ iOS WKWebView）",
+    "capability": {
+      "at": "2026-12-11T02:44:56.352Z",
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+      "isSecureContext": true,
+      "protocol": "http:",
+      "hostname": "127.0.0.1",
+      "hasMediaDevices": false,
+      "gumType": "missing",
+      "mediaRecorderType": "undefined",
+      "hasCaptureStream": false,
+      "hasWebCodecs": false,
+      "hasTelegramSDK": false,
+      "tgVersion": null,
+      "hasDownloadFile": false,
+      "mimes": {
+        "video/mp4;codecs=avc1.42E01E,mp4a.40.2": false,
+        "video/mp4": false,
+        "video/webm;codecs=vp9,opus": false,
+        "video/webm;codecs=vp8,opus": false,
+        "video/webm": false
+      }
+    },
+    "note": "此结果只说明桌面 WebKit 内核能力；Telegram iOS 必须用真机复测。"
+  },
+  "checks": [
+    {
+      "name": "速度模型与生产同源口径自测全过",
+      "pass": true,
+      "detail": {
+        "constants": {
+          "cjkPerMin": 250,
+          "latinPerMin": 600
+        },
+        "vectors": [
+          {
+            "name": "纯中文250字/60px",
+            "got": 10,
+            "expect": 10,
+            "pass": true
+          },
+          {
+            "name": "中英混合",
+            "got": 15,
+            "expect": 15,
+            "pass": true
+          },
+          {
+            "name": "短稿",
+            "got": 20,
+            "expect": 20,
+            "pass": true
+          },
+          {
+            "name": "倍率1.2",
+            "got": 12,
+            "expect": 12,
+            "pass": true
+          },
+          {
+            "name": "CPM 换算",
+            "got": 150,
+            "expect": 150,
+            "pass": true
+          }
+        ],
+        "allPass": true,
+        "sameTimelineAsProduction": true
+      }
+    },
+    {
+      "name": "四类失败错误名分类齐全",
+      "pass": true,
+      "detail": {
+        "needed": [
+          "NotAllowedError",
+          "NotFoundError",
+          "NotReadableError",
+          "TypeError: getUserMedia is not a function"
+        ],
+        "present": [
+          "NotAllowedError",
+          "NotFoundError",
+          "NotReadableError",
+          "TypeError: getUserMedia is not a function"
+        ]
+      }
+    },
+    {
+      "name": "getUserMedia 拿到 >=1 视频轨（假设备）",
+      "pass": true,
+      "detail": {
+        "videoTracks": 1,
+        "audioTracks": 1,
+        "settings": {
+          "aspectRatio": 1.7777777777777777,
+          "deviceId": "1ff246e54503f100da37c09c829255ca0fb16ea037449f24620d75aa8af83105",
+          "exposureMode": "manual",
+          "exposureTime": 50,
+          "focusDistance": 50,
+          "focusMode": "manual",
+          "frameRate": 20,
+          "groupId": "80fb267f2bb85b67e92bc0a0e9de95251b9629486cf3ab384b4c8b5d484c51ec",
+          "height": 720,
+          "resizeMode": "none",
+          "screenPixelRatio": 1,
+          "width": 1280
+        }
+      }
+    },
+    {
+      "name": "提词文字写入 canvas（textDrawn=true）",
+      "pass": true,
+      "detail": {
+        "textDrawn": true,
+        "lines": 2,
+        "normalPxPerSec": 15.05,
+        "effectivePxPerSec": 15.05
+      }
+    },
+    {
+      "name": "canvas 尺寸 >= 720x1280 竖屏",
+      "pass": true,
+      "detail": {
+        "width": 720,
+        "height": 1280
+      }
+    },
+    {
+      "name": "MediaRecorder 生成非空成片 blob",
+      "pass": true,
+      "detail": {
+        "state": "saved",
+        "blob": {
+          "type": "video/mp4",
+          "size": 322134
+        },
+        "errors": []
+      }
+    },
+    {
+      "name": "提词文字像素可见（白色文字占比 > 0.2%）",
+      "pass": true,
+      "detail": {
+        "white": 2382,
+        "total": 69120,
+        "ratio": 0.03446180555555556
+      }
+    },
+    {
+      "name": "WebKit 能力探测完成",
+      "pass": true,
+      "detail": {
+        "gumType": "missing",
+        "mr": "undefined"
+      }
+    }
+  ]
+}

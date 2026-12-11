@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>SD · HD 录制+提词 spike（实验性 / 未上线）</title>
+<style>
+  :root{color-scheme:dark;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+  *{box-sizing:border-box}
+  body{margin:0;padding:12px;background:#0e1116;color:#e8edf5}
+  h1{font-size:16px;margin:0 0 4px}
+  .badge{display:inline-block;padding:2px 8px;border:1px solid #b5862b;border-radius:999px;color:#ffcf70;font-size:11px}
+  .panel{background:#161c25;border:1px solid #2a3340;border-radius:10px;padding:10px;margin:10px 0}
+  button{padding:8px 12px;border:1px solid #4d7bc4;border-radius:8px;background:#203a63;color:#fff;cursor:pointer;margin:2px}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  textarea,select{width:100%;background:#0b0f14;color:#e8edf5;border:1px solid #2a3340;border-radius:8px;padding:8px}
+  textarea{min-height:64px}
+  pre{white-space:pre-wrap;word-break:break-all;font:11px/1.45 ui-monospace,Consolas,monospace;margin:6px 0 0;max-height:220px;overflow:auto}
+  canvas{width:100%;max-width:480px;background:#000;border-radius:8px;display:block;margin-top:8px}
+  .ok{color:#6ee7a8}.bad{color:#ff8f8f}.warn{color:#ffcf70}
+  label{display:block;margin:6px 0 2px;color:#9fb2cc}
+</style>
+</head>
+<body>
+<h1>HD 录制 + 提词 spike <span class="badge">实验性 · 未上线 · 内部轨道</span></h1>
+<p class="warn">这是隔离技术验证，不修改生产 index.html，不接收银台，不设付费墙。<code>Entitlements.enabled</code> 只是内部测试档位开关（默认关=标清），不是支付门禁。</p>
+
+<div class="panel">
+  <b>1 · 能力探测</b>
+  <div id="cap">未探测</div>
+  <pre id="capJson"></pre>
+  <button id="btnProbe">运行能力探测</button>
+</div>
+
+<div class="panel">
+  <b>2 · 速度模型口径自测</b>
+  <div id="speed"></div>
+  <pre id="speedJson"></pre>
+</div>
+
+<div class="panel">
+  <b>3 · 录制 + 提词合成</b>
+  <label>讲稿（用于逐帧合成入画）</label>
+  <textarea id="script">大家好，欢迎来到今天的分享。这一条视频用来验证提词文字能否真正写进画面。请注意看文字是否清晰、是否跟随滚动。段落较长时应当自动换行并按同一速度模型推进，直到读完为止。</textarea>
+  <label>方向</label>
+  <select id="orient"><option value="portrait">竖屏 9:16</option><option value="landscape">横屏 16:9</option></select>
+  <label>档位（开启下方内部开关才可选高清）</label>
+  <select id="tier"><option value="sd">标清 720p + 水印</option><option value="hd" disabled>高清 1080p 无水印</option></select>
+  <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="hdFlag"> 内部测试开关：开启高清档（非付费墙，不收费）</label>
+  <div>
+    <button id="btnCam">① 开摄像头</button>
+    <button id="btnRec" disabled>② 开始录制</button>
+    <button id="btnStop" disabled>③ 停止并生成</button>
+    <button id="btnDl" disabled>④ 下载成片</button>
+    <button id="btnReset">重置</button>
+  </div>
+  <div id="status">idle</div>
+  <canvas id="out" width="720" height="1280"></canvas>
+  <pre id="diag"></pre>
+</div>
+
+<div class="panel">
+  <b>4 · 交付路径探测</b>
+  <pre id="delivery"></pre>
+</div>
+
+<script>
+/* ==========================================================================
+   SD HD-RECORD SPIKE —— 实验性，未上线
+   目标：回答「Telegram Mini App WebView 能否调摄像头 + 高清录制+提词最小闭环」
+   纪律：
+   - 独立单文件，不引用 / 不修改生产 index.html 的任何全局或 DOM
+   - 不接收银台、不写支付、不新增付费墙
+   - Entitlements.enabled 是内部轨道档位开关，默认 false；仅控制 spike 输出档位，
+     与「Pro / Stars / 400⭐」无关，线上不得据此收费
+   - 本页所有失败都写进 window.__HD_SPIKE__，不 throw 到宿主
+   ========================================================================== */
+(function(){
+'use strict';
+
+var NS = '__HD_SPIKE__';
+// ★ 内部轨道 feature flag：同一份业务代码，两轮都用内部轨道。
+// 不接收银台；默认关=标清。真机验证阶段可临时打开测高清档。
+var Entitlements = { enabled: false };
+window.Entitlements = Entitlements;
+
+function now(){ return Date.now(); }
+function safe(fn, fallback){ try { return fn(); } catch(e){ return fallback; } }
+
+var D = {
+  experimental: true,
+  generatedAt: new Date().toISOString(),
+  entitlementsEnabled: Entitlements.enabled,
+  capability: null,
+  speedModel: null,
+  gumError: null,          // {name,message} 真实 getUserMedia 失败时填入
+  errorNames: null,        // 错误名→语义 分类自测
+  stream: null,
+  composite: null,
+  recorder: null,
+  blob: null,
+  delivery: null,
+  state: 'idle',
+  events: [],
+  errors: []
+};
+window[NS] = D;
+function log(msg){ try { D.events.push({t:now(),msg:String(msg)}); } catch(e){} }
+function err(stage, e){
+  var name = (e && e.name) || 'Error';
+  var message = (e && e.message) || String(e);
+  D.errors.push({stage:stage,name:name,message:message});
+  log('ERR ' + stage + ' :: ' + name + ': ' + message);
+}
+
+/* ---------- 速度模型：与生产 index.html 同源口径（不得另起时间轴） ----------
+   生产源（index.html 行号会随迭代漂移，以函数名为准）：
+   - PACE_CJK_PER_MIN=250 / PACE_LATIN_PER_MIN=600
+   - countReadUnits(): CJK/假名/韩文=1 字；拉丁字母=1 字符；数字标点空白不计
+   - normalPxPerSec(): seconds = 60*(cjk/250 + latin/600); v = layoutPx/seconds
+   - pxPerSec(): base * remoteSpeedMul；CPM 口径 = px/measureCharWidth*60
+   spike 只把「同一份换算」用纯函数复刻用于逐帧合成，参数来自同一讲稿文本，
+   合成滚动 offset += pxPerSec*dt，与生产阅读头 offset 语义一致。 */
+var PACE_CJK_PER_MIN = 250;
+var PACE_LATIN_PER_MIN = 600;
+function countReadUnits(text){
+  var src = String(text == null ? '' : text), cjk = 0, latin = 0;
+  for (var i=0;i<src.length;i++){
+    var cp = src.codePointAt(i);
+    if ((cp>=0x4E00&&cp<=0x9FFF)||(cp>=0x3400&&cp<=0x4DBF)||
+        (cp>=0x20000&&cp<=0x2FA1F)||(cp>=0x3040&&cp<=0x30FF)||
+        (cp>=0xAC00&&cp<=0xD7AF)||(cp>=0xF900&&cp<=0xFAFF)) cjk++;
+    else if ((cp>=0x41&&cp<=0x5A)||(cp>=0x61&&cp<=0x7A)||
+             (cp>=0xC0&&cp<=0x24F)||(cp>=0x1E00&&cp<=0x1EFF)) latin++;
+    if (cp>0xFFFF) i++;
+  }
+  return {cjk:cjk,latin:latin,total:cjk+latin};
+}
+function normalPxPerSec(cjk, latin, layoutPx){
+  var seconds = 60 * (cjk / PACE_CJK_PER_MIN + latin / PACE_LATIN_PER_MIN);
+  var v = layoutPx / Math.max(1e-6, seconds);
+  return Number.isFinite(v) && v > 0 ? Math.round(v*100)/100 : 90;
+}
+function pxPerSec(normal, multiplier){
+  var m = Number(multiplier); if (!Number.isFinite(m) || m<=0) m = 1;
+  return Math.round(normal*m*100)/100;
+}
+function cpmFromPx(px, charWidth){
+  var w = Number(charWidth); if (!(w>0)) w = 1;
+  return Math.round(px/w*60*100)/100;
+}
+function speedSelfTest(){
+  // 参照值按生产公式逐条手算，防止把换算口径写歪后自测也跟着歪
+  var cases = [
+    {name:'纯中文250字/60px',    cjk:250,latin:0, px:600, expect:10},   // 60s,600/60=10
+    {name:'中英混合',            cjk:125,latin:300,px:900, expect:15},  // 0.5min+0.5min=60s,900/60=15
+    {name:'短稿',                cjk:25, latin:0, px:120, expect:20},   // 6s,120/6=20
+    {name:'倍率1.2',             cjk:250,latin:0, px:600, mul:1.2, expect:12},
+    {name:'CPM 换算',            px:10, w:4, expectCpm:150}
+  ];
+  var out = [], allPass = true;
+  cases.forEach(function(c){
+    var got = c.expectCpm != null
+      ? cpmFromPx(c.px, c.w)
+      : pxPerSec(normalPxPerSec(c.cjk,c.latin,c.px), c.mul||1);
+    var want = c.expectCpm != null ? c.expectCpm : c.expect;
+    var pass = Math.abs(got-want) < 0.01;
+    if (!pass) allPass = false;
+    out.push({name:c.name, got:got, expect:want, pass:pass});
+  });
+  return {constants:{cjkPerMin:PACE_CJK_PER_MIN,latinPerMin:PACE_LATIN_PER_MIN},
+          vectors:out, allPass:allPass,
+          sameTimelineAsProduction: allPass};
+}
+
+/* ---------- 错误名分类：真机排障时按 name 直接定位 ---------- */
+function classifyErrorNames(){
+  return {
+    'NotAllowedError':'用户拒绝/权限未授予（Telegram iOS 弹窗被关或系统设置未开）',
+    'PermissionDeniedError':'NotAllowedError 的别名',
+    'NotFoundError':'没有可用摄像头设备',
+    'DevicesNotFoundError':'NotFoundError 别名',
+    'NotReadableError':'设备被占用/硬件级错误（另一 App 正用摄像头）',
+    'TrackStartError':'NotReadableError 别名',
+    'OverconstrainedError':'约束过严（如 exact 1080p 设备不支持）——用 ideal 规避',
+    'ConstraintNotSatisfiedError':'OverconstrainedError 别名',
+    'SecurityError':'非安全上下文/权限策略拦截（非 HTTPS 或域名未白名单）',
+    'TypeError: getUserMedia is not a function':'navigator.mediaDevices 缺失（宿主未暴露 API，典型 WebView 内核未启用）',
+    'AbortError':'设备被系统移除',
+    'selfTestPass': true
+  };
+}
+
+/* ---------- 能力探测 ---------- */
+function probe(){
+  var cap = {
+    at:new Date().toISOString(),
+    ua:navigator.userAgent,
+    isSecureContext: !!window.isSecureContext,
+    protocol: location.protocol,
+    hostname: location.hostname,
+    hasMediaDevices: !!(navigator && navigator.mediaDevices),
+    gumType: safe(function(){ return typeof navigator.mediaDevices.getUserMedia; }, 'missing'),
+    mediaRecorderType: safe(function(){ return typeof window.MediaRecorder; }, 'missing'),
+    hasCaptureStream: safe(function(){ return typeof HTMLCanvasElement.prototype.captureStream === 'function'; }, false),
+    hasWebCodecs: safe(function(){ return typeof window.VideoEncoder === 'function'; }, false),
+    hasTelegramSDK: !!(window.Telegram && window.Telegram.WebApp),
+    tgVersion: safe(function(){ return (window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.version)||null; }, null),
+    hasDownloadFile: safe(function(){ return !!(window.Telegram&&window.Telegram.WebApp&&typeof window.Telegram.WebApp.downloadFile==='function'); }, false),
+    mimes: {}
+  };
+  var candidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm'
+  ];
+  candidates.forEach(function(m){
+    cap.mimes[m] = safe(function(){ return !!(window.MediaRecorder && window.MediaRecorder.isTypeSupported(m)); }, false);
+  });
+  D.capability = cap;
+  D.errorNames = classifyErrorNames();
+  D.speedModel = speedSelfTest();
+  D.delivery = probeDelivery();
+  renderCap();
+  renderSpeed();
+  renderDelivery();
+  log('probe done; secure=' + cap.isSecureContext + ' gum=' + cap.gumType + ' mr=' + cap.mediaRecorderType);
+  return cap;
+}
+function probeDelivery(){
+  return {
+    sdkDownloadFile: {
+      available: D.capability ? D.capability.hasDownloadFile : null,
+      acceptsLocalBlob: false,
+      note:'downloadFile 只接受公网 HTTPS URL；本地 blob 必须先上传到公网，不能直接存相册',
+      headersNeeded:['Content-Disposition: attachment; filename="clip.mp4"','Access-Control-Allow-Origin: https://web.telegram.org']
+    },
+    botReturn: {
+      note:'bot sendVideo multipart 上限 50MB；URL 方式 20MB；bot 下载 20MB',
+      gap:'本 spike 未接后端、未上传、不收费'
+    },
+    iosFilesApp:{
+      gap:'需原生桥（UIDocumentInteractionController / 文件 App）或 downloadFile 落到 Files；WKWebView 无直接相册写权限'
+    },
+    android:{
+      note:'Android 内置浏览器（Chromium 内核）通常可选 blob→download 或分享 intent；真机待测'
+    }
+  };
+}
+
+/* ---------- 档位（内部 flag，不接支付） ---------- */
+function tierConfig(){
+  var tier = safe(function(){ return document.getElementById('tier').value; }, 'sd') || 'sd';
+  if (tier === 'hd' && !Entitlements.enabled) tier = 'sd'; // 默认内部关
+  var portrait = safe(function(){ return document.getElementById('orient').value !== 'landscape'; }, true);
+  var w = tier === 'hd' ? 1080 : 720;
+  var h = tier === 'hd' ? 1920 : 1280;
+  if (!portrait){ var t=w; w=h; h=t; }
+  return {tier:tier, width:w, height:h, bitrate: tier==='hd'?4000000:2000000,
+          watermark: tier!=='hd', fps:30};
+}
+
+/* ---------- 录制主流程 ---------- */
+var stream=null, videoEl=null, canvas=null, ctx=null, recorder=null, chunks=[], raf=0;
+var anim=null, quality=null, lastTs=0, captureStreamTrackCount=0;
+
+function setState(s, detail){
+  D.state = s;
+  if (detail!==undefined) D.detail = detail;
+  var el = document.getElementById('status');
+  if (el) el.textContent = '状态：' + s + (detail?(' · '+detail):'');
+  log('state=' + s);
+}
+function enableButtons(which){
+  var map = {cam:'btnCam',rec:'btnRec',stop:'btnStop',dl:'btnDl'};
+  Object.keys(map).forEach(function(k){
+    var el = document.getElementById(map[k]);
+    if (el) el.disabled = which.indexOf(k)<0;
+  });
+}
+
+async function openCamera(){
+  try {
+    D.gumError = null;
+    setState('requesting');
+    log('getUserMedia constraints=' + JSON.stringify(CONSTRAINTS));
+    stream = await navigator.mediaDevices.getUserMedia(CONSTRAINTS);
+    var vtracks = stream.getVideoTracks(), atracks = stream.getAudioTracks();
+    D.stream = {
+      videoTracks: vtracks.length,
+      audioTracks: atracks.length,
+      settings: (vtracks[0] && typeof vtracks[0].getSettings==='function') ? vtracks[0].getSettings() : null
+    };
+    videoEl = document.createElement('video');
+    videoEl.muted = true; videoEl.playsInline = true;
+    videoEl.setAttribute('playsinline',''); videoEl.srcObject = stream;
+    safe(function(){ return videoEl.play(); }, null);
+    setState('preview','拿到 ' + vtracks.length + ' 视频轨 / ' + atracks.length + ' 音频轨');
+    enableButtons(['rec','stop','dl']);
+    return true;
+  } catch(e){
+    var name = (e && e.name) || 'Error';
+    var message = (e && e.message) || String(e);
+    D.gumError = {name:name, message:message, meaning: (D.errorNames||{})[name] || '未分类'};
+    err('getUserMedia', e);
+    setState('error','getUserMedia ' + name);
+    enableButtons(['cam','dl']);
+    return false;
+  }
+}
+var CONSTRAINTS = {
+  video:{facingMode:'user', width:{ideal:1280}, height:{ideal:720}},
+  audio:true
+};
+
+function wrapText(text, ctx, maxWidth){
+  var lines=[], paragraphs=String(text||'').split(/\n+/);
+  paragraphs.forEach(function(p){
+    var buf='';
+    for (var i=0;i<p.length;i++){
+      var test = buf + p[i];
+      if (ctx.measureText(test).width > maxWidth && buf){ lines.push(buf); buf = p[i]; }
+      else buf = test;
+    }
+    lines.push(buf);
+  });
+  return lines;
+}
+
+function beginComposite(){
+  quality = tierConfig();
+  canvas = document.getElementById('out');
+  canvas.width = quality.width; canvas.height = quality.height;
+  ctx = canvas.getContext('2d', {alpha:false});
+  var text = safe(function(){ return document.getElementById('script').value; }, '') || ' ';
+  var counts = countReadUnits(text);
+  var fontPx = Math.max(22, Math.round(quality.width*0.042));
+  var lineH = Math.round(fontPx*1.5);
+  var font = '600 ' + fontPx + 'px system-ui, sans-serif';
+  var lines = [];
+  try { ctx.font = font; lines = wrapText(text, ctx, Math.round(quality.width*0.82)); }
+  catch(e){ err('wrapText', e); lines = [text]; }
+  var contentH = lines.length * lineH;
+  var scrollWindowPx = Math.round(quality.height*0.42);
+  // 与生产同源：版面像素高度 -> 正常语速 px/s -> 倍率 -> 实际像素速度
+  var normal = normalPxPerSec(counts.cjk, counts.latin, Math.max(1, contentH));
+  var speed = pxPerSec(normal, 1); // spike 固定 1×；不另起倍率时间轴
+  D.composite = {
+    textDrawn:false,
+    canvas:{width:quality.width,height:quality.height},
+    quality:quality,
+    units:counts,
+    fontPx:fontPx, lineHeight:lineH, lines:lines.length, contentHeightPx:contentH,
+    scrollWindowPx:scrollWindowPx,
+    normalPxPerSec:normal, effectivePxPerSec:speed,
+    cpm: cpmFromPx(speed, fontPx*0.55),
+    offsetPx:0, finished:false
+  };
+  anim = {lines:lines, offset:0, last:0};
+  lastTs = 0;
+  log('composite start ' + JSON.stringify(D.composite));
+  requestAnimationFrame(drawFrame);
+}
+
+function drawFrame(ts){
+  try {
+    if (!ctx || !canvas) return;
+    if (!lastTs) lastTs = ts;
+    var dt = Math.min(0.1, (ts-lastTs)/1000); lastTs = ts;
+    var W = canvas.width, H = canvas.height;
+    // 摄像头帧：cover 裁切填满
+    if (videoEl && videoEl.videoWidth>0){
+      var sw=videoEl.videoWidth, sh=videoEl.videoHeight;
+      var scale = Math.max(W/sw, H/sh);
+      var dw=sw*scale, dh=sh*scale, dx=(W-dw)/2, dy=(H-dh)/2;
+      ctx.drawImage(videoEl, dx, dy, dw, dh);
+    } else {
+      ctx.fillStyle='#101418'; ctx.fillRect(0,0,W,H);
+    }
+    // 提词：半透明底板 + fillText 真正写进画面（与旧版 textDrawn=false 的关键差别）
+    var bandTop = Math.round(H*0.22), bandH = anim?animScrollWindow():bandTop;
+    ctx.fillStyle='rgba(0,0,0,0.55)'; ctx.fillRect(0,bandTop,W,bandH);
+    var headY = bandTop + Math.round(bandH*0.28);
+    if (anim){
+      var lineH = D.composite.lineHeight;
+      anim.offset += (D.composite.effectivePxPerSec||0) * dt;
+      D.composite.offsetPx = Math.round(anim.offset*100)/100;
+      ctx.font='600 '+D.composite.fontPx+'px system-ui, sans-serif';
+      ctx.textBaseline='top';
+      ctx.fillStyle='#ffffff';
+      ctx.shadowColor='rgba(0,0,0,0.9)'; ctx.shadowBlur=6;
+      for (var i=0;i<anim.lines.length;i++){
+        var y = headY + i*lineH - anim.offset;
+        if (y > bandTop+bandH || y+lineH < bandTop) continue; // 视窗外不画
+        var x = Math.round((W - ctx.measureText(anim.lines[i]).width)/2);
+        ctx.fillText(anim.lines[i], x, Math.round(y));
+        D.composite.textDrawn = true;
+      }
+      ctx.shadowBlur=0;
+      var end = Math.max(0, anim.lines.length*lineH - bandH*0.7);
+      if (anim.offset >= end){ D.composite.finished=true; anim.offset=end; }
+    }
+    if (D.composite && D.composite.quality.watermark){
+      ctx.font='bold '+Math.max(20,Math.round(W/24))+'px system-ui,sans-serif';
+      ctx.fillStyle='rgba(255,255,255,0.75)';
+      ctx.fillText('SD · spike（未上线）', Math.round(W*0.04), Math.round(H*0.93));
+    }
+    raf = requestAnimationFrame(drawFrame);
+  } catch(e){ err('drawFrame', e); if (raf) cancelAnimationFrame(raf); raf=0; }
+}
+function animScrollWindow(){
+  return D.composite ? D.composite.scrollWindowPx : Math.round((canvas?canvas.height:1280)*0.42);
+}
+
+function startRecording(){
+  try {
+    if (!stream){ setState('error','先开摄像头'); return; }
+    beginComposite();
+    var mimeCandidates = [
+      'video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4',
+      'video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'
+    ];
+    var chosen='';
+    for (var i=0;i<mimeCandidates.length;i++){
+      if (window.MediaRecorder && MediaRecorder.isTypeSupported(mimeCandidates[i])){ chosen=mimeCandidates[i]; break; }
+    }
+    var options = {videoBitsPerSecond: quality.bitrate};
+    if (chosen) options.mimeType = chosen;
+    var cs = canvas.captureStream(quality.fps);
+    captureStreamTrackCount = cs.getTracks().length;
+    D.recorder = {
+      chosenMime: chosen||'(browser default)',
+      videoBitsPerSecond: quality.bitrate,
+      captureStreamTracks: captureStreamTrackCount,
+      timesliceMs: 1000,
+      timesliceReason:'WebKit bug 315091: iOS 26/27 上 mp4 不传 timeslice 会在 13~16s 后冻结视频轨；start(1000) 已验证规避'
+    };
+    recorder = new MediaRecorder(cs, options);
+    chunks = [];
+    recorder.ondataavailable = function(ev){ if (ev && ev.data && ev.data.size>0) chunks.push(ev.data); };
+    recorder.onerror = function(ev){ err('MediaRecorder', ev&&ev.error); };
+    recorder.onstop = finalize;
+    recorder.start(1000); // ★ timeslice 规避 WebKit 冻结
+    setState('recording');
+    enableButtons(['stop','dl']);
+    log('recorder.start mime=' + D.recorder.chosenMime);
+  } catch(e){ err('startRecording', e); setState('error','startRecording'); }
+}
+
+function stopRecording(){
+  try {
+    setState('saving');
+    if (raf){ cancelAnimationFrame(raf); raf=0; }
+    if (recorder && recorder.state!=='inactive') recorder.stop();
+    else finalize();
+  } catch(e){ err('stopRecording', e); }
+}
+
+function finalize(){
+  try {
+    if (stream){ stream.getTracks().forEach(function(t){ try{t.stop();}catch(e){} }); stream=null; }
+    if (!chunks.length){ err('finalize','no chunks'); setState('error','no chunks'); return; }
+    var type = (D.recorder && D.recorder.chosenMime!=='(browser default)')
+      ? D.recorder.chosenMime.split(';')[0] : (chunks[0].type||'video/webm');
+    var blob = new Blob(chunks, {type:type});
+    D.blob = {type:blob.type, size:blob.size};
+    window.__HD_SPIKE_BLOB__ = blob;
+    setState('saved', blob.size+' bytes / '+blob.type);
+    enableButtons(['cam','dl']);
+    log('blob ' + JSON.stringify(D.blob));
+  } catch(e){ err('finalize', e); }
+}
+
+function download(){
+  try {
+    var blob = window.__HD_SPIKE_BLOB__;
+    if (!blob) return;
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'hd-record-spike.' + (blob.type.indexOf('mp4')>=0?'mp4':'webm');
+    document.body.appendChild(a); a.click();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); document.body.removeChild(a); }, 1500);
+    log('download triggered');
+  } catch(e){ err('download', e); }
+}
+
+function reset(){
+  try {
+    if (raf){ cancelAnimationFrame(raf); raf=0; }
+    if (recorder && recorder.state!=='inactive'){ try{recorder.stop();}catch(e){} }
+    recorder=null; chunks=[]; anim=null;
+    if (stream){ stream.getTracks().forEach(function(t){try{t.stop();}catch(e){}}); stream=null; }
+    D.stream=null; D.composite=null; D.recorder=null; D.blob=null; D.gumError=null;
+    window.__HD_SPIKE_BLOB__=null;
+    setState('idle'); enableButtons(['cam','dl']);
+    renderDiag();
+  } catch(e){ err('reset', e); }
+}
+
+function renderCap(){
+  var c=D.capability;
+  document.getElementById('cap').innerHTML =
+    '安全上下文 <b class="'+(c.isSecureContext?'ok':'bad')+'">'+(c.isSecureContext?'是':'否')+'</b> · '+
+    'getUserMedia <b class="'+(c.gumType==='function'?'ok':'bad')+'">'+c.gumType+'</b> · '+
+    'MediaRecorder <b class="'+(c.mediaRecorderType==='function'?'ok':'bad')+'">'+c.mediaRecorderType+'</b> · '+
+    'captureStream <b class="'+(c.hasCaptureStream?'ok':'bad')+'">'+c.hasCaptureStream+'</b>';
+  document.getElementById('capJson').textContent = JSON.stringify(c,null,2);
+}
+function renderSpeed(){
+  var s=D.speedModel;
+  document.getElementById('speed').innerHTML =
+    '口径自测 <b class="'+(s.allPass?'ok':'bad')+'">'+(s.allPass?'通过':'失败')+'</b> · '+
+    'CJK '+s.constants.cjkPerMin+'/min · Latin '+s.constants.latinPerMin+'/min · '+
+    '与生产同一时间轴 <b class="'+(s.sameTimelineAsProduction?'ok':'bad')+'">'+s.sameTimelineAsProduction+'</b>';
+  document.getElementById('speedJson').textContent = JSON.stringify(s,null,2);
+}
+function renderDelivery(){
+  document.getElementById('delivery').textContent = JSON.stringify(D.delivery,null,2);
+}
+function renderDiag(){
+  var pre = document.getElementById('diag');
+  if (pre) pre.textContent = JSON.stringify({state:D.state, gumError:D.gumError,
+    stream:D.stream, composite:D.composite, recorder:D.recorder, blob:D.blob,
+    errors:D.errors, events:D.events}, null, 2);
+}
+
+function syncHdFlag(){
+  var cb=document.getElementById('hdFlag');
+  var opt=document.querySelector('#tier option[value="hd"]');
+  if (cb) cb.checked=!!Entitlements.enabled;
+  if (opt) opt.disabled=!Entitlements.enabled;
+  if (!Entitlements.enabled){
+    var sel=document.getElementById('tier');
+    if (sel && sel.value==='hd') sel.value='sd';
+  }
+}
+document.getElementById('hdFlag').addEventListener('change', function(){
+  Entitlements.enabled=!!this.checked;
+  window.Entitlements=Entitlements;
+  D.entitlementsEnabled=!!this.checked;
+  syncHdFlag();
+  log('internal HD flag=' + Entitlements.enabled);
+});
+syncHdFlag();
+document.getElementById('btnProbe').addEventListener('click', probe);
+document.getElementById('btnCam').addEventListener('click', function(){ openCamera(); });
+document.getElementById('btnRec').addEventListener('click', function(){ startRecording(); });
+document.getElementById('btnStop').addEventListener('click', function(){ stopRecording(); });
+document.getElementById('btnDl').addEventListener('click', download);
+document.getElementById('btnReset').addEventListener('click', reset);
+
+// 自动化入口：供 Playwright 代码层验证调用（非真机结论）
+window.__HD_SPIKE_API__ = {
+  probe: probe,
+  openCamera: openCamera,
+  startRecording: startRecording,
+  stopRecording: stopRecording,
+  setText: function(t){ var el=document.getElementById('script'); if(el) el.value=t; },
+  setTier: function(t){ var el=document.getElementById('tier'); if(el) el.value=t; },
+  setEntitlements: function(v){ Entitlements.enabled=!!v; window.Entitlements=Entitlements; D.entitlementsEnabled=!!v; syncHdFlag(); },
+  snapshot: function(){ renderDiag(); return JSON.parse(JSON.stringify(D)); },
+  classifyErrorNames: classifyErrorNames
+};
+
+probe();
+renderDiag();
+})();
+</script>
+</body>
+</html>

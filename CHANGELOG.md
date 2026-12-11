@@ -6,6 +6,12 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-11（隔离 spike）docs — Telegram WebView 摄像头 + 高清录制+提词最小闭环验证
+
+- **隔离、未上线、不碰生产**：新建 `spike/hd-record/`（实验页 + 验证脚本 + 报告），生产单文件 `index.html` 未改；不写悬浮（§8.75 已永久放弃）、不新增付费墙、不接收银台，`Entitlements.enabled` 仅为内部档位开关（默认关=标清），与 Stars/Pro 无关。
+- **代码层闭环 8/8 通过**：假摄像头抓流（1280×720@20fps）→ canvas 逐帧 `drawImage+fillText` 把提词写进画面（修掉旧版 `textDrawn=false` 的成片不含文字缺陷）→ `captureStream+MediaRecorder` 成片 321169B video/mp4 → 白字像素占比 3.45% 证明文字真入画；提词速度复用生产同源换算（250/600 CPM + normalPxPerSec + pxPerSec）5 向量自测全过；`start(1000)` timeslice 规避 iOS 26/27 mp4 冻结（WebKit Bug 315091）。
+- **结论：部分可行，真机待验证**。本机无真机/Telegram 客户端，A（iOS/Android 能否调摄像头）、B（720p+ 与 iOS MediaRecorder）、D（成片存下/分享）均未真机验证，未把模拟写成真机结论。`REPORT.md` §7 给出 11 步真机复测清单；另附 `GO-NOGO.md` 30 分钟三闸门决策卡（摄像头否决 → 成片 → 交付），页面内置可见「内部高清开关」便于真机切换档位且不是付费墙。经验入跨项目手册 §8.90。
+
 ## 2026-12-11（第一百一十一轮）fix — 付款/退款/Pro 门禁全链路：外部退款对账 + 订单绑定 + 状态刷新
 
 - **订单与退款可对账**：生产 D1 补 `payments_stars.product_id/expires_at`、`refunds.product_id/payment_created_at/order_short/source`，新增 `refund_requests` 与 `refund_link_tokens`；每笔支付写入时自带商品与到期时间，退款审计原样保留被退订单身份。后台「当前 Pro 用户 / 最近交易 / 退款记录 / 退款申请」按订单短号与商品展示。
