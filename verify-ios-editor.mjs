@@ -42,6 +42,8 @@ check('一百零六轮秒表键七语齐全', ev(`['zh','en','de','fr','ja','ko'
 check('一百零六轮秒表挂在目标时长按钮后且启停逻辑内建', /id="timedStopwatch"/.test(html) && /id="btnTimedReadHome"[\s\S]{0,900}id="timedStopwatch"/.test(html) && /function timedWatchStart/.test(html) && /function timedWatchPause/.test(html));
 check('一百零七轮目标时长分秒双输入 + 空值归零解析', /id="timedMinutes"[^>]*placeholder="0"/.test(html) && /id="timedSeconds"[^>]*placeholder="0"/.test(html) && /function timedInputsSeconds/.test(html) && /rawM === '' \? 0 : Number\(rawM\)/.test(html));
 check('一百零七轮最后打开稿持久化，冷启动不强制回默认稿', /lastOpenedScriptId/.test(html) && /x\.id === state\.lastOpenedScriptId/.test(html));
+check('一百一十轮到期日期与退款入口键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['proExpiry','proRefundCta','proRefundGuide','proRefundNone'].every(k=>!!I18N[l][k] && I18N[l][k].length>0))`));
+check('一百一十轮退款真按钮与到期日期入 UI', /id="btnProRefund"[^>]*data-i18n="proRefundCta"/.test(html) && /id="proExpiry"/.test(html) && /function openProRefundSupport/.test(html) && /function formatProExpiryDate/.test(html));
 check('SUPPORTED_LANGS 为 zh,en,de,fr,ja,ko,ru', ev(`SUPPORTED_LANGS.join(',')==='zh,en,de,fr,ja,ko,ru'`));
 const langSel = doc.getElementById('langSelect');
 check('语言下拉含 Deutsch 与 Français',

@@ -2453,3 +2453,23 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 - A70 从“冷启动回默认稿”改判为“保留最后打开稿”，说明跨项目文档里的旧结论被新需求覆盖时要同步改测试名与断言，不能只改实现。
 - iOS 源码守卫新增两条：分秒双输入框 + 空值解析函数存在；`lastOpenedScriptId` 与冷启动按该 id 还原的源码断言。
 
+### 8.88 Pro 到期日期与真退款入口：服务端字段别丢，蓝色文字不等于按钮（2026-12-11）
+
+**现象**：Pro 权益页看不到订阅到期时间；「14 天无理由退款：购买后 14 天内可申请全额退还 Stars。」显示为蓝色加粗文字，点它毫无反应。用户判定为假链接，要求显示到期日并加真实退款申请入口。
+
+**根因**：① 服务端 `/payments/pro-status` **本来就返回 `expiresAt`**，前端 `checkProStatus()` 只取 `j.pro`，把权威到期时间丢掉了；② 那行提示是 `<div class="hint" data-i18n="proRefund" style="color:var(--primary);font-weight:600">`——视觉上伪装成链接，但没有元素语义也没有事件。
+
+**修法**：
+- 新增 `state.proExpiresAt`，只在成功拿到后端响应时写入；退款/到期导致 `j.pro=false` 时必须同步清 0，否则界面残留已失效的到期日。`renderProState()` 用 `fmt(t('proExpiry'),{date})` 本地化显示，非法/缺失时间戳不显示（绝不出现 Invalid Date）。
+- 换成真 `<button id="btnProRefund">`；点击走 `openTelegramLink('https://t.me/<bot>?start=paysupport')`，Mini App 内不能用 `window.open`（WKWebView 会拦）；免费态只提示、不打开链接。
+- 后端 webhook 识别 `/paysupport` 与 `/start paysupport`，回一条受理确认（含服务端到期日），但**绝不自动调用 `refundStarPayment`**——真退款仍由管理员在 `/admin` 按 charge_id 人工执行，误退款不可逆。
+- 七语补 `proExpiry` / `proRefundCta` / `proRefundGuide` / `proRefundNone`。
+
+**通用判据**：
+1. 「显示某状态」的需求先检查 API 现有响应——本例到期时间早就在响应里，不需要加接口，只需别在客户端层丢字段。
+2. 视觉像链接 ≠ 可点：提示类文案不要用主色加粗伪装成入口；要么给真 `button` / `<a href>`，要么明确写成纯说明。
+3. 退款/撤销类不可逆副作用永远走人工确认，不能因为用户点了「申请」就自动执行平台退款 API。
+4. Mini App 内打开 Telegram 深链必须 `openTelegramLink`，`window.open` 只作普通浏览器兜底；这与卡片/保存面板深链的既有教训同源。
+
+**Playwright / iOS 复用点**：A86 直接写 `state.proExpiresAt` 再 `renderProState()`，断言日期可见且退款后清空；A87 用 boot 注入的 `window.__tgLinks` 断言点击真按钮只打开一次 paysupport 深链、免费态不打开。单测 c2 用 stub `sendMessage` 断言受理确认有回且账本零写入；注意 mock DB 的 `getProStatus` 可能抛错，后端要 try/catch 兜住，否则 webhook 500。
+

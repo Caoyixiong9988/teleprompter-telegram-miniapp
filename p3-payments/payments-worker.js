@@ -362,6 +362,33 @@ async function handleWebhook(request, env) {
     return json({ ok: true, duplicate: !!res.duplicate, creditsGranted: res.creditsGranted });
   }
 
+  // 一百一十轮：Pro 面板「申请退款」按钮打开 Bot 的 ?start=paysupport 深链。
+  // 收到这条命令回一条受理确认，让用户知道申请已送达；真正退款仍由管理员在 /admin
+  // 按 charge_id 人工操作——这里绝不自动 refundStarPayment（误退款不可逆）。
+  const refundText = msg && typeof msg.text === 'string' ? msg.text.trim() : '';
+  if (msg && /^\/(?:start\s+)?paysupport\b/i.test(refundText)) {
+    let status = { pro: false, expiresAt: 0 };
+    const rUid = String((msg.from && msg.from.id) || '');
+    if (rUid && env.DB) {
+      try { status = await new D1PaymentsStore(env.DB).getProStatus(rUid); }
+      catch (e) { status = { pro: false, expiresAt: 0 }; }
+    }
+    const when = status.expiresAt ? new Date(status.expiresAt).toISOString().slice(0, 10) : '-';
+    const reply = status.pro
+      ? 'Refund request received. Your Pro is valid until ' + when + '. Full Stars refund is available within 14 days of purchase; an admin will process it shortly.\n退款申请已收到：当前 Pro 有效期至 ' + when + '，购买后 14 天内可全额退还 Stars，管理员会尽快处理。'
+      : 'Refund request received, but no active Pro subscription was found for this account.\n退款申请已收到，但当前账号没有有效的 Pro 订阅。';
+    try {
+      if (env.BOT_TOKEN && msg.chat && msg.chat.id) {
+        await fetch(botApiUrl(env, 'sendMessage'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ chat_id: msg.chat.id, text: reply }),
+        });
+      }
+    } catch (e) {}
+    return json({ ok: true, refund_support: true, pro: !!status.pro });
+  }
+
   // 其它更新（普通消息等）忽略
   return json({ ok: true });
 }

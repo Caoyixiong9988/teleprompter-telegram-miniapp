@@ -6,6 +6,12 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-11（第一百一十轮）feat — Pro 面板显示到期日期；退款假链接改成真申请入口
+
+- Pro 权益页新增订阅到期日期（服务端 `/payments/pro-status` 的 `expiresAt` 为权威源，按界面语言格式化显示；退款/到期后同步清空）。
+- 「14 天无理由退款」原来只是蓝色加粗的普通文字，点击无反应；改为真正可点的「申请退款（14 天内）」按钮，点击打开 Bot `?start=paysupport` 深链，Mini App 内走 `openTelegramLink`。Bot webhook 收到 `/paysupport` / `/start paysupport` 会回一条受理确认；**不自动执行退款**，实际退款仍由管理员在 `/admin` 按 charge_id 处理。
+- 新增 4 个七语文案键（到期日期、退款按钮、引导、无可退款订阅）；新增支付 webhook 单测 c2 与 E2E A86/A87。门禁：支付单测 13/13、全量单测 189/189、iOS 守卫 415/415、双引擎 E2E 312/312。Worker（`a3bb80ab`）+ Pages（`9f7e5f42`）均已部署，线上确认按钮与到期元素存在、价格仍为 400/4000。
+
 ## 2026-12-11（第一百零九轮）chore — 年订阅入账确认后恢复生产价 400/4000
 
 - 生产 D1 `teleprompter-credits` 查证年订阅已入账：`payments_stars` id=2 / 1⭐ / completed / 2026-12-11 07:10:35；`users_pro` 为 `pro_year` / 1⭐ / charge_id 与支付记录一致 / 到期 2027-12-11 07:10:35；`refunds` 表无记录。

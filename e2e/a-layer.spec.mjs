@@ -4909,3 +4909,51 @@ test('A85 一百零七轮：关闭再打开 Mini App，提词区与顶部文件�
   expect(r.kept, '讲稿库正文全部保留').toEqual(['默认稿', '乙稿正文内容']);
   expect(r.renderedTabs, '标签条无残留').toBe(0);
 });
+
+test('A86 一百一十轮：Pro 面板显示服务端权威到期日期，退款后不残留', async ({ page }) => {
+  await boot(page);
+  await page.goto(PAGE_URL);
+  await page.waitForFunction(() => document.readyState === 'complete');
+  const r = await page.evaluate(() => {
+    state.isPro = true;
+    state.proExpiresAt = Date.UTC(2027, 11, 11, 4, 10, 35);
+    renderProState();
+    const exp = document.getElementById('proExpiry');
+    const shown = { hidden: exp.hidden, text: exp.textContent };
+    // 服务端权威返回非 Pro（退款 / 到期）后，日期缓存也必须清掉
+    state.isPro = false;
+    state.proExpiresAt = 0;
+    renderProState();
+    return { shown, afterHidden: exp.hidden, afterText: exp.textContent,
+      badge: document.getElementById('proStatusBadge').textContent };
+  });
+  expect(r.shown.hidden, 'Pro 态到期日期可见').toBe(false);
+  expect(r.shown.text, '显示服务端到期日年份').toMatch(/2027/);
+  expect(r.shown.text, '显示服务端到期日月').toMatch(/11/);
+  expect(r.afterHidden, '退款后到期日期隐藏').toBe(true);
+  expect(r.afterText, '不残留旧到期日').toBe('');
+});
+
+test('A87 一百一十轮：退款入口是真按钮，点击打开 Bot 的 paysupport 深链', async ({ page }) => {
+  await boot(page);
+  await page.goto(PAGE_URL);
+  await page.waitForFunction(() => document.readyState === 'complete');
+  const r = await page.evaluate(() => {
+    const btn = document.getElementById('btnProRefund');
+    const tag = btn && btn.tagName;
+    const label = btn && btn.textContent;
+    state.isPro = false;
+    btn.click();
+    const whenFree = window.__tgLinks.slice();
+    state.isPro = true;
+    state.proExpiresAt = Date.now() + 86400000;
+    btn.click();
+    return { tag, label, whenFree, links: window.__tgLinks.slice() };
+  });
+  expect(r.tag, '退款入口是真正可点的 button（不是蓝色假文字）').toBe('BUTTON');
+  expect(r.label, '按钮有可见文字').toBeTruthy();
+  expect(r.whenFree.length, '免费态不打开退款链接').toBe(0);
+  expect(r.links.length, '已 Pro 点击打开一次 Bot 聊天').toBe(1);
+  expect(r.links[0], '走 openTelegramLink 且带 paysupport 启动参数')
+    .toMatch(/^https:\/\/t\.me\/Dfb9988bot\?start=paysupport$/);
+});

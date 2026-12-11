@@ -150,16 +150,21 @@ const ENV = { DB: makeMockDB(), BOT_TOKEN, ADMIN_SECRET, WEBHOOK_SECRET };
 
 // ── stub Bot API（createInvoiceLink）──
 let realFetch;
+const sentMessages = [];
 before(() => {
   realFetch = globalThis.fetch;
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, opts) => {
     if (typeof url === 'string' && url.includes('createInvoiceLink')) {
       return {
         ok: true,
         json: async () => ({ ok: true, result: 'https://t.me/invoice/FAKE_LINK_123' }),
       };
     }
-    return realFetch(url);
+    if (typeof url === 'string' && url.includes('sendMessage')) {
+      sentMessages.push({ url, body: JSON.parse((opts && opts.body) || '{}') });
+      return { ok: true, json: async () => ({ ok: true, result: {} }) };
+    }
+    return realFetch(url, opts);
   };
 });
 after(() => {
@@ -243,6 +248,32 @@ test('c) worker：pre_checkout_query 应答 answerPreCheckoutQuery ok', async ()
   assert.equal(d.method, 'answerPreCheckoutQuery');
   assert.equal(d.ok, true);
   assert.equal(d.pre_checkout_query_id, 'pcq_1');
+});
+
+test('c2) 一百一十轮：/start paysupport 退款申请回受理确认，绝不自动退款', async () => {
+  sentMessages.length = 0;
+  const beforeCount = ENV.DB.paymentCount();
+  const upd = {
+    update_id: 9,
+    message: {
+      message_id: 1,
+      chat: { id: 9283848039 },
+      from: { id: 9283848039 },
+      text: '/start paysupport',
+    },
+  };
+  const r = await worker.fetch(new Request('https://x/payments/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': WEBHOOK_SECRET },
+    body: JSON.stringify(upd),
+  }), ENV);
+  assert.equal(r.status, 200);
+  const d = await r.json();
+  assert.equal(d.ok, true);
+  assert.equal(d.refund_support, true, '识别为退款支持命令');
+  assert.equal(sentMessages.length, 1, '给用户回一条受理确认');
+  assert.match(sentMessages[0].body.text, /refund request received/i);
+  assert.equal(ENV.DB.paymentCount(), beforeCount, '不得产生任何支付/退款账本写入');
 });
 
 test('d) worker：未授权 webhook（缺/错 secret）→ 401', async () => {

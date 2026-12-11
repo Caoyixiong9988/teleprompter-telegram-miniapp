@@ -1122,9 +1122,11 @@
         </ul>
       </div>
 
-      <div class="hint" data-i18n="proRefund" style="color:var(--primary); font-weight:600;">14 天无理由退款：购买后 14 天内可申请全额退还 Stars。</div>
+      <div class="hint" data-i18n="proRefund">14 天无理由退款：购买后 14 天内可申请全额退还 Stars。</div>
+      <button class="btn" type="button" id="btnProRefund" data-i18n="proRefundCta" style="margin-top:8px;">申请退款（14 天内）</button>
       <div class="hint" data-i18n="proNote">价格以 Telegram Stars 结算；Pro 为功能解锁，非自动续费订阅。</div>
       <div class="hint" id="proStatusBadge" style="color:var(--primary); font-weight:600; margin-top:6px;"></div>
+      <div class="hint" id="proExpiry" hidden style="color:var(--primary); font-weight:600; margin-top:6px;"></div>
       <button class="btn" id="btnProDevPreview" hidden style="margin-top:6px;"></button>
 
       <div class="sheet-actions" style="margin-top:12px;">
@@ -1628,6 +1630,10 @@ const I18N = {
   proF2:"镜像显示、本地 3 个讲稿",
   proF3:"带水印完成卡",
   proRefund:'14 天无理由退款：购买后 14 天内可申请全额退还 Stars。',
+  proExpiry:'有效期至 {date}',
+  proRefundCta:'申请退款（14 天内）',
+  proRefundGuide:'已打开与机器人的聊天，请发送 /paysupport 提交退款申请',
+  proRefundNone:'当前没有可退款的有效订阅',
   proNote:'价格以 Telegram Stars 结算；Pro 为按周期解锁，到期后不自动续费，可随时手动续期。云同步默认关闭，由你主动开启；开启后讲稿会保存到服务器，以便在其他设备取回。部分功能依赖设备能力（如语音跟随需桌面 Chrome，Telegram 内置浏览器不支持）。',
   proCta:"升级 Pro",
   proCtaSoon:"Pro 即将上线，敬请期待",
@@ -1969,6 +1975,10 @@ const I18N = {
   proF2:"Mirror mode, 3 local scripts",
   proF3:"Watermarked result card",
   proRefund:'14-day refund: request a full Stars refund within 14 days of purchase, no reason needed.',
+  proExpiry:'Valid until {date}',
+  proRefundCta:'Request a refund (within 14 days)',
+  proRefundGuide:'Bot chat opened. Send /paysupport to request a full Stars refund.',
+  proRefundNone:'No active subscription to refund',
   proNote:'Prices are settled in Telegram Stars. Pro unlocks features for the period you pay for; it does not auto-renew, and you can renew manually at any time. Cloud Sync is off by default and only turns on when you enable it; once on, scripts are stored on our servers so you can retrieve them on your other devices. Some features depend on your device (voice-follow needs desktop Chrome; Telegram’s in-app browser is not supported).',
   proCta:"Upgrade to Pro",
   proCtaSoon:"Pro is coming soon",
@@ -2322,6 +2332,10 @@ const I18N = {
   proF2:'Spiegelanzeige, 3 lokale Skripte',
   proF3:'Karte mit Wasserzeichen',
   proRefund:'14 Tage ohne Begründung: Innerhalb von 14 Tagen nach dem Kauf kannst du alle Stars zurückerstatten lassen.',
+  proExpiry:'Gueltig bis {date}',
+  proRefundCta:'Erstattung beantragen (innerhalb 14 Tage)',
+  proRefundGuide:'Bot-Chat geoeffnet. Sende /paysupport, um eine volle Stars-Erstattung zu beantragen.',
+  proRefundNone:'Kein aktives Abonnement zur Erstattung',
   proNote:'Preise in Telegram Stars; Pro wird für einen Zeitraum freigeschaltet und verlängert sich nicht automatisch – eine manuelle Verlängerung ist jederzeit möglich. Cloud-Sync ist standardmäßig aus und muss von dir aktiviert werden; danach werden Skripte auf dem Server gespeichert, um sie auf anderen Geräten abzurufen. Einige Funktionen hängen vom Gerät ab (Sprachführung benötigt Chrome am Desktop; der integrierte Browser von Telegram wird nicht unterstützt).',
   proCta:'Pro holen',
   proCtaSoon:'Pro startet bald – bleib dran',
@@ -2676,6 +2690,10 @@ const I18N = {
   proF2:'Affichage miroir, 3 scripts locaux',
   proF3:'Carte avec filigrane',
   proRefund:'14 jours sans justification : dans les 14 jours suivant l’achat, vous pouvez demander le remboursement intégral des Stars.',
+  proExpiry:'Valable jusqu au {date}',
+  proRefundCta:'Demander un remboursement (14 jours)',
+  proRefundGuide:'Chat du bot ouvert. Envoyez /paysupport pour demander le remboursement integral des Stars.',
+  proRefundNone:'Aucun abonnement actif a rembourser',
   proNote:'Les prix sont facturés en Telegram Stars ; Pro est débloqué pour une période donnée, sans renouvellement automatique, et peut être renouvelé manuellement à tout moment. La synchronisation cloud est désactivée par défaut et doit être activée par vous ; une fois activée, vos scripts sont enregistrés sur le serveur afin d’être récupérés sur d’autres appareils. Certaines fonctions dépendent de l’appareil (le défilement guidé par la voix nécessite Chrome sur ordinateur ; le navigateur intégré de Telegram n’est pas pris en charge).',
   proCta:'Passer à Pro',
   proCtaSoon:'Pro arrive bientôt, restez à l’écoute',
@@ -3016,6 +3034,10 @@ const I18N = {
   proF2:"ミラー表示、ローカル原稿 3 件",
   proF3:"透かし入り結果カード",
   proRefund:'14 日間返金保証：購入から 14 日以内であれば理由を問わず全額返金を申請できます。',
+  proExpiry:'有効期限は {date} まで',
+  proRefundCta:'返金を申請する（14日以内）',
+  proRefundGuide:'ボットとのチャットを開きました。/paysupport を送信して返金を申請してください。',
+  proRefundNone:'返金できる有効な購読はありません',
   proNote:'料金は Telegram Stars で決済されます。Pro は購入した期間のみ機能を解放し、自動更新はありません（いつでも手動で更新できます）。クラウド同期は初期状態でオフで、ご自身で有効にした場合のみ動作します。有効にすると原稿がサーバーに保存され、他の端末で取得できます。一部機能は端末に依存します（音声追従はデスクトップ版 Chrome が必要。Telegram のアプリ内ブラウザは非対応）。',
   proCta:"Pro にアップグレード",
   proCtaSoon:"Pro は近日公開予定です",
@@ -3357,6 +3379,10 @@ const I18N = {
   proF2:"미러 모드, 로컬 대본 3개",
   proF3:"워터마크 포함 결과 카드",
   proRefund:'14일 환불 보장: 구매 후 14일 이내에 이유 없이 전액 환불을 요청할 수 있습니다.',
+  proExpiry:'유효 기간: {date}',
+  proRefundCta:'환불 신청(14일 이내)',
+  proRefundGuide:'봇 채팅을 열었습니다. /paysupport 를 보내 Star 전액 환불을 신청하세요.',
+  proRefundNone:'환불할 수 있는 유효한 구독이 없습니다',
   proNote:'가격은 Telegram Stars로 결제됩니다. Pro는 결제한 기간 동안 기능을 열어 주며 자동 갱신되지 않습니다(언제든 직접 갱신 가능). 클라우드 동기화는 기본적으로 꺼져 있으며 사용자가 직접 켤 때만 작동합니다. 켜면 대본이 서버에 저장되어 다른 기기에서 불러올 수 있습니다. 일부 기능은 기기에 따라 달라집니다(음성 추적은 데스크톱 Chrome 필요, Telegram 인앱 브라우저는 미지원).',
   proCta:"Pro 업그레이드",
   proCtaSoon:"Pro 곧 출시 예정",
@@ -3698,6 +3724,10 @@ const I18N = {
   proF2:"Зеркальный режим, до 3 сценариев локально",
   proF3:"Итоговая карточка с водяным знаком",
   proRefund:'Возврат в течение 14 дней: полный возврат Stars по запросу, без объяснения причин.',
+  proExpiry:'Действует до {date}',
+  proRefundCta:'Запросить возврат (в течение 14 дней)',
+  proRefundGuide:'Открыт чат с ботом. Отправьте /paysupport, чтобы запросить полный возврат Stars.',
+  proRefundNone:'Нет активной подписки для возврата',
   proNote:'Цены рассчитываются в Telegram Stars. Pro открывает функции на оплаченный период, автопродления нет — продлить можно вручную в любой момент. Облачная синхронизация по умолчанию выключена и работает только после того, как вы включите её сами. После включения сценарии сохраняются на сервере, чтобы их можно было открыть на других устройствах. Некоторые функции зависят от устройства (для прокрутки за голосом нужен Chrome на компьютере; встроенный браузер Telegram не поддерживается).',
   proCta:"Перейти на Pro",
   proCtaSoon:"Pro скоро появится",
@@ -3931,7 +3961,8 @@ const defaultState = {
   localId: '', // 本机专属短 ID（TP- + 6位 base32），首次启动生成，仅存本机、不上传
   finishCard: true, // 一篇读完自动弹完成卡（可关，避免打扰）
   reads: 0, // 完整读完讲稿的次数（驱动免费头衔 + 完成卡；本地保存，不上传）
-  isPro: false // Pro 会员状态（本地缓存；生产以 /payments/pro-status 为准）
+  isPro: false, // Pro 会员状态（本地缓存；生产以 /payments/pro-status 为准）
+  proExpiresAt: 0 // 一百一十轮：服务端权威到期毫秒时间戳，仅 Pro 态有效；退款/到期后清 0
 };
 
 // ── 多讲稿助手（数据模型：state.scripts = [{id,title,content,updatedAt,cloudId}]）──
@@ -9846,11 +9877,27 @@ function devPreviewAllowed(apiBase, search, inTelegram){
   if (!/(?:^|[?&])dev=1(?:&|$)/.test(String(search || ''))) return false;
   return !apiBase || !inTelegram;
 }
+// 到期日期跟随界面语言格式化；任何非法时间戳都返回空串，绝不显示 Invalid Date。
+function formatProExpiryDate(ms){
+  const n = Number(ms);
+  if (!(n > 0) || !Number.isFinite(n)) return '';
+  const d = new Date(n);
+  if (isNaN(d.getTime())) return '';
+  try { return d.toLocaleDateString(curLang, { year:'numeric', month:'long', day:'numeric' }); }
+  catch(e){ return d.toISOString().slice(0, 10); }
+}
 function renderProState(){
   const badge = document.getElementById('proStatusBadge');
   if (badge) {
     if (isPro()) { badge.textContent = t('proStatusOn'); badge.classList.add('on'); }
     else { badge.textContent = t('proStatusOff'); badge.classList.remove('on'); }
+  }
+  // 一百一十轮：到期时间取服务端权威值（checkProStatus 写入），本地预览态没有权威日期就不显示。
+  const expiry = document.getElementById('proExpiry');
+  if (expiry) {
+    const date = isPro() ? formatProExpiryDate(state.proExpiresAt) : '';
+    if (date) { expiry.textContent = fmt(t('proExpiry'), { date: date }); expiry.hidden = false; }
+    else { expiry.textContent = ''; expiry.hidden = true; }
   }
   const devBtn = document.getElementById('btnProDevPreview');
   if (devBtn) {
@@ -9885,7 +9932,13 @@ async function checkProStatus(){
     // 否则用户仍能在前端继续享受 Pro 权益。仅在成功拿到响应时改写；网络失败保留缓存，
     // 避免临时断网把付费用户误降级。
     const pro = !!(j && j.pro);
-    if (state.isPro !== pro) { state.isPro = pro; saveState(); }
+    // 到期时间是服务端权威字段：Pro 用它显示有效期；退款/到期后 j.pro=false 必须清 0，
+    // 否则界面会残留一个已经失效的到期日。仅成功响应才改写缓存。
+    const expiresAt = pro && Number(j.expiresAt) > 0 && Number.isFinite(Number(j.expiresAt))
+      ? Number(j.expiresAt) : 0;
+    if (state.isPro !== pro || (state.proExpiresAt || 0) !== expiresAt) {
+      state.isPro = pro; state.proExpiresAt = expiresAt; saveState();
+    }
     renderProState();
     if (typeof renderSyncStatus === 'function') renderSyncStatus(); // 付费态变化后刷新云同步按钮三态
     return { ok: true, pro };
@@ -9925,6 +9978,24 @@ function setProPlan(plan){
 }
 
 function tgWebApp(){ return (window.Telegram && window.Telegram.WebApp) || null; }
+
+/* 一百一十轮：把「14 天无理由退款」那段蓝色假文字换成真按钮。
+   点击后打开与 Bot 的聊天并带 ?start=paysupport —— Bot webhook 会回一条受理确认，
+   真正的退款由管理员在 /admin 按 charge_id 操作。Mini App 内必须用 openTelegramLink，
+   普通 window.open 在 Telegram WKWebView 里会被拦。 */
+function openProRefundSupport(){
+  if (!isPro()){ toast(t('proRefundNone')); return; }
+  const url = 'https://t.me/' + (CONFIG.BOT_USERNAME || 'Dfb9988bot') + '?start=paysupport';
+  try {
+    const tg = tgWebApp();
+    if (tg && typeof tg.openTelegramLink === 'function'){
+      toast(t('proRefundGuide')); tg.openTelegramLink(url); return;
+    }
+  } catch(e){}
+  try { window.open(url, '_blank'); }
+  catch(e){}
+  toast(t('proRefundGuide'));
+}
 
 function setPayBusy(btn, busy){
   payInFlight = busy;
@@ -11208,6 +11279,8 @@ function init(){
   });
   // 升级 Pro：选套餐 → 后端 createInvoiceLink → Telegram 官方收银台 → 服务端确认权益
   document.getElementById('btnProCta').addEventListener('click', openProCheckout);
+  const refundBtn = document.getElementById('btnProRefund');
+  if (refundBtn) refundBtn.addEventListener('click', openProRefundSupport);
   document.querySelectorAll('#proSheet .pro-plan').forEach(function(el){
     const choose = function(){ setProPlan(el.getAttribute('data-plan')); };
     el.addEventListener('click', choose);
