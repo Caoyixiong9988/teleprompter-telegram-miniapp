@@ -228,7 +228,7 @@ const p14 = recObj.merged.length === 2 && recObj.cloudOnly.length === 1 && recOb
 const gNoBackend = window.eval('CONFIG.API_BASE=""; state.isPro=true; isPro() && !!CONFIG.API_BASE');
 const gNoPro = window.eval('CONFIG.API_BASE="https://x.test"; state.isPro=false; isPro() && !!CONFIG.API_BASE');
 window.Telegram = { WebApp: { initData: 'x' } };
-const gProBackend = window.eval('CONFIG.API_BASE="https://x.test"; state.isPro=true; isPro() && !!CONFIG.API_BASE && !!(window.Telegram && Telegram.WebApp && Telegram.WebApp.initData)');
+const gProBackend = window.eval('CONFIG.API_BASE="https://x.test"; state.isPro=true; state.proExpiresAt=Date.now()+86400000; isPro() && !!CONFIG.API_BASE && !!(window.Telegram && Telegram.WebApp && Telegram.WebApp.initData)');
 delete window.Telegram;
 window.eval('CONFIG.API_BASE=""; state.isPro=false;');
 const p15 = gNoBackend === false && gNoPro === false && gProBackend === true;
