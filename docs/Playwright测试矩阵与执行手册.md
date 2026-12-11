@@ -1,7 +1,7 @@
 # Playwright 测试矩阵与执行手册
 
-> 最后更新：2026-11-25  
-> 适用项目：单文件 Telegram 提词器（`index.html` + Cloudflare Workers/D1）；第 8 节为跨项目复用清单，供 Google Play 提词器项目直接沿用。  
+> 最后更新：2026-12-11（§8.95 Google Play 开工交接清单）  
+> 适用项目：单文件 Telegram 提词器（`index.html` + Cloudflare Workers/D1）；第 8 节为跨项目复用清单，供 Google Play 提词器项目直接沿用，**§8.95 是马上开工用的交接清单**。  
 > 目标：把「能交给真浏览器验证的行为」尽量交给 Playwright，并用矩阵明确哪些不能/不该交给 Playwright。
 
 ---
@@ -2621,3 +2621,58 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 5. **通用计时器不要绑在某一个播放模式上**：起表挂播放状态边沿（§8.86），模式只是可选参数；把 Pro 模式写进起表条件，会让免费核心体验缺一块。
 
 **Playwright / iOS 复用点**：A11 更新为「免费 cloud 用户看到 `voiceNeedPro` 且 micBox 隐藏，解锁后才显示 `voiceCloudHint`」；A97 在页内覆写 `voiceIsCloud/voiceUsable` 模拟 Telegram iOS 云端态，断言误触麦克风按钮会弹升级面板并出 toast；A65 改为断言额度满时文件真的写入、篇数不变、标题/正文快照齐全且提示为 `openFileReplaced`；A100 走真实 `btnQuickClear` 点击断言清空后正文与标题一起还原；A98 断言免费态主界面讲稿库每行都有 ✕ 且删除后列表同步；A99 断言 `timedPace.enabled=false` 时手动播放仍起表、暂停冻结。iOS 守卫新增 4 条源码断言：七语新键、秒表起表不再依赖 `timedPace`、云端语音先判 Pro 且隐藏麦克风、快速讲稿库渲染删除按钮。双引擎 E2E 各 169/169，全量单测 193/193，iOS 守卫 427/427，i18n 键集 353/353。
+
+### 8.95 Google Play 提词器开工交接清单（2026-12-11，把 r115 变成新项目的验收项）
+
+**用途**：用户确认马上启动 Google 小程序线。这一节不是复盘，是**开工前交接单**：把 Telegram 线已真机验证的判据转成 Play 线的移植边界、必须先拍板的事、首版验收项和「不要照抄」清单。写第一行 Kotlin / Compose 前先过一遍。Play 线独立仓 `C:/Users/maste/WorkBuddy/2026-11-07-20-07-51/ScriptDeck-Play` 本轮不动；开工时在该仓按本节搭骨架，不要反向改 Telegram 线。
+
+**一、平台替身对照（先定边界再写代码）**
+
+| 能力 | Telegram 线现状 | Google Play 目标 | 开工前必须拍板 |
+| --- | --- | --- | --- |
+| 宿主 | `Telegram.WebApp` + initData hash 验签 | TWA 或 Kotlin WebView 壳 + JS Bridge | 壳形态（TWA 省事但受 Chrome 版本约束；WebView 可控但要自己处理返回键/文件权限/软键盘） |
+| 支付 | Stars invoice / webhook / Bot API 对账 | Play Billing 一次性或订阅 + RTDN 退款通知 | 商品形态、订阅 vs 买断；退款是**带外事件**，权益必须服务端权威（§8.93） |
+| 身份 | `initData` 服务端验签 | Google Sign-In / 自有账号 + 服务端 token 校验 | 登录与购买账号必须同一 subject，否则跨设备权益对不上 |
+| 存储 | localStorage + Cloudflare D1 | Android Room / DataStore + 自有后端 | 免费额度与**历史存量**（降级后老稿仍可读可删，§8.94）分开建模 |
+| 语音 | 云端 ASR（`/api/asr` + Workers AI） | Android `SpeechRecognizer` 或自有后端 | 国行 ROM 无 Google 语音服务时的降级文案（§8 语音章节已有判据） |
+| 文件 | `<input type=file>` | `ACTION_OPEN_DOCUMENT` / SAF + 持久 URI 权限 | 额度满时要能打开阅读，不要拿「能否新增」拦「能否读」（§8.94） |
+| 测试 | Playwright Chromium/WebKit + Node 单测 + iOS 守卫 | 同一套浏览器门禁跑内核；Bridge/支付另做替身 + 真机 | 外部 SDK 一律 `page.route` abort，只留替身（§8.14） |
+
+**二、r115 四条直接转成 Play 线首版验收项**
+
+1. **权益门禁三层顺序**：`设备不支持 → 无权益 → 能力说明`。免费态不渲染麦克风/授权入口；误触也必须弹购买面板 + 可见 toast，禁止 `if (!entitled) return;` 这种静默失败。验收：免费账号打开语音面板断言「无权益」文案、麦克风按钮不存在；点入口断言付费面板可见。
+2. **上限只拦新增，不拦打开**：免费额度满且库里有 Pro 时期存量稿时，打开文件必须写进当前工作稿供阅读，原稿正文 + 标题存快照，清空后原样恢复；篇数不增。验收：库内 30 篇 / 额度 3 的场景，导入后篇数不变、快照齐全、提示文案明确。
+3. **同一实体的所有列表能力对齐**：用户截图里的那个面板才是真面板。讲稿库、主界面快捷库、搜索结果——凡能看见讲稿的地方都要有删除 ✕，且免费用户可删存量稿。验收：每个列表视图逐行断言删除控件存在，点击后列表同步。
+4. **计时器挂状态边沿，不挂 Pro 模式**：起表条件只用「正在播放 && 非语音跟随」；暂停冻结、续播累计、读完定格、换稿归零。验收：免费用户手动调速播放，断言秒表走动与停止；不要因为他没开「目标时长」就永远不走。
+
+**三、开工顺序（不可跳步）**
+
+1. **先验证非技术项**：Play 开发者账号（D-U-N-S、营业执照/法人证件、$25、Google Payments 收款账户）与 Data safety / 隐私政策域名同步落地；这是唯一可能卡死几个月的事项，先于写代码。
+2. **定壳**：TWA 还是 WebView，按第一节表格拍板；WebView 首版就要把返回键、文件下载权限、软键盘遮挡、`visualViewport` 纳入测试矩阵（§8.24 / §8.31）。
+3. **内核原样移植 + 适配层**：`index.html` 的滚动/高亮/文稿模型/秒表/i18n 先照搬，平台差异全部收在适配层，不要让 `PlayBilling` 渗进播放逻辑。
+4. **服务端权威权益**：购买和退款都以 Play 侧为准（RTDN + Developer API），本地只缓存展示态；权益撤销时统一停掉正在跑的语音、目标时长、遥控等副作用（§8.91 的 `applyProDowngrade()` 思路）。
+5. **门禁先行**：按第四节命令跑通再接真机；修一个 BUG 必须同时产出一条回归测试（§8.30 铁律）。
+6. **真机最后**：Pixel/国产 ROM 各一台，覆盖无 Google 语音服务、弱网、跨设备恢复、退款后重启。
+
+**四、首版最小门禁（照抄命令，按新仓路径调整）**
+
+```bash
+npm test                                   # 纯函数 / 权益 / 账本 / i18n 键集
+npm run test:ios                           # 若继续用单文件内核，保留源码守卫
+node test_i18n_real.mjs
+CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=chromium
+CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
+```
+
+判定：全绿才算可提测；任何新增修复没有对应断言时，门禁全绿也不算完成。
+
+**五、不要照抄清单（Telegram 专属，换平台即错）**
+
+- Stars 支付链路：`/payments/invoice` / `webhook` / `getStarTransactions` / `canRefund` 短 token（Telegram start 参数 ≤64 字符）——Play 用 Billing + purchase token + RTDN，字段语义完全不同（§8.90 的 API 层口径教训）。
+- `initData` hash 验签与 Bot Token secret 注入；Play 用 Google 凭据体系，secret 仍然只走环境变量。
+- WKWebView 专属修复（selection 失焦甩回、双滚动条锁 overflow）——保留「失焦前固化光标」的**判据**，不要照搬 iOS 事件细节；Android 用 `onSaveInstanceState` / `SelectionInfo` 等价实现。
+- Cloudflare D1 schema 与 `output/pages-deploy` 部署流程；Play 线的发布路径是 AAB / 测试轨道 / Play Console 素材，不是 `pages deploy --branch main`。
+
+**六、完成定义**
+
+一条修复 = 代码 + 回归断言 + 跨项目判据（本节或 §8 对应小节）+ CHANGELOG/当日日志。四件缺一件，都不算完成；跨项目文档是下一线开工时唯一会被完整读到的东西。
