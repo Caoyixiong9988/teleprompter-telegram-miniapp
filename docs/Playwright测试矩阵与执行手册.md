@@ -2596,3 +2596,28 @@ AC running · 预热 热 · 首采 639ms · rms 0.006 · 起声 760ms · 首片 
 - 临时诊断入口必须带独立 secret、用完立刻删代码 + 删表 + 删 secret，并重新部署干净版本。
 
 **Playwright / iOS 复用点**：单测 c2/f 断言申请回执不含 `有效期至/valid until/2027`，并断言退款落账后有 `退款已完成/Refund completed` 通知；E2E A94 用 `mousedown` 抓文末偏移、随后人为把 selection 移到开头再 click，断言插入落在文末且快照清零；A95 断言设置页输入后上方文件名即时出现；A96 断言另存为后 active id/顶栏/区上方/标签全为新名且旧稿正文不变。iOS 守卫新增"三处文稿状态同源"与"设置页编辑/改名/退出均刷新标题"两条源码断言。
+
+### 8.94 免费/降级态四连修：语音门禁、额度满打开、讲稿库删除、通用秒表（2026-12-11）
+
+**现象**：用户四条真机反馈——① 免费用户点 🎤 打开语音面板，再点「允许麦克风并开始」毫无反应，不弹购买提示；② 录屏实证：提词区已有文字时点「打开文件」选 iCloud 文件，弹「讲稿数量已达上限，新文件未打开（免费版 3 篇）」并顺带打开 Pro 升级页（面板底部显示「当前为免费版」，说明是 Pro 退款后的存量老用户）；③ 截图实证：主界面「讲稿库」几十篇老稿只显示标题，删除用的 ✕ 全部消失；④ 建议秒表脱离 Pro 目标时长，免费用户手动调速播放时也走、播完停。
+
+**根因**：
+1. `renderVoiceUI()` 的提示优先级是 `unsupported → cloud → !isPro`：Telegram iOS 判 `cloud`，免费用户看到的是「云端识别」说明而不是 Pro 提示；`voiceMicBox` 的显隐只看 `cloud && !voiceFollowing && perm !== 'granted'`，于是免费用户也拿到了麦克风授权按钮；而 `btnMicPermit` 的 click 里 `if (... || !isPro()) return;` 静默返回——看起来就是「点了没反应」。
+2. `handleOpenFile()` 把「当前稿有内容」恒等于「另存为新稿」，免费额度满就 `importTextAsNewScript()` → `guardScriptLimit()` → 拒绝打开。对 Pro 退款后留有几十篇老稿的用户，额度根本不是「能不能读文件」的合理判据。
+3. 删除按钮只在设置页 `renderScriptList()` 渲染；用户实际看到并截图的是主界面 `renderQuickLibList()`，那里只 `row.appendChild(title)`。删除权并非 Pro 权益，却被实现成了「只有设置页能删」。
+4. `setPlaying()` 的起表条件是 `state.timedPace && state.timedPace.enabled && !voiceFollowing`，把通用秒表绑死在 Pro 目标时长模式上；免费用户正常播放永远不走表。
+
+**修法**：
+- 语音提示顺序改为 `unsupported → !isPro → cloud`：不支持的设备仍不诱导升级（保留 §8.82 判据），可用环境下免费用户先看到 `voiceNeedPro`；`voiceMicBox` 加 `isPro()` 条件不再露出；`btnMicPermit` 即使因竞态露出，也改为 `toast(voiceNeedPro) + openProSheetSafe()` 而非静默 `return`。解锁后才显示云端识别说明。
+- `handleOpenFile()` 在「当前稿有内容」分支先判 `scriptLimitReached()`：额度满则走新增的 `openFileIntoCurrentForRead()`——不新增讲稿，把文件写进当前工作稿供阅读；替换前把原稿正文/标题/标题类型存成 `sourceContent/sourceTitle/sourceTitleKind`；`detachClearedDoc()` 在清空时先恢复标题再决定是否补空稿，且没有标题快照时才回落默认名；提示改用七语新键 `openFileReplaced`，明确「原稿保留、清空可恢复」。额度未满仍走原「另存为新稿」，A65 断言从「拒绝覆盖」更新为「确实打开且留快照」。
+- `renderQuickLibList()` 每行追加与设置页同源的 `.script-row-del`，`deleteScript()` 后重渲本面板；免费态可删存量老稿，不受 3 篇上限影响。
+- 秒表起表条件改为 `playing && !wasPlaying && !voiceFollowing`，与目标时长模式解耦；`disableTimedPace()` 不再重置正在走的秒表，换稿/刷新/重播仍归零。目标时长模式只是播放方式之一，读数仍可对照设定时长。
+
+**通用判据**：
+1. **权益提示不能被能力说明覆盖**：同一面板里「设备不支持 / 无权益 / 能力细节」是三层不同信息；顺序必须是先排除不可用设备，再判权益，最后才讲能力细节，否则付费用户看到噪音、免费用户看不到门禁。
+2. **不能给无权益用户一个只会静默失败的入口**：授权类按钮尤其如此——`getUserMedia` 弹窗解决不了权益问题；入口要么不渲染，要么点击后给明确升级路径，「没反应」是最差的反馈。
+3. **「数量上限」只拦新增，不拦打开/阅读**：历史存量超额是降级态正常现象（§8.79）。把「读一份文件」绑到「能否再存一篇」会把核心功能卡死；如需替换当前工作稿，必须留原稿快照并在 UI 明说恢复方式。
+4. **同一实体的多个列表视图能力要对齐**：用户截图的是哪一个面板，就在哪一个面板提供完整操作；只在「设置页」有删除按钮，等于主界面没有。
+5. **通用计时器不要绑在某一个播放模式上**：起表挂播放状态边沿（§8.86），模式只是可选参数；把 Pro 模式写进起表条件，会让免费核心体验缺一块。
+
+**Playwright / iOS 复用点**：A11 更新为「免费 cloud 用户看到 `voiceNeedPro` 且 micBox 隐藏，解锁后才显示 `voiceCloudHint`」；A97 在页内覆写 `voiceIsCloud/voiceUsable` 模拟 Telegram iOS 云端态，断言误触麦克风按钮会弹升级面板并出 toast；A65 改为断言额度满时文件真的写入、篇数不变、标题/正文快照齐全且提示为 `openFileReplaced`；A100 走真实 `btnQuickClear` 点击断言清空后正文与标题一起还原；A98 断言免费态主界面讲稿库每行都有 ✕ 且删除后列表同步；A99 断言 `timedPace.enabled=false` 时手动播放仍起表、暂停冻结。iOS 守卫新增 4 条源码断言：七语新键、秒表起表不再依赖 `timedPace`、云端语音先判 Pro 且隐藏麦克风、快速讲稿库渲染删除按钮。双引擎 E2E 各 169/169，全量单测 193/193，iOS 守卫 427/427，i18n 键集 353/353。

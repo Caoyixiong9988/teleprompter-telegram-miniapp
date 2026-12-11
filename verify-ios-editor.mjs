@@ -40,6 +40,10 @@ check('一百零二轮五连修新增键七语齐全', ev(`['zh','en','de','fr',
 check('编辑/播放/语音/兜底/定位新增键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['editPasteOk','editNoScroll','resetDone','voiceUnavailable','pasteFallbackHint','pasteFallbackPh','pasteFallbackInsert','pasteFallbackCancel','playPaused','playResumed','seekDone','seekPlaying'].every(k=>!!I18N[l][k]))`));
 check('一百零六轮秒表键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>!!I18N[l].timedStopwatch && I18N[l].timedStopwatch.length>0)`));
 check('一百零六轮秒表挂在目标时长按钮后且启停逻辑内建', /id="timedStopwatch"/.test(html) && /id="btnTimedReadHome"[\s\S]{0,900}id="timedStopwatch"/.test(html) && /function timedWatchStart/.test(html) && /function timedWatchPause/.test(html));
+check('一百一十五轮替换打开键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>!!I18N[l].openFileReplaced && I18N[l].openFileReplaced.length>0)`));
+check('一百一十五轮秒表通用化：起表不再依赖目标时长模式', /if \(playing && !wasPlaying && !voiceFollowing\) timedWatchStart\(\)/.test(html) && !/playing && !wasPlaying && state\.timedPace && state\.timedPace\.enabled/.test(html));
+check('一百一十五轮免费态云端语音先判 Pro，麦克风入口不外露', /else if \(!isPro\(\)\) need\.textContent = t\('voiceNeedPro'\);[\s\S]{0,240}else if \(cloud\)/.test(html) && /const showMic = cloud && isPro\(\) && !voiceFollowing/.test(html) && /if \(!isPro\(\)\)\{ toast\(t\('voiceNeedPro'\)\); openProSheetSafe\(\); return; \}/.test(html));
+check('一百一十五轮主界面讲稿库同样渲染删除按钮', /function renderQuickLibList[\s\S]{0,1600}script-row-del/.test(html));
 check('一百零七轮目标时长分秒双输入 + 空值归零解析', /id="timedMinutes"[^>]*placeholder="0"/.test(html) && /id="timedSeconds"[^>]*placeholder="0"/.test(html) && /function timedInputsSeconds/.test(html) && /rawM === '' \? 0 : Number\(rawM\)/.test(html));
 check('一百零七轮最后打开稿持久化，冷启动不强制回默认稿', /lastOpenedScriptId/.test(html) && /x\.id === state\.lastOpenedScriptId/.test(html));
 check('一百一十轮到期日期与退款入口键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['proExpiry','proRefundCta','proRefundGuide','proRefundNone'].every(k=>!!I18N[l][k] && I18N[l][k].length>0))`));

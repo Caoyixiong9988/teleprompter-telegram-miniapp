@@ -1385,10 +1385,15 @@ test('A11 Telegram iOS 云端 ASR：环境判 cloud、按钮可用、本地识�
   await page.click('#btnVoice'); // 打开语音面板（不应误报「不支持」）
   const free = await page.evaluate(() => ({
     need: document.getElementById('voiceNeed').textContent,
+    expected: t('voiceNeedPro'),
     cloudHint: t('voiceCloudHint'),
+    micHidden: document.getElementById('voiceMicBox').hidden,
     unsupportedShown: !document.getElementById('voiceUnsupportedBox').hidden || !document.getElementById('voiceIosBox').hidden,
   }));
-  expect(free.need).toBe(free.cloudHint);
+  // 一百一十五轮：云端识别说明不再盖住 Pro 门禁；免费用户先看到权益提示，
+  // 也不再被引导去授权一个还没有权益的麦克风。
+  expect(free.need).toBe(free.expected);
+  expect(free.micHidden).toBe(true);
   expect(free.unsupportedShown).toBe(false);
 
   // 免费用户点启动应弹 Pro 面板（而不是「不支持」）
@@ -1398,8 +1403,11 @@ test('A11 Telegram iOS 云端 ASR：环境判 cloud、按钮可用、本地识�
   const toggle = await page.evaluate(() => ({
     disabled: document.getElementById('btnVoiceToggle').disabled,
     text: document.getElementById('btnVoiceToggle').textContent,
+    need: document.getElementById('voiceNeed').textContent,
+    cloudHint: t('voiceCloudHint'),
   }));
   expect(toggle.disabled).toBe(false);
+  expect(toggle.need, '解锁后才显示云端识别说明').toBe(toggle.cloudHint);
   await page.click('#btnVoiceToggle');
   await expect.poll(() => page.evaluate(() => window.__recStarts), { timeout: 5000 }).toBeGreaterThanOrEqual(1);
   expect(await page.evaluate(() => window.__startTotal || 0)).toBe(0);
@@ -4303,7 +4311,7 @@ test('A64 一百零一轮：Pro 连续打开两份文件各自成标签，切回
   expect(r.editor).toContain('甲文件台词第一行');
 });
 
-test('A65 一百零一轮：免费额度满时新文件不静默覆盖当前稿，明确提示 Pro 多文档', async ({ page }) => {
+test('A65 一百零一轮+一百一十五轮：免费额度满时文件仍可打开，替换当前稿并留原稿快照', async ({ page }) => {
   await boot(page);
   const r = await page.evaluate(async () => {
     state.isPro = false;
@@ -4315,12 +4323,20 @@ test('A65 一百零一轮：免费额度满时新文件不静默覆盖当前稿�
     state.activeScriptId = 'c'; state.openTabs = ['c']; loadActiveIntoEditor();
     const before = String(activeScript().content);
     await handleOpenFile(new File(['DDD 新文件内容'], '丁.txt', { type: 'text/plain' }));
-    return { before, after: String(activeScript().content), count: state.scripts.length,
-      msg: t('openFileLimit') };
+    return {
+      before, after: String(activeScript().content), count: state.scripts.length,
+      source: activeScript().sourceContent, sourceTitle: activeScript().sourceTitle,
+      title: activeScript().title,
+      toastText: document.getElementById('toast').textContent,
+      expected: t('openFileReplaced'),
+    };
   });
-  expect(r.count, '额度满不得新建').toBe(3);
-  expect(r.after, '旧版会把新文件写进当前稿，表现为"第二份把第一份清空了"').toBe(r.before);
-  expect(r.msg).toContain('Pro');
+  expect(r.count, '额度满不得新建讲稿').toBe(3);
+  expect(r.after, '文件必须真的打开到提词区').toBe('DDD 新文件内容');
+  expect(r.title, '当前稿标题换成文件名（按导入器既有口径去掉扩展名）').toBe('丁');
+  expect(r.source, '原稿正文留快照，不再静默丢失').toBe(r.before);
+  expect(r.sourceTitle, '原稿标题同样留快照').toBe('稿C');
+  expect(r.toastText, '明确告知替换与恢复方式，而不是「未打开」').toBe(r.expected);
 });
 
 test('A66 一百零一轮：换稿/清空后卡片浮层里的旧图必须清掉', async ({ page }) => {
@@ -5214,4 +5230,114 @@ test('A96 一百一十三轮：另存为新讲稿后标签与标题都显示新�
   expect(r.tabs, '标签条只留新名，不残留旧名').toEqual(['新稿.txt']);
   expect(r.old, '旧稿正文没有被改掉').toBe('旧正文');
   expect(r.current).toBe('旧正文');
+});
+
+test('A97 一百一十五轮：免费态云端语音不露麦克风入口，误触也弹权益墙', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = false;
+    voiceCloudPerm = 'prompt';
+    window.voiceIsCloud = function () { return true; };
+    window.voiceUsable = function () { return true; };
+    renderVoiceUI();
+    const need = document.getElementById('voiceNeed').textContent;
+    const micHidden = document.getElementById('voiceMicBox').hidden;
+    document.getElementById('proSheet').classList.add('hidden');
+    // 模拟旧缓存竞态下按钮仍可点：必须给权益提示，不得静默 return
+    document.getElementById('btnMicPermit').click();
+    return {
+      need, expected: t('voiceNeedPro'), micHidden,
+      proOpen: !document.getElementById('proSheet').classList.contains('hidden'),
+      toastText: document.getElementById('toast').textContent,
+    };
+  });
+  expect(r.need, '云端环境免费用户也应看到 Pro 提示，而不是只看到识别说明').toBe(r.expected);
+  expect(r.micHidden, '免费用户不给麦克风授权入口').toBe(true);
+  expect(r.proOpen, '误触麦克风按钮必须打开升级面板').toBe(true);
+  expect(r.toastText, '误触必须给出可见提示，杜绝「点了没反应」').toBe(r.expected);
+});
+
+test('A98 一百一十五轮：退款降级为免费后，主界面讲稿库仍有删除按钮且能删', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = false;
+    state.scripts = [
+      { id: 'a', title: '旧稿A', titleKind: 'custom', content: 'AAA', updatedAt: 1 },
+      { id: 'b', title: '旧稿B', titleKind: 'custom', content: 'BBB', updatedAt: 2 },
+      { id: 'c', title: '旧稿C', titleKind: 'custom', content: 'CCC', updatedAt: 3 },
+    ];
+    state.activeScriptId = 'b'; state.openTabs = ['b'];
+    renderScriptList(); renderQuickLibList();
+    const rows = Array.prototype.slice.call(document.querySelectorAll('#quickLibList .script-row'));
+    const dels = rows.map(function (row) { return row.querySelector('.script-row-del'); });
+    const allHaveDel = dels.length === 3 && dels.every(Boolean);
+    dels[1].click();
+    return {
+      allHaveDel, count: state.scripts.length,
+      titles: state.scripts.map(function (s) { return s.title; }),
+      quickRows: document.querySelectorAll('#quickLibList .script-row').length,
+      stillFree: state.isPro === false,
+    };
+  });
+  expect(r.allHaveDel, '每一行都必须有 ✕，不能只让设置页能删').toBe(true);
+  expect(r.stillFree, '删除权不依赖 Pro').toBe(true);
+  expect(r.count).toBe(2);
+  expect(r.titles).toEqual(['旧稿A', '旧稿C']);
+  expect(r.quickRows, '面板内列表同步刷新').toBe(2);
+});
+
+test('A99 一百一十五轮：秒表对免费用户开放，手动调速播放也起表', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    state.isPro = false;
+    state.timedPace = { enabled: false, minutes: 0, multiplier: 1 };
+    const longText = '免费用户手动调速也要计时，这段讲稿需要足够长度产生真实阅读行程。'.repeat(40);
+    state.scripts = [{ id: 'm', title: 'M', titleKind: 'custom', content: longText, updatedAt: 1 }];
+    state.activeScriptId = 'm'; state.openTabs = ['m']; state.docProgress = {};
+    loadActiveIntoEditor(); applyPrompterStyle();
+    readTokensDirty = true; buildReadTokens();
+    timedWatchReset();
+    const before = timedWatchNow();
+    setPlaying(true);
+    const running = timedWatchSince > 0;
+    await new Promise(function (res) { setTimeout(res, 160); });
+    const during = timedWatchNow();
+    const textDuring = document.getElementById('timedStopwatchValue').textContent;
+    setPlaying(false);
+    const pausedSince = timedWatchSince;
+    const frozenAt = timedWatchNow();
+    await new Promise(function (res) { setTimeout(res, 140); });
+    return { before, running, during, textDuring, pausedSince, frozenAt,
+      afterPause: timedWatchNow(), enabled: state.timedPace.enabled };
+  });
+  expect(r.enabled, '前置：目标时长模式未开启').toBe(false);
+  expect(r.before).toBe(0);
+  expect(r.running, '纯手动播放也必须起表').toBe(true);
+  expect(r.during, '秒表累计真实墙钟时间').toBeGreaterThan(80);
+  expect(r.textDuring).not.toBe('00:00.0');
+  expect(r.pausedSince, '暂停后停走').toBe(0);
+  expect(Math.abs(r.afterPause - r.frozenAt), '暂停期间读数冻结').toBeLessThan(20);
+});
+
+test('A100 一百一十五轮：额度满替换打开后清空，原稿标题与正文一起恢复', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    state.isPro = false;
+    state.scripts = [
+      { id: 'a', title: '稿A', titleKind: 'custom', content: 'AAA', updatedAt: 0 },
+      { id: 'b', title: '稿B', titleKind: 'custom', content: 'BBB', updatedAt: 0 },
+      { id: 'c', title: '原稿C', titleKind: 'custom', content: 'CCC 原文', updatedAt: 0 },
+    ];
+    state.activeScriptId = 'c'; state.openTabs = ['c']; loadActiveIntoEditor();
+    await handleOpenFile(new File(['新文件内容'], '新稿.txt', { type: 'text/plain' }));
+    const replaced = { title: activeScript().title, content: activeScript().content };
+    // 真机路径：点「清空」会先把工作稿内容提交为空，再走 detachClearedDoc 还原原稿
+    document.getElementById('btnQuickClear').click();
+    const s = state.scripts.find(function (x) { return x.id === 'c'; });
+    return { replaced, restored: { title: s.title, content: s.content }, count: state.scripts.length };
+  });
+  expect(r.replaced.content).toBe('新文件内容');
+  expect(r.restored.content, '清空后原稿正文回来').toBe('CCC 原文');
+  expect(r.restored.title, '清空后原稿标题也回来，不留错位条目').toBe('原稿C');
+  expect(r.count).toBe(3);
 });

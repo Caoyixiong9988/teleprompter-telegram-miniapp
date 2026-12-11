@@ -673,7 +673,7 @@
       <span class="timed-home-label" data-i18n="timedReadEntry">设置目标时长</span>
       <span class="timed-home-duration" id="timedHomeDuration"></span>
     </button>
-    <!-- 一百零六轮：目标时长秒表。设定目标后点播放开始走，读到结尾自动停；暂停冻结、续播继续。 -->
+    <!-- 一百零六轮引入、一百一十五轮通用化：点播放即起表（手动调速也算），读到结尾自动停；暂停冻结、续播继续。 -->
     <span class="timed-watch" id="timedStopwatch" role="timer" data-i18n-title="timedStopwatch" title="秒表">
       <span class="timed-watch-label" data-i18n="timedStopwatch">秒表</span>
       <span class="timed-watch-value" id="timedStopwatchValue">00:00.0</span>
@@ -1527,6 +1527,7 @@ const I18N = {
   saveToLibEmpty:"讲稿是空的，无法保存",
   openFileSaved:"已打开并保存到讲稿库",
   openFileLimit:"讲稿数量已达上限，新文件未打开（免费版 3 篇）；Pro 支持多文档标签，可同时打开多份文件。",
+  openFileReplaced:"讲稿数量已达上限；已用新文件替换当前讲稿供阅读，原稿保留，点「清空」可恢复。删除一篇或升级 Pro 后可另存为新稿。",
   docClearedKept:"已清空提词区，讲稿库里的原文档保持原样",
   scriptNew:"＋ 新建讲稿",
   scriptCreated:"已新建讲稿，可修改标题和内容",
@@ -1872,6 +1873,7 @@ const I18N = {
   saveToLibEmpty:"Nothing to save - the script is empty",
   openFileSaved:"Opened and saved to your script library",
   openFileLimit:"Script limit reached - the new file was not opened (free plan: 3). Pro supports multiple document tabs.",
+  openFileReplaced:"Script limit reached. The new file replaced the current script for reading; your original is kept and can be restored with Clear. Delete a script or upgrade to Pro to save it as a new script.",
   docClearedKept:"Teleprompter area cleared; the original document in your library is unchanged",
   scriptNew:"＋ New script",
   scriptCreated:"New script created — edit its title and content",
@@ -2229,6 +2231,7 @@ const I18N = {
   saveToLibEmpty:'Nichts zu speichern - Skript ist leer',
   openFileSaved:'Datei geöffnet und in der Bibliothek gespeichert',
   openFileLimit:'Skriptlimit erreicht - neue Datei nicht geöffnet (kostenlos: 3). Pro unterstützt mehrere Dokument-Tabs.',
+  openFileReplaced:'Skriptlimit erreicht. Die neue Datei hat das aktuelle Skript zum Lesen ersetzt; das Original bleibt erhalten und kann über „Leeren“ wiederhergestellt werden. Lösche ein Skript oder wechsle zu Pro, um es als neues Skript zu speichern.',
   docClearedKept:'Hinweisbereich geleert; das Originaldokument in der Bibliothek bleibt unverändert',
   scriptNew:'＋ Neues Skript',
   scriptCreated:'Neues Skript erstellt — Titel und Inhalt bearbeiten',
@@ -2587,6 +2590,7 @@ const I18N = {
   saveToLibEmpty:'Rien à enregistrer - le script est vide',
   openFileSaved:'Fichier ouvert et enregistré dans la bibliothèque',
   openFileLimit:'Limite de scripts atteinte - nouveau fichier non ouvert (gratuit : 3). Pro prend en charge plusieurs onglets.',
+  openFileReplaced:'Limite de scripts atteinte. Le nouveau fichier a remplacé le script actuel pour la lecture ; l’original est conservé et peut être restauré avec « Effacer ». Supprimez un script ou passez à Pro pour l’enregistrer comme nouveau script.',
   docClearedKept:'Zone de lecture vidée ; le document original de la bibliothèque est inchangé',
   scriptNew:'＋ Nouveau script',
   scriptCreated:'Nouveau script créé — modifiez le titre et le contenu',
@@ -2931,6 +2935,7 @@ const I18N = {
   saveToLibEmpty:"原稿が空のため保存できません",
   openFileSaved:"ファイルを開き、原稿ライブラリに保存しました",
   openFileLimit:"原稿数の上限に達しました。新しいファイルは開いていません（無料版は3篇）。Proは複数ドキュメントのタブに対応します。",
+  openFileReplaced:"原稿数の上限に達しました。新しいファイルで現在の原稿を置き換えて表示しました。元の原稿は保持され「クリア」で復元できます。新規保存するには原稿を1件削除するかProにアップグレードしてください。",
   docClearedKept:"テロンプター領域をクリアしました。ライブラリの元原稿はそのままです",
   scriptNew:"＋ 新しい原稿",
   scriptCreated:"新しい原稿を作成しました。タイトルと内容を編集できます",
@@ -3276,6 +3281,7 @@ const I18N = {
   saveToLibEmpty:"대본이 비어 있어 저장할 수 없습니다",
   openFileSaved:"파일을 열어 대본 보관함에 저장했습니다",
   openFileLimit:"대본 수 상한에 도달했습니다. 새 파일을 열지 않았습니다(무료 3편). Pro는 여러 문서 탭을 지원합니다.",
+  openFileReplaced:"대본 수 상한에 도달했습니다. 새 파일이 현재 대본을 읽기용으로 교체했습니다. 원본은 유지되며 '지우기'로 복원할 수 있습니다. 새 대본으로 저장하려면 대본을 하나 삭제하거나 Pro로 업그레이드하세요.",
   docClearedKept:"프롬프터 영역을 비웠습니다. 보관함의 원본 대본은 그대로입니다",
   scriptNew:"＋ 새 대본",
   scriptCreated:"새 대본을 만들었습니다. 제목과 내용을 수정하세요",
@@ -3621,6 +3627,7 @@ const I18N = {
   saveToLibEmpty:"Нечего сохранять — сценарий пуст",
   openFileSaved:"Файл открыт и сохранён в библиотеку",
   openFileLimit:"Достигнут лимит сценариев - новый файл не открыт (бесплатно: 3). Pro поддерживает несколько вкладок.",
+  openFileReplaced:"Лимит сценариев достигнут. Новый файл заменил текущий сценарий для чтения; оригинал сохранён и восстанавливается кнопкой «Очистить». Удалите сценарий или перейдите на Pro, чтобы сохранить файл как новый сценарий.",
   docClearedKept:"Область суфлёра очищена; оригинальный документ в библиотеке не изменён",
   scriptNew:"＋ Новый сценарий",
   scriptCreated:"Новый сценарий создан — отредактируйте заголовок и текст",
@@ -4861,6 +4868,30 @@ async function handleImportFile(file){
      当前稿有内容 → 真正的「另存为新稿」：当前稿一字不动，新稿用文件名作标题；
      已有同内容讲稿 → 直接切过去，绝不重复新建。
    设置页仍保留「从文件导入讲稿」（写入当前稿，用于追加/替换），两个入口不再重叠。 */
+/* ★ 一百一十五轮（真机问题2）：免费额度已满（典型场景 = Pro 退款降级后仍留有几十篇
+   老稿）时，「打开文件」不能再以「另存为新稿」为唯一语义，否则用户只是想读一份文件
+   却被额度拦死。这里改成：不新建讲稿，用文件替换当前工作稿供阅读；替换前把原稿正文
+   与标题存成快照，点「清空」可原样恢复。既不突破 3 篇上限，也不静默毁稿。 */
+function openFileIntoCurrentForRead(r){
+  const s = activeScript();
+  if (!s) return null;
+  if (typeof s.sourceContent !== 'string' && String(s.content || '').trim()){
+    s.sourceContent = String(s.content || '');
+    s.sourceTitle = String(s.title || t('scriptNewTitle'));
+    s.sourceTitleKind = String(s.titleKind || 'custom');
+  }
+  writeImportIntoActiveScript(r.text, r.title);
+  s.title = String(r.title || s.title).slice(0, 60);
+  s.titleKind = 'custom'; s.origin = 'file';
+  saveState();
+  if (typeof renderScriptList === 'function') renderScriptList();
+  if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
+  if (typeof renderDocTabs === 'function') renderDocTabs();
+  if (typeof renderQuickLibList === 'function') renderQuickLibList();
+  if (typeof maybeSync === 'function') maybeSync();
+  toast(t('openFileReplaced'), 5200);
+  return s;
+}
 async function handleOpenFile(file){
   if (!file) return;
   try {
@@ -4900,10 +4931,15 @@ async function handleOpenFile(file){
       toast(t('openFileSaved'));
       return;
     }
-    /* ③ 当前稿有内容 → 另存为新稿；额度满时才降级覆盖并明确说明篇数不变 */
+    /* ③ 当前稿有内容 → 默认另存为新稿；免费额度已满时改为「替换当前稿供阅读」。
+       一百一十五轮：额度满不等于不能读文件，老用户退回免费态后尤其常见。
+       替换前留原稿快照，清空即恢复，所以不会重演「第二份把第一份悄悄清空」。 */
+    if (scriptLimitReached()){
+      const fallback = openFileIntoCurrentForRead(r);
+      if (!fallback) toast(t('importFailParse'), 4600);
+      return;
+    }
     const s = importTextAsNewScript(r.title, r.text);
-    /* ★ 一百零一轮（问题1）：额度满时旧版偷偷把文件写进当前稿，
-       用户看到的就是"第二份文件把第一份清空了"。现在明确拒绝并说明原因。 */
     if (s) toast(t('openFileSaved'));
     else toast(t('openFileLimit'), 4200);
   } catch (err) {
@@ -4931,6 +4967,14 @@ function detachClearedDoc(){
   const src = (typeof s.sourceContent === 'string') ? s.sourceContent : '';
   if (!src.trim()) return recycleEmptyFileDoc();
   s.content = src; s.updatedAt = Date.now(); delete s.origin;
+  /* 一百一十五轮：打开文件替换当前稿时存了标题快照；清空后标题也要一并还原，
+     否则讲稿库出现「文件名 + 原稿正文」的错位条目。 */
+  const restoredTitle = (typeof s.sourceTitle === 'string' && s.sourceTitle.trim()) ? s.sourceTitle : '';
+  if (restoredTitle){
+    s.title = restoredTitle;
+    s.titleKind = s.sourceTitleKind || 'custom';
+    delete s.sourceTitle; delete s.sourceTitleKind;
+  }
   let blank = (state.scripts || []).find(function (x) {
     return x.id !== s.id && !String(x.content || '').trim() && x.titleKind !== 'custom';
   });
@@ -4944,8 +4988,9 @@ function detachClearedDoc(){
     state.openTabs = (state.openTabs || []).filter(function (id) { return id !== s.id; });
     if (state.openTabs.indexOf(blank.id) < 0) state.openTabs.push(blank.id);
     if (state.docProgress) delete state.docProgress[s.id];
-  } else {
-    /* 免费额度已满：不新建，也不销毁原稿——标题还原默认即可。 */
+  } else if (!restoredTitle) {
+    /* 免费额度已满：不新建、不销毁原稿；没有原稿标题快照时才还原默认名。
+       一百一十五轮：有快照就保留用户原来的标题，不能二次覆盖成「默认讲稿」。 */
     s.title = t('scriptDefaultTitle'); s.titleKind = 'default';
   }
   saveState(); renderScriptList(); loadActiveIntoEditor(); renderDocTabs();
@@ -5157,7 +5202,19 @@ function renderQuickLibList(){
       offset = 0;
       if (viewport) viewport.scrollTop = 0;
     });
-    row.appendChild(title);
+    /* ★ 一百一十五轮（问题3）：主界面「讲稿库」是用户唯一能看到的列表（截图即是它）。
+       旧版只在设置页列表挂 ✕，这里只挂标题 → Pro 退款降级后几十篇老稿看得见删不掉。
+       删除权不属 Pro 权益，.free 用户同样必须能清理自己的存量稿件。 */
+    const del = document.createElement('button');
+    del.className = 'script-row-del';
+    del.textContent = '✕';
+    del.title = t('scriptDelete');
+    del.addEventListener('click', function (e) {
+      e.stopPropagation();
+      deleteScript(s.id);
+      if (typeof renderQuickLibList === 'function') renderQuickLibList();
+    });
+    row.appendChild(title); row.appendChild(del);
     listEl.appendChild(row);
   });
 }
@@ -5957,9 +6014,10 @@ let finishCardTimer = null;
    这正是"点击定位后续播没从所选位置开始"的根因。改用显式标志：只有 loop 真的滚到底
    才置位；任何显式定位 / 刷新 / 改稿都会清除。 */
 let reachedEnd = false;
-/* ★ 一百零六轮：目标时长秒表。只累计「目标时长模式开启 + 正在播放 + 非语音跟随」的
-   真实墙钟时间，因此读数可与设定的目标分钟直接对照；暂停冻结、续播继续、读完定格。
-   timedWatchSince=0 表示未在走；非 0 是 performance.now() 的起算点。 */
+/* ★ 一百零六轮引入；一百一十五轮（问题4）通用化为「任意播放秒表」。
+   只累计「正在播放 + 非语音跟随」的真实墙钟时间：免费用户用手动调速播放同样起表，
+   Pro 的目标时长模式只是播放方式之一，读数仍可与设定目标直接对照；
+   暂停冻结、续播继续、读完定格。timedWatchSince=0 表示未在走。 */
 let timedWatchMs = 0;
 let timedWatchSince = 0;
 let timedWatchLastPaint = 0; // 秒表显示节流：10Hz 刷新足够，避免每帧写 DOM
@@ -7140,8 +7198,9 @@ function setPlaying(on, keepMark){
   playing = !!on;
   /* 一百零六轮：秒表挂在播放状态本身，而不是只挂在 ▶ 按钮入口——遥控播放、
      键盘空格、自动续播等所有入口都经过这里，挂入口必漏其余入口。
-     起表条件：目标时长模式开启且不是语音跟随（两者互斥）。 */
-  if (playing && !wasPlaying && state.timedPace && state.timedPace.enabled && !voiceFollowing) timedWatchStart();
+     一百一十五轮：起表条件去掉「目标时长模式开启」——免费用户手动调速播放也要计时；
+     语音跟随自带发声时间轴，仍不复用本秒表（两者互斥）。 */
+  if (playing && !wasPlaying && !voiceFollowing) timedWatchStart();
   else if (!playing && wasPlaying) timedWatchPause(); // 暂停/读完/停止一律冻结，不清零
   const ap = document.getElementById('app');
   if (ap) ap.classList.toggle('playing', playing);
@@ -8110,11 +8169,14 @@ function renderVoiceUI(){
       if (tip.iosBox && iosBox){ iosBox.hidden = false; iosBox.textContent = t(tip.key); }
       else if (unsBox){ unsBox.hidden = false; unsBox.textContent = t(tip.key); }
     }
+    /* ★ 一百一十五轮（问题1）：Pro 门禁必须排在云端说明之前。
+       旧顺序让 Telegram iOS 免费用户只看到「云端识别」说明，看不到权益提示，
+       接着点「允许麦克风并开始」又被静默 return —— 表现为完全没反应。 */
+    else if (!isPro()) need.textContent = t('voiceNeedPro');
     else if (cloud){
-      // C 方案：让 Telegram iOS 用户知道语音通过云端识别（透明告知 + 麦克风权限预期）
+      // C 方案：让 Telegram iOS 的 Pro 用户知道语音通过云端识别（透明告知 + 麦克风权限预期）
       need.textContent = t('voiceCloudHint');
     }
-    else if (!isPro()) need.textContent = t('voiceNeedPro');
     else need.textContent = '';
   }
   if (toggle){
@@ -8126,7 +8188,8 @@ function renderVoiceUI(){
      都会把 getUserMedia 放在用户手势里直接调用 —— WKWebView 才有机会弹权限框。 */
   const micBox = document.getElementById('voiceMicBox');
   if (micBox){
-    const showMic = cloud && !voiceFollowing && voiceCloudPerm !== 'granted';
+    /* 免费用户不给麦克风入口：授权框解决不了权益问题，只会造成「点了没反应」。 */
+    const showMic = cloud && isPro() && !voiceFollowing && voiceCloudPerm !== 'granted';
     micBox.hidden = !showMic;
     if (showMic){
       const h = document.getElementById('voiceMicHintText');
@@ -10485,7 +10548,8 @@ function applyTimedPace(){
 }
 function disableTimedPace(){
   state.timedPace = { enabled: false, minutes: 0, multiplier: 1 };
-  timedWatchReset(); // 一百零六轮：关掉模式即停表并归零
+  /* 一百一十五轮：秒表已通用化，关掉目标时长不再重置正在走的计时；
+     只有换稿/刷新/重播才归零（与 manual 播放口径一致）。 */
   saveState(); renderTimedUI(); renderSpeedUI();
 }
 const btnTimedRead = document.getElementById('btnTimedRead');
@@ -11951,7 +12015,10 @@ function init(){
   });
   const micPermitBtn = document.getElementById('btnMicPermit');
   if (micPermitBtn) micPermitBtn.addEventListener('click', function(){
-    if (voiceFollowing || !voiceIsCloud() || !isPro()) return;
+    if (voiceFollowing || !voiceIsCloud()) return;
+    /* 一百一十五轮：即使入口因旧缓存/竞态露出，免费用户点它也必须看到权益提示，
+       绝不能静默 return —— 「没反应」正是用户录屏反馈的核心症状。 */
+    if (!isPro()){ toast(t('voiceNeedPro')); openProSheetSafe(); return; }
     voiceTapAt = Date.now();
     voiceCloudEnsureMic().then(function(ok){ if (ok && !voiceFollowing) startVoiceFollow(); });
   });
