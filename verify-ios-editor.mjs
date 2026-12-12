@@ -1195,7 +1195,7 @@ check('导入路径 commitImportedEdit 调用 resetReadHighlight 且 offset 归�
   /function commitImportedEdit[\s\S]{0,220}resetReadHighlight\(\)/.test(html) &&
   /function commitImportedEdit[\s\S]{0,220}offset\s*=\s*0/.test(html));
 check('清空路径 commitMainEdit 在内容变空时调用 resetReadHighlight',
-  /function commitMainEdit[\s\S]{0,360}resetReadHighlight\(\)/.test(html));
+  /function commitMainEdit[\s\S]{0,700}resetReadHighlight\(\)/.test(html));
 check('切换讲稿 loadActiveIntoEditor 调用 resetReadHighlight',
   /function loadActiveIntoEditor[\s\S]{0,600}resetReadHighlight\(\)/.test(html));
 // 运行时：制造"暂停定格高亮"→调用统一重置函数，验证高亮被隐藏、阅读头归零、词元缓存失效
@@ -1705,6 +1705,13 @@ check('九十七轮 多文档核心函数存在（切换/进度/门禁）', ev(`
 check('九十七轮 标签条横向滚动条三引擎隐藏（防双滚动条回归）',
   /#docTabs::-webkit-scrollbar\{[^}]*display:none/.test(html) &&
   /#docTabs\{[^}]*scrollbar-width:none/.test(html));
+
+// 一百一十七轮：清空语义、讲稿库新建、遥控门禁、多语种布局、验签文案
+check('一百一十七轮用户编辑后原稿一次性快照作废', /editingScript\.sourceContent/.test(html) && /delete editingScript\.sourceContent/.test(html) && /function detachClearedDoc/.test(html));
+check('一百一十七轮讲稿库内直接新建标题+正文讲稿', /id="quickNewTitle"/.test(html) && /id="quickNewContent"/.test(html) && /id="btnQuickCreateScript"/.test(html) && /function createScriptFromQuickLib/.test(html));
+check('一百一十七轮普通文稿不再隐式留原稿快照', !/if \(typeof target\.sourceContent !== 'string' && String\(target\.content \|\| ''\)\.trim\(\)\)\s*\n\s*target\.sourceContent = String\(target\.content\);/.test(html));
+check('一百一十七轮生产态免费用户遥控入口走 Pro 门禁', /if \(!isPro\(\) && CONFIG\.API_BASE && !document\.body\.classList\.contains\('remote-controller'\)\)/.test(html) && /openProSheetSafe\(\);/.test(html));
+check('一百一十七轮长语种秒表读数固定保留且验签不挤占顶栏', /\.timed-watch-value\{flex:0 0 auto/.test(html) && /#app header #verifyStatus\{display:none;/.test(html) && /verifyOk:"Telegram 登录已验证 ✓"/.test(html));
 
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);

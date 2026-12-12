@@ -54,13 +54,20 @@
     #app.editing .edit-hint{display:none;}
   }
   header{
-    display:flex; align-items:center; justify-content:space-between;
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
     /* 底部多留 6px 容纳眼睛按钮下方绝对定位的档位标签，避免压到提词区 */
     padding:12px 16px 18px; border-bottom:1px solid var(--line); background:var(--panel);
     flex-shrink:0;
   }
+  /* 一百一十七轮：多语种顶部既不能截断语言名，也不能挤掉提词区。
+     左侧信息可收缩换行；右侧控件固定不换行。验签状态改到设置页底部展示。 */
+  header > div{min-width:0;}
+  header > div:first-child{flex:1 1 auto; max-width:50%;}
+  header > div:last-child{flex:0 1 auto; display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:6px; row-gap:4px;}
+  #app header #verifyStatus{display:none;}
+  #langSelect{max-width:92px; font-size:12px; text-overflow:ellipsis;}
   header .title{font-size:17px; font-weight:700; letter-spacing:.5px;}
-  header .sub{font-size:11px; color:var(--muted);}
+  header .sub{font-size:11px; color:var(--muted); overflow-wrap:anywhere;}
   /* 当前讲稿标题（主界面可见）：让用户一眼看到正在读哪一篇，空标题时不占位 */
   #currentScriptTitle{font-size:12px; color:var(--primary); font-weight:600; margin-top:3px; line-height:1.2;}
   #currentScriptTitle:empty{display:none;}
@@ -116,16 +123,21 @@
   .timed-home-entry.pro-lock{border-color:var(--primary);}
   .timed-home-entry.pro-lock .timed-home-label,.timed-home-entry.pro-lock .timed-home-duration{color:var(--primary);}
   /* 一百零六轮：秒表紧跟目标时长按钮，同一行显示；只在目标时长模式播放时累计。 */
-  .timed-home-row{display:flex; align-items:center; gap:8px; margin:0 12px;}
-  .timed-home-row .timed-home-entry{margin:0;}
+  .timed-home-row{display:flex; align-items:center; gap:7px; margin:0 12px;}
+  /* 一百一十七轮：长语种（Stopwatch / Chronomètre / Секундомер）不能把秒表读数挤出屏幕。
+     左侧目标按钮可收缩并省略文案，右侧秒表读数固定保留。 */
+  .timed-home-row .timed-home-entry{margin:0; flex:1 1 auto; min-width:0; padding:7px 9px; gap:5px;}
+  .timed-home-entry .timed-home-label{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .timed-home-entry .timed-home-duration{flex:0 0 auto; white-space:nowrap;}
   .timed-watch{
-    flex:0 0 auto; display:inline-flex; align-items:center; gap:5px;
-    padding:6px 9px; border:1px solid var(--line); border-radius:10px;
+    flex:0 0 auto; display:inline-flex; align-items:center; gap:5px; max-width:45vw;
+    padding:6px 8px; border:1px solid var(--line); border-radius:10px;
     background:var(--panel); color:var(--muted); font-size:13px;
     font-variant-numeric:tabular-nums; white-space:nowrap;
   }
+  .timed-watch-label{overflow:hidden; text-overflow:ellipsis; min-width:0;}
   .timed-watch.running{color:var(--primary); border-color:var(--primary);}
-  .timed-watch-value{min-width:54px; text-align:right;}
+  .timed-watch-value{flex:0 0 auto; min-width:52px; text-align:right;}
   /* 一百零七轮：目标时长分秒并排，窄屏也不换行导致键盘遮挡输入框 */
   .timed-duration-row{display:flex; align-items:center; gap:8px;}
   .timed-duration-unit{font-size:13px; color:var(--muted); white-space:nowrap;}
@@ -384,6 +396,12 @@
     /* 极窄屏：6 个按钮改 3 列，仍保证每个按钮完整可点 */
     #controlBar{grid-template-columns:repeat(3, minmax(0,1fr));}
   }
+  @media (max-width:390px){
+    /* 一百一十七轮：小屏顶栏按钮缩小两档，给长语种下拉留完整宽度 */
+    header [role="group"] button{width:27px !important; height:27px !important; font-size:13px !important;}
+    #langSelect{max-width:76px; padding:3px 4px; font-size:11px;}
+    #readMarkStatus{font-size:9px;}
+  }
 
   /* Sheet (modal bottom panel) */
   .sheet{
@@ -598,6 +616,9 @@
   .script-row.active .script-row-title{font-weight:600;}
   .script-row-del{flex:0 0 auto; border:none; background:transparent; color:#c0392b; font-size:15px; cursor:pointer; padding:2px 6px; border-radius:6px;}
   .script-row-del:hover{background:#fdecea;}
+  /* 一百一十七轮：讲稿库里的新建表单。放在列表上方，存量稿再多也不用滚动才找到入口。 */
+  .quick-new-form{margin:0 0 12px; padding:10px; border:1px solid var(--line); border-radius:12px; background:var(--bg);}
+  .quick-new-form > label{display:block; font-size:12px; color:var(--muted); margin:0 0 5px;}
 
   /* 阅读等级（免费头衔，纯荣誉） */
   .rank-box{display:flex; align-items:center; gap:12px; padding:10px 12px; border:1px solid var(--line); border-radius:12px; background:linear-gradient(135deg,#f7f9ff,#eef2fb);}
@@ -747,6 +768,16 @@
   <div class="sheet hidden" id="quickLibSheet">
     <div class="sheet-inner">
       <h3 data-i18n="scriptLibTitle">讲稿库</h3>
+      <!-- 一百一十七轮：新建是讲稿库的常驻主操作，不再藏进设置页。
+           竞品（Teleprompter.com / Teleprompter Pro / PromptSmart / Teleprompt+）
+           都把「＋」放在文稿列表页；这里同页给标题 + 正文表单，建完直接载入提词区。 -->
+      <div class="field quick-new-form">
+        <label data-i18n="scriptTitleLabel">讲稿标题</label>
+        <input type="text" id="quickNewTitle" data-i18n-ph="scriptNewTitle" placeholder="新讲稿" style="width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:10px;font-size:14px;" />
+        <label data-i18n="scriptContentLabel" style="margin-top:6px;">讲稿内容</label>
+        <textarea id="quickNewContent" data-i18n-ph="scriptPlaceholder" placeholder="在这里输入或粘贴讲稿正文" style="width:100%;min-height:72px;resize:vertical;padding:9px 10px;border:1px solid var(--line);border-radius:10px;font-size:14px;"></textarea>
+        <button class="btn primary" type="button" id="btnQuickCreateScript" data-i18n="scriptNew" style="width:100%;margin-top:6px;">＋ 新建讲稿</button>
+      </div>
       <div id="quickLibList" class="script-list"></div>
       <div class="hint" data-i18n="quickLibHint" style="margin-top:8px;">点选一篇即可载入提词区，无需进入设置。</div>
       <div class="sheet-actions" style="margin-top:12px;">
@@ -1584,7 +1615,7 @@ const I18N = {
   idCopied:"已用 ID 填入名字框",
   resetIdConfirm:"换 ID 后，旧完成卡上的标识会作废，确定吗？",
   finishCardLabel:"读完自动弹完成卡",
-  verifyOk:"身份已验证 ✓",
+  verifyOk:"Telegram 登录已验证 ✓",
   verifyFail:"验签未通过",
   verifyErr:"验签请求失败",
   reportEmpty:"请先填写内容",
@@ -1930,7 +1961,7 @@ const I18N = {
   idCopied:"ID filled into your name",
   resetIdConfirm:"Regenerating will invalidate the ID on old finish cards. Continue?",
   finishCardLabel:"Show finish card after reading",
-  verifyOk:"Identity verified ✓",
+  verifyOk:"Telegram sign-in verified ✓",
   verifyFail:"Verification failed",
   verifyErr:"Verification request failed",
   reportEmpty:"Please enter something first",
@@ -2288,7 +2319,7 @@ const I18N = {
   idCopied:"ID in deinen Namen eingefügt",
   resetIdConfirm:"Nach dem Neuerzeugen wird die ID auf alten Karten ungültig. Fortfahren?",
   finishCardLabel:"Karte nach dem Lesen anzeigen",
-  verifyOk:'Identität bestätigt ✓',
+  verifyOk:'Telegram-Anmeldung bestätigt ✓',
   verifyFail:'Signaturprüfung fehlgeschlagen',
   verifyErr:'Anfrage zur Signaturprüfung fehlgeschlagen',
   reportEmpty:'Bitte zuerst Inhalt eingeben',
@@ -2647,7 +2678,7 @@ const I18N = {
   idCopied:"ID inscrit dans votre nom",
   resetIdConfirm:"La régénération invalidera l'ID sur les anciennes cartes. Continuer ?",
   finishCardLabel:"Afficher la carte après la lecture",
-  verifyOk:'Identité vérifiée ✓',
+  verifyOk:'Connexion Telegram vérifiée ✓',
   verifyFail:'Échec de la vérification de signature',
   verifyErr:'Échec de la demande de vérification',
   reportEmpty:'Veuillez d’abord saisir un contenu',
@@ -2992,7 +3023,7 @@ const I18N = {
   idCopied:"ID を名前に入力しました",
   resetIdConfirm:"作り直すと古いカードの ID が無効になります。続けますか？",
   finishCardLabel:"読み終えたらカードを表示",
-  verifyOk:"本人確認済み ✓",
+  verifyOk:"Telegram ログイン確認済み ✓",
   verifyFail:"確認に失敗しました",
   verifyErr:"確認リクエストに失敗",
   reportEmpty:"まず内容を入力してください",
@@ -3338,7 +3369,7 @@ const I18N = {
   idCopied:"ID가 이름에 입력되었습니다",
   resetIdConfirm:"다시 만들면 이전 카드의 ID가 무효가 됩니다. 계속할까요?",
   finishCardLabel:"읽기 후 완료 카드 표시",
-  verifyOk:"신원 확인됨 ✓",
+  verifyOk:"Telegram 로그인 확인됨 ✓",
   verifyFail:"확인 실패",
   verifyErr:"확인 요청 실패",
   reportEmpty:"먼저 내용을 입력하세요",
@@ -3684,7 +3715,7 @@ const I18N = {
   idCopied:"ID вставлен в имя",
   resetIdConfirm:"После повторного создания ID на старых карточках станет недействительным. Продолжить?",
   finishCardLabel:"Показывать карточку после чтения",
-  verifyOk:"Личность подтверждена ✓",
+  verifyOk:"Вход через Telegram подтверждён ✓",
   verifyFail:"Подпись не прошла проверку",
   verifyErr:"Не удалось выполнить проверку",
   reportEmpty:"Сначала заполните поле",
@@ -4024,6 +4055,37 @@ function addScript(){
   if (lastRow && typeof lastRow.scrollIntoView === 'function') lastRow.scrollIntoView({ block: 'nearest' });
   if (setScriptTitle) { try { setScriptTitle.focus({ preventScroll: true }); setScriptTitle.select(); } catch (e) {} }
   syncOpenTabsForNewScript(s.id); // 九十七轮：新稿同步进多文档标签
+}
+/* 一百一十七轮：讲稿库面板内直接新建。第一性 = 「看到列表的地方就能创建列表项」；
+   竞品惯例 = Teleprompter.com / Pro、PromptSmart 的库内「＋」，Teleprompt+ 的
+   「名称 + 正文」同页表单。标题可空（用本地化的「新讲稿」占位），正文不可空。 */
+function createScriptFromQuickLib(){
+  const titleInput = document.getElementById('quickNewTitle');
+  const contentInput = document.getElementById('quickNewContent');
+  const rawTitle = String((titleInput && titleInput.value) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const content = String((contentInput && contentInput.value) || '').replace(/^\s+|\s+$/g, '');
+  if (!content){ toast(t('saveToLibEmpty')); return null; }
+  if (guardScriptLimit()) return null;
+  const s = { id: uid(), title: rawTitle || t('scriptNewTitle'),
+    titleKind: rawTitle ? 'custom' : 'new', content: content,
+    updatedAt: Date.now(), cloudId: null };
+  state.scripts.push(s);
+  if (playing && typeof setPlaying === 'function') setPlaying(false);
+  state.activeScriptId = s.id;
+  offset = 0;
+  if (viewport) viewport.scrollTop = 0;
+  if (typeof syncOpenTabsForNewScript === 'function') syncOpenTabsForNewScript(s.id);
+  saveState();
+  if (typeof renderScriptList === 'function') renderScriptList();
+  if (typeof renderQuickLibList === 'function') renderQuickLibList();
+  loadActiveIntoEditor();
+  if (typeof maybeSync === 'function') maybeSync();
+  const sheet = document.getElementById('quickLibSheet');
+  if (sheet) sheet.classList.add('hidden');
+  if (titleInput) titleInput.value = '';
+  if (contentInput) contentInput.value = '';
+  toast(t('scriptCreated'));
+  return s;
 }
 /* ---------- 从文件导入讲稿（免费 · 纯本地 · 零依赖） ----------
  * 依据《产品宪法 · 所有 APP 共同底线》：入口功能一律免费，不设 Pro 门禁。
@@ -5283,10 +5345,9 @@ function openDocTab(id){
   if (!docTabCanAdd()){ openProSheetSafe(); return; }
   const target = (state.scripts || []).find(function (x) { return x.id === id; });
   if (!target) return;
-  /* ★ 一百零一轮（问题3/4）：从讲稿库「＋ 文档」打开时先留原件快照。
-     之后点「清空」只清掉提词区的工作副本，讲稿库里的原稿必须原样还在。 */
-  if (typeof target.sourceContent !== 'string' && String(target.content || '').trim())
-    target.sourceContent = String(target.content);
+  /* ★ 一百一十七轮：普通讲稿库文稿不再因「打开」而生成原稿快照。
+     快照只服务于「文件额度满 → 替换当前稿供阅读」这一场景；否则用户复制粘贴后
+     点「清空」会把最早打开的旧稿吐回来。 */
   if (state.openTabs.indexOf(id) < 0) { state.openTabs.push(id); saveState(); }
   switchDocTab(id);
   renderDocTabs();
@@ -11558,6 +11619,8 @@ function init(){
       if (quickLibSheet) quickLibSheet.classList.remove('hidden');
     });
   }
+  const quickCreateBtn = document.getElementById('btnQuickCreateScript');
+  if (quickCreateBtn) quickCreateBtn.addEventListener('click', function(){ createScriptFromQuickLib(); });
   const btnCloseQuickLib = document.getElementById('btnCloseQuickLib');
   if (btnCloseQuickLib && quickLibSheet) {
     btnCloseQuickLib.addEventListener('click', function () { quickLibSheet.classList.add('hidden'); });
@@ -11614,6 +11677,17 @@ function init(){
     else scrollText.removeAttribute('data-placeholder');
   }
   function commitMainEdit(text){
+    /* ★ 一百一十七轮（真机问题1）：文件替换留下的「原稿快照」只是一次性的撤回保险，
+       不是永久绑定。用户一旦在提词区粘贴/输入新内容，这份快照就作废；
+       之后点「清空」必须把当前可见正文真正清空，不能再把最早打开的旧稿吐回来。 */
+    if (String(text || '').length){
+      const editingScript = activeScript();
+      if (editingScript && typeof editingScript.sourceContent === 'string'){
+        delete editingScript.sourceContent;
+        delete editingScript.sourceTitle;
+        delete editingScript.sourceTitleKind;
+      }
+    }
     // 真正改动内容才暂停滚动；单纯点一下文字定位光标不该打断播放
     if (playing) setPlaying(false, false);
     // 清空（内容变空）时彻底重置高亮，避免空稿上残留旧黄色块；
@@ -11919,6 +11993,14 @@ function init(){
   // 遥控（Pro）：打开/关闭/角色切换/创建/停止/复制/分享/连接/断开/播放/暂停/调速
   const remoteSheet = document.getElementById('remoteSheet');
   document.getElementById('btnRemote').addEventListener('click', function(){
+    /* ★ 一百一十七轮：遥控入口与语音/目标时长一样走统一 Pro 门禁。
+       旧版只把面板文案写成「Pro 功能」，但按钮本身仍可打开、创建按钮仍可点，
+       真机表现就是免费用户「打开了遥控功能」。控制端深链另走 initRemoteStartup，不受影响。 */
+    if (!isPro() && CONFIG.API_BASE && !document.body.classList.contains('remote-controller')){
+      openProSheetSafe();
+      toast(t('remoteNeedPro'));
+      return;
+    }
     remoteSheet.classList.remove('hidden');
     setRemoteSheetMinimized(false); // ★ 八十九轮：每次打开都回到完整面板
     renderRemoteUI();

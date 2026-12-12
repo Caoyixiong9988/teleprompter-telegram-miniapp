@@ -5439,3 +5439,106 @@ test('A102 一百一十六轮：云同步前端全链路——Pro 拉取/上传/
   expect(r.free.status).toContain(r.expectedPro);
   expect(r.free.phase).toBe('');
 });
+
+test('A103 一百一十七轮：复制粘贴后再清空，不吐回最早打开的旧稿', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    state.isPro = false;
+    state.scripts = [{ id: 'opened', title: '最早稿.txt', titleKind: 'custom',
+      content: '最早打开的原文', updatedAt: 0, sourceContent: '最早打开的原文' }];
+    state.activeScriptId = 'opened'; state.openTabs = ['opened'];
+    loadActiveIntoEditor();
+    // 用户动作：复制全文 → 粘贴 → 再复制 → 再粘贴（任何一次非空提交都应让一次性快照作废）
+    const editor = document.getElementById('scrollText');
+    editor.textContent = '最早打开的原文粘贴一遍';
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    editor.textContent = '最早打开的原文粘贴两遍';
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    document.getElementById('btnQuickClear').click();
+    await new Promise(res => setTimeout(res, 40));
+    const old = state.scripts.find(s => s.id === 'opened');
+    return {
+      oldContent: String(old.content || ''),
+      hasSnapshot: typeof old.sourceContent === 'string',
+      activeContent: String(getActiveContent() || ''),
+      editor: document.getElementById('scrollText').textContent,
+    };
+  });
+  expect(r.hasSnapshot, '用户编辑后原稿快照必须作废').toBe(false);
+  expect(r.oldContent, '清空后原稿不能复活').toBe('');
+  expect(r.activeContent).toBe('');
+  expect(r.editor.trim()).toBe('');
+});
+
+test('A104 一百一十七轮：讲稿库面板可直接新建带标题和正文的讲稿', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = false;
+    state.scripts = [{ id: 'a', title: '已有稿', titleKind: 'custom', content: '甲', updatedAt: 0 }];
+    state.activeScriptId = 'a'; state.openTabs = ['a']; loadActiveIntoEditor();
+    document.getElementById('btnQuickLib').click();
+    document.getElementById('quickNewTitle').value = '新标题';
+    document.getElementById('quickNewContent').value = '新正文第一行\n新正文第二行';
+    document.getElementById('btnQuickCreateScript').click();
+    return {
+      count: state.scripts.length,
+      active: { title: activeScript().title, content: String(activeScript().content) },
+      editor: document.getElementById('scrollText').textContent,
+      sheetHidden: document.getElementById('quickLibSheet').classList.contains('hidden'),
+      listTitles: Array.from(document.querySelectorAll('#quickLibList .script-row-title')).map(n => n.textContent),
+    };
+  });
+  expect(r.count).toBe(2);
+  expect(r.active.title).toBe('新标题');
+  expect(r.active.content).toBe('新正文第一行\n新正文第二行');
+  expect(r.editor).toContain('新正文第一行');
+  expect(r.sheetHidden, '建完应回到提词区').toBe(true);
+  expect(r.listTitles).toContain('新标题');
+});
+
+test('A105 一百一十七轮：生产态免费用户点遥控弹 Pro，长语种秒表读数不被挤出屏幕', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await boot(page);
+  const r = await page.evaluate(() => {
+    CONFIG.API_BASE = 'https://api.example.test';
+    state.isPro = false;
+    document.getElementById('proSheet').classList.add('hidden');
+    document.getElementById('remoteSheet').classList.add('hidden');
+    document.getElementById('btnRemote').click();
+    const gate = {
+      proOpen: !document.getElementById('proSheet').classList.contains('hidden'),
+      remoteHidden: document.getElementById('remoteSheet').classList.contains('hidden'),
+    };
+    document.getElementById('proSheet').classList.add('hidden');
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000;
+    document.getElementById('btnRemote').click();
+    gate.proOpenAfterUpgrade = !document.getElementById('proSheet').classList.contains('hidden');
+    gate.remoteVisible = !document.getElementById('remoteSheet').classList.contains('hidden');
+
+    const layouts = [];
+    for (const lang of ['zh', 'en', 'fr', 'de', 'ja', 'ko', 'ru']) {
+      setLang(lang);
+      renderTimedUI();
+      const v = document.getElementById('timedStopwatchValue').getBoundingClientRect();
+      const sel = document.getElementById('langSelect').getBoundingClientRect();
+      layouts.push({ lang: lang, vRight: Math.round(v.right), vWidth: Math.round(v.width),
+        selRight: Math.round(sel.right) });
+    }
+    const verifyHidden = getComputedStyle(document.getElementById('verifyStatus')).display === 'none';
+    setLang('zh');
+    const verifyText = t('verifyOk');
+    CONFIG.API_BASE = '';
+    return { gate, layouts, width: window.innerWidth, verifyHidden, verifyText };
+  });
+  expect(r.gate.proOpen, '免费态应弹 Pro 面板').toBe(true);
+  expect(r.gate.remoteHidden, '免费态不得打开遥控面板').toBe(true);
+  expect(r.gate.proOpenAfterUpgrade).toBe(false);
+  expect(r.gate.remoteVisible, 'Pro 态遥控正常打开').toBe(true);
+  for (const l of r.layouts) {
+    expect(l.vRight, l.lang + ' 秒表读数必须在屏内').toBeLessThanOrEqual(r.width + 1);
+    expect(l.vWidth, l.lang + ' 秒表读数不能被压没').toBeGreaterThan(20);
+    expect(l.selRight, l.lang + ' 语言选择器不能溢出').toBeLessThanOrEqual(r.width + 1);
+  }
+  expect(r.verifyHidden, '验签状态不应再挤占主界面顶栏').toBe(true);
+  expect(r.verifyText, '验签是登录验签，不是 Pro 身份').toContain('登录');
+});

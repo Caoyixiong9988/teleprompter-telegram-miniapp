@@ -2698,3 +2698,21 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 4. **「没测过」要拆四层说清楚**：后端单测 / 纯函数 / 前端链路替身 / 真实双设备。前三层齐了也不能写成真机通过，否则又把「申请受理当退款到账」（§8.93）的口径错误换皮重来。
 
 **Playwright / iOS 复用点**：A101 用 `localStorage` 注入 `enabled=false, minutes=7/60` 的存量缓存并 reload，断言冷启动与降级后主页恒 `0分0秒`；A102 覆写 `window.fetch` 模拟 `/scripts` GET/POST，断言云端独有稿只回写一次、本地稿拿到 `cloudId`、免费态零请求；A68/A69 回归锁定「先目标行后速度条」的顺序。iOS 守卫新增三条源码断言（冷启动清值、降级清值、免费 UI 恒 0）。双引擎 E2E 各 171/171。
+
+### 8.97 一百一十七轮：一次性快照边界、列表页新建、平台文案与多语种布局
+
+**背景（真机七项）**：复制粘贴后清空仍吐回最早打开的旧稿；主界面讲稿库只能选用不能新建；英文/法文等长语种秒表读数被挤出屏幕；顶栏语言名与按钮截断；免费用户能打开遥控面板；Telegram 原生付款确认仍是中文；免费用户看到「Identity verified」。
+
+**竞品核对（讲稿库新建）**：Teleprompter.com 的 Scripts 面板 `+` → Write New Script / Import；Teleprompter Pro 的 My Scripts `+` → Compose New Script；PromptSmart 首页 `Add New` → Write a new script；Teleprompt+ 在列表底部 `add script` 后于同一表单填 name + content；Teleprompter for Video 列表右上 `+` → 上方标题框 + 下方正文框；Radar Camera 空态直接 `New Script` 且标题可空、正文不可空；Google Docs / Notion / Apple Notes 也把新建固定在列表页。结论：**新建必须留在讲稿库这一屏**，而不是藏进设置；但提词器行业还普遍把「导入」与「空白新建」并列，本轮先补标题+正文表单，不引入 AI 生成。
+
+**修法与判据**：
+1. **一次性快照**：`sourceContent` 只服务「打开文件额度满 → 替换当前稿供阅读」的撤回保险。任何非空正文提交（`commitMainEdit`）即作废快照；普通讲稿库文稿不再隐式生成快照。E2E A103 断言粘贴两次后清空，旧稿正文不复活、当前稿为空。
+2. **讲稿库新建**：快捷讲稿库面板顶部常驻「标题 + 正文 + 新建」表单，标题可空（本地化默认名），正文不可空，仍受免费 3 篇额度守卫；建成即设为当前稿并回到提词区。E2E A104 覆盖全链路。
+3. **遥控门禁**：生产态（有 `CONFIG.API_BASE`）且非控制端深链，免费用户点 📡 直接弹 Pro 面板并 toast；无后端本地预览仍可查看面板 UI。E2E A105 覆盖免费/Pro 两个边沿。
+4. **多语种布局**：目标时长按钮可收缩省略，秒表读数 `flex:0 0 auto` 固定保留；顶栏验签状态移到设置页底部，左侧信息最多占 50%，右侧控件可换行，窄屏按钮缩到 27px。A105 逐一测七语，断言读数和语言选择器右边界都在 391px 内。
+5. **验签不是 Pro 身份**：`verifyOk` 七语都改为「Telegram 登录已验证」语义，主界面顶栏不再显示；避免免费用户误以为买了 Pro。
+6. **平台边界**：`createInvoiceLink` 只接收 title/description/payload/currency/prices，没有 locale 参数；`openInvoice` 的确认页是 Telegram 客户端原生 UI，语言跟随客户端设置、不由 Mini App 语种决定。本轮不改 Worker 商品文案，最终回复中明确说明并指导用户切换 Telegram 客户端语言。
+
+**跨项目硬规则**：①「撤销快照」必须是一次性的，用户接手编辑后就失效，否则清空语义被旧内容污染；②列表页必须自带新建入口，标题可空、正文不可空，建成即选中；③权益门禁要在入口边沿，不能只写在内部 action 里；④长语种文案是布局压力测试，计时/价格/状态数值永远不能成为第一个被挤掉的元素；⑤平台原生支付页/验签徽标不可被前端语种或权益状态改写，先分清宿主 UI 再决定是否修代码。
+
+**Playwright / iOS 复用点**：A103 用 `input` 事件模拟真实粘贴并提交空提交；A104 直接填 `quickNewTitle/quickNewContent` 并断言激活稿、编辑器、列表三处同源；A105 在 390×844 视口遍历七语，量 `getBoundingClientRect()` 同时验证遥控门禁与验签隐藏。iOS 守卫新增 5 条源码断言（一次性快照、讲稿库新建、普通稿不隐式留快照、生产态遥控门禁、多语种布局与验签文案）。双引擎 E2E 各 174/174，Node 193/193，iOS 守卫 433/433，i18n 353/353。
