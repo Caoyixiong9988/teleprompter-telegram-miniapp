@@ -1126,7 +1126,7 @@
       <div class="pro-plans">
         <div class="pro-plan selected" id="proPlanMonth" data-plan="month" role="button" tabindex="0" aria-pressed="true">
           <div class="pro-plan-name" data-i18n="proMonth">月付</div>
-          <div class="pro-plan-price"><b id="proPriceMonth">400</b> ⭐<span data-i18n="proPerMonth">/月</span></div>
+          <div class="pro-plan-price"><b id="proPriceMonth">1</b> ⭐<span data-i18n="proPerMonth">/月</span></div>
         </div>
         <div class="pro-plan featured" id="proPlanYear" data-plan="year" role="button" tabindex="0" aria-pressed="false">
           <div class="pro-plan-badge" data-i18n="proYearSave">省 2 个月</div>
@@ -1328,8 +1328,9 @@ const CONFIG = {
   // 接入 TMA 广告网络（TMAds / Adexium / Monetag 等）后置为 true，
   // 并用对应 SDK 把素材注入 #adSlotSettings（设置面板底部）/ #adSlotCard（成片卡页底部）。
   AD_SLOTS_ENABLED: false,
-  // Pro 定价（Telegram Stars）：月付 400⭐ / 年付 4000⭐，与服务端 STARS_PRODUCTS 严格对齐。
-  PRO_PRICE_MONTH_STARS: 400,
+  // Pro 定价（Telegram Stars）：月付 1⭐ 为 2026-12-12 真机实测临时价；年付 4000⭐ 不变。
+  // 实测结束须把 PRO_PRICE_MONTH_STARS 恢复为 400，并与服务端 STARS_PRODUCTS 对齐后重部署 Pages + Worker。
+  PRO_PRICE_MONTH_STARS: 1,
   PRO_PRICE_YEAR_STARS: 4000,
   // ★ 第三十一轮（真机「朗读约两秒光标才动」取证）：诊断开关。
   //   true 时语音面板状态行下方多一行数字：AC 状态 / 首次采样耗时 / 首采 rms /

@@ -6,6 +6,13 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-12（第一百一十八轮）chore — 月订阅临时改价 1⭐（真机测试）并部署
+
+- **临时价**：Pro 月付 400⭐ → **1⭐**（年付 4000⭐ 不动），供今日真机测试缴费 / 退费 / 云同步。前端 `CONFIG.PRO_PRICE_MONTH_STARS` 与显示、服务端 `STARS_PRODUCTS.pro_month.stars`、两处测试断言同步改为 1。
+- **部署**：Worker `teleprompter-monolith` Version `3963d674`（发票价格在服务端，必须重部署）；Pages Production/main `a65a3621.teleprompter-49y.pages.dev`。线上带 cache-bust 确认 `proPriceMonth">1` / `proPriceYear">4000`、已收 303KB 与本地逐字节一致。本轮 dist 同步根目录最新 `index.html`，顺带把已提交但未上线的 r116/r117 前端一同带上线。
+- **恢复清单（测试结束立即执行）**：前端 `PRO_PRICE_MONTH_STARS: 1` → `400`、`proPriceMonth">1` → `400`、注释回生产口径；服务端 `pro_month.stars: 1` → `400`；`test-pro-status.mjs` 断言 1 → 400 并改回标题；`test_i18n_real.mjs` 的 `priceM === '1'` → `'400'`；重部署 Pages + Worker。详细见 `.workbuddy/memory/2026-12-11.md` 与 `2026-11-30.md` 第 14 行。
+- **验证**：pro-status 5/5、checkout 17/17、payments 17/17、i18n 全过、iOS 守卫 433/433。
+
 ## 2026-12-12（第一百一十七轮）fix — 清空语义、讲稿库新建、遥控门禁与多语种布局
 
 - **复制粘贴后清空不再吐回旧稿**：文件替换留下的 `sourceContent` 改为一次性快照；一旦用户粘贴/输入新正文即作废，普通讲稿库文稿不再隐式留快照。清空现在真正清空当前可见正文。
