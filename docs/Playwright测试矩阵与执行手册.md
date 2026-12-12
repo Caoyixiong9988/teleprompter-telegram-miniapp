@@ -1,6 +1,6 @@
 # Playwright 测试矩阵与执行手册
 
-> 最后更新：2026-12-12（§8.99 后台管理工具：核心已实施 + 手动调整订购期限）  
+> 最后更新：2026-12-12（§8.100 退款受理文案 hardening + 多笔订单逐笔退款）  
 > 适用项目：单文件 Telegram 提词器（`index.html` + Cloudflare Workers/D1）；第 8 节为跨项目复用清单，供 Google Play 提词器项目直接沿用，**§8.95 是马上开工用的交接清单**。  
 > 目标：把「能交给真浏览器验证的行为」尽量交给 Playwright，并用矩阵明确哪些不能/不该交给 Playwright。
 
@@ -2754,3 +2754,18 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 **跨项目硬规则**：① 管理端能力必须服务端鉴权，前端没有「管理员模式」开关；② 任何人工改权益的操作都必须强制原因 + 审计同批原子写入，且不能代替平台退款（改到期 ≠ 退钱）；③ Play 线**不要照抄手动改数据库到期时间**——Play Billing 以 RTDN + 服务端权威状态为准，`cancel` ≠ `refund`，人工调整只能作为本地 TelegramStars 口径的运营补救。
 
 **Playwright / iOS 复用点**：本轮无 `index.html` 改动，E2E 不覆盖后台。新增 `test-refund.mjs` 用例 20/21：mock D1 覆盖 403 门禁、`confirm_required`、非法 userId/reason/expiresAt、超 10 年拒绝、用户不存在 404 且零审计；成功路径断言只改 `users_pro.expires_at`（支付行仍 completed）、审计旧/新值、`/admin/pro-users` 与后台页面同步显示新值与按钮。全量 195/195 单测、iOS 433/433、i18n 353/353。
+
+
+### 8.100 退款受理文案 hardening + 多笔订单逐笔退款（r121，2026-12-12）
+
+**用户两问**：① 11-30 月付、12-11 年付、12-12 上午月付共三次购买并三次申请退款，Telegram 星星流水只显示退回一次；② 18:28 再次购买并申请退款后，Star 未退回、Pro 仍有效、期限仍显示 2027-01-11。
+
+**取证结论（生产 D1 + 平台流）**：`payments_stars` 共 4 笔（11-30 月付 / 12-11 年付 / 12-12 16:18 月付 / 12-12 18:28 月付），**前三笔均已 refunded**（第 1/2 笔 source=user_confirmed 历史认账，第 3 笔 r119 真实退款），第 4 笔仍 `completed`；`users_pro` 只剩第 4 笔且 `expires_at=1799663283387`（2027-01-11 18:28，与截图完全一致）；`refund_requests#11`（18:28:29，source=bot）仍 pending。说明：①「三次购买三次申请只退一次」是**历史认账口径**造成的——11-30 与 12-11 两笔在 r114 按用户当时确认以 `source=user_confirmed` 写进 `refunds` 并把支付行标 `refunded`，但**当时并未调用 `refundStarPayment`，Telegram 从未真的退回这 2 颗 Star**；只有 12-12 16:18 那笔是 r119 通过 `/admin/refund` 真实退款（16:32 +1⭐）。所以用户看到「三次申请只退一次」是准确的平台事实。② 18:28 那笔只是「申请受理」（`refund_requests#11=pending`），无人执行 `/admin/refund`，所以 Star 未退、Pro 未撤、期限仍在。
+
+**处置**：先 `wrangler d1 export --remote` 备份 `output/r121-before.sql`（49290 字节），再 `POST /api/admin/refund` 对第 4 笔 charge 执行真退款 → `ok:true, stars:1, proRevoked:true, forced:false`；随后重复请求正确返回 409 `already_refunded`（幂等有效，未重复扣款/退款）。终态：`payments_stars` 4 笔全 refunded、`users_pro=0`、`refunds=4`（新增 source=admin, order_short=stxWFfU2…IjeT）、`refund_requests#11=done`。跨境网络对 POST 出现超时/连接重置（GET /api/health 3/3 200，POST /api/admin/reconcile 200），重试第 2 次成功——**遇到超时必须先查 D1 再决定是否重试，不能盲连续点**。
+
+**代码 hardening**：`paysupport` 四类回执全部显式写明「尚未退款 / Stars 未退回 / Pro 仍有效 / 管理员执行后才到账」，中英双语句式；`index.html` 七语 `proRefundGuide` 同步强调「提交申请≠退款」。测试：`test-payments.mjs` 回执新增「尚未退款 / not a completed refund / Stars have NOT been returned」三条断言；`verify-ios-editor.mjs` 新增七语退款引导语义守卫。
+
+**跨项目硬规则**：① 退款类 bot 回执禁止只写「已收到申请」，必须把「钱没退、权益没关、谁来执行」写进同一句话，否则每次都要重演 debug；② 一笔购买对应一笔 charge_id，**多笔订单必须逐笔退款**，不能用「最近一次」概括；**本地账本写 `refunded` 必须对应一次真实的平台退款**，历史 `user_confirmed` 认账只撤权益、不产生资金流，必须向用户明说「Stars 未退回」，否则用户数平台流水时必然对不上（本次第①问的根因）；③ 退款端点超时后先查权威账本（D1 支付行状态 + refunds + users_pro），确认未落账才重试，幂等键是 charge_id；④ Pro 的有效期只是权益展示，退款是否成功以服务端账本 + 平台交易流为准，重开 Mini App 由 `/payments/pro-status` 触发降级。
+
+**Playwright / iOS 复用点**：E2E 不碰真实资金；本轮把「文案必须显式声明未退款」下沉为 Node 单测正则 + iOS 源码守卫（七语正则），比让 Playwright 点 Bot 回执更稳定。退款幂等与多笔逐笔退款由 `test-refund.mjs` / `test-payments.mjs` 覆盖。

@@ -614,13 +614,15 @@ async function handleWebhook(request, env) {
     } else if (owned && status.pro && String(status.chargeId || '') === chargeId) {
       // 一百一十三轮：受理回执不能再展示退款前的 Pro 有效期——用户看到的
       // 「有效期至 2027-12-11」会在退款完成后立刻变成错误信息。
-      reply = '退款申请已收到，已绑定订单 ' + order + '。管理员会核对这笔订单并处理；退款成功后 Pro 权益会自动关闭，无需再次申请。\nRefund request received for order ' + order + '. An admin will review it; Pro benefits close automatically once the refund completes.';
+      // r121：反复出现「申请=退款」误读。回执必须显式声明尚未退款、Stars 未退回、Pro 仍有效；
+      // 不写任何到期时间（r113 铁律），只说清「受理≠到账」与谁来执行。
+      reply = '退款申请已收到，已绑定订单 ' + order + '。注意：这只是申请，尚未退款——Stars 未退回，Pro 仍有效；管理员核对并执行退款后才真正到账并关闭 Pro，无需重复申请。\nRefund request received for order ' + order + '. NOTE: this is only a request, not a completed refund — Stars have NOT been returned and Pro is STILL active. Stars return and Pro closes only after an admin executes the refund; no need to apply again.';
     } else if (owned) {
-      reply = '退款申请已收到，已绑定历史订单 ' + order + '。该订单当前不是有效 Pro 订阅，管理员会核对后处理。\nRefund request received for historical order ' + order + '.';
+      reply = '退款申请已收到，已绑定历史订单 ' + order + '。注意：这只是申请，尚未退款——Stars 未退回；该订单当前不是有效 Pro 订阅，管理员会核对后处理。\nRefund request received for historical order ' + order + '. NOTE: request only, not a completed refund — Stars have NOT been returned.';
     } else if (status.pro) {
-      reply = '退款申请已收到，但未带订单号；请从 Pro 面板重新点击按钮以绑定具体订单。管理员核对后会处理，退款成功后 Pro 权益自动关闭。\nRefund request received without an order id; please tap the refund button in the Pro panel to bind one.';
+      reply = '退款申请已收到，但未带订单号；请从 Pro 面板重新点击按钮以绑定具体订单。注意：这只是申请，尚未退款——Stars 未退回，Pro 仍有效。\nRefund request received without an order id; please tap the refund button in the Pro panel to bind one. NOTE: request only, not a completed refund — Stars have NOT been returned and Pro is STILL active.';
     } else {
-      reply = '退款申请已收到，但当前账号没有找到匹配的订单或有效 Pro 订阅。\nRefund request received, but no matching order or active Pro was found.';
+      reply = '退款申请已收到，但当前账号没有找到匹配的订单或有效 Pro 订阅；本次申请不会退款，Stars 不会退回。\nRefund request received, but no matching order or active Pro was found; no Stars will be returned by this request.';
     }
     try {
       if (env.BOT_TOKEN && msg.chat && msg.chat.id) {

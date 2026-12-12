@@ -525,6 +525,10 @@ test('c3) 一百一十一轮：paysupport 带 chargeId → 写申请单、回执
   assert.equal(ENV.DB.refundRequests()[0].charge_id, chargeId);
   assert.equal(ENV.DB.refundRequests()[0].product_id, 'pro_year');
   assert.match(sentMessages[0].body.text, /退款申请已收到|Refund request received/);
+  assert.match(sentMessages[0].body.text, /尚未退款|not a completed refund/,
+    'r121：申请回执必须显式声明尚未退款，避免用户把受理当到账');
+  assert.match(sentMessages[0].body.text, /Stars 未退回|Stars have NOT been returned/,
+    'r121：申请回执必须显式声明 Stars 未退回');
   assert.doesNotMatch(sentMessages[0].body.text, /有效期至|valid until|2027/,
     '申请受理回执不能再展示退款前的 Pro 到期日');
   assert.equal(ENV.DB.paymentCount() >= 1, true, '申请不等于退款，不产生支付/退款账本写入');
