@@ -136,6 +136,16 @@ function makeMockDB() {
         ? refunds.filter((x) => x.tg_payment_charge_id === cid)
         : refunds.slice().reverse().slice(0, (p && p[0]) || 50);
       if (cid) r.row = r.results[0] || null;
+    } else if (sql.includes("UPDATE payments_stars SET status = 'refunding'")) {
+      // r123: 自动退款原子占位，仅 completed → refunding 抢到才算成功
+      const row = payments.get(String(p[0]));
+      if (row && row.status === 'completed') { row.status = 'refunding'; r.changes = 1; }
+      else { r.changes = 0; }
+    } else if (sql.includes("UPDATE payments_stars SET status = 'completed'")) {
+      // r123: Bot API 失败归还占位
+      const row = payments.get(String(p[0]));
+      if (row && row.status === 'refunding') { row.status = 'completed'; r.changes = 1; }
+      else { r.changes = 0; }
     } else if (sql.includes("UPDATE payments_stars SET status = 'refunded'")) {
       const row = payments.get(p[0]);
       if (row) { row.status = 'refunded'; r.changes = 1; }
@@ -265,6 +275,9 @@ const ENV = { DB: makeMockDB(), BOT_TOKEN, ADMIN_SECRET, WEBHOOK_SECRET };
 let realFetch;
 const sentMessages = [];
 let starTransactions = { ok: true, result: { transactions: [] } };
+const refundApiCalls = [];
+let refundApiThrows = false;
+let refundApiResponse = { ok: true, result: true };
 before(() => {
   realFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts) => {
@@ -276,6 +289,11 @@ before(() => {
     }
     if (typeof url === 'string' && url.includes('getStarTransactions')) {
       return { ok: true, json: async () => starTransactions };
+    }
+    if (typeof url === 'string' && url.includes('refundStarPayment')) {
+      refundApiCalls.push(JSON.parse((opts && opts.body) || '{}'));
+      if (refundApiThrows) throw new Error('refund network down');
+      return { ok: true, json: async () => refundApiResponse };
     }
     if (typeof url === 'string' && url.includes('sendMessage')) {
       sentMessages.push({ url, body: JSON.parse((opts && opts.body) || '{}') });
@@ -367,7 +385,7 @@ test('c) worker：pre_checkout_query 应答 answerPreCheckoutQuery ok', async ()
   assert.equal(d.pre_checkout_query_id, 'pcq_1');
 });
 
-test('c2) 一百一十轮：/start paysupport 退款申请回受理确认，绝不自动退款', async () => {
+test('c2) r123：/start paysupport 无订单时不退款，明确说明未找到可退订单', async () => {
   sentMessages.length = 0;
   const beforeCount = ENV.DB.paymentCount();
   const upd = {
@@ -388,9 +406,12 @@ test('c2) 一百一十轮：/start paysupport 退款申请回受理确认，绝�
   const d = await r.json();
   assert.equal(d.ok, true);
   assert.equal(d.refund_support, true, '识别为退款支持命令');
-  assert.equal(sentMessages.length, 1, '给用户回一条受理确认');
-  assert.match(sentMessages[0].body.text, /refund request received/i);
+  assert.equal(sentMessages.length, 1, '给用户回一条说明');
+  assert.match(sentMessages[0].body.text, /No refundable order|未找到属于当前账号的可退款订单/);
+  assert.doesNotMatch(sentMessages[0].body.text, /refund request received|退款申请已收到/);
+  assert.equal(d.refundCompleted, false, '无订单必须不退款');
   assert.equal(ENV.DB.paymentCount(), beforeCount, '不得产生任何支付/退款账本写入');
+  assert.equal(refundApiCalls.length, 0, '无订单绝不调 Bot 退款 API');
 });
 
 test('d) worker：未授权 webhook（缺/错 secret）→ 401', async () => {
@@ -484,7 +505,7 @@ test('平台对账 admin 门禁：无/错 ADMIN_SECRET → 403', async () => {
 });
 
 
-test('c3) 一百一十一轮：paysupport 带 chargeId → 写申请单、回执绑定订单、日期为北京时间', async () => {
+test('c3) r123：paysupport 带 chargeId → 自动审核、即时退款、即时撤 Pro', async () => {
   sentMessages.length = 0;
   const chargeId = 'charge_r111_order_abcdef123456';
   const expiresAt = Date.UTC(2027, 11, 10, 23, 10, 35); // UTC 12-10，北京 12-11
@@ -520,23 +541,31 @@ test('c3) 一百一十一轮：paysupport 带 chargeId → 写申请单、回执
   const d = await r.json();
   assert.equal(d.refund_support, true);
   assert.equal(d.chargeId, chargeId);
+  assert.equal(d.refundCompleted, true, 'r123：有订单必须即时退款');
   assert.equal(d.refundRequestRecorded, true);
   assert.equal(ENV.DB.refundRequests().length, 1);
   assert.equal(ENV.DB.refundRequests()[0].charge_id, chargeId);
   assert.equal(ENV.DB.refundRequests()[0].product_id, 'pro_year');
-  assert.match(sentMessages[0].body.text, /退款申请已收到|Refund request received/);
-  assert.match(sentMessages[0].body.text, /尚未退款|not a completed refund/,
-    'r121：申请回执必须显式声明尚未退款，避免用户把受理当到账');
-  assert.match(sentMessages[0].body.text, /Stars 未退回|Stars have NOT been returned/,
-    'r121：申请回执必须显式声明 Stars 未退回');
-  assert.doesNotMatch(sentMessages[0].body.text, /有效期至|valid until|2027/,
-    '申请受理回执不能再展示退款前的 Pro 到期日');
-  assert.equal(ENV.DB.paymentCount() >= 1, true, '申请不等于退款，不产生支付/退款账本写入');
-  assert.equal(ENV.DB.refunds().length, 0);
+  assert.equal(ENV.DB.refundRequests()[0].source, 'bot_auto');
+  assert.equal(ENV.DB.refundRequests()[0].status, 'done', '退款完成后申请单必须结案');
+  const mainReply = sentMessages[sentMessages.length - 1].body.text;
+  assert.match(mainReply, /退款已自动审核通过并立即执行|Refund approved and completed/);
+  assert.match(mainReply, /Stars 已退回|Stars for order/);
+  assert.doesNotMatch(mainReply, /尚未退款|not a completed refund|Stars 未退回/);
+  assert.doesNotMatch(mainReply, /有效期至|valid until|2027/);
+  assert.equal(ENV.DB.paymentStatus(chargeId), 'refunded', '支付行同步标记退款');
+  assert.equal(ENV.DB.refunds().length, 1, '即时退款必须写入审计');
+  assert.equal(ENV.DB.refunds()[0].source, 'auto_bot');
+  assert.equal(refundApiCalls.length, 1);
+  assert.equal(refundApiCalls[0].telegram_payment_charge_id, chargeId);
+  // 14 天窗口内即时退款后，pro-status 必须降级
+  const ps = await worker.fetch(new Request('https://x/payments/pro-status?initData=' + encodeURIComponent(await signInitData(BOT_TOKEN, 888888))), ENV);
+  assert.equal((await ps.json()).pro, false, '退款后 Pro 必须立即关闭');
 });
 
 test('f) 一百一十一轮：Telegram 外部退款对账 → 精确撤销该 charge 的 Pro，退款记录带订单身份', async () => {
   sentMessages.length = 0;
+  const refundsBefore = ENV.DB.refunds().length; // r123: c3 的即时退款也写入审计
   const chargeId = 'charge_r111_external_refund_xyz';
   const createdAt = Date.now() - 2 * 86400000;
   ENV.DB.seedPro('999999', {
@@ -582,18 +611,21 @@ test('f) 一百一十一轮：Telegram 外部退款对账 → 精确撤销该 ch
   assert.equal(status.canRefund, false, '退款后不能再申请退款');
 
   const rec = ENV.DB.refunds();
-  assert.equal(rec.length, 1);
-  assert.equal(rec[0].tg_payment_charge_id, chargeId);
-  assert.equal(rec[0].product_id, 'pro_month');
-  assert.equal(rec[0].source, 'telegram_reconcile');
-  assert.equal(rec[0].order_short, chargeId.slice(0, 8) + '…' + chargeId.slice(-4));
+  assert.equal(rec.length, refundsBefore + 1);
+  const mine = rec.find(function (x) { return x.tg_payment_charge_id === chargeId; });
+  assert.ok(mine, '外部退款必须写入本 charge 的审计');
+  assert.equal(mine.product_id, 'pro_month');
+  assert.equal(mine.source, 'telegram_reconcile');
+  assert.equal(mine.order_short, chargeId.slice(0, 8) + '…' + chargeId.slice(-4));
   assert.equal(ENV.DB.paymentStatus(chargeId), 'refunded', '支付行也必须标记为已退款');
   const adminResp = await worker.fetch(new Request(
     'https://x/admin/refund-records?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), ENV);
   assert.equal(adminResp.status, 200);
   const admin = await adminResp.json();
-  assert.equal(admin.items[0].productId, 'pro_month');
-  assert.equal(admin.items[0].orderShort, rec[0].order_short);
+  // r123: 共享 ENV.DB 里 c3 的即时退款也在列表中；按本 charge 精确定位，不再假定第 0 条。
+  const adminMine = admin.items.find(function (x) { return x.orderShort === mine.order_short; });
+  assert.ok(adminMine, '后台退款记录必须包含本 charge');
+  assert.equal(adminMine.productId, 'pro_month');
 
   const reqBefore = ENV.DB.refundRequests().length;
   const r2 = await worker.fetch(new Request('https://x/payments/webhook', {

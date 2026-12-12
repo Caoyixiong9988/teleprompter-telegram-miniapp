@@ -1,6 +1,6 @@
 # Playwright 测试矩阵与执行手册
 
-> 最后更新：2026-12-12（§8.101 后台 B/C 闭环：反馈 initData + 工单 + 客服回复）  
+> 最后更新：2026-12-12（§8.102 删除墓碑 / 目标时长语义 / 自动退款四道护栏）  
 > 适用项目：单文件 Telegram 提词器（`index.html` + Cloudflare Workers/D1）；第 8 节为跨项目复用清单，供 Google Play 提词器项目直接沿用，**§8.95 是马上开工用的交接清单**。  
 > 目标：把「能交给真浏览器验证的行为」尽量交给 Playwright，并用矩阵明确哪些不能/不该交给 Playwright。
 
@@ -2786,3 +2786,14 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 **Playwright / iOS 复用点**：后台是独立 HTML（模板字符串内嵌 JS），Playwright 不直接测；把关键契约下沉为 `test-refund.mjs` 用例 22–25：mock D1 支持 reports 表，覆盖 403、非法 status/id、分页倒序、匿名反馈 userId 空串、状态流转、发送失败不标 resolved、成功才标 resolved 且 `chat_id/text` 正确、页面含工单表与 API 前缀推导。全量单测 200/200、iOS 434/434、i18n 353/353。
 
 **跨项目硬规则**：① 客服/工单系统必须有身份来源（Mini App 提交要带 initData 并由服务端验签），否则无法回复；② 任何「发送类」操作（邮件/Bot 消息/通知）必须以平台返回成功为唯一成功判据，失败不得改业务状态；③ 管理端 API 与页面同源前缀必须运行时推导并加回归断言，避免「页面能开、按钮全废」。
+
+
+### 8.102 第一百二十三轮：讲稿复活、目标时长语义漂移、退款自动化的跨项目判据
+
+**问题 1：免费期删除的云稿，重新付费后复活。** 根因是「删除动作」跨权益态丢失：免费用户点删除时本地删掉了，DELETE /scripts 却被服务端 `pro_required` 拒绝，前端 `catch(e){}` 静默吞掉；重购 Pro 后 `cloudList()` 返回旧稿，`reconcileScripts()` 按「仅云端存在」把它们全部回写本地。**通用修法：删除墓碑必须持久化且与内存态解耦。** 本项目做法：`state.cloudDeletedIds`（localStorage，上限 500）在 `deleteScript()` 触发删除时立即写入；`syncScripts()` 先 `retryCloudTombstones()` 补删，再用墓碑集合过滤 `cloudList()` 结果，只有服务端 200/404 才 `clearCloudTombstone()`；内存 `pendingCloudDeletes` 只挡在途竞态，不承担跨刷新记忆。**跨项目规则：任何「有权限门槛的删除」都要把失败状态落盘成墓碑，否则权限恢复时数据必然复活。**
+
+**问题 2：目标时长秒数自己变化。** 根因是 UI 把两个不同语义混进同一个槽位：Pro 未显式设定目标时，`renderTimedUI()` 把 `readDurationMinutes(content)`（字数估算，中韩 250 字/分 + 拉丁 600 字符/分）当成「目标时长」展示。用户「保存为新讲稿」后正文变了，估算值随之变化，看起来像设定被篡改。**通用修法：展示位与语义一一对应。** 目标槽位只在 `enabled===true` 时显示用户显式设定值，其余恒 0；字数估算保留在独立的「当前讲稿估算」区域，并用 hint 说明计算口径。全语言同步，iOS 源码守卫断言三处槽位（summary / mainBtn.title / homeDur）同源。**跨项目规则：估算值、默认值、用户设定值绝不能共用同一展示位；否则用户必然认为自己的设定被改。**
+
+**问题 3：退款从「人工审核」改为「自动审核即时退款」。** 用户明确要求「有申请就批准、立刻退 Stars、立刻关 Pro、面板显示未解锁并删除有效期」。**自动化不等于去掉护栏**：保留 ① 归属校验（深链短 token 按 user_id 反查 charge_id，跨账号订单拒绝）；② 14 天窗口 + 未退款；③ D1 原子占位 `claimRefund`（`UPDATE payments_stars SET status='refunding' WHERE ... AND status='completed'`，changes>0 才抢到），杜绝 webhook 重投/连点重复退款；④ 只有 `refundStarPayment` 返回 ok:true 才 `recordRefundTxn` 撤 Pro 写审计。Bot API 失败/拒绝一律 `releaseRefundClaim()` 归还占位、保留 Pro、明确告知未退款；成功后 `pro-status` 立即返回 false，前端 `applyProDowngrade()` 清 `proExpiresAt`，`renderProState()` 隐藏有效期并显示七语「未解锁 Pro 会员」。申请单仍落库（source=bot_auto）并由退款事务结案，保留审计链。**跨项目规则：资金自动化必须有原子占位 + 平台回执才撤权双重护栏；「自动审核」只是省掉人工点击，不是省掉校验。**
+
+**Playwright / 源码守卫复用点**：A106 用 mock fetch 模拟「免费态 DELETE 403 → 重购 Pro 后云端仍返回旧稿」，断言墓碑持久化、补删、不过滤回活；A107 断言未设定目标恒 0、显式设定后改正文目标不变、估算仍在独立区。iOS 守卫新增三处目标槽位同源断言 + 七语「自动审核/立即退款」+ 七语「未解锁 Pro 会员」。单测 c2/c3 改为「无订单不退款 / 有订单即时退款并撤 Pro」，mock D1 支持 refunding 占位与归还。

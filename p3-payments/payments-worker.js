@@ -28,6 +28,8 @@
  * 合规：Stars 只经 Telegram 官方；积分仅平台发放、用户只消耗；无 P2P 转账 / 无赌博。
  * 退款铁律：必须等 Bot API refundStarPayment 返回 ok:true，才写本地撤销；
  *          平台没退钱就先撤权益，是最容易引发客诉的顺序错误。
+ * r123：paysupport 由「只登记申请」升级为自动审核 + 即时退款 + 即时撤 Pro，
+ *       但归属校验 / 14 天窗口 / D1 原子占位 / Bot API 成功才撤权四道护栏不变。
  *
  * secret（占位，部署时填）：BOT_TOKEN、ADMIN_SECRET、WEBHOOK_SECRET（setWebhook 的 secret_token）
  */
@@ -446,6 +448,24 @@ class D1PaymentsStore {
     }
   }
 
+  /**
+   * r123 自动退款并发护栏：把 completed 原子占位成 refunding。
+   * 只有抢到占位的请求才能调 Bot API 退款，杜绝 webhook 重投导致的重复退款。
+   */
+  async claimRefund(chargeId) {
+    const info = await this.db
+      .prepare("UPDATE payments_stars SET status = 'refunding' WHERE tg_payment_charge_id = ? AND status = 'completed'")
+      .bind(chargeId).run();
+    return Number(info && info.meta && info.meta.changes || 0) > 0;
+  }
+
+  /** Bot API 拒绝/网络失败时归还占位，用户可再次申请。 */
+  async releaseRefundClaim(chargeId) {
+    await this.db
+      .prepare("UPDATE payments_stars SET status = 'completed' WHERE tg_payment_charge_id = ? AND status = 'refunding'")
+      .bind(chargeId).run();
+  }
+
   /** 退款申请（申请≠退款，零资金/权益副作用）。 */
   async recordRefundRequest({ userId, chargeId, productId, source }) {
     const now = Date.now();
@@ -605,7 +625,12 @@ async function handleWebhook(request, env) {
   }
 
   // 一百一十一轮：退款深链必须携带 charge_id，申请才能精确到某一笔缴款。
-  // 收到命令只写「申请单」+ 回执；绝不自动 refundStarPayment（误退款不可逆）。
+  /* r123：用户明确要求「有客户申请就批准」。从「只写申请单等管理员执行」改为
+     自动审核 + 即时退款 + 即时撤权，但保留三道不可拆的护栏：
+       ① 订单必须属于发起请求的 Telegram 用户（深链 token 也按 user_id 反查）；
+       ② 14 天窗口 + 未退款 + D1 原子占位（claimRefund），杜绝重投/连点重复退款；
+       ③ 只有 Bot API refundStarPayment 返回 ok:true 才写本地账并撤 Pro。
+     任何一步失败都归还占位、保留 Pro、给用户明确原因，绝不「假装已退」。 */
   const refundText = msg && typeof msg.text === 'string' ? msg.text.trim() : '';
   const pm = refundText.match(/^\/(?:start\s+)?paysupport(?:[_\s]+([A-Za-z0-9_\-]{6,256}))?\b/i);
   if (msg && pm) {
@@ -624,42 +649,42 @@ async function handleWebhook(request, env) {
       try { status = await store.getProStatus(rUid); } catch (e) { status = { pro: false, expiresAt: 0 }; }
     }
     let payment = null;
-    let recorded = false;
     if (store && chargeId) {
       try { payment = await store.getPaymentByChargeId(chargeId); } catch (e) { payment = null; }
     }
     const owned = !!(payment && String(payment.user_id) === rUid);
-    // 已退款订单不能再写申请单；canRefund 由 pro-status 权威给出，这里做服务端兜底。
-    if (store && owned && payment.status !== 'refunded') {
+    const order = payment
+      ? orderShortOf(chargeId) + '｜' + productLabel(payment.product_id) + '｜' + payment.stars + ' Stars'
+      : '';
+
+    // 状态判定：已退款 / 不属于本人 / 无可退订单，一律不发起 Bot API。
+    let reply;
+    let refundResult = null;
+    let recorded = false;
+    if (chargeId && !owned) {
+      reply = '无法把这笔订单退给当前账号，请从 Pro 面板重新点击「立即退款」。\nThis order cannot be refunded to this account; please tap the refund button in the Pro panel again.';
+    } else if (owned && payment && (payment.status === 'refunded' || await store.getRefundByChargeId(chargeId))) {
+      reply = '该订单已经完成退款，不能重复申请；Stars 已退回，Pro 权益已关闭。\nThis order has already been refunded; Stars were returned and Pro benefits are closed.';
+    } else if (!owned || !payment) {
+      reply = '未找到属于当前账号的可退款订单；请从 Pro 面板点击「立即退款」以获取绑定订单的深链。\nNo refundable order was found for this account; please tap the refund button in the Pro panel to get an order-bound link.';
+    } else {
+      // 有本人未退订单 → 自动审核并即时退款（含 14 天窗口 + 原子占位）。
+      // 申请单仍落库（source=bot_auto，随后由 recordRefundTxn 结案），保留「谁在何时申请」的审计链。
       try {
         await store.recordRefundRequest({
           userId: rUid, chargeId,
           productId: payment.product_id || status.productId || null,
-          source: 'bot',
+          source: 'bot_auto',
         });
         recorded = true;
-      } catch (e) { recorded = false; }
+      } catch (e) {}
+      refundResult = await autoRefundOwnedPayment(store, env, payment, rUid, order);
+      reply = refundResult.reply;
     }
-    const order = payment
-      ? orderShortOf(chargeId) + '｜' + productLabel(payment.product_id) + '｜' + payment.stars + ' Stars'
-      : '';
-    let reply;
-    if (chargeId && !owned) {
-      reply = '退款申请无法匹配该订单，请从 Pro 面板重新点击「申请退款」。\nRefund request could not match that order; please open the Pro panel and tap the refund button again.';
-    } else if (owned && payment && payment.status === 'refunded') {
-      reply = '该订单已经完成退款，不能重复申请；Pro 权益已关闭。\nThis order has already been refunded; Pro benefits are closed and a second request is not accepted.';
-    } else if (owned && status.pro && String(status.chargeId || '') === chargeId) {
-      // 一百一十三轮：受理回执不能再展示退款前的 Pro 有效期——用户看到的
-      // 「有效期至 2027-12-11」会在退款完成后立刻变成错误信息。
-      // r121：反复出现「申请=退款」误读。回执必须显式声明尚未退款、Stars 未退回、Pro 仍有效；
-      // 不写任何到期时间（r113 铁律），只说清「受理≠到账」与谁来执行。
-      reply = '退款申请已收到，已绑定订单 ' + order + '。注意：这只是申请，尚未退款——Stars 未退回，Pro 仍有效；管理员核对并执行退款后才真正到账并关闭 Pro，无需重复申请。\nRefund request received for order ' + order + '. NOTE: this is only a request, not a completed refund — Stars have NOT been returned and Pro is STILL active. Stars return and Pro closes only after an admin executes the refund; no need to apply again.';
-    } else if (owned) {
-      reply = '退款申请已收到，已绑定历史订单 ' + order + '。注意：这只是申请，尚未退款——Stars 未退回；该订单当前不是有效 Pro 订阅，管理员会核对后处理。\nRefund request received for historical order ' + order + '. NOTE: request only, not a completed refund — Stars have NOT been returned.';
-    } else if (status.pro) {
-      reply = '退款申请已收到，但未带订单号；请从 Pro 面板重新点击按钮以绑定具体订单。注意：这只是申请，尚未退款——Stars 未退回，Pro 仍有效。\nRefund request received without an order id; please tap the refund button in the Pro panel to bind one. NOTE: request only, not a completed refund — Stars have NOT been returned and Pro is STILL active.';
-    } else {
-      reply = '退款申请已收到，但当前账号没有找到匹配的订单或有效 Pro 订阅；本次申请不会退款，Stars 不会退回。\nRefund request received, but no matching order or active Pro was found; no Stars will be returned by this request.';
+
+    // 回执发出去之前，本地账本必须已经如实反映结果。
+    if (owned && payment && refundResult && refundResult.ok) {
+      status = await store.getProStatus(rUid).catch(function () { return { pro: false }; });
     }
     try {
       if (env.BOT_TOKEN && msg.chat && msg.chat.id) {
@@ -671,11 +696,72 @@ async function handleWebhook(request, env) {
       }
     } catch (e) {}
     return json({ ok: true, refund_support: true, pro: !!status.pro,
-      chargeId: chargeId || '', refundRequestRecorded: recorded, orderShort: owned ? orderShortOf(chargeId) : '' });
+      chargeId: chargeId || '', refundCompleted: !!(refundResult && refundResult.ok),
+      refundRequestRecorded: recorded, orderShort: owned ? orderShortOf(chargeId) : '' });
   }
 
   // 其它更新（普通消息等）忽略
   return json({ ok: true });
+}
+
+/**
+ * r123 自动退款核心（仅处理已通过「归属本人 + 未退款」判定的订单）。
+ * 14 天窗口 → 原子占位 → Bot API 真退 → 本地原子撤权；失败一律归还占位、保留 Pro。
+ * 与管理员 /admin/refund 共用同一条退款铁律：平台没退钱，绝不撤权益。
+ */
+async function autoRefundOwnedPayment(store, env, payment, userId, order) {
+  const chargeId = String(payment.tg_payment_charge_id || '');
+  const uid = Number(userId);
+  if (!chargeId || !Number.isSafeInteger(uid) || uid <= 0) {
+    return { ok: false, reply: '订单信息异常，无法自动退款。\nOrder data is invalid; automatic refund was not performed.' };
+  }
+  if (!env.BOT_TOKEN || env.BOT_TOKEN === '__BOT_TOKEN_PLACEHOLDER__') {
+    return { ok: false, reply: '退款通道暂不可用，请稍后再试；本次未扣减 Stars。\nRefund channel is unavailable; please retry later. No Stars were deducted.' };
+  }
+  const e = evaluateRefundEligibility({ createdAt: payment.created_at, now: Date.now() });
+  if (!e.ok) {
+    return { ok: false, reason: e.reason,
+      reply: '该订单已超过 ' + REFUND_WINDOW_DAYS + ' 天退款窗口，无法自动退款；如需人工处理请联系客服。\nThis order is outside the ' + REFUND_WINDOW_DAYS + '-day refund window; contact support for manual review.' };
+  }
+  // 原子占位：抢不到说明另一路正在退 / 已经退，绝不重复调 Bot API。
+  let claimed = false;
+  try { claimed = await store.claimRefund(chargeId); } catch (err) { claimed = false; }
+  if (!claimed) {
+    return { ok: false, reason: 'already_refunded_or_in_flight',
+      reply: '该订单正在退款处理中或已完成退款，请勿重复提交。\nThis order is already being refunded or has been refunded; please do not submit again.' };
+  }
+  let data;
+  try {
+    const resp = await fetch(botApiUrl(env, 'refundStarPayment'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ user_id: uid, telegram_payment_charge_id: chargeId }),
+    });
+    data = await resp.json();
+  } catch (err) {
+    try { await store.releaseRefundClaim(chargeId); } catch (e2) {}
+    return { ok: false, reason: 'refund_api_failed',
+      reply: '退款服务连接失败，Stars 未退回、Pro 仍有效；请稍后重新点击退款。\nRefund service is unreachable. Stars were not returned and Pro remains active; please retry later.' };
+  }
+  if (!data || !data.ok) {
+    try { await store.releaseRefundClaim(chargeId); } catch (e2) {}
+    return { ok: false, reason: 'refund_rejected', detail: data && data.description,
+      reply: '平台拒绝了本次退款（' + String((data && data.description) || 'unknown') + '），Stars 未退回、Pro 仍有效；请稍后重试或联系客服。\nThe refund was rejected (' + String((data && data.description) || 'unknown') + '). Stars were not returned and Pro remains active.' };
+  }
+  // 平台已确认退钱，才写本地账并原子撤 Pro。
+  let res;
+  try { res = await store.recordRefundTxn({ payment, forced: !!e.forced, source: 'auto_bot' }); }
+  catch (err) {
+    return { ok: false, reason: 'ledger_failed',
+      reply: '退款已在平台完成，但本地记账异常；请勿重复申请，联系客服处理。\nThe refund completed on the platform but local bookkeeping failed. Do not apply again; contact support.' };
+  }
+  if (!res.ok) {
+    return { ok: false, reason: 'already_refunded',
+      reply: '该订单已经完成退款，不能重复申请。\nThis order has already been refunded.' };
+  }
+  await notifyRefundCompleted(env, uid, chargeId, 'auto_bot');
+  return { ok: true, stars: payment.stars, proRevoked: res.proRevoked,
+    reply: '退款已自动审核通过并立即执行：订单 ' + order + ' 的 ' + payment.stars + ' Stars 已退回，Pro 权益已关闭。请重新打开小程序以刷新状态。\nRefund approved and completed: ' + payment.stars + ' Stars for order ' + order + ' were returned and Pro benefits are now closed. Reopen the mini app to refresh.' };
 }
 
 // 创建发票：经 initData 验签 → 调 Bot API createInvoiceLink（XTR / Stars）→ 返回链接

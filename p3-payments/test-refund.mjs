@@ -133,6 +133,16 @@ function makeRefundDB() {
       const [newExp, userId] = p;
       const row = pro.get(String(userId));
       if (row) { row.expires_at = newExp; r.changes = 1; } else { r.changes = 0; }
+    } else if (sql.includes("UPDATE payments_stars SET status = 'refunding'")) {
+      // r123: 自动退款原子占位，仅 completed → refunding 抢到才算成功
+      const row = payments.get(String(p[0]));
+      if (row && row.status === 'completed') { row.status = 'refunding'; r.changes = 1; }
+      else { r.changes = 0; }
+    } else if (sql.includes("UPDATE payments_stars SET status = 'completed'")) {
+      // r123: Bot API 失败归还占位
+      const row = payments.get(String(p[0]));
+      if (row && row.status === 'refunding') { row.status = 'completed'; r.changes = 1; }
+      else { r.changes = 0; }
     } else if (sql.includes("UPDATE payments_stars SET status = 'refunded'")) {
       const row = payments.get(p[0]);
       if (row) { row.status = 'refunded'; r.changes = 1; } else { r.changes = 0; }

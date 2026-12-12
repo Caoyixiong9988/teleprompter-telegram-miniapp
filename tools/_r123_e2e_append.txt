@@ -1,0 +1,104 @@
+
+// ===== 第一百二十三轮：云同步删除墓碑 + 目标时长显式设定 =====
+test('A106 r123：免费态删稿后重新充值，云端旧稿不得复活（持久化墓碑）', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    CONFIG.API_BASE = 'https://fake.test/api';
+    const calls = [];
+    window.fetch = async function (u, opt) {
+      const url = String(u), method = (opt && opt.method) || 'GET';
+      calls.push({ url, method });
+      if (url.indexOf('/scripts') < 0) return { ok: true, json: async () => ({}) };
+      if (method === 'DELETE') {
+        // 免费态：服务端拒绝；Pro 态：删除成功
+        return { ok: state.isPro === true, status: state.isPro === true ? 200 : 403,
+          json: async () => state.isPro === true ? { ok: true } : { error: 'pro_required' } };
+      }
+      if (method === 'GET') {
+        // 云端始终还留着那篇「已删除」的稿子——这正是用户重新充值后看到的现象
+        return { ok: true, json: async () => ({ scripts: [
+          { id: 77, title: '已删除的老稿.txt', content: '不该复活', updated_at: 1000 },
+          { id: 88, title: '保留稿.txt', content: '新内容', updated_at: 2000 },
+        ] }) };
+      }
+      let body = {}; try { body = JSON.parse((opt && opt.body) || '{}'); } catch (_) {}
+      return { ok: true, json: async () => ({ script: { id: body.id || 99 } }) };
+    };
+
+    // ① Pro 状态先持有云稿，然后退款降级为免费
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000;
+    state.scripts = [{ id: 'old', title: '已删除的老稿.txt', titleKind: 'custom',
+      content: '不该复活', updatedAt: 1000, cloudId: 77 }];
+    state.activeScriptId = 'old';
+    await syncScripts();
+    const before = state.scripts.length;
+
+    // ② 免费态删除该稿：DELETE 被服务端 403 拒绝，墓碑必须持久化
+    state.isPro = false; state.proExpiresAt = 0;
+    deleteScript('old');
+    await new Promise(res => setTimeout(res, 30));
+    const tombAfterFreeDelete = JSON.parse(JSON.stringify(state.cloudDeletedIds));
+    const localCount = state.scripts.length;
+
+    // ③ 模拟「刷新页面」：重建 state 但保留 localStorage（墓碑必须还在）
+    const saved = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
+    state.cloudDeletedIds = JSON.parse(JSON.stringify(saved.cloudDeletedIds || []));
+
+    // ④ 重新购买 Pro → 同步：墓碑补删 + 云端列表过滤 → 老稿不得回来
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000;
+    state.scripts = [{ id: 'keep', title: '保留稿.txt', titleKind: 'custom',
+      content: '新内容', updatedAt: 2000, cloudId: 88 }];
+    state.activeScriptId = 'keep';
+    calls.length = 0;
+    await syncScripts();
+    return {
+      before, tombAfterFreeDelete, localCount,
+      after: state.scripts.map(s => s.title),
+      tombsLeft: state.cloudDeletedIds.slice(),
+      deleteCalls: calls.filter(c => c.method === 'DELETE').map(c => c.url),
+    };
+  });
+  expect(r.before).toBe(1);
+  expect(r.localCount, '免费态本地删除生效').toBe(0);
+  expect(r.tombAfterFreeDelete, '免费态删除失败必须写持久墓碑').toContain('77');
+  expect(r.after, '重新充值后已删老稿不得复活').not.toContain('已删除的老稿.txt');
+  expect(r.after).toContain('保留稿.txt');
+  expect(r.tombsLeft, '服务端确认删除后墓碑清除').not.toContain('77');
+  expect(r.deleteCalls.length, 'Pro 恢复后必须重试墓碑删除').toBeGreaterThan(0);
+});
+
+test('A107 r123：目标时长只认显式设定，改正文/保存为新稿不自动变秒数', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000;
+    state.timedPace = { enabled: false, minutes: 0, multiplier: 1 };
+    state.scripts = [{ id: 'x', title: 'T', titleKind: 'custom', content: '一百三十字'.repeat(26), updatedAt: 1 }];
+    state.activeScriptId = 'x';
+    loadActiveIntoEditor(); renderTimedUI();
+    const home = () => document.getElementById('timedHomeDuration').textContent;
+    const summary = () => document.getElementById('timedReadSummary').textContent;
+    const zero = '0' + t('unitMinute') + '0' + t('unitSecond');
+    const unset = home();
+
+    // 模拟用户修改正文（缩短）——未显式设定目标，显示必须仍是 0
+    const s = state.scripts[0];
+    s.content = '短了'; s.title = '改短了'; s.updatedAt = Date.now();
+    renderTimedUI();
+    const afterEdit = home();
+
+    // 显式设定 90 秒后，改正文也不改目标显示
+    state.timedPace = { enabled: true, minutes: 1.5, multiplier: 1 };
+    renderTimedUI();
+    const setTarget = home();
+    s.content = '又改了一遍更长的正文内容'.repeat(10);
+    renderTimedUI();
+    const afterSecondEdit = home();
+    return { zero, unset, afterEdit, setTarget, afterSecondEdit,
+      summarySet: summary(), stats: document.getElementById('timedStats').textContent };
+  });
+  expect(r.unset, '未设定目标必须显示 0').toBe(r.zero);
+  expect(r.afterEdit, '改正文后目标仍为 0').toBe(r.zero);
+  expect(r.setTarget, '显式设定后显示设定值').toContain('1' + r.zero.slice(1));
+  expect(r.afterSecondEdit, '显式设定后改正文不得改目标').toBe(r.setTarget);
+  expect(r.stats, '字数估算仍在独立区域展示').toMatch(/\d/);
+});
