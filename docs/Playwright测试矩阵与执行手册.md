@@ -1,6 +1,6 @@
 # Playwright 测试矩阵与执行手册
 
-> 最后更新：2026-12-11（§8.95 Google Play 开工交接清单）  
+> 最后更新：2026-12-12（§8.98 临时改价部署双端 + 退款实操：申请受理不等于到账）  
 > 适用项目：单文件 Telegram 提词器（`index.html` + Cloudflare Workers/D1）；第 8 节为跨项目复用清单，供 Google Play 提词器项目直接沿用，**§8.95 是马上开工用的交接清单**。  
 > 目标：把「能交给真浏览器验证的行为」尽量交给 Playwright，并用矩阵明确哪些不能/不该交给 Playwright。
 
@@ -2716,3 +2716,21 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 **跨项目硬规则**：①「撤销快照」必须是一次性的，用户接手编辑后就失效，否则清空语义被旧内容污染；②列表页必须自带新建入口，标题可空、正文不可空，建成即选中；③权益门禁要在入口边沿，不能只写在内部 action 里；④长语种文案是布局压力测试，计时/价格/状态数值永远不能成为第一个被挤掉的元素；⑤平台原生支付页/验签徽标不可被前端语种或权益状态改写，先分清宿主 UI 再决定是否修代码。
 
 **Playwright / iOS 复用点**：A103 用 `input` 事件模拟真实粘贴并提交空提交；A104 直接填 `quickNewTitle/quickNewContent` 并断言激活稿、编辑器、列表三处同源；A105 在 390×844 视口遍历七语，量 `getBoundingClientRect()` 同时验证遥控门禁与验签隐藏。iOS 守卫新增 5 条源码断言（一次性快照、讲稿库新建、普通稿不隐式留快照、生产态遥控门禁、多语种布局与验签文案）。双引擎 E2E 各 174/174，Node 193/193，iOS 守卫 433/433，i18n 353/353。
+
+### 8.98 临时改价的双端部署 + 退款实操：申请受理≠到账，真退要管理员执行（2026-12-12）
+
+**r118 临时改价**：月付 400⭐→1⭐ 供真机测缴费/退费/云同步，年付 4000⭐ 不动。教训有三：① **发票价格在服务端**——`STARS_PRODUCTS.pro_month.stars` 决定 Telegram 实际扣几星，改前端 `CONFIG` 和显示只是让用户看见 1⭐，必须同时 `wrangler deploy` 重部署 Worker 才真正按 1⭐ 开票；② 改价要同步测试断言（`test-pro-status.mjs` 商品对齐、`test_i18n_real.mjs` 价格文本），否则门禁红；③ **临时价必须留恢复清单并在测完立即恢复 + 双端重部署**，本次改动点写入 CHANGELOG r118 与当日日志，恢复清单见 `2026-11-30.md` 第 14 行。部署时 dist 顺带把已提交未上线的 r116/r117 前端一起带上线，须按新行为验收。
+
+**r119 退款异常（三症状同因）**：用户 1⭐ 买月付 → Bot 里点退款 → 回执「退款申请已收到，管理员会核对，退款成功后 Pro 权益自动关闭」→ 但 Telegram 交易流无 +1⭐ 退回、Pro 仍可用、有效期仍显示 2027-01-11。
+
+**根因（非新 bug，是 §8.89/§8.93 规则的实操复现）**：`/paysupport` 收到退款命令**只写 `refund_requests`（status=pending）+ 回执，绝不自动调 `refundStarPayment`**（误退款不可逆）。真正的钱要管理员在 `/admin` 按 charge_id 点退款才退回。当天无人执行，所以订单仍 `completed`、`users_pro` 仍在、有效期还在——三个症状同一个原因：平台侧从未发生过退款。用户把「申请受理回执」当成「退订成功」，与 §8.93 的口径错误同型。
+
+**正确处置（验证过的完整退款路径）**：
+1. 先取证区分受理与到账：查 `payments_stars.status` / `users_pro` / `refund_requests.status`，必要时查 `getStarTransactions`（Bot API 金额恒正、方向看 `source`/`receiver`，§8.91）。本次确认订单 completed、两条申请 pending、交易流无退款。
+2. 备份生产 D1（`wrangler d1 export --remote --output ...`）后再动资金。
+3. 调 `POST /admin/refund`（`x-admin-secret` 头 + `{chargeId}`）。端点顺序铁律：鉴权 → 查单/幂等/14 天窗口 → **Bot API `refundStarPayment` 返回 ok:true** → 才 `recordRefundTxn` 撤 Pro + 写审计 + 通知；平台没退钱绝不撤权益。
+4. 落账后验证终态：`payments_stars.status=refunded`、`users_pro` 清 0、`refunds` +1（`pro_revoked=1,source=admin`）、`refund_requests` pending 清 0；用户重开 Mini App 由 `/payments/pro-status` 返回 `pro:false` 触发 `applyProDowngrade()` 关语音/目标时长/遥控/多文档并隐藏有效期与退款按钮。
+
+**跨项目硬规则**：① 退款申请入口必须明确回执「已受理、待管理员执行」，绝不能措辞成「退订成功」，否则用户以为钱已到账（Play 线的订阅取消也同理：cancel ≠ refund）；② 真退款是不可逆资金操作，只在服务端按幂等键 + 权威 charge_id 执行，前端永不持有该能力；③ 撤权益必须在平台确认退款成功之后，顺序倒过来就是白送 Pro；④ 改价/退款这类涉及钱的改动，验证必须查服务端账本 + 平台交易流，不能只看前端文案。
+
+**Playwright / iOS 复用点**：本轮无前端代码改动，靠 D1 直查 + `/admin/refund` 实调 + 账本终态断言验证；E2E 不模拟真实资金流（§8.89 已说明），只保证 `pro:false → applyProDowngrade` 的前端降级分支由既有 A 层用例覆盖。

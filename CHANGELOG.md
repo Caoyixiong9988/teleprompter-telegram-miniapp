@@ -6,6 +6,13 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-12（第一百一十九轮）fix — 月会员退款异常定位与真实退款执行（申请受理≠到账）
+
+- **现象**：用户 1⭐ 买月付 → Bot 点退款收到「退款申请已收到」回执 → 但 Telegram 交易流无 +1⭐ 退回、Pro 仍可用、权益页有效期仍显示 2027-01-11。
+- **根因（非新 bug）**：`/paysupport` 只写 `refund_requests(pending)` + 回执，绝不自动调 `refundStarPayment`（误退款不可逆，§8.89/§8.93）。真退款须管理员在 `/admin` 按 charge_id 执行；当天无人执行，故订单仍 completed、`users_pro` 仍在、有效期未失效——三症状同因：平台从未发生退款。用户把受理回执误读为「退订成功」。
+- **处置**：备份生产 D1（`output/r119-before.sql`）→ 调 `POST /admin/refund`（Bot API 退 1⭐ 成功后才撤 Pro）。验证终态：`payments_stars#3 status=refunded`、`users_pro=0`、`refunds` 新增一条（`pro_revoked=1,source=admin`）、`refund_requests pending=0`。用户重开 Mini App 即按 `pro:false` 自动降级、隐藏有效期与退款入口。
+- **文档**：跨项目手册新增 §8.98（临时改价双端部署 + 退款实操铁律），头部更新到 2026-12-12。本轮无前端/Worker 代码改动，不改价格（月付仍临时 1⭐）。
+
 ## 2026-12-12（第一百一十八轮）chore — 月订阅临时改价 1⭐（真机测试）并部署
 
 - **临时价**：Pro 月付 400⭐ → **1⭐**（年付 4000⭐ 不动），供今日真机测试缴费 / 退费 / 云同步。前端 `CONFIG.PRO_PRICE_MONTH_STARS` 与显示、服务端 `STARS_PRODUCTS.pro_month.stars`、两处测试断言同步改为 1。
