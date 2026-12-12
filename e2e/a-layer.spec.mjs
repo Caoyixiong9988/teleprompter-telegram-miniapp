@@ -531,14 +531,18 @@ test('A4 举报表单：空内容 / 无后端 / 成功 / 失败 / 断网 / 发�
   await expect(status).toHaveText(thanksMsg);
   await expect(page.locator('#reportDetail')).toBeEmpty();
 
-  // 3) 后端成功
+  // 3) 后端成功：必须带 initData，否则 reports.user_id=NULL，后台无法定位提交人（r122）
   await page.evaluate(() => { CONFIG.API_BASE = 'https://fake.test'; });
-  await page.route('https://fake.test/**', (route) =>
-    route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }));
+  let reportBody = null;
+  await page.route('https://fake.test/**', (route) => {
+    try { reportBody = JSON.parse(route.request().postData() || '{}'); } catch (e) { reportBody = null; }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+  });
   await page.fill('#reportDetail', '成功反馈');
   await page.click('#btnReport');
   await expect(status).toHaveText(thanksMsg);
   await expect(page.locator('#reportDetail')).toBeEmpty();
+  expect(reportBody).toEqual({ type: 'feedback', detail: '成功反馈', initData: 'test-init-data' });
 
   // 4) 业务失败
   await page.unroute('https://fake.test/**');

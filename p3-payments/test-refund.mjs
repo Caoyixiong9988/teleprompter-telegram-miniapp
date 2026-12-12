@@ -34,6 +34,9 @@ let realFetch;
 let refundApiCalls = [];
 let refundApiResponse = { ok: true, result: true };
 let refundApiThrows = false;
+let replyApiCalls = [];
+let replyApiResponse = { ok: true, result: { message_id: 9001 } };
+let replyApiThrows = false;
 
 before(() => {
   realFetch = globalThis.fetch;
@@ -46,6 +49,11 @@ before(() => {
     if (typeof url === 'string' && url.includes('createInvoiceLink')) {
       return { ok: true, json: async () => ({ ok: true, result: 'https://t.me/invoice/FAKE' }) };
     }
+    if (typeof url === 'string' && url.includes('sendMessage')) {
+      replyApiCalls.push({ url, body: JSON.parse(opts.body) });
+      if (replyApiThrows) throw new Error('send network down');
+      return { ok: true, json: async () => replyApiResponse };
+    }
     return realFetch(url, opts);
   };
 });
@@ -55,6 +63,9 @@ function resetApi() {
   refundApiCalls = [];
   refundApiResponse = { ok: true, result: true };
   refundApiThrows = false;
+  replyApiCalls = [];
+  replyApiResponse = { ok: true, result: { message_id: 9001 } };
+  replyApiThrows = false;
 }
 
 // ── 模拟 D1（支持支付/订阅/退款/积分全部 SQL + batch 事务回滚）──
@@ -64,6 +75,7 @@ function makeRefundDB() {
   const pro = new Map();        // userId -> {product_id, charge_id, expires_at}
   const refunds = new Map();    // chargeId -> row
   const adjustments = [];       // r120：期限调整审计
+  const reports = new Map();    // r122：反馈工单
   const ledger = [];
   let pid = 1;
 
@@ -101,6 +113,16 @@ function makeRefundDB() {
       const [userId, delta, reason, refType, refId, createdAt] = p;
       ledger.push({ user_id: userId, delta, reason, ref_type: refType, ref_id: refId, created_at: createdAt });
       r.changes = 1;
+    } else if (sql.includes('INSERT INTO reports')) {
+      const [type, targetId, detail, userId, status, createdAt] = p;
+      const id = reports.size + 1;
+      reports.set(id, { id, type, target_id: targetId, detail, user_id: userId,
+        status: status || 'pending', created_at: createdAt });
+      r.changes = 1;
+    } else if (sql.includes('UPDATE reports SET status')) {
+      const [status, id] = p;
+      const row = reports.get(Number(id));
+      if (row) { row.status = status; r.changes = 1; } else { r.changes = 0; }
     } else if (sql.includes('INSERT INTO subscription_adjustments')) {
       const [userId, chargeId, productId, oldExp, newExp, reason, actor, createdAt] = p;
       adjustments.push({ id: adjustments.length + 1, user_id: userId, charge_id: chargeId,
@@ -140,6 +162,19 @@ function makeRefundDB() {
       const row = pro.get(p[0]);
       r.row = row ? { user_id: p[0], product_id: row.product_id, charge_id: row.charge_id,
         stars: row.stars, created_at: row.created_at, expires_at: row.expires_at } : null;
+    } else if (sql.includes('FROM reports WHERE id')) {
+      const row = reports.get(Number(p[0]));
+      r.row = row ? { ...row } : null;
+    } else if (sql.includes('COUNT(*) AS c FROM reports')) {
+      const status = p[0] || '';
+      r.row = { c: [...reports.values()].filter((x) => !status || x.status === status).length };
+    } else if (sql.includes('FROM reports')) {
+      const status = sql.includes('WHERE status') ? (p[0] || '') : '';
+      const limit = p[p.length - 2];
+      const offset = p[p.length - 1];
+      r.results = [...reports.values()].filter((x) => !status || x.status === status)
+        .sort((a, b) => b.created_at - a.created_at || b.id - a.id)
+        .slice(offset, offset + limit);
     } else if (sql.includes('FROM subscription_adjustments')) {
       const [limit] = p;
       r.results = [...adjustments].reverse().slice(0, limit);
@@ -208,17 +243,18 @@ function makeRefundDB() {
     return {
       payments: structuredClone(payments), users: structuredClone(users),
       pro: structuredClone(pro), refunds: structuredClone(refunds),
-      adjustments: structuredClone(adjustments),
+      adjustments: structuredClone(adjustments), reports: structuredClone(reports),
       ledger: structuredClone(ledger), pid,
     };
   }
   function restore(s) {
-    payments.clear(); users.clear(); pro.clear(); refunds.clear(); adjustments.length = 0; ledger.length = 0;
+    payments.clear(); users.clear(); pro.clear(); refunds.clear(); adjustments.length = 0; ledger.length = 0; reports.clear();
     for (const v of s.adjustments) adjustments.push(v);
     for (const [k, v] of s.payments) payments.set(k, v);
     for (const [k, v] of s.users) users.set(k, v);
     for (const [k, v] of s.pro) pro.set(k, v);
     for (const [k, v] of s.refunds) refunds.set(k, v);
+    for (const [k, v] of s.reports) reports.set(k, v);
     for (const v of s.ledger) ledger.push(v);
     pid = s.pid;
   }
@@ -244,6 +280,10 @@ function makeRefundDB() {
     setBalance: (uid, v) => { users.set(uid, { balance: v }); },
     refundCount: () => refunds.size,
     adjustments: () => structuredClone(adjustments),
+    report: (id) => reports.get(Number(id)) || null,
+    setReport: (id, row) => { reports.set(Number(id), { id: Number(id), type: 'feedback',
+      target_id: null, detail: '测试反馈', user_id: null, status: 'pending',
+      created_at: Date.now(), ...row }); },
   };
 }
 
@@ -677,4 +717,128 @@ test('21) 期限调整成功：只改到期时间，旧值/原因/操作者写�
   assert.ok(html.includes('button class="adj"') && html.includes('data-uid="50002"'), 'Pro 用户表要有调整按钮');
   assert.ok(html.includes('id="adjTable"') && html.includes('期限调整记录'), '后台要有期限调整审计表');
   assert.ok(html.includes('/admin/subscription/adjust') && html.includes('confirm: true'), '前端必须带二次确认调用接口');
+});
+
+
+// ═══ 一百二十二轮：反馈工单（B）+ 客服回复（C）══════════════════
+
+function getAdmin(url, secret = ADMIN_SECRET) {
+  return worker.fetch(new Request('https://x' + url, {
+    headers: { 'x-admin-secret': secret },
+  }), envForAdmin);
+}
+let envForAdmin = null;
+
+function postAdmin(path, body, secret = ADMIN_SECRET) {
+  return worker.fetch(new Request('https://x' + path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-admin-secret': secret },
+    body: JSON.stringify(body),
+  }), envForAdmin);
+}
+
+test('22) /admin/reports 门禁、过滤、分页与字段完整', async () => {
+  const db = makeRefundDB();
+  envForAdmin = envWith(db);
+  assert.equal((await worker.fetch(new Request('https://x/admin/reports'), envForAdmin)).status, 403);
+  assert.equal((await getAdmin('/admin/reports?status=bogus')).status, 400);
+
+  db.setReport(1, { type: 'feedback', detail: '第一条', user_id: '9283848039', status: 'pending', created_at: 1000 });
+  db.setReport(2, { type: 'abuse', detail: '第二条', user_id: null, status: 'resolved', created_at: 2000 });
+  db.setReport(3, { type: 'feedback', detail: '第三条', user_id: '11111', status: 'pending', created_at: 3000 });
+
+  const all = await (await getAdmin('/admin/reports')).json();
+  assert.equal(all.ok, true);
+  assert.equal(all.total, 3);
+  assert.equal(all.items.length, 3);
+  assert.equal(all.items[0].id, 3, '按创建时间倒序');
+  assert.equal(all.items[0].userId, '11111');
+  assert.equal(all.items[1].userId, '', '匿名反馈 userId 为空字符串，不是 NULL');
+
+  const pending = await (await getAdmin('/admin/reports?status=pending&limit=1&offset=0')).json();
+  assert.equal(pending.total, 2);
+  assert.equal(pending.items.length, 1);
+  assert.equal(pending.items[0].detail, '第三条');
+  const page2 = await (await getAdmin('/admin/reports?status=pending&limit=1&offset=1')).json();
+  assert.equal(page2.items[0].detail, '第一条');
+
+  const page = await (await getAdmin('/admin')).text().catch(() => '');
+  envForAdmin = null;
+});
+
+test('23) /admin/reports/status 门禁、参数校验与状态流转', async () => {
+  const db = makeRefundDB();
+  envForAdmin = envWith(db);
+  db.setReport(1, { status: 'pending', user_id: '9283848039' });
+
+  assert.equal((await postAdmin('/admin/reports/status', { id: 1, status: 'reviewed' }, 'bad-secret')).status, 403);
+  let r = await postAdmin('/admin/reports/status', { id: 0, status: 'reviewed' });
+  assert.equal(r.status, 400);
+  assert.equal((await r.json()).error, 'invalid_id');
+  r = await postAdmin('/admin/reports/status', { id: 1, status: 'bogus' });
+  assert.equal(r.status, 400);
+  assert.equal((await r.json()).error, 'invalid_status');
+  r = await postAdmin('/admin/reports/status', { id: 999, status: 'reviewed' });
+  assert.equal(r.status, 404);
+  assert.equal((await r.json()).error, 'report_not_found');
+  assert.equal(db.report(1).status, 'pending', '所有拒绝路径不得改状态');
+
+  r = await postAdmin('/admin/reports/status', { id: 1, status: 'reviewed' });
+  assert.equal(r.status, 200);
+  assert.equal(db.report(1).status, 'reviewed');
+  envForAdmin = null;
+});
+
+test('24) /admin/reply 必须 Bot 成功才标 resolved；失败保留状态', async () => {
+  const db = makeRefundDB();
+  envForAdmin = envWith(db);
+  resetApi();
+  db.setReport(1, { status: 'pending', user_id: '9283848039' });
+  db.setReport(2, { status: 'pending', user_id: null });
+
+  assert.equal((await postAdmin('/admin/reply', { reportId: 1, text: '已收到', confirm: true }, 'bad-secret')).status, 403);
+  let r = await postAdmin('/admin/reply', { reportId: 1, text: '   ', confirm: true });
+  assert.equal((await r.json()).error, 'invalid_text');
+  r = await postAdmin('/admin/reply', { reportId: 1, text: '已收到' });
+  assert.equal((await r.json()).error, 'confirm_required');
+  r = await postAdmin('/admin/reply', { reportId: 1, text: 'x'.repeat(1001), confirm: true });
+  assert.equal((await r.json()).error, 'invalid_text', '超过 1000 字的回复必须拒绝');
+  r = await postAdmin('/admin/reply', { reportId: 1, userId: 'abc', text: '已收到', confirm: true });
+  assert.equal((await r.json()).error, 'invalid_user_id');
+  r = await postAdmin('/admin/reply', { reportId: 2, text: '已收到', confirm: true });
+  assert.equal((await r.json()).error, 'report_has_no_user');
+
+  replyApiResponse = { ok: false, description: 'chat_not_found' };
+  r = await postAdmin('/admin/reply', { reportId: 1, text: '已收到', confirm: true });
+  assert.equal(r.status, 502);
+  assert.equal((await r.json()).error, 'send_failed');
+  assert.equal(db.report(1).status, 'pending', '发送失败绝不标 resolved');
+
+  replyApiResponse = { ok: true, result: { message_id: 9001 } };
+  r = await postAdmin('/admin/reply', { reportId: 1, text: '已收到反馈', confirm: true });
+  assert.equal(r.status, 200);
+  const d = await r.json();
+  assert.equal(d.ok, true);
+  assert.equal(d.userId, '9283848039');
+  assert.equal(d.resolved, true);
+  assert.equal(d.messageId, 9001);
+  assert.equal(db.report(1).status, 'resolved');
+  assert.equal(replyApiCalls.length, 2, '失败与成功各调用一次 sendMessage');
+  assert.equal(replyApiCalls[1].body.chat_id, 9283848039);
+  assert.equal(replyApiCalls[1].body.text, '已收到反馈');
+  envForAdmin = null;
+});
+
+test('25) /admin 页面含反馈工单表、状态按钮、回复按钮与 /api 前缀兼容', async () => {
+  const db = makeRefundDB();
+  envForAdmin = envWith(db);
+  db.setReport(1, { status: 'pending', user_id: '9283848039' });
+  const html = await (await getAdmin('/admin')).text();
+  assert.ok(html.includes('id="reportTable"') && html.includes('用户反馈 / 举报工单'));
+  assert.ok(html.includes('button class="rst"') && html.includes('button class="rpl"'));
+  assert.ok(html.includes('/admin/reports/status') && html.includes('/admin/reply'));
+  assert.ok(html.includes("var API = location.pathname.indexOf('/api/') === 0 ? '/api' : ''"),
+    '后台按钮必须兼容 Pages /api/admin 入口');
+  assert.equal((await worker.fetch(new Request('https://x/admin/reports'), envForAdmin)).status, 403);
+  envForAdmin = null;
 });

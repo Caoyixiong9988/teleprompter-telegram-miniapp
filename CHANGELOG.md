@@ -6,6 +6,14 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+
+## 2026-12-12（第一百二十二轮）feat — 后台反馈工单与客服回复闭环
+
+- **改了什么**：反馈提交带 initData（后端验签落 user_id）；后台新增「用户反馈 / 举报工单」表与状态流转；新增 `POST /admin/reply` 经 Bot 回复提交人，成功才标 resolved；修复后台按钮在 Pages `/api/admin` 入口下请求错路径导致全部失效的问题。
+- **为什么**：后台方案里 B/C 一直未实施，历史反馈 `user_id=NULL` 无法定位收件人；且线上后台页面能打开但按钮实际请求 Mini App 首页 HTML。
+- **怎么验证**：单测 200/200（新增用例 22–25 + B12）、iOS 434/434、i18n 353/353、E2E A4 断言反馈请求带 initData；线上 `/api/admin` 带密钥 200、不带 403。
+- **涉及文件**：`index.html`、`e2e/a-layer.spec.mjs`、`p3-payments/payments-worker.js`、`p3-payments/test-refund.mjs`、`p7-compliance/test-http-endpoints.mjs`、`docs/内部后台工具方案_Telegram线.md`。
+
 ## 2026-12-12（第一百二十一轮）fix — 多笔订单逐笔退款 + 退款受理文案 hardening
 
 - **现象 1**：11-30 月付、12-11 年付、12-12 16:18 月付共三次购买且三次申请退款，Telegram 星星流水只显示退回一次。

@@ -10957,7 +10957,9 @@ async function submitReport() {
     const r = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ type: 'feedback', detail }),
+      // 2026-12-12 r122：后端 /compliance/report 只在收到合法 initData 时记录 user_id。
+      // 不带则 reports.user_id=NULL，客服后台无法定位提交人、也无法回复。
+      body: JSON.stringify({ type: 'feedback', detail, initData: initDataStr() }),
     });
     const j = await r.json();
     if (j && j.ok) { statusEl.textContent = t('reportThanks'); detailEl.value = ''; }

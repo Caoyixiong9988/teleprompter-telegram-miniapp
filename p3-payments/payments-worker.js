@@ -20,6 +20,9 @@
  *   GET  /admin/refund-requests ADMIN_SECRET 门禁；用户退款申请（带 charge_id）
  *   POST /admin/subscription/adjust ADMIN_SECRET 门禁；手动调整订购期限（仅改到期时间 + 写审计）
  *   GET  /admin/subscription-adjustments ADMIN_SECRET 门禁；期限调整审计
+ *   GET  /admin/reports      ADMIN_SECRET 门禁；反馈/举报工单（状态过滤 + 分页）
+ *   POST /admin/reports/status ADMIN_SECRET 门禁；工单状态流转
+ *   POST /admin/reply        ADMIN_SECRET 门禁；Bot 客服回复（成功才标 resolved）
  *   POST /admin/reconcile    ADMIN_SECRET 门禁；从 Telegram 交易流同步外部退款（不主动退款）
  *
  * 合规：Stars 只经 Telegram 官方；积分仅平台发放、用户只消耗；无 P2P 转账 / 无赌博。
@@ -339,6 +342,40 @@ class D1PaymentsStore {
       .bind(limit)
       .all();
     return rows.results ?? [];
+  }
+
+  // ── 一百二十二轮：反馈/举报工单（P7 reports 表只读 + 状态流转）──
+  async getReports({ status = '', limit = 50, offset = 0 } = {}) {
+    const where = status ? ' WHERE status = ?' : '';
+    const args = status ? [status, limit, offset] : [limit, offset];
+    const rows = await this.db
+      .prepare('SELECT id, type, target_id, detail, user_id, status, created_at FROM reports' +
+        where + ' ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?')
+      .bind(...args)
+      .all();
+    return rows.results ?? [];
+  }
+
+  async countReports(status = '') {
+    const stmt = status
+      ? this.db.prepare('SELECT COUNT(*) AS c FROM reports WHERE status = ?').bind(status)
+      : this.db.prepare('SELECT COUNT(*) AS c FROM reports');
+    const row = await stmt.first();
+    return row?.c ?? 0;
+  }
+
+  async getReportById(id) {
+    const row = await this.db
+      .prepare('SELECT id, type, target_id, detail, user_id, status, created_at FROM reports WHERE id = ?')
+      .bind(id)
+      .first();
+    return row || null;
+  }
+
+  async updateReportStatus(id, status) {
+    const info = await this.db
+      .prepare('UPDATE reports SET status = ? WHERE id = ?').bind(status, id).run();
+    return Number(info?.meta?.changes || 0) > 0;
   }
 
   // ── 退款相关 ──────────────────────────────────────────────
@@ -1014,6 +1051,118 @@ async function handleAdminAdjustSubscription(request, env) {
     previousExpiresAt: result.previousExpiresAt, pro: !!status.pro });
 }
 
+// ── 一百二十二轮：反馈工单（B）与客服回复（C）──────────────
+const REPORT_STATUSES = ['pending', 'reviewed', 'resolved', 'rejected'];
+
+/** GET /admin/reports：状态过滤 + 分页，DEFAULT 50 / MAX 100，offset 非负整数。 */
+async function handleAdminReports(request, env) {
+  const auth = await requireAdmin(request, env);
+  if (!auth.ok) return json({ error: 'forbidden' }, 403);
+  const url = new URL(request.url);
+  const status = (url.searchParams.get('status') || '').trim();
+  if (status && !REPORT_STATUSES.includes(status)) return json({ error: 'invalid_status' }, 400);
+  let limit = Number(url.searchParams.get('limit') || 50);
+  let offset = Number(url.searchParams.get('offset') || 0);
+  if (!Number.isInteger(limit) || limit < 1) limit = 50;
+  if (limit > 100) limit = 100;
+  if (!Number.isInteger(offset) || offset < 0) offset = 0;
+
+  const store = new D1PaymentsStore(env.DB);
+  const [rows, total] = await Promise.all([
+    store.getReports({ status, limit, offset }),
+    store.countReports(status),
+  ]);
+  const items = (rows || []).map((r) => ({
+    id: r.id, type: r.type || 'feedback', targetId: r.target_id || '',
+    detail: r.detail, userId: r.user_id || '', status: r.status,
+    createdAt: r.created_at,
+  }));
+  return json({ ok: true, items, total, limit, offset });
+}
+
+/** POST /admin/reports/status：pending→reviewed→resolved/rejected，非法状态一律拒绝。 */
+async function handleAdminReportStatus(request, env) {
+  const auth = await requireAdmin(request, env);
+  if (!auth.ok) return json({ error: 'forbidden' }, 403);
+  const body = await readJson(request);
+  const id = Number(body.id);
+  const status = String(body.status || '').trim();
+  if (!Number.isSafeInteger(id) || id <= 0) return json({ error: 'invalid_id' }, 400);
+  if (!REPORT_STATUSES.includes(status)) return json({ error: 'invalid_status' }, 400);
+  const store = new D1PaymentsStore(env.DB);
+  const updated = await store.updateReportStatus(id, status);
+  if (!updated) return json({ error: 'report_not_found' }, 404);
+  return json({ ok: true, id, status });
+}
+
+/**
+ * POST /admin/reply：管理员用 Bot 向反馈提交人回一条消息。
+ * 铁律：只有 Telegram sendMessage 返回 ok:true 才把工单标 resolved；发送失败显式报错，绝不静默成功。
+ * 合规：仅用于反馈回复，不营销、不引导付费；text 限长，二次确认由后台页面负责。
+ */
+async function handleAdminReply(request, env) {
+  const auth = await requireAdmin(request, env);
+  if (!auth.ok) return json({ error: 'forbidden' }, 403);
+  const body = await readJson(request);
+  const text = String(body.text || '').trim();
+  if (!text || text.length > 1000) return json({ error: 'invalid_text' }, 400);
+  if (body.confirm !== true) return json({ error: 'confirm_required' }, 400);
+
+  const store = new D1PaymentsStore(env.DB);
+  let userId = String(body.userId || '').trim();
+  let userIdFromReport = false;
+  const reportId = Number(body.reportId || 0);
+  let report = null;
+  if (Number.isSafeInteger(reportId) && reportId > 0) {
+    report = await store.getReportById(reportId);
+    if (!report) return json({ error: 'report_not_found' }, 404);
+    if (!userId) {
+      userIdFromReport = true;
+      if (report.user_id) userId = String(report.user_id);
+    }
+  }
+  if (!/^\d{5,20}$/.test(userId)) {
+    return json({ error: userIdFromReport ? 'report_has_no_user' : 'invalid_user_id' }, 400);
+  }
+  if (!env.BOT_TOKEN || env.BOT_TOKEN === '__BOT_TOKEN_PLACEHOLDER__') {
+    return json({ error: 'bot_not_configured' }, 500);
+  }
+
+  let data;
+  try {
+    const resp = await fetch(botApiUrl(env, 'sendMessage'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: Number(userId), text }),
+    });
+    data = await resp.json();
+  } catch (e) {
+    return json({ error: 'send_failed', detail: String(e?.message || e) }, 502);
+  }
+  if (!data || !data.ok) {
+    return json({ error: 'send_failed',
+      detail: String(data?.description || 'Telegram 未确认送达') }, 502);
+  }
+
+  let resolved = false;
+  if (report) resolved = await store.updateReportStatus(report.id, 'resolved');
+  return json({ ok: true, userId, reportId: report ? report.id : null,
+    resolved, messageId: data.result?.message_id ?? null });
+}
+
+/** 反馈工单行的操作按钮：状态流转 + 回复（无 user_id 时禁止回复，提示先补 initData）。 */
+function reportActions(r) {
+  const id = Number(r.id) || 0;
+  const canReply = !!r.user_id;
+  const next = r.status === 'resolved' || r.status === 'rejected'
+    ? 'pending' : (r.status === 'pending' ? 'reviewed' : 'resolved');
+  return '<button class="rst" data-id="' + esc(id) + '" data-status="' + esc(next) + '">' +
+    esc(next) + '</button> ' +
+    (canReply
+      ? '<button class="rpl" data-id="' + esc(id) + '" data-uid="' + esc(r.user_id) + '">回复</button>'
+      : '<span class="warn">无提交人</span>');
+}
+
 // 平台对账 + 退款操作页面（HTML 仪表盘，ADMIN_SECRET 门禁）
 async function handleAdminPage(request, env) {
   const auth = await requireAdmin(request, env);
@@ -1089,6 +1238,14 @@ async function handleAdminPage(request, env) {
     '<td>' + esc(r.actor || 'admin') + '</td>' +
     '<td>' + esc(new Date(r.created_at).toISOString()) + '</td></tr>'
   ).join('');
+  // 一百二十二轮：反馈工单首屏直出（后续由 /admin/reports 过滤刷新）
+  const reportRows = await store.getReports({ limit: 50 });
+  const reportHtml = (reportRows || []).map((r) =>
+    '<tr><td>' + esc(r.id) + '</td><td>' + esc(r.type || 'feedback') + '</td><td>' +
+    (r.user_id ? esc(r.user_id) : '<span class="warn">匿名</span>') + '</td><td>' + esc(r.status) +
+    '</td><td>' + esc(new Date(r.created_at).toISOString()) + '</td><td>' + esc(r.detail) +
+    '</td><td>' + reportActions(r) + '</td></tr>'
+  ).join('');
 
   const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Stars 对账与退款</title>
@@ -1111,6 +1268,10 @@ h3{margin-top:1.6rem}#proTable td,#proTable th{font-size:.82rem}
 button.sync{background:#2c6ecb;color:#fff;border:0;border-radius:6px;padding:.35rem .8rem;cursor:pointer;font-size:.85rem}
 button.adj{background:#6b4fbb;color:#fff;border:0;border-radius:6px;padding:.3rem .6rem;cursor:pointer;font-size:.8rem}
 button.adj:disabled{background:#aaa;cursor:default}
+button.rst,button.rpl{background:#2c6ecb;color:#fff;border:0;border-radius:6px;padding:.3rem .6rem;cursor:pointer;font-size:.8rem}
+button.rpl{background:#1f9d55}
+button.rst:disabled,button.rpl:disabled{background:#aaa;cursor:default}
+#reportTable td{vertical-align:top}
 </style></head>
 <body><h1>Telegram Stars 对账与退款</h1>
 <div class="kpi">
@@ -1150,9 +1311,20 @@ button.adj:disabled{background:#aaa;cursor:default}
 <table id="adjTable"><thead><tr><th>用户 ID</th><th>原到期(UTC)</th><th>新到期(UTC)</th><th>商品</th><th>原因</th><th>操作者</th><th>时间(UTC)</th></tr></thead>
 <tbody id="adjBody">${adjHtml || '<tr><td colspan="7">暂无期限调整记录</td></tr>'}</tbody></table>
 <p style="color:#888;font-size:.8rem">手动调整只改 users_pro.expires_at，不产生支付、不退 Stars、不新建订阅；每次操作均写入审计。用户端下次请求 /payments/pro-status 即按新到期时间返回。</p>
+<h3>用户反馈 / 举报工单</h3>
+<p style="color:#888;font-size:.8rem">数据来自 reports；提交人 user_id 只有前端带 initData 才会记录（r122 已补）。回复仅用于本产品反馈，不营销、不引导付费；<b>Telegram 明确返回成功才标记 resolved</b>，发送失败保留原状态并显示原因。</p>
+<div class="filters">
+<label>状态过滤：<select id="reportStatus"><option value="">全部</option><option value="pending">pending</option><option value="reviewed">reviewed</option><option value="resolved">resolved</option><option value="rejected">rejected</option></select></label>
+<button id="btnReportFilter">查询</button><span id="reportCount" style="color:#888"></span>
+</div>
+<table id="reportTable"><thead><tr><th>ID</th><th>类型</th><th>提交人</th><th>状态</th><th>时间(UTC)</th><th>详情</th><th>操作</th></tr></thead>
+<tbody id="reportBody">${reportHtml || '<tr><td colspan="7">暂无反馈工单</td></tr>'}</tbody></table>
 <script>
 var ADMIN = ${adminLiteral};
 var WINDOW_DAYS = ${REFUND_WINDOW_DAYS};
+// r122：后台页经 Pages 同源代理挂在 /api/admin；页面内按钮必须请求 /api/admin/*。
+// 直接打开 Worker 的 /admin 时前缀为空，两种入口都能用。
+var API = location.pathname.indexOf('/api/') === 0 ? '/api' : '';
 try { history.replaceState(null, '', location.pathname); } catch (e) {}
 var msg = document.getElementById('msg');
 
@@ -1163,7 +1335,7 @@ function escHtml(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, func
 // 退款成功后即时刷新「当前 Pro 用户」清单，运营不用手动刷新整页
 async function refreshProUsers() {
   try {
-    var r = await fetch('/admin/pro-users?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' });
+    var r = await fetch(API + '/admin/pro-users?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' });
     var d = await r.json();
     if (!r.ok || !d.ok) return;
     var body = document.getElementById('proBody');
@@ -1186,8 +1358,8 @@ async function refreshProUsers() {
 async function refreshRefundViews() {
   try {
     var [rr, rq] = await Promise.all([
-      fetch('/admin/refund-records?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' }).then(function (r) { return r.json(); }),
-      fetch('/admin/refund-requests?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' }).then(function (r) { return r.json(); }),
+      fetch(API + '/admin/refund-records?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' }).then(function (r) { return r.json(); }),
+      fetch(API + '/admin/refund-requests?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' }).then(function (r) { return r.json(); }),
     ]);
     var rb = document.getElementById('refundBody');
     if (rb && rr && rr.ok) rb.innerHTML = (rr.items || []).length ? rr.items.map(function (x) {
@@ -1208,7 +1380,7 @@ async function refreshRefundViews() {
 // 一百二十轮：期限调整审计即时刷新（与 Pro 用户表一起更新）
 async function refreshAdjustments() {
   try {
-    var r = await fetch('/admin/subscription-adjustments?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' });
+    var r = await fetch(API + '/admin/subscription-adjustments?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' });
     var d = await r.json();
     var body = document.getElementById('adjBody');
     if (!r.ok || !d.ok || !body) return;
@@ -1228,7 +1400,7 @@ document.getElementById('btnReconcile').addEventListener('click', async function
   btn.disabled = true;
   msg.style.color = '#888'; msg.textContent = '正在同步 Telegram 交易流…';
   try {
-    var r = await fetch('/admin/reconcile', {
+    var r = await fetch(API + '/admin/reconcile', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-secret': ADMIN },
       body: JSON.stringify({})
     });
@@ -1286,7 +1458,7 @@ document.addEventListener('click', async function (ev) {
   btn.disabled = true;
   msg.style.color = '#888'; msg.textContent = '正在请求 Telegram 退款…';
   try {
-    var r = await fetch('/admin/refund', {
+    var r = await fetch(API + '/admin/refund', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-admin-secret': ADMIN },
       body: JSON.stringify({ chargeId: chargeId, force: force })
@@ -1331,7 +1503,7 @@ document.addEventListener('click', async function (ev) {
   btn.disabled = true;
   msg.style.color = '#888'; msg.textContent = '正在调整期限…';
   try {
-    var r = await fetch('/admin/subscription/adjust', {
+    var r = await fetch(API + '/admin/subscription/adjust', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-secret': ADMIN },
       body: JSON.stringify({ userId: userId, expiresAt: newExp, reason: reason, confirm: true })
     });
@@ -1345,6 +1517,90 @@ document.addEventListener('click', async function (ev) {
     msg.textContent = '调整失败：' + (err && err.message ? err.message : err);
     btn.disabled = false;
   }
+});
+
+// 一百二十二轮：反馈工单列表与状态过滤
+async function refreshReports() {
+  try {
+    var status = document.getElementById('reportStatus').value;
+    var r = await fetch(API + '/admin/reports?adminSecret=' + encodeURIComponent(ADMIN) +
+      '&status=' + encodeURIComponent(status) + '&limit=100', { cache: 'no-store' });
+    var d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || r.status);
+    var count = document.getElementById('reportCount');
+    if (count) count.textContent = '共 ' + d.total + ' 条';
+    var body = document.getElementById('reportBody');
+    if (!body) return;
+    body.innerHTML = (d.items || []).length ? d.items.map(function (x) {
+      var next = (x.status === 'pending') ? 'reviewed' : 'resolved';
+      if (x.status === 'resolved' || x.status === 'rejected') next = 'pending';
+      return '<tr><td>' + escHtml(x.id) + '</td><td>' + escHtml(x.type) + '</td><td>' +
+        escHtml(x.userId || '匿名') + '</td><td>' + escHtml(x.status) + '</td><td>' +
+        escHtml(new Date(x.createdAt).toISOString()) + '</td><td>' + escHtml(x.detail) +
+        '</td><td><button class="rst" data-id="' + escHtml(x.id) + '" data-status="' + next + '">' +
+        escHtml(next) + '</button> ' + (x.userId
+          ? '<button class="rpl" data-id="' + escHtml(x.id) + '" data-uid="' + escHtml(x.userId) + '">回复</button>'
+          : '<span class="warn">无提交人</span>') + '</td></tr>';
+    }).join('') : '<tr><td colspan="7">暂无反馈</td></tr>';
+  } catch (e) { /* 列表刷新失败不阻断其它操作 */ }
+}
+document.getElementById('btnReportFilter').addEventListener('click', refreshReports);
+
+// 工单状态流转
+document.addEventListener('click', async function (ev) {
+  var btn = ev.target.closest ? ev.target.closest('button.rst') : null;
+  if (!btn) return;
+  var id = btn.getAttribute('data-id');
+  var status = btn.getAttribute('data-status');
+  if (!confirm('确认把工单 #' + id + ' 标记为 ' + status + '？')) return;
+  btn.disabled = true;
+  try {
+    var r = await fetch(API + '/admin/reports/status', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-secret': ADMIN },
+      body: JSON.stringify({ id: Number(id), status: status })
+    });
+    var d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || r.status);
+    msg.style.color = '#1f9d55'; msg.textContent = '工单 #' + id + ' 已标记为 ' + status;
+    await refreshReports();
+  } catch (e) {
+    msg.style.color = '#c0392b'; msg.textContent = '状态更新失败：' + (e && e.message ? e.message : e);
+    btn.disabled = false;
+  }
+});
+
+// 客服回复：Bot 明确成功后才标 resolved，失败保留原状态
+document.addEventListener('click', async function (ev) {
+  var btn = ev.target.closest ? ev.target.closest('button.rpl') : null;
+  if (!btn) return;
+  var id = Number(btn.getAttribute('data-id'));
+  var uid = btn.getAttribute('data-uid') || '';
+  var text = prompt('回复用户 ' + uid + '（仅用于本产品反馈，不营销、不引导付费；1–1000 字）：', '');
+  if (text === null) return;
+  text = text.trim();
+  if (!text || text.length > 1000) { msg.style.color = '#c0392b'; msg.textContent = '回复内容需 1–1000 字，未发送'; return; }
+  if (!confirm('确认向用户 ' + uid + ' 发送这条反馈回复？\\n' + text +
+    '\\n\\nTelegram 成功送达后工单才会标记 resolved；发送失败会显示原因。')) return;
+  btn.disabled = true;
+  msg.style.color = '#888'; msg.textContent = '正在通过 Bot 发送回复…';
+  try {
+    var r = await fetch(API + '/admin/reply', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-secret': ADMIN },
+      body: JSON.stringify({ reportId: id, userId: uid, text: text, confirm: true })
+    });
+    var d = await r.json();
+    if (!r.ok || !d.ok) {
+      msg.style.color = '#c0392b';
+      msg.textContent = '回复失败：' + (d.error || r.status) + (d.detail ? '（' + d.detail + '）' : '') + '；工单状态未变更。';
+      return;
+    }
+    msg.style.color = '#1f9d55';
+    msg.textContent = '回复已送达用户 ' + d.userId + (d.resolved ? '，工单已标记 resolved' : '');
+    await refreshReports();
+  } catch (e) {
+    msg.style.color = '#c0392b';
+    msg.textContent = '网络错误：' + (e && e.message ? e.message : e) + '；工单状态未变更。';
+  } finally { btn.disabled = false; }
 });
 </script>
 </body></html>`;
@@ -1461,6 +1717,19 @@ async function handle(request, env) {
   if (path === '/admin/subscription-adjustments') {
     if (request.method !== 'GET') return json({ error: 'method_not_get' }, 405);
     return handleAdminSubscriptionAdjustments(request, env);
+  }
+  // 一百二十二轮：反馈工单 + 客服回复
+  if (path === '/admin/reports') {
+    if (request.method !== 'GET') return json({ error: 'method_not_get' }, 405);
+    return handleAdminReports(request, env);
+  }
+  if (path === '/admin/reports/status') {
+    if (request.method !== 'POST') return json({ error: 'method_not_post' }, 405);
+    return handleAdminReportStatus(request, env);
+  }
+  if (path === '/admin/reply') {
+    if (request.method !== 'POST') return json({ error: 'method_not_post' }, 405);
+    return handleAdminReply(request, env);
   }
 
   return json({ error: 'not_found' }, 404);

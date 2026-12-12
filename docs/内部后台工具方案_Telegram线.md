@@ -1,6 +1,6 @@
 # 内部后台工具方案（Telegram Mini App 线）
 
-> 版本 v1.1 · 2026-12-12 · 状态：**核心已实施并上线**（A 订阅视图 / D 退款 / 订购期限手动调整）；B 反馈工单与 C 客服回复仍未实施。
+> 版本 v1.2 · 2026-12-12 · 状态：**A/B/C/D 全量已实施并上线**（A 订阅视图 / A+ 订购期限手动调整 / B 反馈工单 / C 客服回复 / D 退款）。
 > 本文件只做方案梳理与承载路径结论；不引用任何 Play 线宪法例外，不涉及收银台改动，不新增 Pro 专享入口。
 > 当前价格状态：Pro 月付 1⭐ 为**真机实测临时价**，实测结束后须恢复 400⭐（恢复清单见 `.workbuddy/memory/2026-12-12.md` r118 条）。
 > 线上入口：`https://teleprompter-49y.pages.dev/api/admin?adminSecret=...`（经 Pages 同源代理到单体 Worker；无密钥 403）。
@@ -16,8 +16,8 @@
 |---|---|---|---|
 | A | 查看会员订阅情况 | 谁在有效期内、买的月付/年付、付了多少 Stars、何时到期 | ✅ 已上线：`/admin/pro-users` + 后台「当前 Pro 用户」表 |
 | A+ | **手动调整订购期限** | 按 user_id 延长/缩短 `expires_at`，强制二次确认 + 写审计 | ✅ 已上线：`POST /admin/subscription/adjust`（r120） |
-| B | 查看用户反馈/举报 | 列表 + 详情 + 状态流转（pending→reviewed→resolved/rejected） | ❌ 未实施，仍需手动 `wrangler d1 execute ... SELECT * FROM reports` |
-| C | 客服沟通 | 针对某条反馈，回复到提交用户；或按 user_id 主动发消息 | ❌ 未实施（P0 的反馈 initData 也尚未补） |
+| B | 查看用户反馈/举报 | 列表 + 详情 + 状态流转（pending→reviewed→resolved/rejected） | ✅ 已上线（r122）：`/admin/reports` + 后台「用户反馈 / 举报工单」表 |
+| C | 客服沟通 | 针对某条反馈，回复到提交用户；或按 user_id 主动发消息 | ✅ 已上线（r122）：`/admin/reply`，Bot 发送成功才标 resolved；内部群通知仍未做 |
 | D | 退款处理 | 14 天窗口 + 强制留痕 + Bot API 成功后才撤 Pro | ✅ 已上线并实操：`/admin/refund`（r119 退过 1⭐） |
 
 另有已上线的缴款视图：`/admin/summary`、`/admin/refunds`（按 user_id / chargeId 过滤）、退款记录 `/admin/refund-records`、退款申请 `/admin/refund-requests`、外部退款对账 `/admin/reconcile`。
@@ -34,9 +34,9 @@
 | 反馈数据 | 有表：`reports(id, type, target_id, detail, user_id, status, created_at)` | `schema.sql` |
 | 反馈查看 | ❌ 无界面，只能手动执行 `wrangler d1 execute ... SELECT * FROM reports` | — |
 | 客服回复 | ❌ 无 | — |
-| 反馈 userId | ❌ 后端已支持从 initData 解析并记录；但**前端提交时未带 initData**，导致实际库里 `user_id=NULL`（用户实测那条即如此） | 前端 `index.html` 反馈提交；后端 `p7-compliance/compliance-worker.js` `handleReport()` |
+| 反馈 userId | ✅ r122 前端已补 `initData`，后端验签后落 `reports.user_id`；历史那条 `NULL` 无法追溯 | 前端 `index.html` `submitReport()`；后端 `p7-compliance/compliance-worker.js` `handleReport()` |
 
-**结论（更新）**：A / A+ / D 已上线；B / C 及其前置（反馈 initData）仍未做。B/C 的关键前置缺口不变——反馈没带 initData，userId 落空，客服无法定位收件人。
+**结论（更新 v1.2）**：A / A+ / B / C / D 全部已上线。B/C 的前置「反馈带 initData」于 r122 修复，新提交的反馈可定位收件人；历史 `user_id=NULL` 的反馈仍无法追溯。
 
 ---
 
@@ -92,19 +92,19 @@
 - **边界**：**不产生支付、不退 Stars、不新建订阅**；只改已有 `users_pro` 行的到期时间。仅运营内部使用，Mini App 永不暴露入口。
 - **验证**：`node --test p3-payments/test-refund.mjs` 覆盖 403 鉴权、参数校验、用户不存在 404、成功调整后 `getProStatus` 返回新到期、审计可读、页面按钮存在。
 
-### ❌ P0（未做）— 打通客服回复的前提
-1. **前端补 initData**：反馈 POST body 加 `initData: (window.Telegram?.WebApp?.initData || '')`。后端 `handleReport()` 已支持解析，**无需改后端**。
+### ✅ 已完成 — P0 反馈 initData 前置（r122）
+1. **前端补 initData（已做）**：`submitReport()` body 加 `initData: initDataStr()`。后端 `handleReport()` 验签后落 `reports.user_id`。
    - 效果：新提交的反馈带 user_id，客服可定位收件人。历史那条 `user_id=NULL` 无法追溯（匿名提交），需知悉。
-   - 验证：提交一条反馈 → 查 `reports` 表 `user_id` 非空。门禁：七语、E2E（不新增文案，仅 body 字段）。
+   - 验证：E2E A4 断言请求体带 initData；`test-http-endpoints.mjs` B12 HMAC 构造合法 initData，断言落库 user_id。
 
-### ❌ P1（未做）— 后台 B 视图
-2. **新增只读 API**（均在 `payments-worker.js`，沿用 `requireAdmin`）：
+### ✅ 已完成 — P1 后台 B 视图（r122）
+2. **新增 API**（均在 `payments-worker.js`，沿用 `requireAdmin`）：
    - `GET /admin/reports` → `SELECT * FROM reports WHERE status=? ORDER BY created_at DESC LIMIT ?`（分页），附总数。
    - `POST /admin/reports/status` → 更新 `reports.status`，带 admin 鉴权。
 3. **扩展 `/admin` 页面**：新增反馈工单 Tab（ID、类型、状态、时间、详情、提交人 user_id、状态流转按钮）。
 4. **门禁**：仿 `test-refund.mjs` 的 mock DB + 鉴权用例：无密钥 403、有密钥 200、分页边界、状态流转。
 
-### ❌ P2（未做）— 客服沟通
+### ✅ 已完成 — P2 客服沟通（r122）
 5. **Bot 发消息能力**：`payments-worker.js` 已有 `botApiUrl()` 与 BOT_TOKEN，新增 `POST /admin/reply`：
    - 入参 `{ userId 或 reportId, text }`，鉴权后取 chat_id（Telegram user_id 即 chat_id）。
    - 调 `sendMessage`，失败（用户未建立对话/拉黑）时后台显式提示，不静默失败；成功后可把 report 标记 `resolved`。
@@ -131,8 +131,8 @@
 ## 5. 真机待验
 
 - ✅ 已验：后台带密钥打开、退款按钮真实退 Stars 并撤 Pro（r119）、期限调整后 `getProStatus` 用新到期时间（单测）。
-- ❌ 待验：用户在 Mini App 提交反馈 → 后台 `reports.user_id` 是否成功带上（P0 的核心验证点）。
-- ❌ 待验：Bot `sendMessage` 到该 user_id 是否可达（取决于用户与 Bot 的对话状态）；不可达时后台提示是否清晰。
+- ✅ 单元已验：合法 initData → `reports.user_id` 落库（B12）；后台 `/admin/reports` 过滤/分页/状态流转（test-refund 22/23）。
+- ⏳ 真机待验：用户在 Mini App 提交反馈 → 后台 `reports.user_id` 是否非空；Bot `sendMessage` 到该 user_id 是否可达（取决于用户与 Bot 对话状态）；不可达时后台错误提示是否清晰。
 - ❌ 待验：内部群通知在群成员权限下是否合规（P2 可选项）。
 
 ---
@@ -151,8 +151,11 @@
 | 退款处理 + 审计 + 外部对账 | ✅ 线上并实操 | `/admin/refund`；r119 退回 1⭐，`proRevoked:true` |
 | 订购期限查看 | ✅ 线上 | `/admin/pro-users`，后台「当前 Pro 用户」 |
 | **订购期限手动调整** | ✅ r120 新增 | `POST /admin/subscription/adjust` + 审计表 + 后台按钮 |
-| 反馈工单 Tab | ❌ 未实施 | 仍需手工 D1 查询 |
-| 客服回复 / 内部群通知 | ❌ 未实施 | 无 `/admin/reply` |
-| 反馈 initData 前置 | ❌ 未实施 | 历史 `reports.user_id=NULL` |
+| 反馈工单 Tab | ✅ 已上线（r122） | `/admin/reports` + `/admin/reports/status` + 后台表格 |
+| 客服回复 | ✅ 已上线（r122） | `/admin/reply`，Bot 成功才标 resolved；内部群通知仍未做 |
+| 反馈 initData 前置 | ✅ 已上线（r122） | 前端 `submitReport` 带 initData，B12 单测断言落库 |
+
+### ✅ r122 补充：Pages 同源代理前缀陷阱
+后台页面挂在 `/api/admin`，页面内按钮却曾请求 `/admin/*`（无 `/api`），实测该路径返回 Mini App 首页 HTML 而非 JSON，导致页面能开、按钮全废。修法：页面注入 `var API = location.pathname.indexOf('/api/') === 0 ? '/api' : '';`，所有 fetch 用 `API + '/admin/...'`，Worker 直开 `/admin` 与 Pages `/api/admin` 都兼容（test-refund 25 断言）。**跨项目规则：代理路径下的管理页必须运行时推导 API 前缀。**
 
 **Play 线提醒**：以上全部是 Telegram Stars 口径。Google Play Billing 的订阅状态以 RTDN + 服务端为准，`cancel` 不等于 `refund`，不要照抄「后台手动改数据库到期时间」的做法（Play 线应走 Billing API 与服务端权威状态）。

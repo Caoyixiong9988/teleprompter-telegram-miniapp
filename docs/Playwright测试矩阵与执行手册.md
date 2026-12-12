@@ -1,6 +1,6 @@
 # Playwright 测试矩阵与执行手册
 
-> 最后更新：2026-12-12（§8.100 退款受理文案 hardening + 多笔订单逐笔退款）  
+> 最后更新：2026-12-12（§8.101 后台 B/C 闭环：反馈 initData + 工单 + 客服回复）  
 > 适用项目：单文件 Telegram 提词器（`index.html` + Cloudflare Workers/D1）；第 8 节为跨项目复用清单，供 Google Play 提词器项目直接沿用，**§8.95 是马上开工用的交接清单**。  
 > 目标：把「能交给真浏览器验证的行为」尽量交给 Playwright，并用矩阵明确哪些不能/不该交给 Playwright。
 
@@ -2769,3 +2769,20 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 **跨项目硬规则**：① 退款类 bot 回执禁止只写「已收到申请」，必须把「钱没退、权益没关、谁来执行」写进同一句话，否则每次都要重演 debug；② 一笔购买对应一笔 charge_id，**多笔订单必须逐笔退款**，不能用「最近一次」概括；**本地账本写 `refunded` 必须对应一次真实的平台退款**，历史 `user_confirmed` 认账只撤权益、不产生资金流，必须向用户明说「Stars 未退回」，否则用户数平台流水时必然对不上（本次第①问的根因）；③ 退款端点超时后先查权威账本（D1 支付行状态 + refunds + users_pro），确认未落账才重试，幂等键是 charge_id；④ Pro 的有效期只是权益展示，退款是否成功以服务端账本 + 平台交易流为准，重开 Mini App 由 `/payments/pro-status` 触发降级。
 
 **Playwright / iOS 复用点**：E2E 不碰真实资金；本轮把「文案必须显式声明未退款」下沉为 Node 单测正则 + iOS 源码守卫（七语正则），比让 Playwright 点 Bot 回执更稳定。退款幂等与多笔逐笔退款由 `test-refund.mjs` / `test-payments.mjs` 覆盖。
+
+
+### 8.101 后台 B/C 闭环：反馈带 initData + 工单 Tab + 客服回复（r122，2026-12-12）
+
+**背景一句话**：`docs/内部后台工具方案_Telegram线.md` 里 A/A+/D 已上线，B（反馈工单）/C（客服回复）与前置「反馈带 initData」仍为未实施。本轮把三者一次补齐，并修复一个隐藏的线上可用性问题。
+
+**发现的关键缺陷（必须跨项目复用）**：后台页面挂在 Pages 同源代理 `/api/admin`，但页面 JS 里所有按钮都请求 `/admin/*`（无 `/api` 前缀）。实测 `https://…pages.dev/admin/summary` 返回的是 Mini App 首页 HTML（200，262KB），而 `/api/admin/summary` 才是 JSON。即页面能打开、按钮却全部失效。修法：在页面注入 `var API = location.pathname.indexOf('/api/') === 0 ? '/api' : '';`，所有请求改为 `fetch(API + '/admin/...')`，Worker 直开 `/admin` 与 Pages `/api/admin` 两种入口都兼容。**教训：任何「页面在代理路径下、API 在同源另一路径」的部署，都必须用运行时推导 API 前缀，不能把 API 路径写死成根路径。**
+
+**P0 反馈身份前置**：前端 `submitReport()` 的 POST body 从 `{ type, detail }` 改为 `{ type, detail, initData: initDataStr() }`。后端 `handleReport()` 原本就会验签并把 user_id 写入 `reports`，无需改后端。E2E A4 断言请求体必须含 initData；`p7-compliance/test-http-endpoints.mjs` B12 用 HMAC 构造合法 initData，断言 `reports.user_id='9283848039'`。历史 `user_id=NULL` 的反馈无法追溯。
+
+**P1 工单 API（沿用 ADMIN_SECRET）**：`GET /admin/reports?status=&limit=&offset=`（默认 50、上限 100、offset 非负、非法 status 400，返回 total/items）、`POST /admin/reports/status { id, status }`（状态限 pending/reviewed/resolved/rejected；不存在 404；拒绝路径零写入）。后台新增「用户反馈 / 举报工单」表、状态过滤、状态流转按钮。
+
+**P2 客服回复**：`POST /admin/reply { reportId?, userId?, text, confirm:true }`。从 reportId 解析提交人（无 user_id 返回 report_has_no_user），text 限 1–1000 字，必须 `confirm:true`。调 Bot API `sendMessage(chat_id=userId, text)`；**只有 `ok:true` 才把工单标 resolved**，失败返回 502 + Telegram description 且保留原状态。Telegram 规则：用户需与 Bot 有过对话，否则发送失败，后台必须显式展示原因。合规：只用于反馈回复，不营销、不引导付费。
+
+**Playwright / iOS 复用点**：后台是独立 HTML（模板字符串内嵌 JS），Playwright 不直接测；把关键契约下沉为 `test-refund.mjs` 用例 22–25：mock D1 支持 reports 表，覆盖 403、非法 status/id、分页倒序、匿名反馈 userId 空串、状态流转、发送失败不标 resolved、成功才标 resolved 且 `chat_id/text` 正确、页面含工单表与 API 前缀推导。全量单测 200/200、iOS 434/434、i18n 353/353。
+
+**跨项目硬规则**：① 客服/工单系统必须有身份来源（Mini App 提交要带 initData 并由服务端验签），否则无法回复；② 任何「发送类」操作（邮件/Bot 消息/通知）必须以平台返回成功为唯一成功判据，失败不得改业务状态；③ 管理端 API 与页面同源前缀必须运行时推导并加回归断言，避免「页面能开、按钮全废」。
