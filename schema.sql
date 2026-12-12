@@ -127,6 +127,21 @@ CREATE TABLE IF NOT EXISTS refund_link_tokens (
 );
 CREATE INDEX IF NOT EXISTS idx_refund_link_tokens_user ON refund_link_tokens(user_id, charge_id);
 
+-- 一百二十轮：管理端手动调整订购期限审计。只改 users_pro.expires_at，不产生支付/退款；
+-- 旧值、新值、原因、操作者、时间全部留痕，绝不 INSERT 新订阅（不能凭空造 Pro）。
+CREATE TABLE IF NOT EXISTS subscription_adjustments (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id         TEXT    NOT NULL,
+  charge_id       TEXT,
+  product_id      TEXT,
+  old_expires_at  INTEGER,
+  new_expires_at  INTEGER NOT NULL,
+  reason          TEXT    NOT NULL,
+  actor           TEXT    NOT NULL DEFAULT 'admin',
+  created_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sub_adjustments_user ON subscription_adjustments(user_id, id DESC);
+
 -- ---------------------------------------------------------------------------
 -- 2026-11-10：P4 悬赏改稿已下线（依据《产品宪法 · 所有 APP 共同底线》）。
 --   原因：双边市场 + UGC + 积分托管 + 需人工裁决，与「单人可运维」冲突。

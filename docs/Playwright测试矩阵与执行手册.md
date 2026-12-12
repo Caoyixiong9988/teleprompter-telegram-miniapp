@@ -1,6 +1,6 @@
 # Playwright 测试矩阵与执行手册
 
-> 最后更新：2026-12-12（§8.98 临时改价部署双端 + 退款实操：申请受理不等于到账）  
+> 最后更新：2026-12-12（§8.99 后台管理工具：核心已实施 + 手动调整订购期限）  
 > 适用项目：单文件 Telegram 提词器（`index.html` + Cloudflare Workers/D1）；第 8 节为跨项目复用清单，供 Google Play 提词器项目直接沿用，**§8.95 是马上开工用的交接清单**。  
 > 目标：把「能交给真浏览器验证的行为」尽量交给 Playwright，并用矩阵明确哪些不能/不该交给 Playwright。
 
@@ -2734,3 +2734,23 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 **跨项目硬规则**：① 退款申请入口必须明确回执「已受理、待管理员执行」，绝不能措辞成「退订成功」，否则用户以为钱已到账（Play 线的订阅取消也同理：cancel ≠ refund）；② 真退款是不可逆资金操作，只在服务端按幂等键 + 权威 charge_id 执行，前端永不持有该能力；③ 撤权益必须在平台确认退款成功之后，顺序倒过来就是白送 Pro；④ 改价/退款这类涉及钱的改动，验证必须查服务端账本 + 平台交易流，不能只看前端文案。
 
 **Playwright / iOS 复用点**：本轮无前端代码改动，靠 D1 直查 + `/admin/refund` 实调 + 账本终态断言验证；E2E 不模拟真实资金流（§8.89 已说明），只保证 `pro:false → applyProDowngrade` 的前端降级分支由既有 A 层用例覆盖。
+
+### 8.99 内部后台工具：核心已实施清单 + 手动调整订购期限（r120）
+
+**背景一句话**：内部后台不做独立新系统，扩展现有 Web `/admin`（ADMIN_SECRET 门禁，Pages 同源代理到单体 Worker），入口永不进 Mini App。`docs/内部后台工具方案_Telegram线.md` 已更新到 v1.1，把「尚未实施」纠正为「核心已实施」。
+
+**已上线清单**（线上核验 `/api/admin` 返回 200）：
+- **缴款**：`/admin/summary`（KPI：笔数 / Stars 总额 / 积分 / Pro 数）、`/admin/refunds`（最近 20 笔 + 按 user_id / chargeId 过滤）。
+- **退款**：`/admin/refund`（Bot API 成功后才撤 Pro）、`/admin/refund-records`、`/admin/refund-requests`、`/admin/reconcile`（外部退款只认账不重复退）。r119 已真实退过 1⭐。
+- **订购期限查看**：`/admin/pro-users`（购买时间 / 到期 UTC / 有效状态 / 订单号 / 是否已退）。
+- **订购期限手动调整（r120 新增）**：`POST /admin/subscription/adjust` + `GET /admin/subscription-adjustments` + 后台「调整」按钮与审计表。
+
+**手动调整期限的接口契约（可直接移植）**：
+- 入参 `{ userId, expiresAt, reason, confirm: true }`；`userId` 必须 5–20 位数字，`reason` 1–200 字必填，`confirm` 必须为 true；`expiresAt` 接受毫秒时间戳或 `Date.parse` 可解析的 ISO 时间，范围 `(0, now + 10 年]`。
+- 单个 D1 batch 原子完成「`UPDATE users_pro SET expires_at=? WHERE user_id=?` + `INSERT INTO subscription_adjustments(旧值/新值/原因/操作者/时间)`」；用户不存在返回 404，**绝不 INSERT 新订阅**（不能凭空造 Pro）。
+- 只改到期时间，**不产生支付、不退 Stars、不新建订阅**；支付行与退款审计永远不动。前端下次请求 `/payments/pro-status` 即按新到期时间返回。
+- 迁移：`tools/r120-migration.sql`（`CREATE TABLE IF NOT EXISTS subscription_adjustments` + 用户索引），生产已执行。
+
+**跨项目硬规则**：① 管理端能力必须服务端鉴权，前端没有「管理员模式」开关；② 任何人工改权益的操作都必须强制原因 + 审计同批原子写入，且不能代替平台退款（改到期 ≠ 退钱）；③ Play 线**不要照抄手动改数据库到期时间**——Play Billing 以 RTDN + 服务端权威状态为准，`cancel` ≠ `refund`，人工调整只能作为本地 TelegramStars 口径的运营补救。
+
+**Playwright / iOS 复用点**：本轮无 `index.html` 改动，E2E 不覆盖后台。新增 `test-refund.mjs` 用例 20/21：mock D1 覆盖 403 门禁、`confirm_required`、非法 userId/reason/expiresAt、超 10 年拒绝、用户不存在 404 且零审计；成功路径断言只改 `users_pro.expires_at`（支付行仍 completed）、审计旧/新值、`/admin/pro-users` 与后台页面同步显示新值与按钮。全量 195/195 单测、iOS 433/433、i18n 353/353。

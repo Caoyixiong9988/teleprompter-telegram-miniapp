@@ -63,6 +63,7 @@ function makeRefundDB() {
   const users = new Map();      // userId -> {balance}
   const pro = new Map();        // userId -> {product_id, charge_id, expires_at}
   const refunds = new Map();    // chargeId -> row
+  const adjustments = [];       // r120：期限调整审计
   const ledger = [];
   let pid = 1;
 
@@ -84,7 +85,7 @@ function makeRefundDB() {
       r.changes = 0;
     } else if (sql.includes('INSERT INTO users_pro')) {
       const [userId, productId, chargeId, , expiresAt] = p;
-      pro.set(userId, { product_id: productId, charge_id: chargeId, expires_at: expiresAt });
+      pro.set(userId, { product_id: productId, charge_id: chargeId, stars: 0, created_at: Date.now(), expires_at: expiresAt });
       r.changes = 1;
     } else if (sql.includes('INSERT INTO refunds')) {
       const [userId, chargeId, stars, creditsRevoked, proRevoked, forced, createdAt] = p;
@@ -100,6 +101,16 @@ function makeRefundDB() {
       const [userId, delta, reason, refType, refId, createdAt] = p;
       ledger.push({ user_id: userId, delta, reason, ref_type: refType, ref_id: refId, created_at: createdAt });
       r.changes = 1;
+    } else if (sql.includes('INSERT INTO subscription_adjustments')) {
+      const [userId, chargeId, productId, oldExp, newExp, reason, actor, createdAt] = p;
+      adjustments.push({ id: adjustments.length + 1, user_id: userId, charge_id: chargeId,
+        product_id: productId, old_expires_at: oldExp, new_expires_at: newExp,
+        reason, actor, created_at: createdAt });
+      r.changes = 1;
+    } else if (sql.includes('UPDATE users_pro SET expires_at')) {
+      const [newExp, userId] = p;
+      const row = pro.get(String(userId));
+      if (row) { row.expires_at = newExp; r.changes = 1; } else { r.changes = 0; }
     } else if (sql.includes("UPDATE payments_stars SET status = 'refunded'")) {
       const row = payments.get(p[0]);
       if (row) { row.status = 'refunded'; r.changes = 1; } else { r.changes = 0; }
@@ -127,7 +138,11 @@ function makeRefundDB() {
       }
     } else if (sql.includes('FROM users_pro WHERE user_id')) {
       const row = pro.get(p[0]);
-      r.row = row ? { user_id: p[0], product_id: row.product_id, expires_at: row.expires_at } : null;
+      r.row = row ? { user_id: p[0], product_id: row.product_id, charge_id: row.charge_id,
+        stars: row.stars, created_at: row.created_at, expires_at: row.expires_at } : null;
+    } else if (sql.includes('FROM subscription_adjustments')) {
+      const [limit] = p;
+      r.results = [...adjustments].reverse().slice(0, limit);
     } else if (sql.includes('FROM payments_stars WHERE tg_payment_charge_id')) {
       r.row = payments.get(p[0]) || null;
     } else if (sql.includes('FROM refunds WHERE tg_payment_charge_id')) {
@@ -193,11 +208,13 @@ function makeRefundDB() {
     return {
       payments: structuredClone(payments), users: structuredClone(users),
       pro: structuredClone(pro), refunds: structuredClone(refunds),
+      adjustments: structuredClone(adjustments),
       ledger: structuredClone(ledger), pid,
     };
   }
   function restore(s) {
-    payments.clear(); users.clear(); pro.clear(); refunds.clear(); ledger.length = 0;
+    payments.clear(); users.clear(); pro.clear(); refunds.clear(); adjustments.length = 0; ledger.length = 0;
+    for (const v of s.adjustments) adjustments.push(v);
     for (const [k, v] of s.payments) payments.set(k, v);
     for (const [k, v] of s.users) users.set(k, v);
     for (const [k, v] of s.pro) pro.set(k, v);
@@ -226,6 +243,7 @@ function makeRefundDB() {
     setCreatedAt: (cid, ts) => { const r = payments.get(cid); if (r) r.created_at = ts; },
     setBalance: (uid, v) => { users.set(uid, { balance: v }); },
     refundCount: () => refunds.size,
+    adjustments: () => structuredClone(adjustments),
   };
 }
 
@@ -586,4 +604,77 @@ test('19) /admin 页面含 14 天规则 / Pro 清单 / 过滤入口 / 撤销文�
   assert.ok(html.includes('/admin/pro-users'), '成功后应调用 Pro 清单刷新端点');
   assert.ok(html.includes('降为 false') && html.includes('扣回该笔发放的未使用积分'), '确认弹窗必须写清撤销 Pro 与扣回积分');
   assert.ok(html.includes('40001'), '首屏 Pro 用户清单应渲染出用户');
+});
+
+// ── 一百二十轮：后台手动调整订购期限 ─────────────────────────
+function postAdjust(env, body, secret = ADMIN_SECRET) {
+  return worker.fetch(new Request('https://x/admin/subscription/adjust', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-admin-secret': secret },
+    body: JSON.stringify(body),
+  }), env);
+}
+
+test('20) 期限调整：无密钥 / 未确认 / 非法参数 / 用户不存在一律拒绝且不写审计', async () => {
+  const db = makeRefundDB();
+  const env = envWith(db);
+  await seedPayment(env, { chargeId: 'charge_adj_guard', productId: 'pro_month', stars: 400, userId: '50001' });
+  const good = { userId: '50001', expiresAt: new Date(Date.now() + 90 * 864e5).toISOString(), reason: '客服补偿', confirm: true };
+
+  let r = await postAdjust(env, good, 'bad-secret');
+  assert.equal(r.status, 403);
+  r = await postAdjust(env, Object.assign({}, good, { confirm: false }));
+  assert.equal(r.status, 400);
+  assert.equal((await r.json()).error, 'confirm_required');
+  r = await postAdjust(env, Object.assign({}, good, { userId: 'abc' }));
+  assert.equal(r.status, 400);
+  assert.equal((await r.json()).error, 'invalid_user_id');
+  r = await postAdjust(env, Object.assign({}, good, { reason: '   ' }));
+  assert.equal(r.status, 400);
+  assert.equal((await r.json()).error, 'invalid_reason');
+  r = await postAdjust(env, Object.assign({}, good, { expiresAt: 'not-a-date' }));
+  assert.equal(r.status, 400);
+  assert.equal((await r.json()).error, 'invalid_expires_at');
+  r = await postAdjust(env, Object.assign({}, good, { expiresAt: Date.now() + 20 * 365 * 864e5 }));
+  assert.equal(r.status, 400, '超过 10 年的到期时间必须拒绝');
+  r = await postAdjust(env, Object.assign({}, good, { userId: '99999' }));
+  assert.equal(r.status, 404);
+  assert.equal((await r.json()).error, 'user_not_found');
+  assert.equal(db.adjustments().length, 0, '任何拒绝路径都不得写审计');
+  assert.equal((await worker.fetch(new Request('https://x/admin/subscription-adjustments'), env)).status, 403);
+});
+
+test('21) 期限调整成功：只改到期时间，旧值/原因/操作者写审计，页面可见按钮与记录', async () => {
+  const db = makeRefundDB();
+  const env = envWith(db);
+  await seedPayment(env, { chargeId: 'charge_adj_ok', productId: 'pro_month', stars: 400, userId: '50002' });
+  const oldExp = db.proOf('50002').expires_at;
+  const newExp = Date.now() + 90 * 864e5;
+
+  const r = await postAdjust(env, { userId: '50002', expiresAt: new Date(newExp).toISOString(), reason: '客服补偿 90 天', confirm: true });
+  assert.equal(r.status, 200);
+  const body = await r.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.previousExpiresAt, oldExp);
+  assert.equal(body.expiresAt, newExp);
+  assert.equal(body.pro, true);
+  assert.equal(db.proOf('50002').expires_at, newExp, '只改 users_pro.expires_at');
+  assert.equal(db.payment('charge_adj_ok').status, 'completed', '不得改动支付行');
+  assert.equal(db.adjustments().length, 1);
+
+  const list = await (await worker.fetch(new Request('https://x/admin/subscription-adjustments?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), env)).json();
+  assert.equal(list.items.length, 1);
+  assert.equal(list.items[0].userId, '50002');
+  assert.equal(list.items[0].previousExpiresAt, oldExp);
+  assert.equal(list.items[0].newExpiresAt, newExp);
+  assert.equal(list.items[0].reason, '客服补偿 90 天');
+  assert.equal(list.items[0].actor, 'admin');
+  assert.ok(list.items[0].orderShort, '审计要带订单短号，便于对账');
+
+  const pros = await (await worker.fetch(new Request('https://x/admin/pro-users?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), env)).json();
+  assert.equal(pros.items[0].expiresAt, newExp, '权威清单必须用新到期时间');
+  const html = await (await worker.fetch(new Request('https://x/admin?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), env)).text();
+  assert.ok(html.includes('button class="adj"') && html.includes('data-uid="50002"'), 'Pro 用户表要有调整按钮');
+  assert.ok(html.includes('id="adjTable"') && html.includes('期限调整记录'), '后台要有期限调整审计表');
+  assert.ok(html.includes('/admin/subscription/adjust') && html.includes('confirm: true'), '前端必须带二次确认调用接口');
 });

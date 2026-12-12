@@ -6,6 +6,14 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-12（第一百二十轮）feat/docs — 后台管理核心实施清单 + 手动调整订购期限
+
+- **文档纠正**：`docs/内部后台工具方案_Telegram线.md` 从 v1.0「尚未实施」更新为 v1.1「核心已实施」：缴款查看、退款处理、订购期限查看与手动调整均已上线；反馈工单 / 客服回复 / 反馈 initData 仍未做。新增 §7 实施状态核对表。
+- **新增能力**：管理端 `POST /admin/subscription/adjust`（ADMIN_SECRET 门禁）按 `userId` 调整已有 Pro 的 `expires_at`；必须 `confirm:true` + 原因，时间范围 `(0, now+10年]`；用户不存在 404 且不写审计、不新建订阅。D1 batch 原子写入 `subscription_adjustments` 审计（旧值 / 新值 / 原因 / 操作者 / 时间）。后台「当前 Pro 用户」新增「调整」按钮与「期限调整记录」表，`GET /admin/subscription-adjustments` 即时刷新。
+- **边界**：只改权益到期时间，不产生支付、不退 Stars、不新建订阅；Mini App 永不暴露入口。Play 线不要照抄（Billing/RTDN 才是权威，cancel ≠ refund）。
+- **验证**：新增 `test-refund.mjs` 用例 20/21（403、参数校验、404、只改到期时间、审计可读、页面可见）；全量单测 195/195、iOS 守卫 433/433、i18n 353/353。生产 D1 已执行 `tools/r120-migration.sql`，Worker 部署 Version `3366b204-e4cf-4cef-9d77-ffec65bae0c0`；线上核验 `/api/admin` 200 且含新按钮/审计表，无密钥 403、带密钥查不存在用户 404 且零写入。
+- **涉及文件**：`p3-payments/payments-worker.js`、`p3-payments/test-refund.mjs`、`schema.sql`、`tools/r120-migration.sql`、`docs/内部后台工具方案_Telegram线.md`、跨项目手册 §8.99。
+
 ## 2026-12-12（第一百一十九轮）fix — 月会员退款异常定位与真实退款执行（申请受理≠到账）
 
 - **现象**：用户 1⭐ 买月付 → Bot 点退款收到「退款申请已收到」回执 → 但 Telegram 交易流无 +1⭐ 退回、Pro 仍可用、权益页有效期仍显示 2027-01-11。

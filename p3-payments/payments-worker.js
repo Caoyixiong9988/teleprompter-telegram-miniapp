@@ -18,6 +18,8 @@
  *   POST /admin/refund       ADMIN_SECRET 门禁；全额退款并原子撤销 Pro / 扣回积分
  *   GET  /admin/refund-records ADMIN_SECRET 门禁；退款审计记录（带被退订单身份）
  *   GET  /admin/refund-requests ADMIN_SECRET 门禁；用户退款申请（带 charge_id）
+ *   POST /admin/subscription/adjust ADMIN_SECRET 门禁；手动调整订购期限（仅改到期时间 + 写审计）
+ *   GET  /admin/subscription-adjustments ADMIN_SECRET 门禁；期限调整审计
  *   POST /admin/reconcile    ADMIN_SECRET 门禁；从 Telegram 交易流同步外部退款（不主动退款）
  *
  * 合规：Stars 只经 Telegram 官方；积分仅平台发放、用户只消耗；无 P2P 转账 / 无赌博。
@@ -300,6 +302,43 @@ class D1PaymentsStore {
     return { pro: true, productId: row.product_id, expiresAt: row.expires_at,
       chargeId: row.charge_id || '', purchasedAt: row.created_at || 0,
       orderShort: orderShortOf(row.charge_id) };
+  }
+
+  /**
+   * 一百二十轮：管理端手动调整订购期限。
+   * 只改 users_pro.expires_at，不碰支付/退款行；旧值与原因同批写审计，原子提交。
+   * 用户不存在时返回 user_not_found，绝不 INSERT 新订阅（不能凭空造 Pro）。
+   */
+  async getProRow(userId) {
+    const row = await this.db
+      .prepare('SELECT user_id, product_id, charge_id, stars, expires_at, created_at FROM users_pro WHERE user_id = ?')
+      .bind(userId)
+      .first();
+    return row || null;
+  }
+
+  async adjustProExpiry({ userId, expiresAt, reason, actor }) {
+    const old = await this.getProRow(userId);
+    if (!old) return { ok: false, error: 'user_not_found' };
+    const now = Date.now();
+    await this.db.batch([
+      this.db.prepare('UPDATE users_pro SET expires_at = ? WHERE user_id = ?').bind(expiresAt, userId),
+      this.db.prepare(
+        'INSERT INTO subscription_adjustments (user_id, charge_id, product_id, old_expires_at, new_expires_at, reason, actor, created_at) VALUES (?,?,?,?,?,?,?,?)'
+      ).bind(userId, old.charge_id || null, old.product_id || null,
+        old.expires_at ?? null, expiresAt, reason, actor || 'admin', now),
+    ]);
+    return { ok: true, previousExpiresAt: old.expires_at ?? null, expiresAt };
+  }
+
+  async getSubscriptionAdjustments(limit = 50) {
+    const rows = await this.db
+      .prepare(
+        'SELECT id, user_id, charge_id, product_id, old_expires_at, new_expires_at, reason, actor, created_at FROM subscription_adjustments ORDER BY id DESC LIMIT ?'
+      )
+      .bind(limit)
+      .all();
+    return rows.results ?? [];
   }
 
   // ── 退款相关 ──────────────────────────────────────────────
@@ -928,6 +967,51 @@ async function handleAdminRefundRequests(request, env) {
   return json({ ok: true, items });
 }
 
+/** 一百二十轮：手动调整订购期限审计（ADMIN_SECRET 门禁）。 */
+async function handleAdminSubscriptionAdjustments(request, env) {
+  const auth = await requireAdmin(request, env);
+  if (!auth.ok) return json({ error: 'forbidden' }, 403);
+  const rows = await new D1PaymentsStore(env.DB).getSubscriptionAdjustments(50);
+  const items = (rows || []).map((r) => ({
+    id: r.id, userId: r.user_id,
+    chargeId: r.charge_id || '', orderShort: r.charge_id ? orderShortOf(r.charge_id) : '',
+    productId: r.product_id || '',
+    previousExpiresAt: r.old_expires_at ?? null, newExpiresAt: r.new_expires_at,
+    reason: r.reason, actor: r.actor || 'admin', createdAt: r.created_at,
+  }));
+  return json({ ok: true, items });
+}
+
+/** 一百二十轮：手动延长/缩短已有用户的 Pro 到期时间；不产生支付、不退 Stars。 */
+async function handleAdminAdjustSubscription(request, env) {
+  const auth = await requireAdmin(request, env);
+  if (!auth.ok) return json({ error: 'forbidden' }, 403);
+  const body = await readJson(request);
+  const userId = String(body.userId || '').trim();
+  if (!/^\d{5,20}$/.test(userId)) return json({ error: 'invalid_user_id' }, 400);
+  if (body.confirm !== true) return json({ error: 'confirm_required' }, 400);
+  const reason = String(body.reason || '').trim();
+  if (!reason || reason.length > 200) return json({ error: 'invalid_reason' }, 400);
+
+  let expiresAt;
+  if (typeof body.expiresAt === 'number' && Number.isFinite(body.expiresAt)) {
+    expiresAt = body.expiresAt;
+  } else {
+    expiresAt = Date.parse(String(body.expiresAt || ''));
+  }
+  const maxExpiresAt = Date.now() + 10 * 365 * 24 * 3600 * 1000;
+  if (!Number.isFinite(expiresAt) || expiresAt <= 0 || expiresAt > maxExpiresAt) {
+    return json({ error: 'invalid_expires_at' }, 400);
+  }
+
+  const store = new D1PaymentsStore(env.DB);
+  const result = await store.adjustProExpiry({ userId, expiresAt, reason, actor: 'admin' });
+  if (!result.ok) return json({ error: result.error }, 404);
+  const status = await store.getProStatus(userId);
+  return json({ ok: true, userId, expiresAt: result.expiresAt,
+    previousExpiresAt: result.previousExpiresAt, pro: !!status.pro });
+}
+
 // 平台对账 + 退款操作页面（HTML 仪表盘，ADMIN_SECRET 门禁）
 async function handleAdminPage(request, env) {
   const auth = await requireAdmin(request, env);
@@ -973,7 +1057,9 @@ async function handleAdminPage(request, env) {
       esc(new Date(r.expires_at).toISOString()) + '</td><td>' +
       (active ? '<span class="done">有效</span>' : '<span class="warn">已到期</span>') + '</td><td>' +
       esc(orderShortOf(r.charge_id)) + '</td><td>' + esc(r.charge_id) + '</td><td>' +
-      (r.refunded ? '<span class="warn">是</span>' : '否') + '</td></tr>';
+      (r.refunded ? '<span class="warn">是</span>' : '否') +
+      '</td><td><button class="adj" data-uid="' + esc(r.user_id) + '" data-exp="' +
+      esc(new Date(r.expires_at).toISOString()) + '">调整期限</button></td></tr>';
   }).join('');
 
   // 一百一十一轮：退款记录与申请单都带订单身份，避免「退了哪一笔」靠猜。
@@ -989,6 +1075,17 @@ async function handleAdminPage(request, env) {
     '<tr><td>' + esc(r.user_id) + '</td><td>' + esc(orderShortOf(r.charge_id)) + '</td><td>' +
     esc(productLabel(r.product_id)) + '</td><td>' + esc(r.status) + '</td><td>' +
     esc(new Date(r.created_at).toISOString()) + '</td><td>' + esc(r.charge_id) + '</td></tr>'
+  ).join('');
+  // 一百二十轮：期限调整审计，任何手动改到期时间都留痕（旧值 → 新值 + 原因 + 时间）
+  const adjRows = await store.getSubscriptionAdjustments(50);
+  const adjHtml = (adjRows || []).map((r) =>
+    '<tr><td>' + esc(r.user_id) + '</td>' +
+    '<td>' + esc(r.old_expires_at ? new Date(r.old_expires_at).toISOString() : '无') + '</td>' +
+    '<td>' + esc(new Date(r.new_expires_at).toISOString()) + '</td>' +
+    '<td>' + esc(productLabel(r.product_id)) + '</td>' +
+    '<td>' + esc(r.reason) + '</td>' +
+    '<td>' + esc(r.actor || 'admin') + '</td>' +
+    '<td>' + esc(new Date(r.created_at).toISOString()) + '</td></tr>'
   ).join('');
 
   const html = `<!doctype html><html lang="zh"><head><meta charset="utf-8">
@@ -1010,6 +1107,8 @@ label.force{font-size:.85rem;display:inline-flex;gap:.4rem;align-items:center}
 .filters button{background:#2c6ecb;color:#fff;border:0;border-radius:6px;padding:.4rem .9rem;cursor:pointer;font-size:.85rem}
 h3{margin-top:1.6rem}#proTable td,#proTable th{font-size:.82rem}
 button.sync{background:#2c6ecb;color:#fff;border:0;border-radius:6px;padding:.35rem .8rem;cursor:pointer;font-size:.85rem}
+button.adj{background:#6b4fbb;color:#fff;border:0;border-radius:6px;padding:.3rem .6rem;cursor:pointer;font-size:.8rem}
+button.adj:disabled{background:#aaa;cursor:default}
 </style></head>
 <body><h1>Telegram Stars 对账与退款</h1>
 <div class="kpi">
@@ -1027,8 +1126,8 @@ button.sync{background:#2c6ecb;color:#fff;border:0;border-radius:6px;padding:.35
 <label class="force"><input type="checkbox" id="forceChk"> 强制退款（超过 ${REFUND_WINDOW_DAYS} 天，留痕）</label>
 <button class="sync" id="btnReconcile">同步外部退款</button>
 <h3>当前 Pro 用户</h3>
-<table id="proTable"><thead><tr><th>用户 ID</th><th>套餐</th><th>购买时间(UTC)</th><th>到期(UTC)</th><th>有效状态</th><th>订单短号</th><th>chargeId</th><th>已退款</th></tr></thead>
-<tbody id="proBody">${proHtml || '<tr><td colspan="8">暂无 Pro 用户</td></tr>'}</tbody></table>
+<table id="proTable"><thead><tr><th>用户 ID</th><th>套餐</th><th>购买时间(UTC)</th><th>到期(UTC)</th><th>有效状态</th><th>订单短号</th><th>chargeId</th><th>已退款</th><th>期限操作</th></tr></thead>
+<tbody id="proBody">${proHtml || '<tr><td colspan="9">暂无 Pro 用户</td></tr>'}</tbody></table>
 <p style="color:#888;font-size:.8rem">数据来源：users_pro + payments_stars + refunds + refund_requests。退款成功后本表由前端即时刷新；有效状态与 /payments/pro-status 同源（以 expires_at 为准）。</p>
 <h3>最近 20 笔</h3>
 <div class="filters">
@@ -1045,6 +1144,10 @@ button.sync{background:#2c6ecb;color:#fff;border:0;border-radius:6px;padding:.35
 <h3>退款申请（带订单号）</h3>
 <table id="reqTable"><thead><tr><th>用户 ID</th><th>订单短号</th><th>商品</th><th>状态</th><th>申请时间(UTC)</th><th>chargeId</th></tr></thead>
 <tbody id="reqBody">${requestHtml || '<tr><td colspan="6">暂无退款申请</td></tr>'}</tbody></table>
+<h3>期限调整记录（后台手动改到期时间，含旧值与原因）</h3>
+<table id="adjTable"><thead><tr><th>用户 ID</th><th>原到期(UTC)</th><th>新到期(UTC)</th><th>商品</th><th>原因</th><th>操作者</th><th>时间(UTC)</th></tr></thead>
+<tbody id="adjBody">${adjHtml || '<tr><td colspan="7">暂无期限调整记录</td></tr>'}</tbody></table>
+<p style="color:#888;font-size:.8rem">手动调整只改 users_pro.expires_at，不产生支付、不退 Stars、不新建订阅；每次操作均写入审计。用户端下次请求 /payments/pro-status 即按新到期时间返回。</p>
 <script>
 var ADMIN = ${adminLiteral};
 var WINDOW_DAYS = ${REFUND_WINDOW_DAYS};
@@ -1068,8 +1171,10 @@ async function refreshProUsers() {
         escHtml(new Date(u.purchasedAt).toISOString()) + '</td><td>' + escHtml(new Date(u.expiresAt).toISOString()) +
         '</td><td>' + (u.active ? '<span class="done">有效</span>' : '<span class="warn">已到期</span>') +
         '</td><td>' + escHtml(u.orderShort) + '</td><td>' + escHtml(u.chargeId) +
-        '</td><td>' + (u.refunded ? '<span class="warn">是</span>' : '否') + '</td></tr>';
-    }).join('') : '<tr><td colspan="8">暂无 Pro 用户</td></tr>';
+        '</td><td>' + (u.refunded ? '<span class="warn">是</span>' : '否') +
+        '</td><td><button class="adj" data-uid="' + escHtml(u.userId) + '" data-exp="' +
+        escHtml(new Date(u.expiresAt).toISOString()) + '">调整期限</button></td></tr>';
+    }).join('') : '<tr><td colspan="9">暂无 Pro 用户</td></tr>';
     var kpi = document.querySelectorAll('.kpi b');
     if (kpi.length >= 4) kpi[3].textContent = (d.items || []).length;
   } catch (e) { /* 刷新失败不阻断退款结果展示 */ }
@@ -1095,6 +1200,23 @@ async function refreshRefundViews() {
         escHtml(x.productId || '历史订单') + '</td><td>' + escHtml(x.status) + '</td><td>' +
         escHtml(new Date(x.createdAt).toISOString()) + '</td><td>' + escHtml(x.chargeId) + '</td></tr>';
     }).join('') : '<tr><td colspan="6">暂无退款申请</td></tr>';
+  } catch (e) { /* 刷新失败不阻断主流程 */ }
+}
+
+// 一百二十轮：期限调整审计即时刷新（与 Pro 用户表一起更新）
+async function refreshAdjustments() {
+  try {
+    var r = await fetch('/admin/subscription-adjustments?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' });
+    var d = await r.json();
+    var body = document.getElementById('adjBody');
+    if (!r.ok || !d.ok || !body) return;
+    body.innerHTML = (d.items || []).length ? d.items.map(function (x) {
+      return '<tr><td>' + escHtml(x.userId) + '</td><td>' +
+        (x.previousExpiresAt ? escHtml(new Date(x.previousExpiresAt).toISOString()) : '—') +
+        '</td><td>' + escHtml(new Date(x.newExpiresAt).toISOString()) + '</td><td>' +
+        escHtml(x.productId) + '</td><td>' + escHtml(x.reason) + '</td><td>' +
+        escHtml(x.actor) + '</td><td>' + escHtml(new Date(x.createdAt).toISOString()) + '</td></tr>';
+    }).join('') : '<tr><td colspan="7">暂无期限调整记录</td></tr>';
   } catch (e) { /* 刷新失败不阻断主流程 */ }
 }
 
@@ -1182,6 +1304,43 @@ document.addEventListener('click', async function (ev) {
   } catch (err) {
     msg.style.color = '#c0392b';
     msg.textContent = '网络错误：' + (err && err.message ? err.message : err);
+    btn.disabled = false;
+  }
+});
+
+// 一百二十轮：手动调整订购期限（二次确认 + 原因 + 审计；不产生支付、不退 Stars）
+document.addEventListener('click', async function (ev) {
+  var btn = ev.target.closest ? ev.target.closest('button.adj') : null;
+  if (!btn) return;
+  var userId = btn.getAttribute('data-uid');
+  var oldExp = btn.getAttribute('data-exp') || '';
+  var raw = prompt('输入新的到期时间（ISO 8601，如 2027-01-11T00:00:00Z）\\n当前到期：' + oldExp, oldExp);
+  if (raw === null) return;
+  var ms = Date.parse(raw.trim());
+  if (!isFinite(ms)) { msg.style.color = '#c0392b'; msg.textContent = '时间格式无效，未做任何改动'; return; }
+  var newExp = new Date(ms).toISOString();
+  var reason = prompt('调整原因（1–200 字，写入审计）：', '');
+  if (reason === null) return;
+  reason = reason.trim();
+  if (!reason) { msg.style.color = '#c0392b'; msg.textContent = '原因必填，未做任何改动'; return; }
+  if (!confirm('确认调整订购期限？\\n用户：' + userId + '\\n原到期：' + oldExp +
+    '\\n新到期：' + newExp + '\\n原因：' + reason +
+    '\\n\\n仅修改权益到期时间；不产生支付、不退 Stars、不新建订阅。此操作将写入审计。')) return;
+  btn.disabled = true;
+  msg.style.color = '#888'; msg.textContent = '正在调整期限…';
+  try {
+    var r = await fetch('/admin/subscription/adjust', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-secret': ADMIN },
+      body: JSON.stringify({ userId: userId, expiresAt: newExp, reason: reason, confirm: true })
+    });
+    var d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || r.status);
+    msg.style.color = '#1f9d55';
+    msg.textContent = '调整成功：用户 ' + userId + ' 到期 ' + oldExp + ' → ' + newExp;
+    await Promise.all([refreshProUsers(), refreshAdjustments()]);
+  } catch (err) {
+    msg.style.color = '#c0392b';
+    msg.textContent = '调整失败：' + (err && err.message ? err.message : err);
     btn.disabled = false;
   }
 });
@@ -1291,6 +1450,15 @@ async function handle(request, env) {
   if (path === '/admin/refund-requests') {
     if (request.method !== 'GET') return json({ error: 'method_not_get' }, 405);
     return handleAdminRefundRequests(request, env);
+  }
+  // 一百二十轮：订购期限手动调整 + 审计（只改 users_pro.expires_at，不碰支付/退款）
+  if (path === '/admin/subscription/adjust') {
+    if (request.method !== 'POST') return json({ error: 'method_not_post' }, 405);
+    return handleAdminAdjustSubscription(request, env);
+  }
+  if (path === '/admin/subscription-adjustments') {
+    if (request.method !== 'GET') return json({ error: 'method_not_get' }, 405);
+    return handleAdminSubscriptionAdjustments(request, env);
   }
 
   return json({ error: 'not_found' }, 404);
