@@ -45,6 +45,7 @@ check('一百一十五轮秒表通用化：起表不再依赖目标时长模式'
 check('一百一十五轮免费态云端语音先判 Pro，麦克风入口不外露', /else if \(!isPro\(\)\) need\.textContent = t\('voiceNeedPro'\);[\s\S]{0,240}else if \(cloud\)/.test(html) && /const showMic = cloud && isPro\(\) && !voiceFollowing/.test(html) && /if \(!isPro\(\)\)\{ toast\(t\('voiceNeedPro'\)\); openProSheetSafe\(\); return; \}/.test(html));
 check('一百一十五轮主界面讲稿库同样渲染删除按钮', /function renderQuickLibList[\s\S]{0,1600}script-row-del/.test(html));
 check('一百零七轮目标时长分秒双输入 + 空值归零解析', /id="timedMinutes"[^>]*placeholder="0"/.test(html) && /id="timedSeconds"[^>]*placeholder="0"/.test(html) && /function timedInputsSeconds/.test(html) && /rawM === '' \? 0 : Number\(rawM\)/.test(html));
+check('一百一十六轮免费态目标时长恒 0：冷启动清值、降级清值、UI 不显示稿件估算值', /if \(!isPro\(\)\) state\.timedPace = \{ enabled: false, minutes: 0, multiplier: 1 \}/.test(html) && /if \(typeof disableTimedPace === 'function'\) disableTimedPace\(\);/.test(html) && /if \(homeDur\) homeDur\.textContent = !pro \? zero/.test(html));
 check('一百零七轮最后打开稿持久化，冷启动不强制回默认稿', /lastOpenedScriptId/.test(html) && /x\.id === state\.lastOpenedScriptId/.test(html));
 check('一百一十轮到期日期与退款入口键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['proExpiry','proRefundCta','proRefundGuide','proRefundNone'].every(k=>!!I18N[l][k] && I18N[l][k].length>0))`));
 check('一百一十轮退款真按钮与到期日期入 UI', /id="btnProRefund"[^>]*data-i18n="proRefundCta"/.test(html) && /id="proExpiry"/.test(html) && /function openProRefundSupport/.test(html) && /function formatProExpiryDate/.test(html));

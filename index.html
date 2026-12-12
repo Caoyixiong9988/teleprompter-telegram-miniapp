@@ -5646,6 +5646,9 @@ function loadState(){
     minutes: Number(tp.minutes) || 0,
     multiplier: Number(tp.multiplier) > 0 ? Number(tp.multiplier) : 1,
   };
+  /* ★ 一百一十六轮：目标时长是 Pro 权益，免费态（含退款后缓存 isPro=false）绝不保留
+     上一次设置值。否则冷启动时旧 minutes 会被 renderTimedUI 误当成目标展示。 */
+  if (!isPro()) state.timedPace = { enabled: false, minutes: 0, multiplier: 1 };
   /* ★ 一百零三轮：会话工作区 —— 没关机重启前，打开过哪些文件就在台词区上方把名字全列出来。
      ★ 一百零七轮（用户新指令）：关闭 Mini App 再打开时提词区仍保留最后打开的正文，
      因此顶部也必须显示这一篇的文件名。冷会话只清 openTabs/docProgress（多文档标签条归零），
@@ -6522,8 +6525,10 @@ function applyNormalSpeed(){
      两种字宽不同 → 切语言改了示例稿后白点与「正常语速」刻度永远对不齐。 */
   else state.speedCpm = Math.round(v / Math.max(0.1, measureCharWidth(state.fontSize)) * 60 * 100) / 100;
   state.speedAutoNormal = true;
-  if (typeof renderSpeedUI === 'function') renderSpeedUI();
+  /* ★ 一百一十六轮：先刷目标时长行再刷速度条——那一行文案长短会改变提词区可用高度，
+     normalPxPerSec() 依赖它。旧顺序先算刻度后改文案，刻度必然停在旧基准（A68 复现）。 */
   if (typeof renderTimedUI === 'function') renderTimedUI();
+  if (typeof renderSpeedUI === 'function') renderSpeedUI();
   if (typeof saveState === 'function') saveState();
   return v;
 }
@@ -6545,7 +6550,8 @@ function rescaleSpeedForContentChange(oldNormal){
     if (state.speedUnit === 'px') state.speedPx = Math.round(state.speedPx * r * 100) / 100;
     else state.speedCpm = Math.round(state.speedCpm * r * 100) / 100;
   }
-  renderSpeedUI(); renderTimedUI(); saveState();
+  /* 同 applyNormalSpeed：文案改变布局 → 先刷目标行，再算速度刻度。 */
+  renderTimedUI(); renderSpeedUI(); saveState();
 }
 function pxPerSec(){
   if (voiceFollowing && Number.isFinite(voiceScrollPx) && voiceScrollPx > 0){
@@ -9483,37 +9489,40 @@ function setSpeedVal(v){
 /* N 分钟模块 UI：免费态只显示入口与提示，Pro 态才展示目标分钟与反算结果。 */
 function renderTimedUI(){
   const tp = state.timedPace || { enabled: false, minutes: 0, multiplier: 1 };
+  const pro = isPro();
+  const targetOn = pro && tp.enabled === true;
+  const zero = fmtMinSec(0);
   const c = countReadUnits(getActiveContent());
   const base = readDurationMinutes(getActiveContent());
   const stats = document.getElementById('timedStats');
   if (stats) stats.textContent = c.cjk + ' 字 / ' + c.latin + ' 字符 · ' + fmtMinSec(base) + '（1×）';
   const summary = document.getElementById('timedReadSummary');
   /* ★ 一百零二轮（问题5）：自动换算成分钟+秒展示，不再显示 "4 分钟" 这种丢秒的小数。
-     ★ 一百零五轮：等效倍率改为现算（字号/讲稿变化后仍与真实速度同源），且只作参考。 */
+     ★ 一百零五轮：等效倍率改为现算（字号/讲稿变化后仍与真实速度同源），且只作参考。
+     ★ 一百一十六轮：免费态一律 0，不把当前稿件估算时长冒充「目标时长」。 */
   const eqMul = timedPaceMultiplier();
-  if (summary) summary.textContent = tp.enabled
-    ? fmtMinSec(tp.minutes) + ' · ' + Math.round(eqMul * 100) / 100 + '×'
-    : fmtMinSec(base) + '（1×）';
+  const targetText = fmtMinSec(tp.minutes) + ' · ' + Math.round(eqMul * 100) / 100 + '×';
+  if (summary) summary.textContent = targetOn ? targetText : (pro ? fmtMinSec(base) + '（1×）' : zero);
   const need = document.getElementById('timedNeed');
-  if (need) need.textContent = isPro() ? '' : t('timedNeedPro');
+  if (need) need.textContent = pro ? '' : t('timedNeedPro');
   const applyBtn = document.getElementById('btnTimedApply');
-  if (applyBtn) applyBtn.disabled = !isPro();
-  /* 主界面⏱入口：免费态锁定样式 + Pro 提示，标题显示自动换算后的 X分Y秒。 */
+  if (applyBtn) applyBtn.disabled = !pro;
+  /* 主界面⏱入口：免费态锁定样式 + Pro 提示；免费版目标时长恒 0。 */
   const mainBtn = document.getElementById('btnTimedReadMain');
   if (mainBtn){
-    mainBtn.classList.toggle('pro-lock', !isPro());
-    mainBtn.title = t('timedReadTitle') + ' · ' + fmtMinSec(base);
+    mainBtn.classList.toggle('pro-lock', !pro);
+    mainBtn.title = t('timedReadTitle') + ' · ' + (pro ? fmtMinSec(base) : zero);
     mainBtn.setAttribute('aria-label', mainBtn.title);
   }
   /* ★ 一百零四轮（问题3）：主页文字入口条同步时长 + 锁定样式。
-     显示"已启用目标"时优先展示目标值，否则展示当前自动换算时长。 */
+     一百一十六轮：免费态不展示「当前稿件估算时长」——那不是目标，
+     且会随正文/排版变化，用户看到的就是「7 秒变 24 秒」。 */
   const homeBtn = document.getElementById('btnTimedReadHome');
   const homeDur = document.getElementById('timedHomeDuration');
   if (homeBtn){
-    homeBtn.classList.toggle('pro-lock', !isPro());
-    if (homeDur) homeDur.textContent = tp.enabled
-      ? fmtMinSec(tp.minutes) + ' · ' + Math.round(eqMul * 100) / 100 + '×'
-      : fmtMinSec(base) + '（1×）';
+    homeBtn.classList.toggle('pro-lock', !pro);
+    if (homeDur) homeDur.textContent = !pro ? zero
+      : (targetOn ? targetText : fmtMinSec(base) + '（1×）');
   }
   renderTimedWatch(); // 一百零六轮：切语言/状态重绘时同步秒表读数与运行态
 }
@@ -9549,7 +9558,9 @@ function isPro(){
    副作用挂状态边沿，不挂某几个按钮入口。 */
 function applyProDowngrade(){
   if (typeof stopVoiceFollow === 'function') stopVoiceFollow();
-  if (state.timedPace && state.timedPace.enabled && typeof disableTimedPace === 'function') disableTimedPace();
+  /* 一百一十六轮：不只清 enabled——免费态连旧 minutes 也必须归零，
+     否则 disabled+minutes 的存量缓存仍会在主页显示一个假「目标时长」。 */
+  if (typeof disableTimedPace === 'function') disableTimedPace();
   if (typeof remoteToken !== 'undefined' && remoteToken && typeof stopRemoteSession === 'function') stopRemoteSession();
   if (typeof disconnectRemote === 'function') disconnectRemote();
   state.isPro = false; state.proExpiresAt = 0; state.proChargeId = ''; state.proRefundToken = '';

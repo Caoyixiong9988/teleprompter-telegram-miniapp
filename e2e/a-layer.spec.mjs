@@ -5341,3 +5341,101 @@ test('A100 一百一十五轮：额度满替换打开后清空，原稿标题与
   expect(r.restored.title, '清空后原稿标题也回来，不留错位条目').toBe('原稿C');
   expect(r.count).toBe(3);
 });
+
+test('A101 一百一十六轮：免费态目标时长恒 0，冷启动/降级不残留 Pro 设置值', async ({ page }) => {
+  await boot(page);
+  const zero = await page.evaluate(() => '0' + t('unitMinute') + '0' + t('unitSecond'));
+  // 模拟退款后本地仍留着 Pro 时期的目标值（含 enabled=true 的旧缓存）
+  await page.evaluate(() => {
+    const raw = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
+    raw.isPro = false; raw.proExpiresAt = 0;
+    raw.timedPace = { enabled: true, minutes: 0.4, multiplier: 2 };
+    localStorage.setItem(LS_KEY, JSON.stringify(raw));
+  });
+  await page.reload();
+  const cold = await page.evaluate(() => ({
+    enabled: state.timedPace.enabled,
+    minutes: state.timedPace.minutes,
+    home: document.getElementById('timedHomeDuration').textContent,
+    title: document.getElementById('btnTimedReadMain').title,
+  }));
+  expect(cold.enabled, '冷启动禁止启用 Pro 目标').toBe(false);
+  expect(cold.minutes, '冷启动清除旧 minutes').toBe(0);
+  expect(cold.home, '免费用户主页目标时长必须为 0').toBe(zero);
+  expect(cold.title, '⏱ 图标 title 同步为 0').toContain(zero);
+
+  const downgraded = await page.evaluate(() => {
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000;
+    // disabled + minutes 的存量缓存最容易漏：旧版 applyProDowngrade 只判 enabled
+    state.timedPace = { enabled: false, minutes: 7 / 60, multiplier: 1 };
+    renderTimedUI();
+    const before = document.getElementById('timedHomeDuration').textContent;
+    applyProDowngrade();
+    return {
+      before,
+      after: document.getElementById('timedHomeDuration').textContent,
+      minutes: state.timedPace.minutes,
+      enabled: state.timedPace.enabled,
+    };
+  });
+  expect(downgraded.before, '前置对照：Pro 未启用目标时仍展示稿件估算值').not.toBe(zero);
+  expect(downgraded.after, '降级后免费态必须回到 0').toBe(zero);
+  expect(downgraded.minutes).toBe(0);
+  expect(downgraded.enabled).toBe(false);
+});
+
+test('A102 一百一十六轮：云同步前端全链路——Pro 拉取/上传/合并、免费态零请求', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    CONFIG.API_BASE = 'https://fake.test/api';
+    window.__syncCalls = [];
+    window.fetch = async function (u, opt) {
+      const url = String(u);
+      const method = (opt && opt.method) || 'GET';
+      window.__syncCalls.push({ url: url, method: method });
+      if (url.indexOf('/scripts') < 0) return { ok: true, json: async () => ({}) };
+      if (method === 'GET') {
+        return { ok: true, json: async () => ({ scripts: [
+          { id: 11, title: '云端独有.txt', content: '云端正文', updated_at: 2000 }
+        ] }) };
+      }
+      let body = {};
+      try { body = JSON.parse((opt && opt.body) || '{}'); } catch (_) {}
+      return { ok: true, json: async () => ({ script: { id: body.id || 22 } }) };
+    };
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000;
+    state.scripts = [{ id: 'local', title: '本地稿.txt', titleKind: 'custom',
+      content: '本地正文', updatedAt: 1000, cloudId: null }];
+    state.activeScriptId = 'local'; state.openTabs = ['local'];
+    await syncScripts();
+    const pro = {
+      phase: syncPhase,
+      count: state.scripts.length,
+      titles: state.scripts.map(function (s) { return s.title; }),
+      cloudIds: state.scripts.map(function (s) { return s.cloudId; }),
+      calls: window.__syncCalls.slice(),
+      status: document.getElementById('scriptSyncStatus').textContent,
+    };
+    // 免费态：同一个同步函数不得再发任何请求
+    state.isPro = false; state.proExpiresAt = 0;
+    window.__syncCalls = [];
+    await syncScripts();
+    const free = {
+      calls: window.__syncCalls.length,
+      status: document.getElementById('scriptSyncStatus').textContent,
+      phase: syncPhase,
+    };
+    return { pro: pro, free: free, expectedOn: t('cloudSyncOn'), expectedPro: t('cloudSyncPro') };
+  });
+  expect(r.pro.phase, 'Pro 同步成功').toBe('done');
+  expect(r.pro.count, '云端独有稿只回写一次，不产生副本').toBe(2);
+  expect(r.pro.titles).toEqual(['本地稿.txt', '云端独有.txt']);
+  expect(r.pro.cloudIds[0], '本地稿上传后拿到云端 id').toBe(22);
+  expect(r.pro.cloudIds[1], '云端稿保留原 id').toBe(11);
+  expect(r.pro.calls.some(function (c) { return c.method === 'GET'; })).toBe(true);
+  expect(r.pro.calls.some(function (c) { return c.method === 'POST'; })).toBe(true);
+  expect(r.pro.status).toBe(r.expectedOn);
+  expect(r.free.calls, '免费态必须零请求').toBe(0);
+  expect(r.free.status).toContain(r.expectedPro);
+  expect(r.free.phase).toBe('');
+});
