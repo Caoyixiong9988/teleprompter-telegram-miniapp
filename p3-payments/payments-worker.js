@@ -844,15 +844,65 @@ async function handleVerify(request, env) {
   return json({ ok: true, total, recent });
 }
 
-// ── 平台对账：聚合收到 Stars 总额 / 兑换积分总量 / 笔数（ADMIN_SECRET 门禁）──
+// ── 平台对账：聚合收到 Stars 总额 / 退款额 / 净额 / 兑换积分总量 / 笔数（ADMIN_SECRET 门禁）──
+// r127：净额与毛额必须来自同一条 SQL、同一批支付行，避免两个口径对不上。
+const STARS_AGG_SQL =
+  "SELECT COALESCE(SUM(stars),0) AS stars, " +
+  "COALESCE(SUM(CASE WHEN status='refunded' THEN stars ELSE 0 END),0) AS refunded_stars, " +
+  "COALESCE(SUM(CASE WHEN status='refunded' THEN 0 ELSE stars END),0) AS net_stars, " +
+  "COALESCE(SUM(credits_granted),0) AS credits FROM payments_stars";
+
+// r127：后台会话 Cookie。首次带 adminSecret 打开页面时写入 HttpOnly Cookie，
+// 之后 F5 用 Cookie 鉴权——页面 JS 仍会把 URL 里的密钥抹掉，但刷新不再 403。
+// Cookie 里只放 HMAC(exp) 会话值，不放 ADMIN_SECRET 本体；7 天自动过期，可主动退出。
+const ADMIN_COOKIE = 'sd_admin';
+const ADMIN_SESSION_MS = 7 * 24 * 3600 * 1000;
+
+function adminCookieValue(request) {
+  const raw = request.headers.get('cookie') || '';
+  const parts = raw.split(';');
+  for (const part of parts) {
+    const i = part.indexOf('=');
+    if (i < 0) continue;
+    if (part.slice(0, i).trim() === ADMIN_COOKIE) return part.slice(i + 1).trim();
+  }
+  return '';
+}
+
+function b64url(bytes) {
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function signAdminSession(env, exp) {
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(String(env.ADMIN_SECRET)),
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(String(exp)));
+  return String(exp) + '.' + b64url(new Uint8Array(sig));
+}
+
+async function verifyAdminSession(env, value) {
+  if (!env.ADMIN_SECRET || !value) return false;
+  const dot = String(value).lastIndexOf('.');
+  if (dot < 1) return false;
+  const exp = Number(value.slice(0, dot));
+  const now = Date.now();
+  if (!Number.isSafeInteger(exp) || exp <= now || exp > now + ADMIN_SESSION_MS + 1000) return false;
+  return (await signAdminSession(env, exp)) === String(value);
+}
+
 async function requireAdmin(request, env) {
-  const provided =
+  if (!env.ADMIN_SECRET) return { ok: false };
+  const explicit =
     request.headers.get('x-admin-secret') ||
     new URL(request.url).searchParams.get('adminSecret');
-  if (!env.ADMIN_SECRET || provided !== env.ADMIN_SECRET) {
-    return { ok: false };
-  }
-  return { ok: true };
+  // 显式给了密钥就以它为准：给了错的不能靠 Cookie 兜底绕过。
+  if (explicit) return { ok: explicit === env.ADMIN_SECRET };
+  const cookie = adminCookieValue(request);
+  return { ok: !!(cookie && await verifyAdminSession(env, cookie)) };
 }
 
 async function handleAdminSummary(request, env) {
@@ -860,16 +910,14 @@ async function handleAdminSummary(request, env) {
   if (!auth.ok) return json({ error: 'forbidden' }, 403);
   const store = new D1PaymentsStore(env.DB);
   const total = await store.countPayments();
-  const agg = await env.DB
-    .prepare(
-      'SELECT COALESCE(SUM(stars),0) AS stars, COALESCE(SUM(credits_granted),0) AS credits FROM payments_stars'
-    )
-    .first();
+  const agg = await env.DB.prepare(STARS_AGG_SQL).first();
   const recent = await store.getRecentPayments(20);
   return json({
     ok: true,
     totalPayments: total,
     totalStarsReceived: agg ? agg.stars : 0,
+    totalStarsRefunded: agg ? agg.refunded_stars : 0,
+    netStarsReceived: agg ? agg.net_stars : 0,
     totalCreditsGranted: agg ? agg.credits : 0,
     recent,
   });
@@ -1275,13 +1323,19 @@ async function handleAdminPage(request, env) {
     new URL(request.url).searchParams.get('adminSecret') || '';
   const adminLiteral = JSON.stringify(provided).replace(/</g, '\\u003c');
 
+  // r127：首次凭密钥进入时签一个短时会话 Cookie，页面会自动把 URL 清干净；
+  // 之后 F5 走 Cookie，不再需要把 adminSecret 留在地址栏或历史记录里。
+  let setCookie = '';
+  if (provided) {
+    const exp = Date.now() + ADMIN_SESSION_MS;
+    setCookie = ADMIN_COOKIE + '=' + encodeURIComponent(await signAdminSession(env, exp)) +
+      '; Path=/; Max-Age=' + Math.floor(ADMIN_SESSION_MS / 1000) +
+      '; HttpOnly; Secure; SameSite=Strict';
+  }
+
   const store = new D1PaymentsStore(env.DB);
   const total = await store.countPayments();
-  const agg = await env.DB
-    .prepare(
-      'SELECT COALESCE(SUM(stars),0) AS stars, COALESCE(SUM(credits_granted),0) AS credits FROM payments_stars'
-    )
-    .first();
+  const agg = await env.DB.prepare(STARS_AGG_SQL).first();
   const recent = await store.getRecentPayments(20);
   const now = Date.now();
   const rows = (recent || []).map((r) => {
@@ -1378,17 +1432,26 @@ button.rst:disabled,button.rpl:disabled{background:#aaa;cursor:default}
 </style></head>
 <body><h1>Telegram Stars 对账与退款</h1>
 <div class="kpi">
-<div><b>${total}</b><span>总笔数</span></div>
-<div><b>${agg ? agg.stars : 0}</b><span>收到 Stars 总额</span></div>
-<div><b>${agg ? agg.credits : 0}</b><span>兑换积分总量</span></div>
-<div><b>${proRows ? proRows.length : 0}</b><span>当前 Pro 用户</span></div>
+<div><b id="kpiTotal">${total}</b><span>总笔数</span></div>
+<div><b id="kpiStars">${agg ? agg.stars : 0}</b><span>收到 Stars 总额</span></div>
+<div><b id="kpiRefunded">${agg ? agg.refunded_stars : 0}</b><span>已退款 Stars</span></div>
+<div><b id="kpiNet">${agg ? agg.net_stars : 0}</b><span>净 Stars（收入−退款）</span></div>
+<div><b id="kpiCredits">${agg ? agg.credits : 0}</b><span>兑换积分总量</span></div>
+<div><b id="kpiPro">${proRows ? proRows.length : 0}</b><span>当前 Pro 用户</span></div>
 </div>
 <div class="note">
 <b class="hl">退款规则：购买后 ${REFUND_WINDOW_DAYS} 天内无条件全额退款。</b>每笔交易都在「剩余天数」列显示窗口剩余，并显示是否可直接退；超出窗口需勾选下方「强制」并留痕。<br>
 点击退款后先调用 Telegram <code>refundStarPayment</code>；<b>只有平台确认退款成功</b>，才会撤销该笔授予的 Pro 权益、扣回仍未使用的积分，并写入退款审计。<b>平台没退钱绝不撤权益。</b><br>
-客户通过 Pro 面板「申请退款」按钮带订单号申请后，请在此页面按订单短号/支付号操作；<b>Telegram 侧外部退款可用「同步外部退款」按钮对账入账</b>（只认账，不会重复退款）。管理密钥仅本次会话有效，地址栏已自动清除，刷新请重新带 <code>?adminSecret=...</code> 打开。
+客户通过 Pro 面板「申请退款」按钮带订单号申请后，请在此页面按订单短号/支付号操作；<b>Telegram 侧外部退款可用「同步外部退款」按钮对账入账</b>（只认账，不会重复退款）。<br>
+<b class="hl">净 Stars = 收到总额 − 已退款</b>，与总笔数、退款审计同源。管理密钥首次进入后写入 HttpOnly 会话 Cookie（7 天），地址栏自动清除；<b>直接 F5 刷新不会再 403</b>，无需在 URL 里保留密钥。点「退出登录」立即清除会话。
 </div>
 <div id="msg"></div>
+<div class="filters">
+<button class="sync" id="btnRefresh">立即刷新</button>
+<label class="force"><input type="checkbox" id="autoRefresh" checked> 每 15 秒自动刷新</label>
+<span id="lastUpdated" style="color:#888"></span>
+<button class="sync" id="btnLogout" style="background:#888;margin-left:auto">退出登录</button>
+</div>
 <label class="force"><input type="checkbox" id="forceChk"> 强制退款（超过 ${REFUND_WINDOW_DAYS} 天，留痕）</label>
 <button class="sync" id="btnReconcile">同步外部退款</button>
 <h3>当前 Pro 用户</h3>
@@ -1452,8 +1515,8 @@ async function refreshProUsers() {
         '</td><td><button class="adj" data-uid="' + escHtml(u.userId) + '" data-exp="' +
         escHtml(new Date(u.expiresAt).toISOString()) + '">调整期限</button></td></tr>';
     }).join('') : '<tr><td colspan="9">暂无 Pro 用户</td></tr>';
-    var kpi = document.querySelectorAll('.kpi b');
-    if (kpi.length >= 4) kpi[3].textContent = (d.items || []).length;
+    var kpi = document.getElementById('kpiPro');
+    if (kpi) kpi.textContent = (d.items || []).length;
   } catch (e) { /* 刷新失败不阻断退款结果展示 */ }
 }
 
@@ -1497,6 +1560,70 @@ async function refreshAdjustments() {
   } catch (e) { /* 刷新失败不阻断主流程 */ }
 }
 
+// r127：净 Stars 与 KPI 从 /admin/summary 取，口径与服务端首屏同源
+async function refreshSummary() {
+  try {
+    var r = await fetch(API + '/admin/summary?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' });
+    var d = await r.json();
+    if (!r.ok || !d.ok) return;
+    var set = function (id, value) { var el = document.getElementById(id); if (el) el.textContent = value; };
+    set('kpiTotal', d.totalPayments);
+    set('kpiStars', d.totalStarsReceived);
+    set('kpiRefunded', d.totalStarsRefunded);
+    set('kpiNet', d.netStarsReceived);
+    set('kpiCredits', d.totalCreditsGranted);
+  } catch (e) { /* 单块刷新失败不阻断其它视图 */ }
+}
+
+function txRowHtml(x) {
+  var action = x.status === 'refunded' ? '<span class="done">已退款</span>'
+    : (x.refundable ? '<button class="rf" data-charge="' + escHtml(x.chargeId) + '">退款</button>'
+      : ((x.expired ? '<span class="warn">超 ' + WINDOW_DAYS + ' 天</span> ' : '') + '<span class="warn">需强制</span>'));
+  return '<tr><td>' + escHtml(x.userId) + '</td><td>' + escHtml(x.orderShort) +
+    '<br><span style="color:#888">' + escHtml(x.productId || '历史订单') + '</span></td><td>' +
+    escHtml(x.stars) + '</td><td>' + escHtml(x.creditsGranted) + '</td><td>' +
+    escHtml(x.status) + '</td><td>' + escHtml(new Date(x.createdAt).toISOString()) + '</td><td>' +
+    x.daysLeft + '</td><td>' + (x.status === 'refunded' ? '否' : (x.refundable ? '是' : '需强制')) +
+    '</td><td>' + action + '</td></tr>';
+}
+
+async function refreshRecent() {
+  try {
+    var r = await fetch(API + '/admin/refunds?adminSecret=' + encodeURIComponent(ADMIN), { cache: 'no-store' });
+    var d = await r.json();
+    var body = document.getElementById('txBody');
+    if (!r.ok || !d.ok || !body) return;
+    body.innerHTML = (d.items || []).length ? d.items.map(txRowHtml).join('')
+      : '<tr><td colspan="9">暂无记录</td></tr>';
+  } catch (e) { /* 单块刷新失败不阻断其它视图 */ }
+}
+
+var refreshing = false;
+async function refreshAll(silent) {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    await Promise.all([
+      refreshSummary(), refreshProUsers(), refreshRecent(),
+      refreshRefundViews(), refreshAdjustments(), refreshReports(),
+    ]);
+    var t = document.getElementById('lastUpdated');
+    if (t) t.textContent = '最近更新 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+    if (!silent) { msg.style.color = '#888'; msg.textContent = '已刷新到最新数据'; }
+  } catch (e) { /* 后台刷新失败只留提示，不影响已渲染数据 */ }
+  refreshing = false;
+}
+
+document.getElementById('btnRefresh').addEventListener('click', function () { refreshAll(false); });
+document.getElementById('btnLogout').addEventListener('click', function () {
+  if (!confirm('退出后台会话？本机 Cookie 会立即清除，再次进入需要重新提供管理密钥。')) return;
+  location.href = API + '/admin/logout';
+});
+// 默认开启：电脑端常驻一个标签页即可随时看到订阅/退订/用户状态变化
+setInterval(function () {
+  if (!document.hidden) refreshAll(true);
+}, 15000);
+
 document.getElementById('btnReconcile').addEventListener('click', async function () {
   if (!confirm('从 Telegram 交易流同步外部退款？\\n只认账，不会再次向用户退款；命中后按 chargeId 精确撤销 Pro 与积分。')) return;
   var btn = this;
@@ -1511,7 +1638,7 @@ document.getElementById('btnReconcile').addEventListener('click', async function
     if (!r.ok || !d.ok) throw new Error((d && d.error) || r.status);
     msg.style.color = '#1f9d55';
     msg.textContent = '对账完成：扫描 ' + (d.result.scanned || 0) + ' 笔，新入账退款 ' + (d.result.recorded || 0) + ' 笔';
-    await Promise.all([refreshProUsers(), refreshRefundViews()]);
+    await refreshAll(true);
   } catch (e) { msg.style.color = '#c0392b'; msg.textContent = '对账失败：' + (e && e.message ? e.message : e); }
   btn.disabled = false;
 });
@@ -1577,7 +1704,7 @@ document.addEventListener('click', async function (ev) {
     msg.textContent = '退款成功：' + d.stars + ' Stars｜撤销 Pro：' + (d.proRevoked ? '是' : '否') +
       '｜扣回积分：' + d.creditsRevoked + (d.forced ? '｜强制留痕' : '');
     btn.outerHTML = '<span class="done">已退款</span>';
-    await Promise.all([refreshProUsers(), refreshRefundViews()]); // 即时刷新用户清单 + 退款审计
+    await refreshAll(true); // 即时刷新用户清单、退款审计、净 Stars 与最近交易
   } catch (err) {
     msg.style.color = '#c0392b';
     msg.textContent = '网络错误：' + (err && err.message ? err.message : err);
@@ -1614,7 +1741,7 @@ document.addEventListener('click', async function (ev) {
     if (!r.ok || !d.ok) throw new Error(d.error || r.status);
     msg.style.color = '#1f9d55';
     msg.textContent = '调整成功：用户 ' + userId + ' 到期 ' + oldExp + ' → ' + newExp;
-    await Promise.all([refreshProUsers(), refreshAdjustments()]);
+    await refreshAll(true);
   } catch (err) {
     msg.style.color = '#c0392b';
     msg.textContent = '调整失败：' + (err && err.message ? err.message : err);
@@ -1707,7 +1834,22 @@ document.addEventListener('click', async function (ev) {
 });
 </script>
 </body></html>`;
-  return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+  const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' };
+  if (setCookie) headers['Set-Cookie'] = setCookie;
+  return new Response(html, { headers });
+}
+
+// r127：退出登录只清会话 Cookie，不碰任何账本数据
+function handleAdminLogout() {
+  return new Response('<!doctype html><html lang="zh"><meta charset="utf-8">' +
+    '<body style="font-family:system-ui;margin:3rem"><h2>已退出后台会话</h2>' +
+    '<p>本机 Cookie 已清除；再次进入需要重新提供管理密钥。</p>' +
+    '<a href="/api/admin">返回后台</a></body></html>', {
+    headers: {
+      'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
+      'Set-Cookie': ADMIN_COOKIE + '=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict',
+    },
+  });
 }
 
 // ── 路由 ───────────────────────────────────────────────────
@@ -1792,6 +1934,10 @@ async function handle(request, env) {
   if (path === '/admin') {
     if (request.method !== 'GET') return json({ error: 'method_not_get' }, 405);
     return handleAdminPage(request, env);
+  }
+  if (path === '/admin/logout') {
+    if (request.method !== 'GET') return json({ error: 'method_not_get' }, 405);
+    return handleAdminLogout();
   }
   if (path === '/admin/refunds') {
     if (request.method !== 'GET') return json({ error: 'method_not_get' }, 405);

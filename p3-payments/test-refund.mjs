@@ -206,8 +206,14 @@ function makeRefundDB() {
       r.row = { c: payments.size };
     } else if (sql.includes('COALESCE(SUM')) {
       const rows = [...payments.values()];
+      // r127：与生产 SQL 同源——已退款订单不计入净 Stars
+      const refunded = rows.filter((x) => x.status === 'refunded')
+        .reduce((s, x) => s + x.stars, 0);
+      const stars = rows.reduce((s, x) => s + x.stars, 0);
       r.row = {
-        stars: rows.reduce((s, x) => s + x.stars, 0),
+        stars,
+        refunded_stars: refunded,
+        net_stars: stars - refunded,
         credits: rows.reduce((s, x) => s + x.credits_granted, 0),
       };
     } else if (sql.includes('FROM payments_stars')) {
@@ -871,5 +877,69 @@ test('25) /admin 页面含反馈工单表、状态按钮、回复按钮与 /api 
   assert.ok(html.includes("var API = location.pathname.indexOf('/api/') === 0 ? '/api' : ''"),
     '后台按钮必须兼容 Pages /api/admin 入口');
   assert.equal((await worker.fetch(new Request('https://x/admin/reports'), envForAdmin)).status, 403);
+  envForAdmin = null;
+});
+
+test('26) 后台汇总必须同时给出毛额/退款额/净额（r127）', async () => {
+  const db = makeRefundDB();
+  const env = envWith(db);
+  resetApi();
+  await seedPayment(env, { chargeId: 'net_month', productId: 'pro_month', stars: 400 });
+  await seedPayment(env, { chargeId: 'net_year', productId: 'pro_year', stars: 4000 });
+  await postRefund(env, { chargeId: 'net_month' });
+
+  const r = await worker.fetch(new Request('https://x/admin/summary?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), env);
+  assert.equal(r.status, 200);
+  const d = await r.json();
+  assert.equal(d.totalStarsReceived, 4400, '毛额含已退款订单');
+  assert.equal(d.totalStarsRefunded, 400, '退款额来自同一批支付行');
+  assert.equal(d.netStarsReceived, 4000, '净额必须是用户真正留下的 Stars');
+  assert.equal(d.netStarsReceived, d.totalStarsReceived - d.totalStarsRefunded);
+
+  const html = await (await worker.fetch(new Request('https://x/admin?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), env)).text();
+  assert.ok(html.includes('id="kpiNet"') && html.includes('净 Stars（收入−退款）'), '后台首屏必须展示净额');
+  assert.ok(html.includes('id="kpiRefunded"') && html.includes('已退款 Stars'));
+});
+
+test('27) F5 不再 403：首次密钥换 HttpOnly 会话 Cookie，刷新走 Cookie（r127）', async () => {
+  const db = makeRefundDB();
+  const env = envWith(db);
+  const first = await worker.fetch(new Request('https://x/admin?adminSecret=' + encodeURIComponent(ADMIN_SECRET)), env);
+  assert.equal(first.status, 200);
+  const sc = first.headers.get('set-cookie') || '';
+  assert.ok(sc.includes('sd_admin='), '首次带密钥必须签发会话 Cookie');
+  assert.ok(sc.includes('HttpOnly') && sc.includes('Secure') && sc.includes('SameSite=Strict'));
+  assert.ok(/Max-Age=\d+/.test(sc));
+  const token = (sc.match(/sd_admin=([^;]+)/) || [])[1];
+  assert.ok(token && token.includes('.'), 'Cookie 里是 HMAC(exp) 会话值，不是 ADMIN_SECRET 本体');
+  assert.equal(decodeURIComponent(token).includes(ADMIN_SECRET), false);
+
+  assert.equal((await worker.fetch(new Request('https://x/admin'), env)).status, 403, '无密钥无 Cookie 仍拒绝');
+  const viaCookie = await worker.fetch(new Request('https://x/admin', { headers: { cookie: 'sd_admin=' + token } }), env);
+  assert.equal(viaCookie.status, 200, '刷新走 Cookie，不应再 403');
+  const summary = await worker.fetch(new Request('https://x/admin/summary', { headers: { cookie: 'sd_admin=' + token } }), env);
+  assert.equal(summary.status, 200, '后台所有 JSON 端点都要认会话 Cookie');
+
+  const bad = await worker.fetch(new Request('https://x/admin', { headers: { cookie: 'sd_admin=123.bad' } }), env);
+  assert.equal(bad.status, 403, '伪造会话必须拒绝');
+  const wrongExplicit = await worker.fetch(new Request('https://x/admin?adminSecret=wrong', {
+    headers: { cookie: 'sd_admin=' + token },
+  }), env);
+  assert.equal(wrongExplicit.status, 403, '显式给错密钥不得靠 Cookie 兜底绕过');
+
+  const out = await worker.fetch(new Request('https://x/admin/logout'), env);
+  assert.equal(out.status, 200);
+  assert.ok((out.headers.get('set-cookie') || '').includes('Max-Age=0'), '退出登录必须清 Cookie');
+});
+
+test('28) 后台常驻看板：手动刷新 + 15 秒自动刷新 + 全视图更新（r127）', async () => {
+  const db = makeRefundDB();
+  envForAdmin = envWith(db);
+  const html = await (await getAdmin('/admin')).text();
+  assert.ok(html.includes('id="btnRefresh"') && html.includes('立即刷新'));
+  assert.ok(html.includes('id="autoRefresh"') && html.includes('checked'), '默认开启自动刷新');
+  assert.ok(html.includes('setInterval(') && html.includes('refreshAll(true)'), '每 15 秒静默刷新所有视图');
+  assert.ok(html.includes('refreshSummary()') && html.includes('refreshRecent()'), '净额与最近交易必须一起刷新');
+  assert.ok(html.includes('id="btnLogout"') && html.includes('/admin/logout'));
   envForAdmin = null;
 });

@@ -1,6 +1,6 @@
 # Playwright 测试矩阵与执行手册
 
-> 最后更新：2026-12-13（§8.105 短套餐不得缩短长套餐有效期）  
+> 最后更新：2026-12-13（§8.106 后台净额、会话 Cookie 与常驻看板）  
 > 适用项目：单文件 Telegram 提词器（`index.html` + Cloudflare Workers/D1）；第 8 节为跨项目复用清单，供 Google Play 提词器项目直接沿用，**§8.95 是马上开工用的交接清单**。  
 > 目标：把「能交给真浏览器验证的行为」尽量交给 Playwright，并用矩阵明确哪些不能/不该交给 Playwright。
 
@@ -2848,3 +2848,20 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 **跨项目硬规则**：① 订阅/权益表只能被**延长**，不能被更短订单缩短；② 权益权威不只是到期时间，还包括来源订单 `charge_id` 与商品类型，必须**整组一起保留**，否则退款时会错撤；③ 并发下不能用「先读再写」实现 max，要用数据库原子 CASE / 表达式；④ 退款入口应指向**最近一笔可退订单**，不是当前权益订单，避免用户误退大额长订单；⑤ 回执必须按**真实撤权结果**措辞，不能预设「权益已关闭」（与 r119/r121 的「申请≠到账」同源）。
 
 **Playwright / iOS 复用点**：本轮纯后端改动，无前端文案/布局变化，iOS 守卫与 E2E 不新增断言。Node 单测 g1 覆盖「年付 → 月付到期与 charge 不变 + 退月付不撤 Pro」，g2 覆盖「已过期旧年付不挡新月付」，21b 覆盖「后台补偿延长后买月付不覆盖」。Play / iOS 线的订阅状态由 Billing / StoreKit 管理，不能照抄本地 `users_pro` 覆盖逻辑；但「退款目标 = 最近可退订单」「回执按真实撤权结果」两条通用。门禁：Node 203/203。
+
+
+### 8.106 第一百二十七轮：后台净额、F5 不 403 与常驻看板（r127，2026-12-13）
+
+**现象**：① 运营后台只显示「收到 Stars 总额 9」，看不到退款后实际留下多少；② 调整到期日 → 退订 → 再月付 → 点浏览器刷新，整页 `403 Forbidden`；③ 用户在手机端退订/订阅时，已打开的后台页面数据不更新。
+
+**根因**：① 汇总 SQL 只有 `SUM(stars)`，没有按 `status='refunded'` 拆分；② 后台页面为防密钥进历史，加载后立刻 `history.replaceState` 抹掉 `?adminSecret=`，但服务端 `handleAdminPage` 的 GET 门禁只认 URL 参数/请求头——F5 重发干净 URL 就没有凭据了；③ 页面是首屏服务端渲染，只有退款按钮等局部刷新，没有全局定时刷新。
+
+**修法**：
+- 净额与毛额、退款额由**同一条 SQL**产出：`SUM(stars)` / `SUM(CASE WHEN status='refunded' THEN stars ELSE 0 END)` / `SUM(CASE WHEN status='refunded' THEN 0 ELSE stars END)`；`/admin/summary` 与首屏 KPI 共用该常量，避免两个口径漂移。新增「已退款 Stars」「净 Stars（收入−退款）」两张卡，并给每张 KPI 固定 id（局部刷新不再靠 `.kpi b` 下标）。
+- 首次凭密钥进入时签发 `sd_admin` 会话 Cookie：`HMAC-SHA256(ADMIN_SECRET, exp)` + 到期时间，7 天、`HttpOnly; Secure; SameSite=Strict`。`requireAdmin` 顺序为「显式 header/query 优先 → 否则 Cookie」，**显式给错密钥不靠 Cookie 兜底**，伪造/过期会话一律 403。新增 `/admin/logout` 只清 Cookie、不动账本。
+- 页面保留清除 URL 的行为，但 F5 用 Cookie 鉴权，不再 403；新增「立即刷新」和默认开启的「每 15 秒自动刷新」，一次拉齐 KPI、Pro 用户、最近交易、退款记录、申请单、期限审计、反馈工单（隐藏标签页时跳过）。退款/调整成功后也走同一个 `refreshAll(true)`。
+- 电脑端常驻方案：`tools/open-admin.ps1` 用独立 Edge 配置目录打开干净 URL；只有首次或 Cookie 过期才加 `-Login` 从 `admin-secret.txt` 读密钥带一次参数，页面随即清 URL。
+
+**跨项目硬规则**：① 运营看板必须给**净额**，毛额单独标注，不能让用户自己减；② 只要页面自动清掉 URL 里的密钥，就必须提供另一种刷新凭据（短时 HttpOnly Cookie 或本地会话），否则 F5 必挂；③ Cookie 里放 HMAC 会话值而非密钥本体，并显式校验过期与签名；④ 显式错误凭据不得被隐式凭据兜底，避免「URL 写错却仍能进」的错觉；⑤ 运营看板要主动刷新（或明确手动刷新入口），不能指望用户自己 F5；⑥ 局部刷新要用稳定 id 定位，不能靠 DOM 顺序。
+
+**Playwright / iOS 复用点**：Node 单测 26 断言毛额 4400/退款 400/净额 4000 同源、首屏含新 KPI；27 断言首次响应带 HttpOnly/Secure/SameSite Cookie、F5 走 Cookie 200、伪造会话与「显式错密钥 + 有效 Cookie」均 403、logout 清 Cookie；28 断言刷新控件与自动刷新源码。本轮无前端业务代码改动，iOS 守卫/E2E 不新增断言。Play / iOS 线若做内部看板，结算权威是 Billing / StoreKit 交易流，净额要按平台退款事件对账，不能照抄 Telegram 的 `payments_stars.status`；但 Cookie 会话与主动刷新规则通用。门禁：Node 206/206。
