@@ -1748,6 +1748,26 @@ ev(`curLang='zh';`);
 check('r129 reconcileScripts 运行时：墓碑稿被删、纯本地稿保留',
   ev(`JSON.stringify(reconcileScripts([{id:'x',title:'墓碑稿',cloudId:77},{id:'y',title:'本地稿',cloudId:null}],[{id:77,title:'墓碑稿',updated_at:1}],['77']))`).indexOf('墓碑稿') === -1);
 
+// r130：网页端冷启动不拉取的可观测诊断 + initData 延迟注入兜底
+check('r130 独立诊断行存在且不占用 #scriptSyncStatus（不破坏 A102/A111 断言）',
+  /id="scriptSyncDiag"/.test(html) &&
+  /function renderSyncDiag\(\)/.test(html) &&
+  /getElementById\('scriptSyncDiag'\)/.test(html));
+check('r130 诊断行显示 uid / Pro / initData / host / 本地已上云篇数',
+  /uid=' \+ \(uid \|\| '未取到'\)/.test(html) &&
+  /' · Pro=' \+ \(proNow \? '是' : '否'\)/.test(html) &&
+  /' · initData=' \+ \(hasInit \? '有' : '无'\)/.test(html) &&
+  /initDataUnsafe\.user/.test(html));
+check('r130 syncScripts 跳过/成功/失败三态都写入 syncLastOutcome 供诊断',
+  /syncLastOutcome = '跳过:' \+ why/.test(html) &&
+  /syncLastOutcome = '成功\(' \+ cloud\.length \+ '篇云端\)'/.test(html) &&
+  /syncLastOutcome = '失败:'/.test(html));
+check('r130 冷启动兜底轮询：仅首刻无 initData 时等就绪补拉，超时只诊断不发请求',
+  /bootstrapPull/.test(html) &&
+  /const initAtBoot = !!\(window\.Telegram && Telegram\.WebApp && Telegram\.WebApp\.initData\)/.test(html) &&
+  /if \(initAtBoot \|\| !CONFIG\.API_BASE\)/.test(html) &&
+  /checkProStatus\(\)\.then\(function \(\) \{ renderSyncDiag\(\); \}\)/.test(html));
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);

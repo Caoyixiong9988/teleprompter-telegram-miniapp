@@ -2897,3 +2897,20 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
   - 安全边界：墓碑**只按 `cloudId` 精确匹配**，绝不删 `cloudId=null` 的纯本地稿——那些可能是本机新建尚未上传的内容。
 - **通用判据**：**「云同步」不是一个动作而是三个状态面——讲稿 CRUD、删除墓碑、用户统计；只同步第一个，另外两个必然漂移**。冷启动必须主动拉取，且触发点要挂在「权威权益确认后」而不是页面加载时，否则免费态零请求红线会被自己打破。跨设备删除必须服务端留墓碑，`localStorage` 本地墓碑只能防本机复活、救不了另一台设备。计数类字段跨设备必须取 `max` 并在服务端做，否则旧设备会把新设备的进度回退。
 - **Playwright / iOS 复用点**：A111 覆盖「服务端墓碑删本地副本 + 纯本地稿保留 + 三篇拉取 + reads 取 max」，A112 覆盖「Pro 权威确认后自动 GET /scripts / 免费态零请求」。注意 `checkProStatus` 内部同步是 fire-and-forget，E2E 必须轮询 `syncInFlight` 等它跑完再断言，否则假阴性。Play / iOS 线若接云同步，同样要有服务端墓碑与 max 统计，不能只搬讲稿 CRUD。iOS 守卫新增 6 条源码断言（冷启动节流、GET 解析墓碑、reconcile 消费墓碑、计次后防抖、reads max、运行时删墓碑稿）。
+
+### 8.110 云同步重测仍不拉取：先全链路排除服务端，再用诊断行让运行时自证（r130，2026-12-13）
+
+- **现象**：r129 部署后用户按「Telegram Web（`web.telegram.org/a`）点 Bot 的 Mini App 按钮」重测，网页端讲稿库仍只有本机旧稿、云端三篇不出现。UI 上无任何报错，用户只能反复猜。
+- **先按证据链逐层排除，不猜代码**（这轮最值钱的是「排除了什么」）：
+  1. D1 `users_pro`：截图里 15:40/16:51 的「Pro 关闭/退款」是**历史消息**；当前该用户 `pro_month` 是 16:51 重买，`expires_at=2027-01-12` 仍有效 —— 不是退款降级。
+  2. D1 `scripts`：按 `user_id` 汇总恰好 3 行（241/244/245）—— 云端数据没丢。
+  3. 生产 Pages 首页 curl 出 r129 三特征（`cloudPushStats` / `__tombstones` `/scripts/stats`）与本地逐字一致 —— 不是部署到了旧版。
+  4. 生产同源代理 `GET /api/scripts`、`/api/payments/pro-status` 均 `401 {"error":"empty"}`（无 initData 的正确拒绝），`/api/health` 200 —— 不是 Pages→Worker Service Binding 断链。
+  5. `getProStatus()` 返回字段 `expiresAt` 与前端 `j.expiresAt` 对齐；`checkProStatus` → `canCloudSync()` → `syncScripts()` 源码逻辑与 A112 mock 一致 —— 不是字段错名。
+  - **推论**：若真执行了 `syncScripts`，网页端那些 `cloudId=null` 的本机稿会被反向上传，D1 必然 >3 篇；D1 仍 3 篇 ⇒ `syncScripts` **根本没被调用** ⇒ 只剩运行时 `initData` / 登录 uid / Pro 缓存三种可能，本地静态分析到此为极限。
+- **修法（可观测 + 兜底，不硬猜根因）**：
+  - 独立诊断行 `#scriptSyncDiag`（**绝不复用 `#scriptSyncStatus`**，后者被 A102/A111 精确 `toBe` 断言）：实时显示 `uid`（取 `initDataUnsafe.user.id`）/ `Pro` 判定 / `initData` 有无 / `CONFIG.API_BASE` / `host` / 本地稿数（已上云数）/ 上次拉取 outcome。技术信息不进 i18n。
+  - `syncLastOutcome` 记录同步三态：`跳过:非Pro|无API|无initData`、`成功(N篇云端)`、`失败:<msg>`。下次用户截图即刻定位是哪一环。
+  - 冷启动兜底 `bootstrapPull()`：Telegram Web 版 `initData` 常延迟注入，`init()` 首刻 `checkProStatus()` 会因「无 initData」提前 return、之后再无可见性变化就永不补拉。加 500ms×24（12 秒）轮询，等 `initData && API_BASE` 就绪补一次权威确认（内含 30 秒节流，不重复拉），超时只刷新诊断不发请求 —— 继续守「免费态零请求」红线。
+- **通用判据**：**当服务端、数据、部署、代理、源码逻辑全部可证正确，而用户端仍失败时，不要再靠猜改业务代码——先给客户端加一个「自证式诊断行」，让运行时把 uid / 权益 / 凭据 / 结果直接吐出来**。诊断元素必须与被测/被断言元素物理隔离，否则污染测试契约。异步环境注入（`initData`、SDK 参数）晚于 `init()` 是常态，冷启动逻辑必须有「等就绪补一次」的兜底，不能指望单次首帧命中。
+- **Playwright / iOS 复用点**：A113 覆盖「诊断行显示真实 uid/Pro/initData + 非 Pro 跳过写明原因且零 `/scripts` 请求」；iOS 守卫 +4 条源码断言（诊断行隔离、字段、三态 outcome、兜底轮询）。Play / iOS 线接云同步时同样要留一个不影响产品文案与测试契约的诊断出口。

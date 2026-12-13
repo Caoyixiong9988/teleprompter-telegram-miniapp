@@ -5857,3 +5857,28 @@ test('A112 r129：checkProStatus 确认 Pro 后冷启动自动拉取，免费态
   expect(r.afterPro.scripts, '冷启动稿自动出现在列表').toContain('云端冷启动稿');
   expect(r.afterFree, '免费态权威确认后零 /scripts 请求').toBe(0);
 });
+
+test('A113 r130：诊断行显示 uid/Pro/initData；非 Pro 跳过同步写明原因且不发请求', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    CONFIG.API_BASE = 'https://fake.test/api';
+    window.Telegram = { WebApp: { initData: 'x', initDataUnsafe: { user: { id: 9283848039 } } } };
+    state.isPro = false; state.proExpiresAt = 0;
+    window.__lastProPullAt = 0;
+    let scriptsCalls = 0;
+    window.fetch = async function (u) {
+      if (String(u).indexOf('/scripts') >= 0) scriptsCalls++;
+      return { ok: true, json: async () => ({ pro: false }) };
+    };
+    await checkProStatus();
+    await syncScripts();
+    renderSyncDiag();
+    const diag = document.getElementById('scriptSyncDiag').textContent;
+    return { diag: diag, outcome: syncLastOutcome, scriptsCalls: scriptsCalls };
+  });
+  expect(r.diag, '诊断行显示真实 uid').toContain('9283848039');
+  expect(r.diag, '诊断行显示 initData 有').toContain('initData=有');
+  expect(r.diag, '诊断行显示非 Pro').toContain('Pro=否');
+  expect(r.outcome, '跳过原因写明非 Pro').toContain('跳过:非Pro');
+  expect(r.scriptsCalls, '非 Pro 零 /scripts 请求').toBe(0);
+});

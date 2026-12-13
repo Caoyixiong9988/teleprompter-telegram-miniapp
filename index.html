@@ -846,6 +846,7 @@
       <div class="field">
         <label data-i18n="cloudSyncTitle">云同步（Pro）</label>
         <div class="hint" id="scriptSyncStatus" style="white-space:pre-line;">本地模式：讲稿仅保存在本设备，不会上传服务器。</div>
+        <div class="hint" id="scriptSyncDiag" data-diag="cloud" style="white-space:pre-line;font-size:.82em;opacity:.75;"></div>
         <button class="btn" id="btnSyncNow" data-mode="locked">🔒 云同步 · Pro</button>
       </div>
 
@@ -10586,6 +10587,7 @@ async function retryCloudTombstones(){
 
 let syncPhase = '';      // '' 空闲 | 'pending' 同步中 | 'done' 已完成 | 'err' 失败
 let syncErrDetail = '';
+let syncLastOutcome = ''; // r130 诊断：最近一次拉取 outcome（成功条数 / 失败码），写入独立诊断行
 // P0 真机修复：syncScripts 并发锁。连续操作（新建→导入→再新建、点×、点已有稿）
 // 会在 800ms 防抖窗口外直接触发多次同步；旧实现无锁，A 次拿旧 cloud 快照、
 // B 次上传中途改写 cloudId，A 次完成时把「自己认为仅云端存在」的条目当新稿 push
@@ -10595,7 +10597,12 @@ let syncInFlight = false;
 let syncRerunQueued = false;
 function cloudOnlyKey(c){ return String(c.title || '') + '\u0000' + String(c.content || ''); }
 async function syncScripts(){
-  if (!canCloudSync()) { syncPhase = ''; renderSyncStatus(); return; }
+  if (!canCloudSync()) {
+    // r130：把「为什么不拉」写进诊断行，避免网页端静默失败无从排查。
+    const why = !isPro() ? '非Pro' : (!CONFIG.API_BASE ? '无API' : '无initData');
+    syncLastOutcome = '跳过:' + why;
+    syncPhase = ''; renderSyncStatus(); renderSyncDiag(); return;
+  }
   if (syncInFlight) { syncRerunQueued = true; return; } // 有在途同步：排队，不并发
   syncInFlight = true;
   renderSyncStatus('pending');
@@ -10652,8 +10659,12 @@ async function syncScripts(){
     } catch (e) { /* 统计上报失败不影响讲稿同步成功态，下次同步重试 */ }
     saveState(); renderScriptList(); loadActiveIntoEditor();
     if (syncError) throw syncError;
-    renderSyncStatus('done');
-  } catch(e){ renderSyncStatus('err', e && e.message ? e.message : ''); }
+    syncLastOutcome = '成功(' + cloud.length + '篇云端)';
+    renderSyncStatus('done'); renderSyncDiag();
+  } catch(e){
+    syncLastOutcome = '失败:' + (e && e.message ? e.message : 'unknown');
+    renderSyncStatus('err', e && e.message ? e.message : ''); renderSyncDiag();
+  }
   finally {
     syncInFlight = false;
     // 期间有新操作：串行重跑一次，拿最新 state + 最新 cloud，消除旧快照造成的副本。
@@ -10696,6 +10707,30 @@ function renderSyncStatus(stateOpt, detailOpt){
   if (syncPhase === 'done') { el.textContent = t('cloudSyncOn'); return; }
   if (syncPhase === 'err') { el.textContent = t('cloudSyncErr') + (syncErrDetail ? ' · ' + syncErrDetail : ''); return; }
   el.textContent = t('cloudSyncOn');
+}
+
+/* r130 真机诊断行：网页端「云端稿没出现」时，一眼判定是账号 / initData / Pro / 同步链路哪一环断了。
+ * 只读本地状态，不发请求；技术信息不进 i18n（面向排障，不属于产品文案）。 */
+function renderSyncDiag(){
+  const d = document.getElementById('scriptSyncDiag');
+  if (!d) return;
+  let uid = '';
+  try {
+    const u = window.Telegram && Telegram.WebApp && Telegram.WebApp.initDataUnsafe && Telegram.WebApp.initDataUnsafe.user;
+    if (u && u.id) uid = String(u.id);
+  } catch (e) {}
+  const hasInit = !!(window.Telegram && Telegram.WebApp && Telegram.WebApp.initData);
+  const proNow = isPro();
+  const host = (typeof location !== 'undefined' && location.hostname) ? location.hostname : '';
+  const localN = (state.scripts || []).length;
+  const withCloud = (state.scripts || []).filter(function (s) { return s.cloudId != null; }).length;
+  const lines = [
+    '诊断 · uid=' + (uid || '未取到') + ' · Pro=' + (proNow ? '是' : '否') +
+      ' · initData=' + (hasInit ? '有' : '无') + ' · API=' + (CONFIG.API_BASE || '本地'),
+    'host=' + host + ' · 本地稿=' + localN + '（已上云 ' + withCloud + '）' +
+      (syncLastOutcome ? ' · 上次拉取=' + syncLastOutcome : '')
+  ];
+  d.textContent = lines.join('\n');
 }
 
 let syncTimer = null;
@@ -12379,6 +12414,29 @@ function init(){
   verifyInitData();
   checkProStatus();
   renderProState();
+  renderSyncDiag(); // r130：首帧就画出诊断行，账号/initData/Pro 一眼可见
+  /* r130 冷启动兜底：Telegram Web 版 initData 常常延迟注入——init() 首刻 checkProStatus
+     可能因「无 initData」提前 return，之后若没有可见性变化就再也不拉，网页端于是只见
+     本地稿、不见云端三篇。这里等 initData 就绪后补一次权威确认（内含 30s 节流冷拉取），
+     最多等 12 秒、只成功补一次；免费态/无 initData 一律不发请求，守住零请求红线。 */
+  (function bootstrapPull(){
+    // 只在「首刻无 initData、后来补注入」这一真实缺口上兜底：首刻就有 initData 时
+    // 交给既有 checkProStatus + 60s 可见性刷新，不重复发权威请求（也避免覆盖刚设置的状态）。
+    const initAtBoot = !!(window.Telegram && Telegram.WebApp && Telegram.WebApp.initData);
+    if (initAtBoot || !CONFIG.API_BASE) { if (!initAtBoot) renderSyncDiag(); return; }
+    let tries = 0;
+    const t = setInterval(function () {
+      tries++;
+      const hasInit = !!(window.Telegram && Telegram.WebApp && Telegram.WebApp.initData);
+      if (hasInit) {
+        clearInterval(t);
+        checkProStatus().then(function () { renderSyncDiag(); });
+      } else if (tries >= 24) {
+        clearInterval(t);
+        renderSyncDiag(); // 超时也刷新诊断，让用户看到「initData=无」
+      }
+    }, 500);
+  })();
   /* 一百一十一轮：已打开页面在退款/后台撤销后必须重新拉取权威状态。
      挂页面可见性与 Telegram 的 visibilityChanged 事件，而不是只挂初始化。 */
   const refreshProOnShow = function () {
