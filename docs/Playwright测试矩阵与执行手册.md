@@ -1,6 +1,6 @@
 # Playwright 测试矩阵与执行手册
 
-> 最后更新：2026-12-12（§8.102 删除墓碑 / 目标时长语义 / 自动退款四道护栏）  
+> 最后更新：2026-12-13（§8.103 整篇计时模式的播放起点契约）  
 > 适用项目：单文件 Telegram 提词器（`index.html` + Cloudflare Workers/D1）；第 8 节为跨项目复用清单，供 Google Play 提词器项目直接沿用，**§8.95 是马上开工用的交接清单**。  
 > 目标：把「能交给真浏览器验证的行为」尽量交给 Playwright，并用矩阵明确哪些不能/不该交给 Playwright。
 
@@ -2797,3 +2797,18 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 **问题 3：退款从「人工审核」改为「自动审核即时退款」。** 用户明确要求「有申请就批准、立刻退 Stars、立刻关 Pro、面板显示未解锁并删除有效期」。**自动化不等于去掉护栏**：保留 ① 归属校验（深链短 token 按 user_id 反查 charge_id，跨账号订单拒绝）；② 14 天窗口 + 未退款；③ D1 原子占位 `claimRefund`（`UPDATE payments_stars SET status='refunding' WHERE ... AND status='completed'`，changes>0 才抢到），杜绝 webhook 重投/连点重复退款；④ 只有 `refundStarPayment` 返回 ok:true 才 `recordRefundTxn` 撤 Pro 写审计。Bot API 失败/拒绝一律 `releaseRefundClaim()` 归还占位、保留 Pro、明确告知未退款；成功后 `pro-status` 立即返回 false，前端 `applyProDowngrade()` 清 `proExpiresAt`，`renderProState()` 隐藏有效期并显示七语「未解锁 Pro 会员」。申请单仍落库（source=bot_auto）并由退款事务结案，保留审计链。**跨项目规则：资金自动化必须有原子占位 + 平台回执才撤权双重护栏；「自动审核」只是省掉人工点击，不是省掉校验。**
 
 **Playwright / 源码守卫复用点**：A106 用 mock fetch 模拟「免费态 DELETE 403 → 重购 Pro 后云端仍返回旧稿」，断言墓碑持久化、补删、不过滤回活；A107 断言未设定目标恒 0、显式设定后改正文目标不变、估算仍在独立区。iOS 守卫新增三处目标槽位同源断言 + 七语「自动审核/立即退款」+ 七语「未解锁 Pro 会员」。单测 c2/c3 改为「无订单不退款 / 有订单即时退款并撤 Pro」，mock D1 支持 refunding 占位与归还。
+
+
+### 8.103 第一百二十四轮：整篇计时模式的播放起点契约（r124，2026-12-13）
+
+**用户反馈**：在提词区打开文件、做了简单编辑，然后设定目标时间，点播放时光标仍停在最后编辑的位置；用户认为设定目标时间后应从第一个字开始播。
+
+**判断：是 bug，不是口味问题。** 目标时长模块的产品语义是「整篇 N 分钟读完」，实现上速度 = `readEndContentY() / (分钟×60)`（阅读头走完整篇的行程 ÷ 目标秒数），完成判据是 `readHeadContentY >= readEndContentY()`。若沿用编辑残留的光标起点，剩余行程短于速度计算的分母基准，会出现「秒表还没走到目标就弹读完」——目标时间被悄悄破坏。
+
+**根因**：`caretSeekOffset` 是全局「下次 ▶ 从这里开始」意图。编辑手势（`pointerdown`/`keyup` + `selectionchange`）写入后一直有效；`applyTimedPace()` 只改 `state.timedPace`、重算速度并重置秒表，**没有清理这个意图**；`startPlayingFromIntent()` 中 `hadCaret` 分支优先级高于「从头播」分支，于是从最后编辑点起播。另有一个显示层问题：即使阅读头被重置，DOM 文本选区仍停在编辑处，用户看到的「光标」依旧没回去。
+
+**修法（一次性起点意图）**：新增 `timedStartAtBeginning`。`applyTimedPace()` 清 `caretSeekOffset`/`caretIntentArmed` 并武装该标志；`startPlayingFromIntent()` 把它作为**最高优先级分支**消费：`offset=0`、`anchorReadHeadToToken(0)`、`placeCaretAtStartDOM()`、`timedWatchReset()`，随后标志与 caret 意图一起清空。关闭目标时长（`disableTimedPace`）与刷新归零（`resetReadPosition`）都显式清标志，防止一次性意图泄漏到普通播放。普通播放「以当前光标位置为准」的旧语义完全不变。
+
+**跨项目硬规则**：① 任何带「整篇 / 全程」语义的模式（定时读完、整段录制、全文朗读），**起点是模式契约的一部分**，进入模式必须重置到开头，不能沿用上一次的自由定位；② 一次性意图必须「消费即清」且在模式关闭路径也清理，否则下一次普通操作会被上一次的模式污染；③ **阅读头（高亮）与 DOM 文本光标是两个独立状态**，用户说的「光标」两者都可能指，重置时两个都要归零，只改一个他会继续报 bug；④ 不能只改速度不改起点——速度与行程必须同源，否则目标时长/录制时长这类承诺必然失真；⑤ 源码守卫不要写死过窄的 `[\s\S]{0,N}` 窗口：本轮新增两行清理代码就让 2 条旧守卫误报，应改按分支边界截取或放宽窗口。
+
+**Playwright / iOS 复用点**：E2E A108 一个用例覆盖三段：普通播放仍从 caret 起播（防误伤）、设定目标后清 caret + 武装 + 下次 ▶ `headTokenIndex()===0 && offset===0 && caretCharOffset()===0`、关闭目标后标志清空且普通播放恢复从 caret。iOS 守卫新增源码断言（标志声明 / 设定时武装 / 起点分支优先 / `hadCaret` 带 `!startAtBeginning` / 关闭时清标志），并同步放宽两条受新增行影响的旧窗口。门禁：iOS 437/437、A108 定向 1/1。

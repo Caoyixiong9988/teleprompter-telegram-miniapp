@@ -6127,6 +6127,12 @@ function timedWatchReset(){ timedWatchMs = 0; timedWatchSince = 0; renderTimedWa
    ▶ 开始时若该值有效，播放起点以它为准（"以当前光标位置为准"），消费后清空。
    每次进入暂停态都会清空，避免把暂停瞬间残留的旧 caret 误当成用户新意图。 */
 let caretSeekOffset = null;
+/* ★ 一百二十四轮：目标时长是「整篇 N 分钟读完」，速度按【整篇阅读头行程 ÷ 目标秒数】
+   计算，完成判据也是阅读头走到最后一行。若沿用编辑后残留的 caret 作为起点，
+   剩余行程短于计算基准 → 秒表没走到目标就弹"读完"，整篇承诺失真。
+   因此「设定目标时长」武装一次性起点意图：下一次 ▶ 强制从第一个字开始，
+   消费即清；普通播放仍保留「以当前光标位置为准」的既有语义。 */
+let timedStartAtBeginning = false;
 /* ★ 一百轮（真机问题5）：selectionchange 不能无条件记录"下次从这里播放"。
    暂停态里 DOM 重画（暂停黄块重画、遥控指令、失焦再聚焦）都会让浏览器重新发
    selectionchange，而旧选区还停在很久以前点过的位置 —— 于是第二次 pause→play
@@ -7326,6 +7332,7 @@ function resetReadPosition(){
   offset = 0; readCounted = false; reachedEnd = false;
   timedWatchReset(); // 一百零六轮：刷新=新一轮，秒表清零
   caretSeekOffset = 0; // 刷新按钮：明确从开头（caret 归零处）开始播放
+  timedStartAtBeginning = false; // r124：刷新已归零，不留重复的一次性意图
   if (viewport) viewport.scrollTop = 0;
   setPlaying(false);
   placeCaretAtStartDOM();
@@ -7799,7 +7806,22 @@ function startPlayingFromIntent(){
        为什么必须显式锚定：导入/清空后 readHeadContentY 归 0，而首行文字在
        padding-top（约 2.2em）之后、top≈100px —— 阅读点从 0 起步会先在内边距里
        空跑 1 秒多，文字已经滚走、高亮却钉在第一个词上（"第一个字停留过久"）。 */
-    const hadCaret = (caretSeekOffset != null && caretSeekOffset >= 0);
+    /* ★ 一百二十四轮：刚设定目标时长 = 开启一轮「整篇 N 分钟读完」。
+       速度按整篇行程算，起点必须回到第一个字；优先级高于编辑残留的 caret。
+       这是一次性意图，消费即清——之后再暂停/续播仍按原来的位置语义。 */
+    const startAtBeginning = timedStartAtBeginning;
+    if (startAtBeginning){
+      timedStartAtBeginning = false;
+      caretSeekOffset = null;
+      caretIntentArmed = false;
+      offset = 0;
+      reachedEnd = false; readCounted = false;
+      timedWatchReset(); // 从按下 ▶ 这一刻重新计时，不把设定面板停留时间算进去
+      ensureReadTokens();
+      anchorReadHeadToToken(0);
+      placeCaretAtStartDOM(); // 文本光标也回第一个字，不再停在最后编辑处
+    }
+    const hadCaret = !startAtBeginning && (caretSeekOffset != null && caretSeekOffset >= 0);
     if (hadCaret){
       // caret 字符偏移先把 readTokens 建好，再借 caretOffsetToWord 命中，
       // 但这里用保存的偏移而非实时 selection（▶ 按钮点击已让 contenteditable 失焦）
@@ -7832,7 +7854,7 @@ function startPlayingFromIntent(){
       ensureReadTokens();
       anchorReadHeadToToken(0);
       readCounted = false; reachedEnd = false;
-    } else if (!hadCaret){
+    } else if (!hadCaret && !startAtBeginning){
       if (offset <= 0.5){
         // 从头播：阅读点落在第一个词上（而不是 top=0 的内边距里）
         offset = 0;
@@ -10670,12 +10692,17 @@ function applyTimedPace(){
   }
   const minutes = total / 60;
   state.timedPace = { enabled: true, minutes: minutes, multiplier: timedPaceMultiplier() };
+  /* r124：清掉编辑留下的光标起点，下一次 ▶ 从第一个字开始（整篇口径）。 */
+  timedStartAtBeginning = true;
+  caretSeekOffset = null;
+  caretIntentArmed = false;
   timedWatchReset(); // 一百零六轮：每次重新设定目标时长即开启新一轮计时
   saveState(); renderTimedUI(); renderSpeedUI();
   if (typeof toast === 'function') toast(fmt(t('timedActive'), { n: fmtMinSec(minutes), x: Math.round(timedPaceMultiplier() * 100) / 100 }));
 }
 function disableTimedPace(){
   state.timedPace = { enabled: false, minutes: 0, multiplier: 1 };
+  timedStartAtBeginning = false; // r124：目标关掉后不留「从头播」的一次性意图
   /* 一百一十五轮：秒表已通用化，关掉目标时长不再重置正在走的计时；
      只有换稿/刷新/重播才归零（与 manual 播放口径一致）。 */
   saveState(); renderTimedUI(); renderSpeedUI();

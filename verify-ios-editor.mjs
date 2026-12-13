@@ -47,6 +47,7 @@ check('一百一十五轮主界面讲稿库同样渲染删除按钮', /function 
 check('一百零七轮目标时长分秒双输入 + 空值归零解析', /id="timedMinutes"[^>]*placeholder="0"/.test(html) && /id="timedSeconds"[^>]*placeholder="0"/.test(html) && /function timedInputsSeconds/.test(html) && /rawM === '' \? 0 : Number\(rawM\)/.test(html));
 check('一百一十六轮免费态目标时长恒 0：冷启动清值、降级清值、UI 不显示稿件估算值', /if \(!isPro\(\)\) state\.timedPace = \{ enabled: false, minutes: 0, multiplier: 1 \}/.test(html) && /if \(typeof disableTimedPace === 'function'\) disableTimedPace\(\);/.test(html) && /if \(homeDur\) homeDur\.textContent = targetOn \? targetSecs : zero/.test(html));
 check('一百二十三轮目标时长槽位只显示显式设定：未设定恒 0，正文变化不改目标', /if \(summary\) summary\.textContent = targetOn \? targetText : zero/.test(html) && /mainBtn\.title = t\('timedReadTitle'\) \+ ' · ' \+ \(targetOn \? targetSecs : zero\)/.test(html) && /if \(homeDur\) homeDur\.textContent = targetOn \? targetSecs : zero/.test(html));
+check('一百二十四轮目标时长按整篇口径播放：设定后从第一个字开始，普通播放仍认 caret', /let timedStartAtBeginning = false/.test(html) && /timedStartAtBeginning = true;\s*\n\s*caretSeekOffset = null;/.test(html) && /const startAtBeginning = timedStartAtBeginning;/.test(html) && /if \(startAtBeginning\)\{[\s\S]{0,420}anchorReadHeadToToken\(0\);[\s\S]{0,120}placeCaretAtStartDOM\(\);/.test(html) && /const hadCaret = !startAtBeginning &&/.test(html) && /function disableTimedPace\(\)\{[\s\S]{0,160}timedStartAtBeginning = false;/.test(html));
 check('一百零七轮最后打开稿持久化，冷启动不强制回默认稿', /lastOpenedScriptId/.test(html) && /x\.id === state\.lastOpenedScriptId/.test(html));
 check('一百一十轮到期日期与退款入口键七语齐全', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>['proExpiry','proRefundCta','proRefundGuide','proRefundNone'].every(k=>!!I18N[l][k] && I18N[l][k].length>0))`));
 check('一百二十三轮退款引导七语显式声明「自动审核、立即退款、立即关 Pro」', ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>/自动审核|自动批准|approved automatically|automatisch genehmigt|approbation automatique|自動承認|자동 승인|одобряется автоматически/.test(I18N[l].proRefundGuide) && /立即|immediately|sofort|immédiatement|即時|즉시|сразу/.test(I18N[l].proRefundGuide))`));
@@ -867,7 +868,7 @@ const remotePauseBranch = (html.match(/else if \(cmdObj\.cmd === 'pause'\)\{[\s\
 check('远程暂停也保留高亮', /setPlaying\(false,\s*true\)/.test(remotePauseBranch));
 check('远程暂停先清掉旧 caret 起点意图', /caretSeekOffset\s*=\s*null/.test(remotePauseBranch));
 // 归零/改稿仍隐藏（不误用 keepMark）
-check('刷新归零隐藏高亮（默认无 keepMark）', /caretSeekOffset = 0;[\s\S]{0,120}setPlaying\(false\);/.test(html));
+check('刷新归零隐藏高亮（默认无 keepMark）', /caretSeekOffset = 0;[\s\S]{0,260}setPlaying\(false\);/.test(html));
 
 // DOM 行为验证：播放→暂停后 readMark 保持 display:block 且坐标不变
 ev("playing=false; offset=0; reachedEnd=false; caretSeekOffset=null;");
@@ -1304,7 +1305,7 @@ ev('setPlaying(false);');
   check('loop 中 offset 由阅读点反推（不再与阅读点各自加 step 而恒等）',
     /readHeadContentY \+= step;[\s\S]{0,600}offset = offsetForHead\(readHeadContentY\)/.test(html));
   check('无 caret 且从头播时把阅读点锚到第一个词（不再停在 padding 里）',
-    /else if \(!hadCaret\)[\s\S]{0,600}anchorReadHeadToToken\(0\)/.test(html));
+    /else if \(!hadCaret && !startAtBeginning\)[\s\S]{0,600}anchorReadHeadToToken\(0\)/.test(html));
   check('手动滚动同步阅读点（续播不闪回旧坐标）',
     /addEventListener\('scroll'[\s\S]{0,300}readHeadContentY = offset \+ readHeadScreenY\(\)/.test(html));
   check('播放进度条 DOM + 样式 + 每帧更新（替代被关闭的原生滚动条）',

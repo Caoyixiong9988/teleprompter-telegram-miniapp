@@ -5650,3 +5650,57 @@ test('A107 r123：目标时长只认显式设定，改正文/保存为新稿不�
   expect(r.afterSecondEdit, '显式设定后改正文不得改目标').toBe(r.setTarget);
   expect(r.stats, '字数估算仍在独立区域展示').toMatch(/\d/);
 });
+
+test('A108 r124：设定目标时长后播放从第一个字开始，不沿用编辑残留光标', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000;
+    state.timedPace = { enabled: false, minutes: 0, multiplier: 1 };
+    state.scripts = [{ id: 'long', title: '长稿', titleKind: 'custom',
+      content: Array.from({ length: 40 }, function (_, i) { return '第' + (i + 1) + '行台词内容用来测试起点是否正确。'; }).join('\n'),
+      updatedAt: 0, cloudId: null }];
+    state.activeScriptId = 'long'; state.openTabs = ['long'];
+    saveState(); loadActiveIntoEditor(); setPlaying(false);
+    caretSeekIgnoreUntil = 0; readTokensDirty = true; ensureReadTokens();
+    const total = readTokens.length;
+
+    // 1) 普通播放：编辑留下的 caret 仍按旧语义生效，不能被本次修复误伤
+    caretSeekOffset = Math.floor(total * 0.6);
+    startPlayingFromIntent();
+    const plain = { head: headTokenIndex(), caret: caretSeekOffset };
+    setPlaying(false);
+
+    // 2) 设定目标时长：清掉旧 caret，下一次 ▶ 强制从第一个字开始
+    caretSeekOffset = Math.floor(total * 0.7);
+    const mi = document.getElementById('timedMinutes');
+    const se = document.getElementById('timedSeconds');
+    mi.value = '2'; se.value = '30';
+    applyTimedPace();
+    const armed = { caret: caretSeekOffset, flag: timedStartAtBeginning, target: state.timedPace.minutes };
+    startPlayingFromIntent();
+    const timed = { head: headTokenIndex(), offset: Math.round(offset), caret: caretSeekOffset,
+      flag: timedStartAtBeginning, domCaret: caretCharOffset() };
+    setPlaying(false);
+
+    // 3) 关掉目标时长：一次性意图必须清掉，普通播放语义恢复
+    caretSeekOffset = Math.floor(total * 0.4);
+    disableTimedPace();
+    const flagOff = timedStartAtBeginning;
+    startPlayingFromIntent();
+    const afterOff = headTokenIndex();
+    setPlaying(false);
+    return { total, plain, armed, timed, flagOff, afterOff };
+  });
+  expect(r.total, '长稿必须建立多个词元').toBeGreaterThan(20);
+  expect(r.plain.head, '普通播放仍从 caret 所在词开始').toBeGreaterThan(0);
+  expect(r.armed.caret, '设定目标时长即清掉编辑残留 caret').toBe(null);
+  expect(r.armed.flag, '设定目标时长武装一次性从头意图').toBe(true);
+  expect(r.armed.target, '分秒输入正确折算为分钟').toBeCloseTo(2.5, 5);
+  expect(r.timed.head, '目标时长播放必须锚到第一个词').toBe(0);
+  expect(r.timed.offset, '目标时长播放 offset 归零').toBe(0);
+  expect(r.timed.caret, '一次性 caret 意图消费后清空').toBe(null);
+  expect(r.timed.flag, '一次性标志消费后清空').toBe(false);
+  expect(r.timed.domCaret, '文本光标也回到第一个字').toBe(0);
+  expect(r.flagOff, '关闭目标时长清掉一次性标志').toBe(false);
+  expect(r.afterOff, '关闭目标后播放不强制从头').toBeGreaterThan(0);
+});
