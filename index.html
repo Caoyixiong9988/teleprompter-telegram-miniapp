@@ -9572,6 +9572,9 @@ function onReadComplete(){
   const before = rankIndexOf(state.reads || 0);
   state.reads = (state.reads || 0) + 1;
   saveState();
+  // r129：读完计次后同步到云端，让另一台设备也能看到最新阅读登记。
+  // 复用 800ms 防抖，不额外发请求；免费态 maybeSyncDebounced 内部自会 no-op。
+  if (typeof maybeSyncDebounced === 'function') maybeSyncDebounced();
   const after = rankIndexOf(state.reads);
   renderRank();
   if (after > before) toast(fmt(t('rankUp'), { name: rankNameOf(RANKS[after]) }));
@@ -10315,6 +10318,17 @@ async function checkProStatus(){
       if (pro) maybeNotifyProActivated();
     }
     if (typeof renderSyncStatus === 'function') renderSyncStatus(); // 付费态变化后刷新云同步按钮三态
+    // r129 冷启动拉取：电脑端/新设备打开后即使不操作，也必须把云端讲稿、墓碑、阅读次数同步下来。
+    // 必须挂在「服务端权威 Pro 已确认」之后——否则免费态会发 /scripts 请求，违反零请求红线。
+    // 60 秒定时器 + visibilitychange 都会走到这里，用 30 秒节流避免无谓全量同步；
+    // 用户手动点「立即同步」不受节流限制（走独立事件）。syncScripts 自带并发锁，不会叠加副本。
+    if (pro && canCloudSync() && typeof syncScripts === 'function'){
+      const now = Date.now();
+      if (now - (window.__lastProPullAt || 0) > 30000){
+        window.__lastProPullAt = now;
+        syncScripts();
+      }
+    }
     return { ok: true, pro, chargeId, refundToken, canRefund };
   } catch(e){ renderProState(); return { ok: false, pro: null }; }
 }
@@ -10460,15 +10474,24 @@ function enc(s){ return encodeURIComponent(s); }
 // 纯函数：把本地讲稿与云端讲稿合并（双向，本地优先解决冲突）。便于单测，不依赖网络。
 // local: [{id,title,content,updatedAt,cloudId}]  cloud: [{id,title,content,updated_at}]
 // 返回 { merged, cloudOnly } —— merged 为合并后本地数组；cloudOnly 为仅云端存在、需回写本地的条目
-function reconcileScripts(local, cloud){
+function reconcileScripts(local, cloud, serverTombstones){
   const map = {};
   (local || []).forEach(function (s) { map[s.id] = Object.assign({}, s); });
   const cloudOnly = [];
+  // r129：服务端墓碑（其他设备已删且云端 DELETE 成功）→ 本地对应副本必须一并删除，
+  // 否则 iPhone 清空讲稿库后，网页端仍显示旧稿。只删 cloudId 精确匹配的行，
+  // 不动 cloudId=null 的纯本地稿（它们也许是本机新建、尚未上传的内容）。
+  const serverGone = new Set((serverTombstones || []).map(function (x) { return String(x); }));
+  (local || []).forEach(function (s) {
+    if (s.cloudId != null && serverGone.has(String(s.cloudId))) delete map[s.id];
+  });
   (cloud || []).forEach(function (c) {
+    if (serverGone.has(String(c.id))) return; // 墓碑稿即使还在云端列表（最终一致窗口）也不回拉
     const localMatch = (local || []).find(function (s) { return s.cloudId === c.id; });
     if (localMatch) {
       // 冲突：本地 newer 保持；云端 newer 覆盖（极少，因我们编辑即上传）
       if ((localMatch.updatedAt || 0) >= (c.updated_at || 0)) return;
+      if (!map[localMatch.id]) return; // 已被墓碑删除，不得回写复活
       map[localMatch.id].title = c.title; map[localMatch.id].content = c.content; map[localMatch.id].updatedAt = c.updated_at;
     } else {
       cloudOnly.push(c); // 仅云端：稍后作为新本地条目加入
@@ -10481,7 +10504,23 @@ async function cloudList(){
   const r = await fetch(apiUrl('/scripts') + '?initData=' + enc(initDataStr()));
   if (!r.ok) throw new Error((await r.json().catch(function(){return{};})).error || ('http_' + r.status));
   const j = await r.json();
-  return j.scripts || [];
+  // r129：同源返回墓碑与跨设备统计。挂在数组对象上，保持旧调用点 `cloudList()` 仍返回数组。
+  const list = j.scripts || [];
+  list.__tombstones = Array.isArray(j.tombstones) ? j.tombstones.map(String) : [];
+  list.__stats = j.stats && Number.isFinite(Number(j.stats.reads)) ? Number(j.stats.reads) : null;
+  return list;
+}
+// r129：把本地阅读次数上报服务端；服务端取 max，旧设备不会回退新设备的计数。
+async function cloudPushStats(reads){
+  const n = Math.max(0, Math.floor(Number(reads) || 0));
+  const r = await fetch(apiUrl('/scripts/stats'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ initData: initDataStr(), reads: n })
+  });
+  if (!r.ok) throw new Error((await r.json().catch(function(){return{};})).error || ('http_' + r.status));
+  const j = await r.json();
+  return j.stats && Number.isFinite(Number(j.stats.reads)) ? Number(j.stats.reads) : n;
 }
 async function cloudSave(script){
   const r = await fetch(apiUrl('/scripts'), {
@@ -10568,8 +10607,11 @@ async function syncScripts(){
     const tombstones = new Set(cloudTombstones().concat(Array.from(pendingCloudDeletes)).map(function (x) { return String(x); }));
     await retryCloudTombstones();
     const cloudRaw = await cloudList();
+    // r129：本地墓碑 + 服务端墓碑合并。本地墓碑=本机已删但在途；服务端墓碑=别的设备已删。
+    const serverTombstones = cloudRaw.__tombstones || [];
+    serverTombstones.forEach(function (id) { tombstones.add(String(id)); });
     const cloud = cloudRaw.filter(function (c) { return !tombstones.has(String(c.id)); });
-    const { merged, cloudOnly } = reconcileScripts(state.scripts, cloud);
+    const { merged, cloudOnly } = reconcileScripts(state.scripts, cloud, serverTombstones);
     // 仅云端条目 → 作为本地新讲稿加入（带 cloudId）
     // P0 幂等：若本地已存在同标题+同正文的稿（可能正是不久前上传、云端列表尚未刷新），
     // 不再 push 副本，而是把 cloudId 回填给已有稿，避免「点×/切稿后自动复制」。
@@ -10596,6 +10638,18 @@ async function syncScripts(){
         } catch (e) { syncError = e; break; }
       }
     }
+    // r129：阅读次数跨设备同步。先取云端值（可能别的设备读过更多），本地取 max 后上报；
+    // 上报失败不阻断讲稿同步（统计是附属数据），但保留 err 便于下次重试。
+    if (cloudRaw.__stats != null){
+      const remoteReads = Math.max(0, Math.floor(cloudRaw.__stats));
+      if (remoteReads > (state.reads || 0)) { state.reads = remoteReads; renderRank(); }
+    }
+    try {
+      const confirmed = await cloudPushStats(state.reads || 0);
+      if (Number.isFinite(confirmed) && confirmed > (state.reads || 0)) {
+        state.reads = confirmed; renderRank();
+      }
+    } catch (e) { /* 统计上报失败不影响讲稿同步成功态，下次同步重试 */ }
     saveState(); renderScriptList(); loadActiveIntoEditor();
     if (syncError) throw syncError;
     renderSyncStatus('done');

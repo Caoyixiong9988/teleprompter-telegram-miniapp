@@ -1723,6 +1723,31 @@ check('一百一十七轮普通文稿不再隐式留原稿快照', !/if \(typeof
 check('一百一十七轮生产态免费用户遥控入口走 Pro 门禁', /if \(!isPro\(\) && CONFIG\.API_BASE && !document\.body\.classList\.contains\('remote-controller'\)\)/.test(html) && /openProSheetSafe\(\);/.test(html));
 check('一百一十七轮长语种秒表读数固定保留且验签不挤占顶栏', /\.timed-watch-value\{flex:0 0 auto/.test(html) && /#app header #verifyStatus\{display:none;/.test(html) && /verifyOk:"Telegram 登录已验证 ✓"/.test(html));
 
+// r129：跨设备同步（冷启动拉取 / 服务端墓碑 / reads 取 max）
+check('r129 冷启动拉取挂在权威 Pro 确认后且有 30 秒节流',
+  /if \(pro && canCloudSync\(\) && typeof syncScripts === 'function'\)/.test(html) &&
+  /window\.__lastProPullAt \|\| 0\) > 30000/.test(html) &&
+  /window\.__lastProPullAt = now;[\s\S]{0,80}syncScripts\(\);/.test(html));
+check('r129 GET /scripts 解析墓碑与统计 + POST stats 取 max',
+  /list\.__tombstones = Array\.isArray\(j\.tombstones\)/.test(html) &&
+  /list\.__stats = j\.stats/.test(html) &&
+  /apiUrl\('\/scripts\/stats'\)/.test(html) &&
+  /body: JSON\.stringify\(\{ initData: initDataStr\(\), reads: n \}\)/.test(html));
+check('r129 reconcileScripts 消费服务端墓碑：删本地副本且不回拉',
+  /function reconcileScripts\(local, cloud, serverTombstones\)/.test(html) &&
+  /const serverGone = new Set\(\(serverTombstones \|\| \[\]\)\.map/.test(html) &&
+  /if \(s\.cloudId != null && serverGone\.has\(String\(s\.cloudId\)\)\) delete map\[s\.id\]/.test(html) &&
+  /if \(serverGone\.has\(String\(c\.id\)\)\) return/.test(html));
+check('r129 读完计次后防抖同步到云端',
+  /state\.reads = \(state\.reads \|\| 0\) \+ 1;[\s\S]{0,260}maybeSyncDebounced\(\)/.test(html));
+check('r129 同步时远端 reads 取 max 上报（不回退）',
+  /if \(cloudRaw\.__stats != null\)/.test(html) &&
+  /remoteReads > \(state\.reads \|\| 0\)/.test(html) &&
+  /confirmed > \(state\.reads \|\| 0\)/.test(html));
+ev(`curLang='zh';`);
+check('r129 reconcileScripts 运行时：墓碑稿被删、纯本地稿保留',
+  ev(`JSON.stringify(reconcileScripts([{id:'x',title:'墓碑稿',cloudId:77},{id:'y',title:'本地稿',cloudId:null}],[{id:77,title:'墓碑稿',updated_at:1}],['77']))`).indexOf('墓碑稿') === -1);
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);

@@ -125,6 +125,36 @@ class D1EnhanceStore {
     return (info.meta?.changes ?? 0) > 0;
   }
 
+  // ── r129 跨设备墓碑：删除成功后写一行，供其他设备同步时删除本地对应稿 ──
+  async addTombstone({ userId, cloudId, deletedAt }) {
+    await this.db
+      .prepare('INSERT OR REPLACE INTO script_tombstones (user_id, cloud_id, deleted_at) VALUES (?,?,?)')
+      .bind(userId, String(cloudId), deletedAt)
+      .run();
+  }
+  async listTombstones(userId) {
+    const rows = await this.db
+      .prepare('SELECT cloud_id, deleted_at FROM script_tombstones WHERE user_id = ?')
+      .bind(userId)
+      .all();
+    return (rows.results ?? []).map((r) => String(r.cloud_id));
+  }
+
+  // ── r129 跨设备用户统计：reads 取 max 合并，避免旧设备回退 ──
+  async getStats(userId) {
+    const row = await this.db
+      .prepare('SELECT reads FROM user_stats WHERE user_id = ?')
+      .bind(userId)
+      .first();
+    return { reads: Number(row?.reads ?? 0) };
+  }
+  async setStats({ userId, reads, updatedAt }) {
+    await this.db
+      .prepare('INSERT INTO user_stats (user_id, reads, updated_at) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET reads = MAX(user_stats.reads, excluded.reads), updated_at = excluded.updated_at')
+      .bind(userId, reads, updatedAt)
+      .run();
+  }
+
   // ── users_pro（与 payments 同 D1；云同步是 Pro 权益，未订阅禁止读写）──
   async getProStatus(userId) {
     const row = await this.db
@@ -262,7 +292,12 @@ async function handle(request, env) {
       const store = new D1EnhanceStore(env.DB);
       if (!(await store.getProStatus(a.userId))) return json({ error: 'pro_required' }, 403);
       const list = await store.listScripts(a.userId);
-      return json({ scripts: list });
+      // r129：一并返回墓碑与跨设备统计，让设备 B 冷启动能删掉设备 A 已删的稿、同步 reads。
+      // 这三项同源同响应，避免多请求时序差造成「先拉列表后拉墓碑」的中间态。
+      const [tombstones, stats] = await Promise.all([
+        store.listTombstones(a.userId), store.getStats(a.userId),
+      ]);
+      return json({ scripts: list, tombstones, stats });
     }
     if (request.method === 'POST') {
       const parsed = await readJsonLimited(request, SCRIPT_LIMITS.MAX_BODY_BYTES);
@@ -311,9 +346,30 @@ async function handle(request, env) {
       if (!existing) return json({ error: 'not_found' }, 404);
       if (existing.user_id !== a.userId) return json({ error: 'forbidden' }, 403); // 所有权校验
       await store.deleteScript({ id, userId: a.userId });
+      // r129：删除即写墓碑。即使另一台设备此刻离线，下次同步也会按墓碑删掉本地副本。
+      await store.addTombstone({ userId: a.userId, cloudId: id, deletedAt: Date.now() });
       return json({ ok: true });
     }
     return json({ error: 'method_not_allowed' }, 405);
+  }
+
+  // ── r129 跨设备阅读次数：Pro + 验签；写 max，服务端权威，不信任客户端上报的减小值 ──
+  if (path === '/scripts/stats') {
+    if (request.method !== 'POST') return json({ error: 'method_not_post' }, 405);
+    const parsed = await readJsonLimited(request, SCRIPT_LIMITS.MAX_BODY_BYTES);
+    if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+    const body = parsed.body;
+    const a = await authUser(body.initData, env);
+    if (!a.ok) return json({ error: a.error }, a.status);
+    const store = new D1EnhanceStore(env.DB);
+    if (!(await store.getProStatus(a.userId))) return json({ error: 'pro_required' }, 403);
+    const raw = Number(body.reads);
+    if (!Number.isFinite(raw) || raw < 0 || !Number.isInteger(raw) || raw > 1000000) {
+      return json({ error: 'invalid_reads' }, 400);
+    }
+    await store.setStats({ userId: a.userId, reads: raw, updatedAt: Date.now() });
+    const stats = await store.getStats(a.userId);
+    return json({ stats });
   }
 
   // ── B) 双设备远程控制 ──

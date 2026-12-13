@@ -224,6 +224,18 @@ const rec2Obj = JSON.parse(rec2);
 const p14 = recObj.merged.length === 2 && recObj.cloudOnly.length === 1 && recObj.cloudOnly[0].id === 2
   && rec2Obj.merged.length === 1 && rec2Obj.merged[0].content === '云cB新' && rec2Obj.cloudOnly.length === 0;
 
+// ---- r129 服务端墓碑：别的设备删掉的稿，本地对应副本必须一并删除，且不回拉 ----
+const tombRec = window.eval(`JSON.stringify(reconcileScripts(
+  [{id:'a',title:'本地新稿',content:'cA',updatedAt:10,cloudId:null},
+   {id:'b',title:'已删稿',content:'cB',updatedAt:5,cloudId:77}],
+  [{id:77,title:'已删稿',content:'cB',updated_at:5},{id:88,title:'云新稿',content:'c88',updated_at:9}],
+  ['77']
+))`);
+const tombObj = JSON.parse(tombRec);
+const p14b = tombObj.merged.length === 1
+  && tombObj.merged[0].title === '本地新稿'
+  && tombObj.cloudOnly.length === 1 && tombObj.cloudOnly[0].id === 88;
+
 // ---- 云同步门禁：未接后端 / 非 Pro 均不可同步；Pro+后端+Telegram 才可 ----
 const gNoBackend = window.eval('CONFIG.API_BASE=""; state.isPro=true; isPro() && !!CONFIG.API_BASE');
 const gNoPro = window.eval('CONFIG.API_BASE="https://x.test"; state.isPro=false; isPro() && !!CONFIG.API_BASE');
@@ -371,6 +383,7 @@ console.log('11) 本地预览按钮默认隐藏且文案正确:', p11 ? '✅' : 
 console.log('12) 预览按钮点击无效 + dev 开关组合正确:', p12 ? '✅' : '❌');
 console.log('13) 多讲稿数据模型(切换/新建/删除保底):', p13 ? '✅' : '❌');
 console.log('14) reconcileScripts 合并/冲突/云端独有:', p14 ? '✅' : '❌');
+console.log('14b) r129 服务端墓碑删本地副本且不回拉:', p14b ? '✅' : '❌');
 console.log('15) 云同步门禁(无后端/非Pro 不可，Pro+后端可):', p15 ? '✅' : '❌');
 console.log('16) 遥控面板与按钮存在:', p16 ? '✅' : '❌');
 console.log('17) 遥控令牌解析(start_param/URL/裸令牌/非法):', p17 ? '✅' : '❌');
@@ -1541,6 +1554,6 @@ const round89 = (() => {
 })();
 console.log('65) 真机第八十九轮(面板自动最小化/blob保存+保存图片按钮/控制端停止遥控/后端stop+delete):', round89 ? '\u2705' : '\u274c');
 
-const finalOk = allOk && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33 && round34 && round35 && round36 && round88 && round89;
+const finalOk = allOk && p14b && voiceCardState && androidVoice && cloudVoice && cloudTiming && round18 && round19 && round20 && round21 && round22 && round24 && round25 && round26 && round27 && round28 && round29 && round30 && round32 && round33 && round34 && round35 && round36 && round88 && round89;
 console.log('总体:', finalOk ? '✅ 全部通过' : '❌ 存在失败项');
 process.exit(finalOk ? 0 : 1);

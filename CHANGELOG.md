@@ -8,6 +8,23 @@
 
 
 
+## 2026-12-13（第一百二十九轮）fix — 云同步跨设备三缺口：冷启动拉取 / 删除传播 / 阅读次数
+
+**改了什么**：真机第二组（电脑端网页版同账号）暴露三个独立缺口：① 电脑端打开后不操作就永远显示本机旧稿，`init()` 从未触发拉取；② iPhone 清空讲稿库后网页端仍显示旧稿，服务器没有删除墓碑；③ 手机已读 170 次而电脑端 0 次，`state.reads` 源码就写「本地保存不上传」。
+
+**为什么**：这三条都不是同一个 bug——第①条是真缺陷（同步只在编辑防抖和手动点击时触发）；第②③条是设计缺失（合并算法只做「云端有→本地加」，不做「云端删→本地删」；用户统计根本没有云端表）。服务端 Pro 有效（到期 2027-01-12）、D1 三篇讲稿都在，所以不是退款或数据丢失。
+
+**修法**：
+- 服务端：新增 `script_tombstones`（DELETE 写墓碑）、`user_stats`（reads 取 max）；`GET /scripts` 同源返回 `scripts + tombstones + stats`，新增 `POST /scripts/stats`（Pro+验签，非法 reads 400，max 语义不回退）。
+- 前端：`checkProStatus()` 权威确认 Pro 后触发冷启动 `syncScripts()`（30 秒节流，免费态零请求红线不变）；`reconcileScripts()` 消费服务端墓碑删本地对应稿且不回拉；读取远端 reads 取 max 后上报；`onReadComplete()` 后 800ms 防抖同步。
+- 保留 `cloudId=null` 的纯本地稿（可能是本机新建未上传），墓碑只精确删匹配 `cloudId` 的行。
+
+**怎么验证**：Node 209/209、iOS 守卫 447/447、i18n 全过、Worker smoke 18/18、Chromium E2E 全量（新增 A111 冷启动+墓碑+reads、A112 Pro 触发/免费态零请求）。线上需补两张 D1 表后验证。
+
+**涉及文件**：`schema.sql`、`p6-enhance/enhance-worker.js`、`p6-enhance/test-helpers.mjs`、`p6-enhance/test-scripts.mjs`、`index.html`、`test_i18n_real.mjs`、`verify-ios-editor.mjs`、`e2e/a-layer.spec.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.109、`docs/云同步真机测试方案.md`。
+
+---
+
 ## 2026-12-13（第一百二十八轮）fix — 后台启动脚本实跑可用
 
 - **改了什么**：`tools/open-admin.ps1` 修成 UTF-8 BOM 编码（Windows PowerShell 5.1 中文不再乱码解析失败）；新增 `Resolve-Edge` 三级解析 Edge 可执行文件；独立配置目录加 `--no-first-run --no-default-browser-check` 跳过首次欢迎向导；新增 `-DryRun` 自检模式（打印路径与打码后的 URL，不启动浏览器）。

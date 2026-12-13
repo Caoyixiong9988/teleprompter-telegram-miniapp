@@ -221,3 +221,63 @@ test('11) 限流不破坏鉴权顺序：非法 initData → 401、非 Pro → 40
   assert.equal(free.status, 403);
   assert.equal((await free.json()).error, 'pro_required');
 });
+
+// ── r129 跨设备墓碑 + 阅读次数同步 ──────────────────────────────
+test('12) r129 DELETE 写云端墓碑，GET /scripts 一并返回 scripts+tombstones+stats', async () => {
+  const init = await signInitData(BOT_TOKEN, 'u_tomb_12');
+  ENV.DB.grantPro('u_tomb_12');
+  const saved = (await req(ENV, 'POST', '/scripts', {
+    initData: init, title: '待删稿', content: '写完就删',
+  }).then((r) => r.json())).script;
+
+  const before = await req(ENV, 'GET', '/scripts', null, 'initData=' + encodeURIComponent(init));
+  const beforeJ = await before.json();
+  assert.equal(beforeJ.tombstones.length, 0);
+  assert.equal(beforeJ.stats.reads, 0);
+
+  const del = await req(ENV, 'DELETE', '/scripts', { initData: init, id: saved.id });
+  assert.equal(del.status, 200);
+
+  const after = await req(ENV, 'GET', '/scripts', null, 'initData=' + encodeURIComponent(init));
+  const afterJ = await after.json();
+  assert.equal(afterJ.scripts.length, 0, '云端行已删');
+  assert.ok(afterJ.tombstones.includes(String(saved.id)), '墓碑含被删 cloud_id');
+  assert.equal(afterJ.stats.reads, 0);
+});
+
+test('13) r129 /scripts/stats 取 max 合并，客户端回退值不覆盖服务端大值', async () => {
+  const init = await signInitData(BOT_TOKEN, 'u_stats_13');
+  ENV.DB.grantPro('u_stats_13');
+
+  const r1 = await req(ENV, 'POST', '/scripts/stats', { initData: init, reads: 170 });
+  assert.equal(r1.status, 200);
+  assert.equal((await r1.json()).stats.reads, 170);
+
+  // 旧设备拿着过期本地值 0 回来，不得把 170 回退
+  const r2 = await req(ENV, 'POST', '/scripts/stats', { initData: init, reads: 0 });
+  assert.equal(r2.status, 200);
+  assert.equal((await r2.json()).stats.reads, 170, 'max 语义：不得回退');
+
+  const r3 = await req(ENV, 'POST', '/scripts/stats', { initData: init, reads: 180 });
+  assert.equal((await r3.json()).stats.reads, 180, '更大的值应生效');
+
+  // GET 同源返回最新值
+  const get = await req(ENV, 'GET', '/scripts', null, 'initData=' + encodeURIComponent(init));
+  assert.equal((await get.json()).stats.reads, 180);
+});
+
+test('14) r129 /scripts/stats 非 Pro 403、非法 reads 400、篡改 initData 401', async () => {
+  const free = await signInitData(BOT_TOKEN, 'u_stats_free');
+  const noPro = await req(ENV, 'POST', '/scripts/stats', { initData: free, reads: 5 });
+  assert.equal(noPro.status, 403);
+
+  const init = await signInitData(BOT_TOKEN, 'u_stats_bad');
+  ENV.DB.grantPro('u_stats_bad');
+  for (const bad of [-1, 1.5, 'x', 1000001]) {
+    const r = await req(ENV, 'POST', '/scripts/stats', { initData: init, reads: bad });
+    assert.equal(r.status, 400, 'reads=' + bad + ' 应为 400');
+  }
+  const tampered = await signInitData(BOT_TOKEN, 'u_stats_bad') + 'X';
+  const bad = await req(ENV, 'POST', '/scripts/stats', { initData: tampered, reads: 1 });
+  assert.equal(bad.status, 401);
+});

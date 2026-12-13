@@ -195,6 +195,24 @@ CREATE TABLE IF NOT EXISTS scripts (
 );
 CREATE INDEX IF NOT EXISTS idx_scripts_user_updated ON scripts(user_id, updated_at DESC);
 
+-- r129：云端墓碑。设备 A 删除讲稿时写一行，设备 B 同步时据此删除本地对应稿，
+-- 防止「iPhone 清空后网页端仍显示旧稿」。按 user_id 隔离，只记 cloud_id。
+CREATE TABLE IF NOT EXISTS script_tombstones (
+  user_id    TEXT    NOT NULL,
+  cloud_id   TEXT    NOT NULL,
+  deleted_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, cloud_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tombstones_user ON script_tombstones(user_id, deleted_at DESC);
+
+-- r129：跨设备同步用户级统计（当前只有 reads=完整读完次数）。
+-- 取 max 语义合并，避免旧设备把新设备的计数回退。
+CREATE TABLE IF NOT EXISTS user_stats (
+  user_id    TEXT PRIMARY KEY,
+  reads      INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS remote_sessions (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   owner_user_id TEXT    NOT NULL,

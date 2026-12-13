@@ -2873,3 +2873,27 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 - **修法**：① 脚本写成 **UTF-8 with BOM**（用 `python -c` 在文件头补 `b'\xef\xbb\xbf'`），Windows PowerShell 5.1 才会按 UTF-8 解析；② 新增 `Resolve-Edge` 按 `Get-Command → App Paths 注册表 → ProgramFiles(x86)/ProgramFiles 标准路径` 三级解析，找不到给明确中文报错；③ 独立 `--user-data-dir` 首次启动会弹欢迎/导入向导遮挡后台，补 `--no-first-run --no-default-browser-check`；④ 新增 `-DryRun`：只解析并打印 Edge 路径、profile 目录和 URL（密钥打码成 `***`），不启动浏览器——这既是给用户看的环境自检，也是无 GUI 环境下可执行的门禁。
 - **通用判据**：**交付"给用户直接跑"的脚本，静态语法校验 ≠ 可用**。必须在目标环境（同版本 shell、同编码、同权限）用与用户完全相同的方式实跑一次；带中文的 `.ps1` 在 Windows PowerShell 5.1 下必须 UTF-8 BOM；启动外部程序不能依赖裸名在 PATH 里，要显式解析并给缺失时的报错；密钥类 URL 要提供"不泄漏实值"的自检模式。判据没响 ≠ 能用——校验通过但执行路径不同，就等价于没测。
 - **Playwright / iOS 复用点**：本轮纯工具脚本修复，前端业务与 Worker 无改动，iOS 守卫/E2E 不新增断言。验证用 `-DryRun` 两次（普通 + `-Login`）确认 Edge 解析到 `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`、profile 目录正确、URL 中 `adminSecret=***` 打码；再用 curl 确认线上 `/api/admin` 200、含 `id="btnRefresh"` 与净额卡、下发 `Set-Cookie`、`/api/health` 正常。Play / iOS 线若提供开发者脚本（签名、上传、看板），同样规则：先在 Windows PowerShell / macOS zsh 实跑，再交付命令给用户。门禁：脚本 DryRun 2/2、后台接口 200、无 Node/iOS/E2E 断言改动。
+
+### 8.108 云同步真机首组：异步按钮三通道判读与 D1 权威取证（2026-12-13）
+
+- **现象**：用户真机新建 2 篇后点「立即同步」，看到按钮从「同步中…」变回「灰色的立即同步」，怀疑同步失败、D1 没写入。
+- **根因不是 bug，是三个通道没分开看**：① `renderSyncStatus('done')` 的 `ready` 分支显式 `btn.disabled=false`、文案回 `t('cloudSyncNow')`，这是可再次同步的就绪态，不是失败态；② `.btn` 的默认背景本来就是 `#eef1f7` 灰，只有 `disabled` 才额外把文字变成 `#a6adbb` + `opacity:.75`，所以「灰底」不等于禁用；③ 成功反馈写在**独立状态行** `#scriptSyncStatus`（`cloudSyncOn`），不在按钮上。
+- **取证**：`npx wrangler d1 execute teleprompter-credits --remote --command "SELECT id,user_id,title,length(content),updated_at FROM scripts ORDER BY user_id,id"` 返回 user `9283848039` 共 3 行（id 241「超限测试」、244「第二个讲稿」、245「第三个讲稿」），`updated_at` 换算 19:13:37 / 19:13:40 / 19:13:40，与用户操作时刻吻合 → 新增 2 行确认落库。
+- **修法**：代码不改；修正 `docs/云同步真机测试方案.md` §1 第 2 组判据——原写「按钮显示『同步中…』→『已同步』」与实现不符，应写「按钮『同步中…』→『立即同步』（可再点）+ 状态行『云同步已开启…』」，并回填实测结论。
+- **通用判据**：异步按钮的状态至少分布在**按钮文案 / `disabled` 属性 / 独立状态行**三个通道，验收文档必须写实测实现的那个通道，不能凭想象写「按钮显示已完成」。用户说「按钮变灰了」先查 `disabled` 与 CSS 类，不要直接判失败；**判定云端是否真写入，以 D1 行数和时间戳为权威**，UI 只是线索。真机排障时先看服务端数据再决定要不要改代码，避免为不存在的 bug 改门禁。
+- **Playwright / iOS 复用点**：A102 一类同步用例断言要同时覆盖 `textContent`、`disabled`、状态行三处；跨端（Telegram / Play / iOS）按钮配色若统一用灰底次要按钮，都应显式断言 `disabled` 而不是靠颜色。后续若决定让成功态更醒目，应改 `data-mode="done"` 的样式与文案，而不是把按钮真禁掉。
+
+### 8.109 云同步跨设备三缺口：冷启动拉取、删除传播、阅读次数（r129，2026-12-13）
+
+- **现象**：真机第二组用同账号在电脑网页版（web.telegram.org/a）打开 Mini App，三个独立症状：① 电脑端讲稿库显示一堆本机旧稿，**没有** iPhone 刚同步的三篇；② iPhone 已清空的讲稿库，网页端旧稿还在；③ 手机已读 170 次，电脑端阅读等级「起步·已完成 0 次」。电脑端 Pro 面板同时显示「升级 Pro / 查看权益」误导判断。
+- **先排除的假因**：D1 `users_pro` 该用户 `expires_at=2027-01-12` 仍有效、`scripts` 恰好 3 行（19:13 写入）→ 不是退款降级、不是数据丢失。「升级 Pro / 查看权益」是 `btnOpenPro` 常驻按钮（r125 后 Pro 态也显示，文案走 `proEntry`），**不能用来判断登录态**；判断要看 `isPro()` / `proStatusBadge`。
+- **三个真根因彼此独立**：
+  1. `init()` 只调 `verifyInitData()` + `checkProStatus()`，**全文件没有任何启动即 `syncScripts()`**。同步只在编辑防抖 `maybeSyncDebounced()` 和手动点按钮时发生 → 网页端不操作就永远停留在 localStorage 旧快照。
+  2. `reconcileScripts(local, cloud)` 只做「云端有→本地加 / 云端新→覆盖本地」，没有「云端删→本地删」；DELETE 只删 D1 行、服务端不留痕迹 → 另一台设备无从得知某稿已被删。更糟的是本机 `cloudId=null` 的旧稿会被当作新稿**反向上传**，让已删稿在云端复活。
+  3. `state.reads` 定义处注释就是「本地保存，不上传」，云端无表无端点 → 跨设备阅读次数必然不一致。
+- **修法（三层同源）**：
+  - 服务端：`schema.sql` 加 `script_tombstones(user_id, cloud_id, deleted_at)` 与 `user_stats(user_id, reads, updated_at)`；DELETE 成功后写墓碑；`GET /scripts` 一次返回 `{scripts, tombstones, stats}`（同源避免「先拉列表后拉墓碑」中间态）；新增 `POST /scripts/stats` 用 `MAX(旧值, 上报值)` 防旧设备回退。
+  - 前端：`checkProStatus()` 在**服务端权威确认 pro=true 之后**触发冷启动 `syncScripts()`（30 秒节流；必须挂这里，挂在 `init()` 开头会在免费态发 `/scripts`，踩「免费态零请求」红线）；`cloudList()` 把墓碑/stats 挂在数组对象上返回，保持旧调用点不变；`reconcileScripts(local, cloud, tombstones)` 先按墓碑删本地匹配 `cloudId` 的行、再从云端遍历中跳过墓碑 id（含 `map[id]` 已删时禁止回写）；`onReadComplete()` 后 `maybeSyncDebounced()`，同步时远端 reads 取 max 再上报。
+  - 安全边界：墓碑**只按 `cloudId` 精确匹配**，绝不删 `cloudId=null` 的纯本地稿——那些可能是本机新建尚未上传的内容。
+- **通用判据**：**「云同步」不是一个动作而是三个状态面——讲稿 CRUD、删除墓碑、用户统计；只同步第一个，另外两个必然漂移**。冷启动必须主动拉取，且触发点要挂在「权威权益确认后」而不是页面加载时，否则免费态零请求红线会被自己打破。跨设备删除必须服务端留墓碑，`localStorage` 本地墓碑只能防本机复活、救不了另一台设备。计数类字段跨设备必须取 `max` 并在服务端做，否则旧设备会把新设备的进度回退。
+- **Playwright / iOS 复用点**：A111 覆盖「服务端墓碑删本地副本 + 纯本地稿保留 + 三篇拉取 + reads 取 max」，A112 覆盖「Pro 权威确认后自动 GET /scripts / 免费态零请求」。注意 `checkProStatus` 内部同步是 fire-and-forget，E2E 必须轮询 `syncInFlight` 等它跑完再断言，否则假阴性。Play / iOS 线若接云同步，同样要有服务端墓碑与 max 统计，不能只搬讲稿 CRUD。iOS 守卫新增 6 条源码断言（冷启动节流、GET 解析墓碑、reconcile 消费墓碑、计次后防抖、reads max、运行时删墓碑稿）。

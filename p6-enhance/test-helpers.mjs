@@ -32,6 +32,8 @@ export function makeMockDB() {
   const scripts = [];        // {id,user_id,title,content,updated_at}
   const pro = [];            // {user_id, expires_at}
   const remote = [];         // {id,owner_user_id,session_token,last_command,created_at,updated_at}
+  const tombstones = [];     // r129 {user_id,cloud_id,deleted_at}
+  const stats = [];          // r129 {user_id,reads,updated_at}
   let sid = 0, rid = 0;
 
   function exec(sql, p) {
@@ -75,6 +77,25 @@ export function makeMockDB() {
       const [userId, now] = p;
       const row = pro.find((x) => x.user_id === userId && x.expires_at > now);
       r.row = row || null;
+    } else if (sql.includes('INSERT OR REPLACE INTO script_tombstones')) {
+      const [userId, cloudId, deletedAt] = p;
+      const i = tombstones.findIndex((x) => x.user_id === userId && String(x.cloud_id) === String(cloudId));
+      if (i >= 0) tombstones[i] = { user_id: userId, cloud_id: String(cloudId), deleted_at: deletedAt };
+      else tombstones.push({ user_id: userId, cloud_id: String(cloudId), deleted_at: deletedAt });
+      r.changes = 1;
+    } else if (sql.includes('FROM script_tombstones WHERE user_id')) {
+      const [userId] = p;
+      r.results = tombstones.filter((x) => x.user_id === userId).map((x) => ({ cloud_id: x.cloud_id, deleted_at: x.deleted_at }));
+    } else if (sql.includes('INSERT INTO user_stats')) {
+      const [userId, reads, updatedAt] = p;
+      const row = stats.find((x) => x.user_id === userId);
+      if (row) { row.reads = Math.max(row.reads, Number(reads)); row.updated_at = updatedAt; }
+      else stats.push({ user_id: userId, reads: Number(reads), updated_at: updatedAt });
+      r.changes = 1;
+    } else if (sql.includes('SELECT reads FROM user_stats WHERE user_id')) {
+      const [userId] = p;
+      const row = stats.find((x) => x.user_id === userId);
+      r.row = row ? { reads: row.reads } : null;
     } else if (sql.includes('DELETE FROM remote_sessions')) {
       // ★ 八十九轮：会话清理（/remote/delete）。
       // 必须排在下面的 SELECT 分支之前 —— DELETE 语句同样包含

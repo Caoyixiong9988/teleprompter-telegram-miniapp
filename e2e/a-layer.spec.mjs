@@ -5759,3 +5759,101 @@ test('A110 r125：已订阅月付时点年付给退订引导，不再静默无�
   expect(r.ctaHint, '点升级按钮也给出同一解释').toContain('请先申请退款');
   expect(r.calls, '已订阅时绝不发起新发票请求').toBe(0);
 });
+
+test('A111 r129：冷启动拉取云端三篇 + 服务端墓碑删本地旧稿 + reads 取 max', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    CONFIG.API_BASE = 'https://fake.test/api';
+    const calls = [];
+    window.fetch = async function (u, opt) {
+      const url = String(u), method = (opt && opt.method) || 'GET';
+      calls.push({ url, method });
+      if (url.indexOf('/scripts/stats') >= 0) {
+        let body = {}; try { body = JSON.parse((opt && opt.body) || '{}'); } catch (_) {}
+        return { ok: true, json: async () => ({ stats: { reads: Math.max(170, body.reads || 0) } }) };
+      }
+      if (url.indexOf('/scripts') < 0) return { ok: true, json: async () => ({}) };
+      if (method === 'GET') {
+        return { ok: true, json: async () => ({
+          scripts: [
+            { id: 241, title: '超限测试', content: '甲', updated_at: 1000 },
+            { id: 244, title: '第二个讲稿', content: '乙', updated_at: 1001 },
+            { id: 245, title: '第三个讲稿', content: '丙', updated_at: 1002 },
+            { id: 77,  title: 'iPhone已删的旧稿', content: '旧', updated_at: 300 }
+          ],
+          tombstones: ['77'],
+          stats: { reads: 170 }
+        }) };
+      }
+      let body = {}; try { body = JSON.parse((opt && opt.body) || '{}'); } catch (_) {}
+      return { ok: true, json: async () => ({ script: { id: body.id || 999 } }) };
+    };
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000;
+    state.reads = 0;
+    // 模拟电脑端本机旧 localStorage：一篇已删稿（cloudId=77）+ 一篇纯本地稿
+    state.scripts = [
+      { id: 'old', title: 'iPhone已删的旧稿', content: '旧', updatedAt: 300, cloudId: 77 },
+      { id: 'local', title: '本机未上云稿', content: '本机', updatedAt: 200, cloudId: null }
+    ];
+    state.activeScriptId = 'local'; state.openTabs = ['local'];
+    await syncScripts();
+    return {
+      phase: syncPhase,
+      titles: state.scripts.map(function (s) { return s.title; }),
+      reads: state.reads,
+      calls: calls.filter(function (c) { return c.url.indexOf('/scripts') >= 0; }).map(function (c) { return c.method + ' ' + (c.url.indexOf('/stats') >= 0 ? 'stats' : 'scripts'); }),
+      status: document.getElementById('scriptSyncStatus').textContent,
+    };
+  });
+  expect(r.phase, '同步成功').toBe('done');
+  expect(r.titles, 'iPhone 已删的旧稿不得复活').not.toContain('iPhone已删的旧稿');
+  expect(r.titles, '云端三篇全部拉取').toEqual(expect.arrayContaining(['超限测试', '第二个讲稿', '第三个讲稿']));
+  expect(r.titles, '纯本地稿保留').toContain('本机未上云稿');
+  expect(r.reads, '阅读次数取远端较大值').toBe(170);
+  expect(r.calls.filter((c) => c === 'POST stats').length, 'reads 必须上报').toBe(1);
+});
+
+test('A112 r129：checkProStatus 确认 Pro 后冷启动自动拉取，免费态零请求', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    CONFIG.API_BASE = 'https://fake.test/api';
+    window.Telegram = { WebApp: { initData: 'real-init-data' } };
+    window.__lastProPullAt = 0;
+    const calls = [];
+    window.fetch = async function (u, opt) {
+      const url = String(u), method = (opt && opt.method) || 'GET';
+      calls.push({ url, method });
+      if (url.indexOf('/payments/pro-status') >= 0) {
+        return { ok: true, json: async () => ({ pro: true, expiresAt: Date.now() + 86400000 }) };
+      }
+      if (url.indexOf('/scripts/stats') >= 0) return { ok: true, json: async () => ({ stats: { reads: 0 } }) };
+      if (url.indexOf('/scripts') >= 0 && method === 'GET') {
+        return { ok: true, json: async () => ({ scripts: [{ id: 1, title: '云端冷启动稿', content: 'x', updated_at: 1 }], tombstones: [], stats: { reads: 0 } }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    };
+    state.isPro = false; state.proExpiresAt = 0;
+    state.scripts = [{ id: 'local', title: '本机', content: 'y', updatedAt: 1, cloudId: null }];
+    await checkProStatus();
+    // 冷启动拉取是 checkProStatus 内部 fire-and-forget 的异步调用，等它跑完再断言。
+    for (let i = 0; i < 40 && syncInFlight; i++) await new Promise(function (r) { setTimeout(r, 25); });
+    const afterPro = {
+      scripts: state.scripts.map(function (s) { return s.title; }),
+      getCalls: calls.filter(function (c) { return c.url.indexOf('/scripts') >= 0 && c.method === 'GET'; }).length,
+    };
+    // 免费态：同样的权威确认路径，pro=false 时不得发 /scripts
+    window.__lastProPullAt = 0;
+    state.isPro = false; state.proExpiresAt = 0;
+    calls.length = 0; // 只统计免费态这一段，避免把上面 Pro 阶段的请求算进来
+    window.fetch = async function (u) {
+      calls.push({ url: String(u), method: 'GET' });
+      return { ok: true, json: async () => ({ pro: false }) };
+    };
+    await checkProStatus();
+    const afterFree = calls.filter(function (c) { return c.url.indexOf('/scripts') >= 0; }).length;
+    return { afterPro: afterPro, afterFree: afterFree };
+  });
+  expect(r.afterPro.getCalls, 'Pro 确认后必须自动 GET /scripts').toBeGreaterThanOrEqual(1);
+  expect(r.afterPro.scripts, '冷启动稿自动出现在列表').toContain('云端冷启动稿');
+  expect(r.afterFree, '免费态权威确认后零 /scripts 请求').toBe(0);
+});
