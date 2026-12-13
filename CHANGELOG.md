@@ -8,6 +8,13 @@
 
 
 
+## 2026-12-13（第一百二十八轮）fix — 后台启动脚本实跑可用
+
+- **改了什么**：`tools/open-admin.ps1` 修成 UTF-8 BOM 编码（Windows PowerShell 5.1 中文不再乱码解析失败）；新增 `Resolve-Edge` 三级解析 Edge 可执行文件；独立配置目录加 `--no-first-run --no-default-browser-check` 跳过首次欢迎向导；新增 `-DryRun` 自检模式（打印路径与打码后的 URL，不启动浏览器）。
+- **为什么**：上一轮只做了静态语法校验就交付，用户问操作时实测 `powershell -File` 因编码报解析错误——校验通过不等于能用。
+- **怎么验证**：`-DryRun` 与 `-Login -DryRun` 两次均通过，Edge 解析正确、密钥打码为 `***`；线上 `/api/admin` 返回 200 且含刷新控件与净额卡、下发会话 Cookie。
+- **涉及文件**：`tools/open-admin.ps1`、`docs/Playwright测试矩阵与执行手册.md`（§8.107）。
+
 ## 2026-12-13（第一百二十七轮）feat/fix — 后台净 Stars、F5 不再 403、常驻自动刷新
 
 - **改了什么**：后台汇总新增「已退款 Stars」与「净 Stars（收入−退款）」两张卡，毛额/退款额/净额由同一条 SQL 产生；`/admin/summary` 同步返回 `totalStarsRefunded` / `netStarsReceived`。首次凭 `adminSecret` 进入后台会签发 7 天 HttpOnly 会话 Cookie，之后直接 F5 刷新不再 403；新增「立即刷新」与默认开启的 15 秒自动刷新，一次拉齐 KPI / Pro 用户 / 交易 / 退款 / 申请 / 期限审计 / 工单；新增「退出登录」清会话。新增 `tools/open-admin.ps1`，电脑端可用独立 Edge 配置常驻看板。

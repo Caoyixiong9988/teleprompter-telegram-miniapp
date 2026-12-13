@@ -1,6 +1,6 @@
 # Playwright 测试矩阵与执行手册
 
-> 最后更新：2026-12-13（§8.106 后台净额、会话 Cookie 与常驻看板）  
+> 最后更新：2026-12-13（§8.107 交付脚本必须在目标环境实跑：Windows PowerShell 编码与可执行解析）  
 > 适用项目：单文件 Telegram 提词器（`index.html` + Cloudflare Workers/D1）；第 8 节为跨项目复用清单，供 Google Play 提词器项目直接沿用，**§8.95 是马上开工用的交接清单**。  
 > 目标：把「能交给真浏览器验证的行为」尽量交给 Playwright，并用矩阵明确哪些不能/不该交给 Playwright。
 
@@ -2865,3 +2865,11 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 **跨项目硬规则**：① 运营看板必须给**净额**，毛额单独标注，不能让用户自己减；② 只要页面自动清掉 URL 里的密钥，就必须提供另一种刷新凭据（短时 HttpOnly Cookie 或本地会话），否则 F5 必挂；③ Cookie 里放 HMAC 会话值而非密钥本体，并显式校验过期与签名；④ 显式错误凭据不得被隐式凭据兜底，避免「URL 写错却仍能进」的错觉；⑤ 运营看板要主动刷新（或明确手动刷新入口），不能指望用户自己 F5；⑥ 局部刷新要用稳定 id 定位，不能靠 DOM 顺序。
 
 **Playwright / iOS 复用点**：Node 单测 26 断言毛额 4400/退款 400/净额 4000 同源、首屏含新 KPI；27 断言首次响应带 HttpOnly/Secure/SameSite Cookie、F5 走 Cookie 200、伪造会话与「显式错密钥 + 有效 Cookie」均 403、logout 清 Cookie；28 断言刷新控件与自动刷新源码。本轮无前端业务代码改动，iOS 守卫/E2E 不新增断言。Play / iOS 线若做内部看板，结算权威是 Billing / StoreKit 交易流，净额要按平台退款事件对账，不能照抄 Telegram 的 `payments_stars.status`；但 Cookie 会话与主动刷新规则通用。门禁：Node 206/206、Worker 冒烟 18/18、iOS 441/441、七语全通过、Chromium E2E 179/179。首轮全量 E2E 的 A15 像素阈值用例偶发超限（39.6 vs 40.82，属宽松判定边缘），定向 4/4 与全量复跑 179/179 均通过——**阈值型用例偶发失败必须先定向+全量复跑确认，再决定是不是回归，不能直接跳过或当作已通过**。
+
+### 8.107 交付脚本必须在目标环境实跑：Windows PowerShell 编码与可执行解析（r128，2026-12-13）
+
+- **现象**：上一轮交付了 `tools/open-admin.ps1` 并说"直接运行即可"，只做了 `Parser::ParseInput` 静态语法校验（读文件时显式 UTF-8）。本轮用户问"怎么操作"，实测 `powershell -File` 报中文乱码 + `表达式或语句中包含意外的标记` 解析错误；另外脚本用裸名 `Start-Process msedge`，而 `Get-Command msedge` 在本机返回空。
+- **根因有两层，且都不能靠"看起来对"判断**：① Windows PowerShell 5.1 用 `powershell -File` 读脚本时按系统 ANSI/区域编码解析，**无 BOM 的 UTF-8 中文脚本会把中文字符串里的引号解析成语法终结符**；而校验时用 `Get-Content -Encoding UTF8` 读，绕过了这个问题，造成"校验通过、实跑失败"的假阴性。② `msedge` 不在 `PATH`，但 Windows 的 **App Paths 注册表** `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe` 里通常有绝对路径；`Start-Process` 走 ShellExecute 能解析 App Paths，所以裸名"大概率能跑"——但这属于运气，不是保证，不同机器/不同 shell 会不一致。
+- **修法**：① 脚本写成 **UTF-8 with BOM**（用 `python -c` 在文件头补 `b'\xef\xbb\xbf'`），Windows PowerShell 5.1 才会按 UTF-8 解析；② 新增 `Resolve-Edge` 按 `Get-Command → App Paths 注册表 → ProgramFiles(x86)/ProgramFiles 标准路径` 三级解析，找不到给明确中文报错；③ 独立 `--user-data-dir` 首次启动会弹欢迎/导入向导遮挡后台，补 `--no-first-run --no-default-browser-check`；④ 新增 `-DryRun`：只解析并打印 Edge 路径、profile 目录和 URL（密钥打码成 `***`），不启动浏览器——这既是给用户看的环境自检，也是无 GUI 环境下可执行的门禁。
+- **通用判据**：**交付"给用户直接跑"的脚本，静态语法校验 ≠ 可用**。必须在目标环境（同版本 shell、同编码、同权限）用与用户完全相同的方式实跑一次；带中文的 `.ps1` 在 Windows PowerShell 5.1 下必须 UTF-8 BOM；启动外部程序不能依赖裸名在 PATH 里，要显式解析并给缺失时的报错；密钥类 URL 要提供"不泄漏实值"的自检模式。判据没响 ≠ 能用——校验通过但执行路径不同，就等价于没测。
+- **Playwright / iOS 复用点**：本轮纯工具脚本修复，前端业务与 Worker 无改动，iOS 守卫/E2E 不新增断言。验证用 `-DryRun` 两次（普通 + `-Login`）确认 Edge 解析到 `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`、profile 目录正确、URL 中 `adminSecret=***` 打码；再用 curl 确认线上 `/api/admin` 200、含 `id="btnRefresh"` 与净额卡、下发 `Set-Cookie`、`/api/health` 正常。Play / iOS 线若提供开发者脚本（签名、上传、看板），同样规则：先在 Windows PowerShell / macOS zsh 实跑，再交付命令给用户。门禁：脚本 DryRun 2/2、后台接口 200、无 Node/iOS/E2E 断言改动。
