@@ -97,7 +97,13 @@ function makeRefundDB() {
       r.changes = 0;
     } else if (sql.includes('INSERT INTO users_pro')) {
       const [userId, productId, chargeId, , expiresAt] = p;
-      pro.set(userId, { product_id: productId, charge_id: chargeId, stars: 0, created_at: Date.now(), expires_at: expiresAt });
+      const old = pro.get(userId);
+      // r126：与生产 SQL 同源——只让「到期更晚」的订单成为当前权益权威。
+      const keepOld = !!(old && sql.includes('CASE WHEN users_pro.expires_at > excluded.expires_at') &&
+        Number(old.expires_at) > Number(expiresAt));
+      pro.set(userId, keepOld ? Object.assign({}, old) : {
+        product_id: productId, charge_id: chargeId, stars: 0, created_at: Date.now(), expires_at: expiresAt,
+      });
       r.changes = 1;
     } else if (sql.includes('INSERT INTO refunds')) {
       const [userId, chargeId, stars, creditsRevoked, proRevoked, forced, createdAt] = p;
@@ -727,6 +733,21 @@ test('21) 期限调整成功：只改到期时间，旧值/原因/操作者写�
   assert.ok(html.includes('button class="adj"') && html.includes('data-uid="50002"'), 'Pro 用户表要有调整按钮');
   assert.ok(html.includes('id="adjTable"') && html.includes('期限调整记录'), '后台要有期限调整审计表');
   assert.ok(html.includes('/admin/subscription/adjust') && html.includes('confirm: true'), '前端必须带二次确认调用接口');
+});
+
+test('21b) r126：后台补偿延长到期后，再买月付不得覆盖补偿期限', async () => {
+  const db = makeRefundDB();
+  const env = envWith(db);
+  await seedPayment(env, { chargeId: 'charge_adj_keep', productId: 'pro_month', stars: 1, userId: '50003' });
+  const compExp = Date.now() + 90 * 864e5;
+  await postAdjust(env, {
+    userId: '50003', expiresAt: new Date(compExp).toISOString(),
+    reason: '客服补偿 90 天', confirm: true,
+  });
+  await seedPayment(env, { chargeId: 'charge_after_adj', productId: 'pro_month', stars: 1, userId: '50003' });
+  const row = db.proOf('50003');
+  assert.equal(row.expires_at, compExp, '客服补偿的到期不能被随后购买的短套餐缩短');
+  assert.equal(row.charge_id, 'charge_adj_keep', '权威订单保持为补偿时的订单');
 });
 
 

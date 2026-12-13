@@ -1,6 +1,6 @@
 # Playwright 测试矩阵与执行手册
 
-> 最后更新：2026-12-13（§8.104 支付成功补弹与换套餐引导）  
+> 最后更新：2026-12-13（§8.105 短套餐不得缩短长套餐有效期）  
 > 适用项目：单文件 Telegram 提词器（`index.html` + Cloudflare Workers/D1）；第 8 节为跨项目复用清单，供 Google Play 提词器项目直接沿用，**§8.95 是马上开工用的交接清单**。  
 > 目标：把「能交给真浏览器验证的行为」尽量交给 Playwright，并用矩阵明确哪些不能/不该交给 Playwright。
 
@@ -2831,3 +2831,20 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 **跨项目硬规则**：① 支付成功反馈只能由服务端权威状态触发，客户端回调仅作为"待确认"信号；② 异步到账必须持久化待确认意图，用户离开/重进后由状态刷新补通知，不能赌一次短轮询；③ 禁止购买时必须给可执行出路（去哪退订/何时可再买），静默 disable 必然被当成死按钮；④ 一次性通知先清标志再弹，杜绝重入重复弹窗；⑤ 商品 ID 与套餐键是两种枚举，校验别串。
 
 **Playwright / iOS 复用点**：A109 模拟"收银台已付款、webhook 迟到"，断言落盘标记、权威确认后成功卡可见且含套餐/有效期、标记清空、二次调用不再弹、按钮可关；A110 断言 Pro 态按钮可点、点年付卡片与升级按钮都给退订引导、且 `/payments/invoice` 请求数为 0。iOS 守卫新增源码断言 + 七语新键 + JSDOM 运行时补弹断言。门禁：iOS 441/441，A109/A110 定向各 1/1。
+
+
+### 8.105 第一百二十六轮：短套餐不得缩短长套餐有效期（r126，2026-12-13）
+
+**现象**：用户先买 1⭐ 年付，之后又买了月付；后台 Pro 用户表变成 `pro_month`，到期从一年缩成 30 天。用户在后台问"能不能手动改到期日"，说明这个字段已经是运营可感知的权威数据。
+
+**判断：是 bug。** 已付费买到的更长有效期，不能被后来购买的更短套餐缩短。
+
+**根因**：`D1PaymentsStore.grantPro` 的 `INSERT ... ON CONFLICT(user_id) DO UPDATE SET` 无条件用**本次支付**的 `expires_at / product_id / charge_id / created_at` 覆盖 `users_pro`。`processSuccessfulPayment` 算的是「本笔订单的名义到期」（`now + 30/365 天`），不是「用户当前有效权益的到期」。短订单后买就把长权益覆盖了。更隐蔽的是 `charge_id` 一并被换走，而 `recordRefundTxn` 按 `charge_id` 精确撤 Pro——一旦退掉后来那笔短订单，仍有效的长订阅会被误撤。
+
+**修法**：在 D1 层用**原子 CASE**，`ON CONFLICT` 时比较 `users_pro.expires_at > excluded.expires_at`，保留到期更晚那一笔的 `product_id / charge_id / stars / expires_at / created_at` 整组字段；内存 store 与两份 mock D1 同步同一语义。旧权益已过期时新订单自然接管；后台客服补偿手动延长的到期也不会被随后买的短套餐覆盖。
+
+**连带修复（测试暴露）**：`/payments/pro-status` 的退款深链原本取 `status.chargeId || status.refundChargeId`，修复后 `chargeId` 是年付，用户点「立即退款」会误退年付并撤掉 Pro。改为优先**最近一笔可退订单** `refundChargeId || chargeId`。退款回执（Bot 主动通知 + 自动退款 reply）也不再一刀切说「Pro 权益已关闭」，而是按 `recordRefundTxn().proRevoked` 分别说「已关闭」或「更长期限的 Pro 权益仍然有效」。
+
+**跨项目硬规则**：① 订阅/权益表只能被**延长**，不能被更短订单缩短；② 权益权威不只是到期时间，还包括来源订单 `charge_id` 与商品类型，必须**整组一起保留**，否则退款时会错撤；③ 并发下不能用「先读再写」实现 max，要用数据库原子 CASE / 表达式；④ 退款入口应指向**最近一笔可退订单**，不是当前权益订单，避免用户误退大额长订单；⑤ 回执必须按**真实撤权结果**措辞，不能预设「权益已关闭」（与 r119/r121 的「申请≠到账」同源）。
+
+**Playwright / iOS 复用点**：本轮纯后端改动，无前端文案/布局变化，iOS 守卫与 E2E 不新增断言。Node 单测 g1 覆盖「年付 → 月付到期与 charge 不变 + 退月付不撤 Pro」，g2 覆盖「已过期旧年付不挡新月付」，21b 覆盖「后台补偿延长后买月付不覆盖」。Play / iOS 线的订阅状态由 Billing / StoreKit 管理，不能照抄本地 `users_pro` 覆盖逻辑；但「退款目标 = 最近可退订单」「回执按真实撤权结果」两条通用。门禁：Node 203/203。

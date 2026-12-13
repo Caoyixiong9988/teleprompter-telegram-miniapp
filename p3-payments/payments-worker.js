@@ -95,13 +95,16 @@ function botDate(ms){
   }
 }
 /** 退款真正落到平台后，主动给用户一条完成回执；发送失败不影响账本。 */
-async function notifyRefundCompleted(env, userId, chargeId, source){
+async function notifyRefundCompleted(env, userId, chargeId, source, proRevoked){
   const uid = Number(userId || 0);
   if (!env || !env.BOT_TOKEN || env.BOT_TOKEN === '__BOT_TOKEN_PLACEHOLDER__' ||
       !Number.isSafeInteger(uid) || uid <= 0) return false;
-  const text =
-    '退款已完成，订单 ' + orderShortOf(chargeId) + ' 的 Pro 权益已关闭。\n' +
-    'Refund completed. Pro benefits for order ' + orderShortOf(chargeId) + ' are now closed.';
+  // r126：短订单被长订单覆盖时，退短单不会撤 Pro；回执不能再一刀切说「权益已关闭」。
+  const text = proRevoked === false
+    ? '退款已完成，订单 ' + orderShortOf(chargeId) + ' 的 Stars 已退回；更长期限的 Pro 权益仍然有效。\n' +
+      'Refund completed. Stars for order ' + orderShortOf(chargeId) + ' were returned; a longer active Pro subscription remains valid.'
+    : '退款已完成，订单 ' + orderShortOf(chargeId) + ' 的 Pro 权益已关闭。\n' +
+      'Refund completed. Pro benefits for order ' + orderShortOf(chargeId) + ' are now closed.';
   try {
     const resp = await fetch(botApiUrl(env, 'sendMessage'), {
       method: 'POST',
@@ -281,9 +284,16 @@ class D1PaymentsStore {
         this.db.prepare(
           'INSERT INTO payments_stars (user_id, tg_payment_charge_id, provider, stars, credits_granted, status, created_at, product_id, expires_at) VALUES (?,?,?,?,?,?,?,?,?)'
         ).bind(userId, chargeId, 'telegram_stars', stars, 0, 'completed', now, productId, expiresAt),
+        // r126：权益只能延长、不能被短套餐缩短。保留「到期更晚」那一笔的商品/订单/到期/购买时间，
+        // 这样退掉后来买的月付（charge_id 不同）不会误撤仍在有效期内的年付。原子 CASE，避免并发读改写竞态。
         this.db.prepare(
           'INSERT INTO users_pro (user_id, product_id, charge_id, stars, expires_at, created_at) VALUES (?,?,?,?,?,?) ' +
-          'ON CONFLICT(user_id) DO UPDATE SET product_id=excluded.product_id, charge_id=excluded.charge_id, stars=excluded.stars, expires_at=excluded.expires_at, created_at=excluded.created_at'
+          'ON CONFLICT(user_id) DO UPDATE SET ' +
+          'product_id = CASE WHEN users_pro.expires_at > excluded.expires_at THEN users_pro.product_id ELSE excluded.product_id END, ' +
+          'charge_id  = CASE WHEN users_pro.expires_at > excluded.expires_at THEN users_pro.charge_id  ELSE excluded.charge_id  END, ' +
+          'stars      = CASE WHEN users_pro.expires_at > excluded.expires_at THEN users_pro.stars      ELSE excluded.stars      END, ' +
+          'expires_at = CASE WHEN users_pro.expires_at > excluded.expires_at THEN users_pro.expires_at ELSE excluded.expires_at END, ' +
+          'created_at = CASE WHEN users_pro.expires_at > excluded.expires_at THEN users_pro.created_at ELSE excluded.created_at END'
         ).bind(userId, productId, chargeId, stars, expiresAt, now),
       ]);
       return { inserted: true };
@@ -759,9 +769,16 @@ async function autoRefundOwnedPayment(store, env, payment, userId, order) {
     return { ok: false, reason: 'already_refunded',
       reply: '该订单已经完成退款，不能重复申请。\nThis order has already been refunded.' };
   }
-  await notifyRefundCompleted(env, uid, chargeId, 'auto_bot');
+  await notifyRefundCompleted(env, uid, chargeId, 'auto_bot', res.proRevoked);
+  const tailZh = res.proRevoked
+    ? ' Pro 权益已关闭，请重新打开小程序以刷新状态。'
+    : ' 由于仍有更长期限的有效订阅，Pro 权益保持有效。';
+  const tailEn = res.proRevoked
+    ? ' Pro benefits are now closed. Reopen the mini app to refresh.'
+    : ' A longer active Pro subscription remains, so Pro benefits stay valid.';
   return { ok: true, stars: payment.stars, proRevoked: res.proRevoked,
-    reply: '退款已自动审核通过并立即执行：订单 ' + order + ' 的 ' + payment.stars + ' Stars 已退回，Pro 权益已关闭。请重新打开小程序以刷新状态。\nRefund approved and completed: ' + payment.stars + ' Stars for order ' + order + ' were returned and Pro benefits are now closed. Reopen the mini app to refresh.' };
+    reply: '退款已自动审核通过并立即执行：订单 ' + order + ' 的 ' + payment.stars + ' Stars 已退回。' + tailZh +
+      '\nRefund approved and completed: ' + payment.stars + ' Stars for order ' + order + ' were returned.' + tailEn };
 }
 
 // 创建发票：经 initData 验签 → 调 Bot API createInvoiceLink（XTR / Stars）→ 返回链接
@@ -971,7 +988,7 @@ async function handleRefund(request, env) {
   // 2) 平台已确认退款，才原子撤销本地 Pro 权益与积分
   const res = await store.recordRefundTxn({ payment, forced: !!e.forced, source: 'admin' });
   if (!res.ok) return json({ error: 'already_refunded' }, 409);
-  await notifyRefundCompleted(env, payment.user_id, chargeId, 'admin');
+  await notifyRefundCompleted(env, payment.user_id, chargeId, 'admin', res.proRevoked);
   return json({
     ok: true,
     chargeId,
@@ -1041,7 +1058,7 @@ export async function reconcileExternalRefunds(env, { userId = '', maxPages = 3,
         });
         if (rec.ok) {
           out.recorded++;
-          await notifyRefundCompleted(env, payment.user_id, tx.id, 'telegram_reconcile');
+          await notifyRefundCompleted(env, payment.user_id, tx.id, 'telegram_reconcile', rec.proRevoked);
         } else out.skipped++;
       } catch (e) { out.skipped++; }
       wanted.delete(tx.id);
@@ -1747,10 +1764,15 @@ async function handle(request, env) {
     status.refundChargeId = refundable ? refundable.tg_payment_charge_id : '';
     if (status.pro && (status.chargeId || status.refundChargeId)) {
       try {
+        // r126：退款深链指向「最近一笔可退订单」，不是长期限权益的 charge_id。
+        // 否则用户在年付之上买月付后点退款，会误退年付并撤掉仍在有效期的 Pro。
+        const tokenChargeId = status.refundChargeId || status.chargeId;
         status.refundToken = await store.issueRefundToken({
           userId: a.userId,
-          chargeId: status.chargeId || status.refundChargeId,
-          productId: status.productId || (refundable && refundable.product_id) || '',
+          chargeId: tokenChargeId,
+          productId: tokenChargeId === status.chargeId
+            ? (status.productId || '')
+            : ((refundable && refundable.product_id) || ''),
         });
       } catch (e) { status.refundToken = ''; }
     }

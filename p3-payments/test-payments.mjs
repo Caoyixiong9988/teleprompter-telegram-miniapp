@@ -66,7 +66,11 @@ function makeMockDB() {
       r.changes = 1;
     } else if (sql.includes('INSERT INTO users_pro')) {
       const [userId, productId, chargeId, stars, expiresAt, createdAt] = p;
-      usersPro.set(String(userId), {
+      const old = usersPro.get(String(userId));
+      // r126：模拟 SQL 的「保留到期更晚的一笔」。短套餐不得覆盖长套餐的到期/商品/订单/购买时间。
+      const keepOld = !!(old && sql.includes('CASE WHEN users_pro.expires_at > excluded.expires_at') &&
+        Number(old.expires_at) > Number(expiresAt));
+      usersPro.set(String(userId), keepOld ? Object.assign({}, old) : {
         user_id: String(userId), product_id: productId, charge_id: chargeId,
         stars, expires_at: expiresAt, created_at: createdAt,
       });
@@ -696,4 +700,82 @@ test('c4) 一百一十一轮：短 token 深链可反查完整 chargeId（start 
   const reqs = ENV.DB.refundRequests();
   assert.equal(reqs[reqs.length - 1].charge_id, chargeId);
   assert.equal(reqs[reqs.length - 1].user_id, '777777');
+});
+
+test('g1) r126：有效年付之上买月付不缩短到期，退月付也不误撤年付', async () => {
+  sentMessages.length = 0;
+  starTransactions = { ok: true, result: { transactions: [] } };
+  const uid = 888001;
+  const yearCharge = 'r126_year_888001';
+  const monthCharge = 'r126_month_888001';
+  async function pay(chargeId, productId, amount) {
+    return worker.fetch(new Request('https://x/payments/webhook', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': WEBHOOK_SECRET },
+      body: JSON.stringify({ update_id: 90, message: { from: { id: uid }, successful_payment: {
+        currency: 'XTR', total_amount: amount,
+        telegram_payment_charge_id: chargeId, invoice_payload: productId,
+      } } }),
+    }), ENV);
+  }
+  async function status() {
+    const initData = await signInitData(BOT_TOKEN, uid);
+    const r = await worker.fetch(
+      new Request('https://x/payments/pro-status?initData=' + encodeURIComponent(initData)), ENV);
+    return r.json();
+  }
+
+  assert.equal((await pay(yearCharge, 'pro_year', 4000)).status, 200);
+  const before = await status();
+  assert.equal(before.pro, true);
+  assert.equal(before.productId, 'pro_year');
+  const yearExpiry = before.expiresAt;
+
+  await new Promise((resolve) => setTimeout(resolve, 5)); // 让月付 created_at 严格更新，退款选单选中它
+  assert.equal((await pay(monthCharge, 'pro_month', 1)).status, 200);
+  const after = await status();
+  assert.equal(after.expiresAt, yearExpiry, '月付不得缩短已有年付到期日');
+  assert.equal(after.productId, 'pro_year', '权益权威仍是最长那笔（年付）');
+  assert.equal(after.chargeId, yearCharge, 'charge_id 不能被短订单换走，否则退短单会误撤 Pro');
+  assert.equal(ENV.DB.paymentCount() >= 2, true, '两笔订单都要留在账本里');
+
+  const refund = await worker.fetch(new Request('https://x/payments/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': WEBHOOK_SECRET },
+    body: JSON.stringify({ update_id: 91, message: { message_id: 5, chat: { id: uid }, from: { id: uid },
+      text: '/start paysupport_' + after.refundToken } }),
+  }), ENV);
+  const d = await refund.json();
+  assert.equal(d.refundCompleted, true, '月付应正常自动退款');
+  assert.equal(d.chargeId, monthCharge, '退款命中的是后来买的月付');
+  const final = await status();
+  assert.equal(final.pro, true, '退掉被年付覆盖的月付，不能撤销仍在有效期内的年付');
+  assert.equal(final.expiresAt, yearExpiry);
+  assert.equal(final.chargeId, yearCharge);
+});
+
+test('g2) r126：已过期的旧年付不挡新月付生效', async () => {
+  const db = makeMockDB();
+  db.seedPro('888002', {
+    product_id: 'pro_year', charge_id: 'r126_expired_year',
+    expires_at: Date.now() - 1000, created_at: Date.now() - 400 * 86400000,
+  });
+  const env = { DB: db, BOT_TOKEN, ADMIN_SECRET, WEBHOOK_SECRET };
+  const monthCharge = 'r126_month_888002';
+  const r = await worker.fetch(new Request('https://x/payments/webhook', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': WEBHOOK_SECRET },
+    body: JSON.stringify({ update_id: 92, message: { from: { id: 888002 }, successful_payment: {
+      currency: 'XTR', total_amount: 1,
+      telegram_payment_charge_id: monthCharge, invoice_payload: 'pro_month',
+    } } }),
+  }), env);
+  assert.equal((await r.json()).pro, true);
+  const initData = await signInitData(BOT_TOKEN, 888002);
+  const st = await worker.fetch(
+    new Request('https://x/payments/pro-status?initData=' + encodeURIComponent(initData)), env);
+  const d = await st.json();
+  assert.equal(d.productId, 'pro_month', '旧权益已过期，新订单应成为权威');
+  assert.equal(d.chargeId, monthCharge);
+  assert.ok(d.expiresAt > Date.now());
 });

@@ -113,8 +113,12 @@ export class InMemoryPaymentsStore {
       expires_at: expiresAt || null,
     });
     this.pro = this.pro || new Map();
-    // charge_id 记录「是哪笔支付授予的订阅」，退款时按此精确撤销（与 D1 版一致）
-    this.pro.set(userId, { product_id: productId, charge_id: chargeId, stars, expires_at: expiresAt });
+    // r126：与 D1 版 CASE 同源——只有到期更晚的订单才能成为权益权威，短套餐不得缩短长套餐。
+    const old = this.pro.get(userId);
+    const keepOld = !!(old && Number(old.expires_at) > Number(expiresAt));
+    this.pro.set(userId, keepOld ? Object.assign({}, old) : {
+      product_id: productId, charge_id: chargeId, stars, expires_at: expiresAt,
+    });
     return { inserted: true };
   }
 
