@@ -5704,3 +5704,58 @@ test('A108 r124：设定目标时长后播放从第一个字开始，不沿用�
   expect(r.flagOff, '关闭目标时长清掉一次性标志').toBe(false);
   expect(r.afterOff, '关闭目标后播放不强制从头').toBeGreaterThan(0);
 });
+
+test('A109 r125：webhook 迟到时，权威状态确认到 Pro 后补弹订阅成功卡', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    curLang = 'zh';
+    state.isPro = false; state.proProductId = ''; state.proExpiresAt = 0; state.pendingProPurchase = null;
+    closePaySuccess();
+    armPendingProPurchase('pro_year');
+    const armed = state.pendingProPurchase && state.pendingProPurchase.productId;
+    // 收银台回调已完成、webhook 迟到；此时服务端权威状态才确认到 Pro
+    state.isPro = true; state.proProductId = 'pro_year'; state.proExpiresAt = Date.now() + 365 * 86400000;
+    const shown = maybeNotifyProActivated();
+    const ov = document.getElementById('paySuccessOverlay');
+    const first = { shown, visible: !ov.classList.contains('hidden'),
+      body: document.getElementById('paySuccessBody').textContent, pending: state.pendingProPurchase };
+    const second = maybeNotifyProActivated();
+    document.getElementById('btnPaySuccessOk').click();
+    return { armed, first, second, closed: ov.classList.contains('hidden') };
+  });
+  expect(r.armed, '付款完成即落盘待确认标记').toBe('pro_year');
+  expect(r.first.shown, '权威确认后弹出成功卡').toBe(true);
+  expect(r.first.visible, '成功卡可见').toBe(true);
+  expect(r.first.body, '成功卡显示套餐名').toContain('年付');
+  expect(r.first.body, '成功卡显示有效期').toContain('有效期至');
+  expect(r.first.pending, '弹出后待确认标记清空').toBe(null);
+  expect(r.second, '不得重复弹窗').toBe(false);
+  expect(r.closed, '按钮可关闭成功卡').toBe(true);
+});
+
+test('A110 r125：已订阅月付时点年付给退订引导，不再静默无反应', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    curLang = 'zh';
+    state.isPro = true; state.proProductId = 'pro_month'; state.proExpiresAt = Date.now() + 86400000;
+    renderProState();
+    const cta = document.getElementById('btnProCta');
+    const disabled = cta.disabled;
+    const text = cta.textContent;
+    const origFetch = window.fetch;
+    let calls = 0;
+    window.fetch = function (url) { if (String(url).indexOf('/payments/invoice') >= 0) calls++; return origFetch.apply(this, arguments); };
+    document.getElementById('proPlanYear').click();
+    const yearCardHint = document.getElementById('toast').textContent;
+    await openProCheckout();
+    const ctaHint = document.getElementById('toast').textContent;
+    window.fetch = origFetch;
+    return { disabled, text, yearCardHint, ctaHint, calls, selected: selectedProPlan };
+  });
+  expect(r.disabled, '已订阅时按钮可点（点下去才有解释）').toBe(false);
+  expect(r.text, '按钮显示当前权益').toContain('已解锁');
+  expect(r.selected, '年付套餐仍可选中').toBe('year');
+  expect(r.yearCardHint, '点年付卡片即给退订引导').toContain('请先申请退款');
+  expect(r.ctaHint, '点升级按钮也给出同一解释').toContain('请先申请退款');
+  expect(r.calls, '已订阅时绝不发起新发票请求').toBe(0);
+});

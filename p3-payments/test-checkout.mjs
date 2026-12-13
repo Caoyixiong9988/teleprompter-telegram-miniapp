@@ -90,12 +90,15 @@ function reset() {
     state.proExpiresAt = 0;
     state.proChargeId = '';
     state.proRefundToken = '';
+    state.proProductId = '';
+    state.pendingProPurchase = null;
     setProPlan('month');
   `);
   btn.disabled = false;
   btn.textContent = ev('t("proCta")');
   doc.getElementById('toast').textContent = '';
   doc.getElementById('proSheet').classList.add('hidden');
+  doc.getElementById('paySuccessOverlay').classList.add('hidden');
 }
 
 // ── 1. 静态契约 ──────────────────────────────────────────────────────
@@ -186,7 +189,7 @@ test('6) 无后端 / 不在 Telegram / 无 initData / 旧版客户端：均不�
 });
 
 // ── 4. 成功链路 ──────────────────────────────────────────────────────
-test('7) 成功：下单 → openInvoice → 服务端确认 → 关闭面板并禁用按钮（已解锁态）', async () => {
+test('7) 成功：下单 → openInvoice → 服务端确认 → 关闭面板并弹成功卡（按钮保持可点）', async () => {
   reset();
   let opened = null;
   invoiceHandler = (link, cb) => { opened = link; cb('paid'); };
@@ -202,12 +205,14 @@ test('7) 成功：下单 → openInvoice → 服务端确认 → 关闭面板并
   assert.equal(opened, 'https://t.me/invoice/TEST_LINK');
   assert.ok(calls.some(c => c.url.includes('/payments/pro-status')), '应向服务端确认权益');
   assert.equal(ev('isPro()'), true);
-  assert.equal(toastText(), ev('t("paySuccess")'));
+  // r125：权威确认后补弹成功卡（不再只靠一句 2.2 秒 toast）
+  assert.equal(doc.getElementById('paySuccessOverlay').classList.contains('hidden'), false, '应弹订阅成功卡');
+  assert.ok(doc.getElementById('paySuccessBody').textContent.includes(ev('t("proMonth")')), '成功卡应写明套餐');
+  assert.equal(ev('state.pendingProPurchase'), null, '成功卡弹出后待确认标记清空');
   assert.equal(doc.getElementById('proSheet').classList.contains('hidden'), true);
-  // 按钮状态跟随临时复购开关：关=已解锁禁用（防重复购买，真机 bug 修复语义）；开=保持可点以便再买年订阅
-  const allowRebuy = ev('CONFIG.TEMP_ALLOW_PRO_REBUY === true');
-  assert.equal(btn.disabled, !allowRebuy);
-  assert.equal(btn.textContent, ev(allowRebuy ? 't("proCta")' : 't("proStatusOn")'));
+  // r125：按钮保持可点，点下去给「先退订再换套餐」的引导；防重复购买由 openProCheckout 守卫负责
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.textContent, ev('t("proStatusOn")'));
 });
 
 test('8) 选中年付时下单商品为 pro_year', async () => {
@@ -287,16 +292,18 @@ test('14) 防重复点击：收银台未回调时只下一单', async () => {
   assert.equal(btn.disabled, true);
 });
 
-test('14b) 生产语义守卫：已 Pro 的 CTA 禁用且不进入收银台（临时复购开关已移除）', async () => {
+test('14b) 生产语义守卫：已 Pro 的 CTA 可点但给退订引导且不进入收银台', async () => {
   reset();
   assert.equal(ev('typeof CONFIG.TEMP_ALLOW_PRO_REBUY'), 'undefined', '临时复购开关已从产品代码移除');
-  ev('state.isPro = true; state.proExpiresAt = Date.now() + 86400000; state.proChargeId = "charge_test"; renderProState();');
-  assert.equal(btn.disabled, true, '已 Pro：CTA 禁用');
+  ev('state.isPro = true; state.proExpiresAt = Date.now() + 86400000; state.proChargeId = "charge_test"; state.proProductId = "pro_month"; renderProState();');
+  assert.equal(btn.disabled, false, '已 Pro：CTA 可点，点下去才有解释');
   assert.equal(btn.textContent, ev('t("proStatusOn")'), '已 Pro：显示已解锁');
   let opened = null;
   invoiceHandler = (link, cb) => { opened = link; cb('cancelled'); };
   btn.click(); await tick();
   assert.equal(opened, null, '已 Pro：点击不进入收银台（防重复购买）');
+  assert.equal(toastText(), ev('t("proSwitchPlanHint")'), '已 Pro：明确提示先退订再换套餐');
+  assert.equal(calls.filter(c => c.url.includes('/payments/invoice')).length, 0, '已 Pro：零发票请求');
 });
 
 test('15) openInvoice 抛异常：按钮恢复并提示客户端不兼容', async () => {

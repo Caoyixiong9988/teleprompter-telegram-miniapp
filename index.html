@@ -412,6 +412,10 @@
   /* 2026-12-01：完成卡必须盖过语音面板。旧版两者同为 z-index:50，
      voiceSheet 在 DOM 里更靠后 → 语音面板压在完成卡上，用户必须先关语音才关得掉卡。 */
   #finishOverlay{z-index:70;}
+  /* 一百二十五轮：支付成功弹窗必须压过 Pro 权益页，否则刚付完钱看不到确认 */
+  #paySuccessOverlay{z-index:75;}
+  #paySuccessOverlay .sheet-inner{text-align:center;}
+  #paySuccessOverlay h3{color:#1f9d55;}
   /* 从完成卡里点「保存到相册」时，保存面板必须压在完成卡上，否则卡上的按钮会拦截点击 */
   #saveSheet{z-index:80;}
   .sheet-inner{
@@ -1172,6 +1176,15 @@
     </div>
   </div>
 
+  <!-- 一百二十五轮：支付成功确认弹窗。必须等服务端 pro-status 确认才弹，不以客户端回调为准 -->
+  <div class="sheet hidden" id="paySuccessOverlay">
+    <div class="sheet-inner">
+      <h3 data-i18n="paySuccessTitle">订阅成功</h3>
+      <div class="hint" id="paySuccessBody" style="margin:12px 0 18px; line-height:1.7; white-space:pre-line;"></div>
+      <button class="btn primary" id="btnPaySuccessOk" data-i18n="paySuccessOk">开始使用</button>
+    </div>
+  </div>
+
   <div id="toast"></div>
 </div>
 
@@ -1683,6 +1696,11 @@ const I18N = {
   payCancelled:"已取消支付",
   payFailed:"支付未完成，请重试或联系 /paysupport",
   paySuccess:"支付成功，Pro 权益已生效",
+  paySuccessTitle:"订阅成功",
+  paySuccessBody:"你的 {plan} 已生效，Pro 权益现已解锁。",
+  paySuccessExpiry:"有效期至 {date}。",
+  paySuccessOk:"开始使用",
+  proSwitchPlanHint:"当前已解锁 Pro。若要更换套餐，请先申请退款退订现有套餐，再购买其它套餐。",
   payPending:"支付处理中，Pro 权益稍后自动生效",
   exportTitle:"字幕 / 文本导出",
   exportHint:"按你当前的阅读速度把讲稿切成时间轴字幕（SRT），或直接导出纯文本（TXT）。时间码为估算值，供剪辑参考。",
@@ -2029,6 +2047,11 @@ const I18N = {
   payCancelled:"Payment cancelled",
   payFailed:"Payment was not completed. Please retry or contact /paysupport",
   paySuccess:"Payment complete. Pro is now active",
+  paySuccessTitle:"Subscription active",
+  paySuccessBody:"Your {plan} is now active and Pro benefits are unlocked.",
+  paySuccessExpiry:"Valid until {date}.",
+  paySuccessOk:"Start using",
+  proSwitchPlanHint:"Pro is already active. To switch plans, refund your current subscription first, then buy another plan.",
   payPending:"Payment is processing. Pro will activate shortly",
   exportTitle:"Subtitle / Text Export",
   exportHint:"Split your script into timed captions (SRT) based on your current reading speed, or export plain text (TXT). Timecodes are estimates for editing reference only.",
@@ -2387,6 +2410,11 @@ const I18N = {
   payCancelled:'Zahlung abgebrochen',
   payFailed:'Zahlung nicht abgeschlossen – bitte erneut versuchen oder /paysupport kontaktieren',
   paySuccess:'Zahlung erfolgreich, Pro ist aktiv',
+  paySuccessTitle:"Abonnement aktiv",
+  paySuccessBody:"Dein {plan} ist jetzt aktiv und die Pro-Vorteile sind freigeschaltet.",
+  paySuccessExpiry:"Gültig bis {date}.",
+  paySuccessOk:"Loslegen",
+  proSwitchPlanHint:"Pro ist bereits aktiv. Um den Tarif zu wechseln, lasse dir zuerst das aktuelle Abonnement erstatten und kaufe danach einen anderen Tarif.",
   payPending:'Zahlung wird verarbeitet, Pro wird gleich automatisch aktiv',
   exportTitle:'Untertitel- / Textexport',
   exportHint:'Teilt das Skript anhand deiner Lesegeschwindigkeit in Untertitel mit Zeitachse (SRT) oder exportiert reinen Text (TXT). Die Zeitangaben sind geschätzt und dienen als Schnitt-Referenz.',
@@ -2746,6 +2774,11 @@ const I18N = {
   payCancelled:'Paiement annulé',
   payFailed:'Paiement non abouti — réessayez ou contactez /paysupport',
   paySuccess:'Paiement réussi, Pro est actif',
+  paySuccessTitle:"Abonnement activé",
+  paySuccessBody:"Votre {plan} est actif et les avantages Pro sont débloqués.",
+  paySuccessExpiry:"Valable jusqu'au {date}.",
+  paySuccessOk:"Commencer",
+  proSwitchPlanHint:"Pro est déjà actif. Pour changer de formule, demandez d'abord le remboursement de votre abonnement actuel, puis achetez une autre formule.",
   payPending:'Paiement en cours, Pro sera activé automatiquement',
   exportTitle:'Export de sous-titres / texte',
   exportHint:'Découpe le script en sous-titres avec une timeline (SRT) selon votre vitesse de lecture, ou exporte le texte brut (TXT). Les timecodes sont estimés et servent de repère pour le montage.',
@@ -3091,6 +3124,11 @@ const I18N = {
   payCancelled:"支払いをキャンセルしました",
   payFailed:"支払いが完了しませんでした。再試行するか /paysupport へご連絡ください",
   paySuccess:"支払い完了。Pro が有効になりました",
+  paySuccessTitle:"購入完了",
+  paySuccessBody:"{plan} が有効になり、Pro 特典が解除されました。",
+  paySuccessExpiry:"有効期限は {date} です。",
+  paySuccessOk:"使い始める",
+  proSwitchPlanHint:"Pro は既に有効です。プランを変更するには、現在のサブスクリプションを返金してから別のプランを購入してください。",
   payPending:"支払いを処理中です。まもなく Pro が有効になります",
   exportTitle:"字幕 / テキスト書き出し",
   exportHint:"現在の読み取り速度に合わせて原稿をタイムコード付き字幕（SRT）に分割、またはプレーンテキスト（TXT）を書き出します。タイムコードは編集用の目安です。",
@@ -3437,6 +3475,11 @@ const I18N = {
   payCancelled:"결제를 취소했습니다",
   payFailed:"결제가 완료되지 않았습니다. 다시 시도하거나 /paysupport 로 문의해 주세요",
   paySuccess:"결제 완료. Pro 가 활성화되었습니다",
+  paySuccessTitle:"구독 완료",
+  paySuccessBody:"{plan} 이(가) 활성화되어 Pro 혜택이 열렸습니다.",
+  paySuccessExpiry:"유효 기간은 {date} 입니다.",
+  paySuccessOk:"시작하기",
+  proSwitchPlanHint:"Pro가 이미 활성화되어 있습니다. 요금제를 변경하려면 현재 구독을 환불한 뒤 다른 요금제를 구매하세요.",
   payPending:"결제를 처리 중입니다. 곧 Pro 가 활성화됩니다",
   exportTitle:"자막 / 텍스트 내보내기",
   exportHint:"현재 읽기 속도에 맞춰 원고를 타임코드 자막(SRT)으로 나누거나, 텍스트(TXT)로 내보냅니다. 타임코드는 편집 참고용 추정값입니다.",
@@ -3783,6 +3826,11 @@ const I18N = {
   payCancelled:"Оплата отменена",
   payFailed:"Оплата не завершена. Повторите или напишите в /paysupport",
   paySuccess:"Оплата прошла. Pro активирован",
+  paySuccessTitle:"Подписка активна",
+  paySuccessBody:"Ваш {plan} активирован, преимущества Pro разблокированы.",
+  paySuccessExpiry:"Действует до {date}.",
+  paySuccessOk:"Начать",
+  proSwitchPlanHint:"Pro уже активен. Чтобы сменить тариф, сначала оформите возврат текущей подписки, затем купите другой тариф.",
   payPending:"Платёж обрабатывается. Pro скоро активируется",
   exportTitle:"Экспорт субтитров / текста",
   exportHint:"Разбейте сценарий на субтитры с таймкодами (SRT) по вашей текущей скорости чтения или экспортируйте обычный текст (TXT). Таймкоды — ориентир для монтажа.",
@@ -4011,6 +4059,12 @@ const defaultState = {
   proRefundToken: '', // 一百一十一轮：服务端签发的短 token，Telegram start 参数不能塞长 charge_id
   canRefund: false, // 一百一十二轮：服务端权威判据，只有「当前 Pro + 未退订单仍在 14 天内」才为 true
   refundChargeId: '', // 一百一十二轮：可申请退款的那笔订单（仅用于排查/展示，不放深链）
+  /* r125：当前套餐（服务端 pro-status 的 productId），用于「已订阅月付不能再买年付」的精确提示。 */
+  proProductId: '',
+  /* r125：客户端看到收银台付款完成、但服务端 webhook 可能滞后。
+     持久化一次性待确认标记：下次任何一次权威状态确认到 Pro 都补弹成功卡，
+     避免「付了钱只看到处理中、之后再也没提示」。24 小时后自动失效。 */
+  pendingProPurchase: null,
   /* r123：云端删除墓碑。免费态删稿时 DELETE /scripts 会被服务端 pro_required 拒绝，
      若只靠内存 pendingCloudDeletes，刷新后丢失；重新购买 Pro 时 cloudList 把旧稿
      当 cloudOnly 全拉回来 —— 真机「删掉的讲稿复活」。墓碑持久化到本地，同步时先过滤
@@ -5719,6 +5773,15 @@ function loadState(){
   /* r123：云端删除墓碑持久化容错（老版本没有该字段；不能被污染成对象/字符串） */
   if (!Array.isArray(state.cloudDeletedIds)) state.cloudDeletedIds = [];
   else state.cloudDeletedIds = state.cloudDeletedIds.map(function (x) { return String(x); }).slice(-500);
+  /* r125：老版本没有这两个字段；待确认标记必须是合法商品 + 24 小时内的时间戳 */
+  if (typeof state.proProductId !== 'string') state.proProductId = '';
+  const pp = state.pendingProPurchase;
+  const ppId = pp && typeof pp === 'object' && !Array.isArray(pp) ? String(pp.productId || '') : '';
+  if (!pp || typeof pp !== 'object' || Array.isArray(pp) ||
+      (ppId !== PRO_PLAN_PRODUCTS.month && ppId !== PRO_PLAN_PRODUCTS.year) ||
+      !Number.isFinite(Number(pp.at)) || Date.now() - Number(pp.at) > 24 * 3600 * 1000) {
+    state.pendingProPurchase = null;
+  }
   /* ★ 一百零三轮：会话工作区 —— 没关机重启前，打开过哪些文件就在台词区上方把名字全列出来。
      ★ 一百零七轮（用户新指令）：关闭 Mini App 再打开时提词区仍保留最后打开的正文，
      因此顶部也必须显示这一篇的文件名。冷会话只清 openTabs/docProgress（多文档标签条归零），
@@ -9661,7 +9724,7 @@ function applyProDowngrade(){
   if (typeof remoteToken !== 'undefined' && remoteToken && typeof stopRemoteSession === 'function') stopRemoteSession();
   if (typeof disconnectRemote === 'function') disconnectRemote();
   state.isPro = false; state.proExpiresAt = 0; state.proChargeId = ''; state.proRefundToken = '';
-  state.canRefund = false; state.refundChargeId = '';
+  state.canRefund = false; state.refundChargeId = ''; state.proProductId = '';
   saveState();
   renderProState();
   if (typeof renderSyncStatus === 'function') renderSyncStatus();
@@ -10165,20 +10228,53 @@ function renderProState(){
     devBtn.hidden = !devPreviewAllowed(CONFIG.API_BASE, location.search, isTelegramWebApp());
     devBtn.textContent = isPro() ? t('proDevOff') : t('proDevOn');
   }
-  // Pro 已解锁：底部按钮禁用并显示「已解锁 Pro 会员」，避免重复购买/误导；
+  // r125：Pro 已解锁时按钮仍可点——点下去要给「先退订再换套餐」的明确说明。
+  // 旧版直接 disabled，用户点年付毫无反应；真正的防重复购买由 openProCheckout 的 isPro 守卫负责。
   // 支付进行中（payInFlight）不覆盖「打开收银台中…」文案。
   const cta = document.getElementById('btnProCta');
   if (cta && !payInFlight) {
-    if (isPro()) {
-      cta.disabled = true;
-      cta.textContent = t('proStatusOn');
-    } else {
-      cta.disabled = false;
-      cta.textContent = t('proCta');
-    }
+    cta.disabled = false;
+    cta.textContent = isPro() ? t('proStatusOn') : t('proCta');
   }
   if (typeof renderTimedUI === 'function') renderTimedUI();
   if (typeof renderDocTabs === 'function') renderDocTabs(); // 九十七轮：Pro 状态变化即时显隐多文档标签条
+}
+
+/* ★ 一百二十五轮：支付反馈。客户端 openInvoice 的回调只代表「用户付了」，
+   权益是否真生效只能由 /payments/pro-status 说了算。webhook 可能比回调晚几秒，
+   所以先把「有一笔待确认购买」落盘；之后任何一次权威状态确认到 Pro 都补弹成功卡。 */
+function armPendingProPurchase(productId){
+  /* 注意口径：proProductId() 收的是「month/year」套餐键，这里拿到的是商品 ID
+     （pro_month/pro_year），必须按白名单【值】校验，不能误用套餐键函数。 */
+  const pid = String(productId || '');
+  if (pid !== PRO_PLAN_PRODUCTS.month && pid !== PRO_PLAN_PRODUCTS.year) return;
+  state.pendingProPurchase = { productId: pid, at: Date.now() };
+  saveState();
+}
+function closePaySuccess(){
+  const ov = document.getElementById('paySuccessOverlay');
+  if (ov) ov.classList.add('hidden');
+}
+function showPaySuccess(productId){
+  const ov = document.getElementById('paySuccessOverlay');
+  const body = document.getElementById('paySuccessBody');
+  if (!ov || !body) return;
+  const plan = String(productId || '') === 'pro_year' ? t('proYear') : t('proMonth');
+  let text = fmt(t('paySuccessBody'), { plan: plan });
+  const date = formatProExpiryDate(state.proExpiresAt);
+  if (date) text += '\n' + fmt(t('paySuccessExpiry'), { date: date });
+  body.textContent = text;
+  ov.classList.remove('hidden');
+  const sheet = document.getElementById('proSheet');
+  if (sheet) sheet.classList.add('hidden');
+}
+function maybeNotifyProActivated(){
+  const p = state.pendingProPurchase;
+  if (!state.isPro || !p || typeof p !== 'object') return false;
+  state.pendingProPurchase = null; // 先清再弹，杜绝重复弹窗
+  saveState();
+  showPaySuccess(p.productId);
+  return true;
 }
 // 生产环境：用 Telegram initData 向后端查询真实 Pro 状态（以服务端为准）。
 // 返回 {ok, pro}：ok=false 表示没拿到权威结果，调用方（如录制模块）必须按非 Pro 处理。
@@ -10197,21 +10293,27 @@ async function checkProStatus(){
     const expiresAt = pro && Number(j.expiresAt) > 0 && Number.isFinite(Number(j.expiresAt))
       ? Number(j.expiresAt) : 0;
     const chargeId = pro ? String(j.chargeId || j.charge_id || '') : '';
+    const productId = pro ? String(j.productId || j.product_id || '') : '';
     const refundToken = pro ? String(j.refundToken || '') : '';
     // 一百一十二轮：退款后 canRefund 必须变 false；只有服务端确认「Pro 有效且有可退订单」才显示退款按钮。
     const canRefund = pro && j.canRefund === true && !!refundToken;
     const refundChargeId = canRefund ? String(j.refundChargeId || chargeId || '') : '';
     const wasPro = isPro();
     if (state.isPro !== pro || (state.proExpiresAt || 0) !== expiresAt ||
-        (state.proChargeId || '') !== chargeId || (state.proRefundToken || '') !== refundToken ||
+        (state.proChargeId || '') !== chargeId || (state.proProductId || '') !== productId ||
+        (state.proRefundToken || '') !== refundToken ||
         state.canRefund !== canRefund || (state.refundChargeId || '') !== refundChargeId) {
       state.isPro = pro; state.proExpiresAt = expiresAt;
-      state.proChargeId = chargeId; state.proRefundToken = refundToken;
+      state.proChargeId = chargeId; state.proProductId = productId; state.proRefundToken = refundToken;
       state.canRefund = canRefund; state.refundChargeId = refundChargeId;
       saveState();
     }
     if (!pro && (state.isPro || wasPro)) applyProDowngrade();
-    else renderProState();
+    else {
+      renderProState();
+      // r125：webhook 迟到也没关系——只要这次权威确认到 Pro 且有待确认购买，就补弹成功卡
+      if (pro) maybeNotifyProActivated();
+    }
     if (typeof renderSyncStatus === 'function') renderSyncStatus(); // 付费态变化后刷新云同步按钮三态
     return { ok: true, pro, chargeId, refundToken, canRefund };
   } catch(e){ renderProState(); return { ok: false, pro: null }; }
@@ -10234,8 +10336,9 @@ function normalizeInvoiceStatus(s){
   return 'failed';
 }
 
-// 支付成功后 webhook 落库可能滞后，按 0 / 0.8 / 1.6 / 2.4 秒回查服务端；测试里可把间隔清零。
-const PAY_CONFIRM = { delays: [0, 800, 1600, 2400] };
+// 支付成功后 webhook 落库可能滞后，按 0/0.8/1.6/2.4/4/6 秒回查服务端（r125 延长窗口）；
+// 超过窗口仍未落库就留 pendingProPurchase，由下次回到小程序时的权威状态确认补弹成功卡。
+const PAY_CONFIRM = { delays: [0, 800, 1600, 2400, 4000, 6000] };
 let payInFlight = false;
 let selectedProPlan = 'month';
 
@@ -10293,7 +10396,9 @@ async function confirmProAfterPay(){
 
 async function openProCheckout(){
   if (payInFlight) return;
-  if (isPro()){ toast(t('proStatusOn')); return; } // 已是 Pro：不再调收银台，杜绝重复购买
+  // r125：已是 Pro 时不能再买其它套餐（后端会覆盖 users_pro，造成权益与账本错配）。
+  // 但必须给明确出路，不能像旧版只弹一句「已解锁」让用户以为点击没反应。
+  if (isPro()){ toast(t('proSwitchPlanHint'), 3600); return; }
   const btn = document.getElementById('btnProCta');
   const tg = tgWebApp();
   if (!CONFIG.API_BASE){ toast(t('payNoBackend')); return; }
@@ -10326,13 +10431,16 @@ async function openProCheckout(){
       setPayBusy(btn, false);
       if (s === 'cancelled'){ toast(t('payCancelled')); return; }
       if (s === 'failed'){ toast(t('payFailed')); return; }
+      // r125：客户端付款完成/处理中都落盘待确认标记；webhook 迟到也不会丢成功反馈
+      if (s === 'paid' || s === 'pending') armPendingProPurchase(productId);
       if (s === 'pending') toast(t('payPending'));
       confirmProAfterPay().then(function(ok){
         if (ok){
-          toast(t('paySuccess'));
-          document.getElementById('proSheet').classList.add('hidden');
+          if (!maybeNotifyProActivated()) toast(t('paySuccess'), 3600);
+          const sheet = document.getElementById('proSheet');
+          if (sheet) sheet.classList.add('hidden');
         } else {
-          toast(t('payPending'));
+          toast(t('payPending'), 3600);
         }
       });
     });
@@ -10987,6 +11095,13 @@ if (imageViewer) imageViewer.addEventListener('click', function (e){
 });
 // 点遮罩空白处也关闭完成卡
 if (finishOverlay) finishOverlay.addEventListener('click', function(e){ if (e.target === finishOverlay) closeFinishCard(); });
+// r125：支付成功卡——按钮与遮罩都能关，关掉后不留状态（成功标记已在弹出时清空）
+const paySuccessOverlay = document.getElementById('paySuccessOverlay');
+const btnPaySuccessOk = document.getElementById('btnPaySuccessOk');
+if (btnPaySuccessOk) btnPaySuccessOk.addEventListener('click', closePaySuccess);
+if (paySuccessOverlay) paySuccessOverlay.addEventListener('click', function(e){
+  if (e.target === paySuccessOverlay) closePaySuccess();
+});
 
 // 字幕 / 文本导出（Pro）：SRT 按当前语速生成时间码，TXT 为纯文本
 const btnExportSrt = document.getElementById('btnExportSrt');
@@ -11626,7 +11741,11 @@ function init(){
   const refundBtn = document.getElementById('btnProRefund');
   if (refundBtn) refundBtn.addEventListener('click', openProRefundSupport);
   document.querySelectorAll('#proSheet .pro-plan').forEach(function(el){
-    const choose = function(){ setProPlan(el.getAttribute('data-plan')); };
+    const choose = function(){
+      setProPlan(el.getAttribute('data-plan'));
+      // r125：已订阅时点套餐也要给反馈，否则用户会以为「点年付没反应」
+      if (isPro()) toast(t('proSwitchPlanHint'), 3600);
+    };
     el.addEventListener('click', choose);
     el.addEventListener('keydown', function(e){
       if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); choose(); }
