@@ -77,12 +77,17 @@ test.describe('r133 视频导出', () => {
   test('V-E2E-1 免费档：720p 可见水印，假摄像头 full loop 成片有声、文字入画且真的在动', async ({ page }) => {
     const uploads = await bootVideo(page, { tier: 'sd' });
     await startAndWait(page);
-    // 全量并发下 drawFrame 起步可能晚于固定 1300ms（OV-1 偶发失败），
-    // 改为等真实绘制条件全部就绪；超时仍失败说明合成真没跑，不放宽判据。
-    await page.waitForFunction(() => {
+    const startedAt = Date.now();
+    // 两个条件必须同时满足，缺一都会在 CI 上翻车（两次真实失败）：
+    //   ① 只等固定 1300ms：全量并发时 drawFrame 起步晚，采样时 offsetPx 还没推进（本地偶发失败）；
+    //   ② 只等绘制条件就绪就立刻停：录制时长被压到几百 ms，Ubuntu 的 MediaRecorder
+    //      只产出 <1KB 空壳片（GitHub Actions 实测 blob.size=773 < 1000）。
+    // 故：等真实绘制条件 + 保证最小录制时长，既不放宽判据也不靠机器速度。
+    await page.waitForFunction((t0) => {
       const v = window.__SD_VIDEO_EXPORT__;
-      return v.offsetPx > 0 && v.promptTextDrawn && v.watermarkDrawn && v.scrollEndPx > 0;
-    }, null, { timeout: 15000 });
+      return Date.now() - t0 >= 1300 &&
+        v.offsetPx > 0 && v.promptTextDrawn && v.watermarkDrawn && v.scrollEndPx > 0;
+    }, startedAt, { timeout: 15000 });
     const d = await diag(page);
     const shown = await page.locator('#sd-video-export-status').textContent();
     const texts = await page.evaluate(() => window.__veDrawTexts.slice());
