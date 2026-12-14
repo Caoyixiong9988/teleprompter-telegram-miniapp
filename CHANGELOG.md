@@ -8,6 +8,14 @@
 
 
 
+## 2026-12-15（r133 部署回填）chore — Worker 上线成功，sendVideo 交付链路达到可真机状态
+
+- **改了什么**：无代码改动。把昨晚卡住的 Worker 部署完成：`CLOUDFLARE_API_TOKEN` 从本机 `~/.workbuddy/cf-api-token.txt` 注入（凭据一直在，非缺失），生产 D1 幂等建表（`video_send_limits` / `video_deliveries` 两表确认存在），`wrangler deploy` 上传成功，Worker 版本 `a520ab20-a684-4cf6-b1f5-14b505d3704b`。
+- **为什么**：昨晚自动化直接下了「缺凭据 + Cloudflare API 超时」结论，漏读 2026-12-13 部署笔记里「token 在 cf-api-token.txt，注入后 deploy 即成功」；同时把「curl `/video/entitlement` 拿到 200 HTML」误判成 Worker 未上线，实际前端在 pages.dev 下自动加 `/api` 前缀，真实路径是 `/api/video/entitlement`，SPA fallback 的 200 HTML 是假阴性。
+- **怎么验证**：线上 `https://teleprompter-49y.pages.dev/api/video/entitlement` 无参返回 `401 {"error":"empty"}`、伪造 initData 返回 `401 {"error":"no_hash"}`；multipart POST `/api/video/send` 带伪造 initData 同样 `401 {"error":"no_hash"}`——JSON 401 正证明请求经 Pages 代理到达 Worker 并被验签拦截。生产别名首页含 `mountVideoExport`，模块 JS 返回 200。详见手册 §8.115 补记。
+- **待真机验证**：① 1080p 无水印档真机录 25 秒；② sendVideo 回聊天→长按存照片；③ >500 字长稿滚动。交付后端已就位，可开始真机实测。
+- **涉及文件**：仅 `docs/Playwright测试矩阵与执行手册.md` §8.115 补记、本文件。
+
 ## 2026-12-14（第一百三十三轮 · 内部测试轨道）feat — 高清视频导出 + Pro 服务端门禁 + sendVideo 交付闭环
 
 - **改了什么**：新增独立生产模块 `modules/video-export/video-export.js`（IIFE，不污染主页面全局变量），复用 spike 的「逐帧 drawImage + fillText → canvas.captureStream → MediaRecorder」合成链路；速度直调生产同源 `pxPerSec()`，滚动完成判据改为 `(lines-1)*lineH` 且 `end>0` 才 clamp，暴露 `offsetPx / scrollEndPx / finished / 音轨 / 合成轨` 并在画布上方常驻实时带单位状态行。新增 `video-export/video-worker.js` 挂到单体 Worker `/video`：`entitlement` 服务端权威档位、`send` 二次验权 + initData HMAC + 每用户限流 + MIME/50MB 白名单 + Bot API `sendVideo` 回聊天（视频本体不落库，只存 file_id 元数据）、`file` 小片 HTTPS 下载带 `Content-Disposition: attachment` 与 `Access-Control-Allow-Origin: https://web.telegram.org`。降级由 `applyProDowngrade` 边沿立即中止导出，轮询仅兜底，讲稿数据一概不动。
