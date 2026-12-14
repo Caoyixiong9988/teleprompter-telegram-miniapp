@@ -2930,3 +2930,11 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 - **修法**：新增纯函数 `proNoticeKind(pro, st, now)` 三态：① Pro 有效且距到期 ≤ `PRO_EXPIRY_WARN_MS`（7 天）→ `expiring`，文案含到期日 + 「不自动续费，可手动续期」+ 讲稿已保留；② Pro 已失效但 `proEverActive=true` → `kept`，「讲稿已全部保留，重新订阅即可继续使用」；③ 从未买过 / 离到期还早 → 空，不打扰。新增持久标记 `state.proEverActive`，仅在服务端权威确认过真实 Pro 时置 true，**降级时只清权益不清此标记**（否则退款后无法区分「退款用户」与「从未付费用户」）。`renderProState` 渲染到独立 `#proNotice`（不碰 `proExpiry` 与 A111 状态断言），`applyProDowngrade` 状态边沿 toast 一次。i18n 七语全补。
 - **通用判据**：① 产品宪法的数据红线优先于用户临时提出的「删到只剩 N 篇」；遇到这类要求先查宪法，能不删就不删，真要删必须走书面例外并把风险摆给用户。② 用户「担心丢数据」的正确回应不是真的删，而是**明确告知数据已保留**——用沟通消除焦虑，而不是用删除制造既成事实。③ 需要「曾经拥有过但已失去」的持久标记，否则降级后要么全员打扰、要么全员漏提示；降级清权益时**不能清历史标记**。④ **测试断言别写死本地化串**：Playwright 默认 en-US locale，写死中文串会假失败；改为断言「渲染文本 === i18n 键值」，语言无关且仍能验证模板与插值。
 - **Playwright / iOS 复用点**：A115 覆盖三态判据（3 天 / 恰好 7 天边界 / 30 天 / 无权威到期时间 / 曾买过已过期 / 从未买过）与渲染层 `data-kind`、文本来源；iOS 守卫 +2 条源码断言（纯函数与阈值、七语键与 DOM 与打标；降级不清 `proEverActive` 且边沿 toast）。Play / iOS 线接订阅时同样要区分「曾经付费」与「从未付费」，退订后不得删除用户内容，只能收口权益。
+
+### 8.113 HD 录制 spike 真机验证：模拟证据必须换成实机，且"看似异常"先查代码再判 bug（2026-12-14）
+
+- **现象**：隔离 spike（`spike/hd-record/`）此前只有代码层 8/8（桌面 Chromium 假摄像头 + 桌面 WebKit），真机能力全部标"待验证"。iPhone OS 18_7 + Telegram iOS 真机测试后反馈三件事：① 成片无声；② 点「下载成片」不弹存储菜单、没存下；③ 开摄像头时黑屏、重置后画面不消失。
+- **根因**：三条逐一查代码后，只有①是真 bug，②③是设计使然：① `canvas.captureStream()` 只产视频轨，从未把 getUserMedia 的音频轨 `addTrack` 进去 → 成片必然无声（代码缺口，非设备问题）；② iOS Mini App（WKWebView）不支持 `<a download>` 存本地 blob，早有预判，必须后端上传 + `sendVideo`/`downloadFile(httpsUrl)`；③ 开摄像头黑屏是因 canvas 只在「开始录制」后才绘制（preview 态本就黑），重置后留最后一帧是因 canvas 是持久位图、`reset()` 只清引用不擦画布。
+- **修法**：`startRecording()` 里 `cs.addTrack(audioTrack)` 把音频轨并入合成流；代码层自检新增「音频轨并入合成流」断言（`audioTracksMerged == stream.audioTracks` 且 `captureStreamTracks >= 1+audio`），8/8→9/9。真机结果回填 `GO-NOGO.md` 决策卡与 `REPORT.md`。
+- **通用判据**：① **模拟通过 ≠ 真机可用**——桌面 WebKit 探测 `getUserMedia=missing`，iOS 真机 WKWebView 却完整暴露摄像头/MediaRecorder/captureStream；代码层报告必须显式标 `deviceClass=emulated`，不得据此下"能/不能"结论。② 用户报"异常"时先读实现再判：黑屏/残留帧/无声各有明确代码解释，别急着改；只有真缺口（无声）才动手。③ `canvas.captureStream()` 默认**无音频轨**，任何"录屏+声音"场景都要手动 `addTrack`，否则静默产出无声片。④ 交付闭环是独立瓶颈：录得出 ≠ 存得下；iOS WebView 无本地 blob 保存 API，必须提前规划后端，不能等真机才发现。
+- **Playwright / iOS 复用点**：代码层自检用假摄像头跑 full loop + 像素采样（`textDrawn` + 白字占比）可证明"文字真的入画"；真机三闸门按 GO-NOGO 卡走，不过就停。Play / iOS 线做录制功能时同样要把音频轨显式并入合成流，并把"交付到相册/文件 App"当独立验收项，不能与"录得出"合并判断。

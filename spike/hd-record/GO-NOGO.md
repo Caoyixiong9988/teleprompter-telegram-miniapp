@@ -10,6 +10,11 @@
 spike 现在是本地文件，Telegram 里打不开。二选一：
 
 - **A（推荐，不碰生产）**：把 `spike/hd-record/index.html` 单独传到一个公网 HTTPS 地址（新开一个 Cloudflare Pages 项目，只放这一个文件）。
+  - ✅ **已部署（2026-12-14）**：独立项目 `teleprompter-hd-spike`，公网地址
+    **https://teleprompter-hd-spike.pages.dev**（部署版本 `https://a2a49588.teleprompter-hd-spike.pages.dev`）。
+    只含单个 `index.html`，无生产代码；生产项目 `teleprompter` 未改动。直接拿这个地址填 BotFather 即可。
+  - 重新部署命令（如需更新 spike）：
+    `cd output/hd-spike-deploy && cp ../../spike/hd-record/index.html . && npx wrangler pages deploy . --project-name teleprompter-hd-spike --branch main`（需先 export CLOUDFLARE_API_TOKEN）。
 - **B（更快但动生产）**：把该文件作为 `/hd-spike/index.html` 加进现有 Pages 的 `dist/`，重新部署 `teleprompter` 项目。
 
 然后 **不要改生产 bot 的 Web App URL**（会影响真实用户）。用 @BotFather 新建一个测试 bot：`/newbot` → `/newapp` → Web App URL 填上面的 spike 地址 → 把测试 bot 的 Mini App 在 iPhone 上打开。
@@ -67,6 +72,24 @@ spike 现在是本地文件，Telegram 里打不开。二选一：
 | PASS | FAIL | — | **暂不加**。先修清晰度/编码，成本可控再评估 |
 | PASS | PASS | FAIL | **可以实现，但要补后端**（上传 + bot sendVideo）。值得做，因为代码层已通 |
 | PASS | PASS | PASS | **可以加**。按内部轨道先上，Pro 门禁只锁高清去水印（宪法 §2 已承诺） |
+
+---
+
+## ✅ 真机实测回填（2026-12-14，iPhone OS 18_7 + Telegram iOS）
+
+**结论：PASS + PASS + 需补后端 → 决策表第 3 行「可以实现，但要补后端」，值得做。**
+
+| 闸门 | 实机结果 | 证据 |
+|---|---|---|
+| 闸门 1 摄像头 | ✅ **PASS** | 授权弹窗点允许后状态 `preview · 拿到 1 视频轨 / 1 音频轨`，能看到本人影像；`getUserMedia=function`、`MediaRecorder=function`、`captureStream=true`、`isSecureContext=true`、`protocol=https`、`host=teleprompter-hd-spike.pages.dev` |
+| 闸门 2 成片 | ✅ **PASS** | 录 35 秒成片能播（进度条 00:36），白色提词字清楚叠在摄像头画面上、随文字换行滚动，`SD · spike（未上线）` 水印在；**WebKit Bug 315091 冻结未复现**（`start(1000)` 规避有效）。当时成片**无声**——根因是 spike 只用了 `canvas.captureStream()` 未并入音频轨，非设备问题，已修（见下） |
+| 闸门 3 交付 | ⚠️ **需补后端** | 点「④ 下载成片」无存储位置菜单、不落相册/文件 App，而是内联播放 last frame——iOS Mini App（WKWebView）不支持 `<a download>` 本地 blob 保存，属 `REPORT.md` §3D 预判。需后端上传公网 HTTPS + bot `sendVideo` / `downloadFile(httpsUrl)` |
+
+**测试中发现并已修复**：成片无声。修法 `cs.addTrack(audioTrack)` 把 getUserMedia 音频轨并入合成流（`index.html` `startRecording()`），代码层自检新增「音频轨并入合成流」断言，9/9 通过。**此修复尚未真机复测声音**——下次真机录一段需确认成片有声音。
+
+**"开摄像头黑屏"不是 bug**：spike 页的 canvas 只在点「② 开始录制」后才绘制摄像头帧，`preview` 态画布是黑的属预期；上次看到影像是因为已进入 `recording` 态。
+
+**"重置后画面不消失"不是 bug**：`reset()` 清了 stream/recorder/blob 引用（诊断正确），但 canvas 是持久位图，不主动擦除就留最后一帧，不影响验证。
 
 ---
 

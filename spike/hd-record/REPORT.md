@@ -1,9 +1,38 @@
 # HD 录制 + 提词 spike —— 可复现验证报告
 
 > **实验性 · 未上线 · 内部轨道**。隔离目录 `spike/hd-record/`，不改动生产 `index.html`。
-> 日期：2026-12-11 · 结论一句话：**代码层闭环 8/8 通过；真机能力（A/B/D）全部待验证，不能凭本报告下「Telegram 能/不能调摄像头」的结论。**
+> 日期：2026-12-11（代码层）· **2026-12-14 真机回填见下方「§真机实测」**。
+> 结论一句话（更新后）：**代码层闭环 9/9 通过；真机 iPhone OS 18_7 + Telegram iOS 实测闸门 1/2 PASS（摄像头可调、提词入画、35 秒成片能播），闸门 3 需补后端（iOS 本地 blob 存不下）。**
 > 机器结果：`spike/hd-record/report.json`（`deviceClass = emulated (NOT a real Telegram WebView)`）。
 > **只想快速做「加不加」决定？先看同目录 `GO-NOGO.md`（30 分钟三闸门决策卡），本文件是完整证据与逐步清单。**
+
+---
+
+## ✅ 真机实测回填（2026-12-14，iPhone OS 18_7 + Telegram iOS）
+
+> 设备：iPhone OS 18_7 1（KHTML like Gecko）Mobile/15E148，Telegram Mini App，host `teleprompter-hd-spike.pages.dev`，`https` + `isSecureContext=true`。
+> 以下是**真实用户实测**，不是模拟；证据为用户发回的多张真机截图。
+
+### A. 权限与流 —— ✅ 真机 PASS
+- 授权弹窗（"MyHDSpikeBot 请求访问你的摄像头和麦克风"）点「允许」后：`状态 preview · 拿到 1 视频轨 / 1 音频轨`，能看到本人影像。
+- 能力探测：`getUserMedia=function`、`MediaRecorder=function`、`captureStream=true`、`hasWebCodecs=true`。
+- **这推翻了桌面 WebKit 的"探测不到"结论**：桌面 WebKit ≠ iOS WKWebView，iOS 真机 WKWebView 完整暴露摄像头/录制 API。
+
+### C. 提词入画 —— ✅ 真机 PASS（关键闭环已坐实）
+- 录 35 秒成片能播（进度条 00:36），白色提词字「大家好，欢迎来到今天的分享…」清楚叠在摄像头画面上、随文字自动换行滚动，`SD · spike（未上线）` 水印在。
+- 下述三个"看似异常"经代码核对**均非 bug**：
+  1. **开摄像头时画布黑屏**：canvas 只在点「② 开始录制」后才绘制摄像头帧，`preview` 态黑屏属预期；先前看到影像是因为已进入 `recording` 态。
+  2. **成片无声**：`canvas.captureStream()` 只含视频轨，未并入 getUserMedia 的音频轨 → 成片必然无声，是 spike 代码缺口非设备问题。**已修**：`startRecording()` 里 `cs.addTrack(audioTrack)`，代码层自检新增断言、9/9 通过。**修复后声音尚待真机复测。**
+  3. **重置后画面不消失**：`reset()` 已清 stream/recorder/blob 引用（诊断正确），但 canvas 是持久位图、不主动擦除就留最后一帧，不影响验证。
+- WebKit Bug 315091（录 >20 秒画面冻结）：**35 秒录制未复现冻结**，`start(1000)` timeslice 规避在 iOS 真机有效。
+
+### D. 交付闭环 —— ⚠️ 需补后端（非技术否决）
+- 点「④ 下载成片」：无存储位置菜单、不落相册/文件 App，而是内联播放最后一帧。
+- 根因：iOS Mini App（WKWebView）不支持 `<a download>` 保存本地 blob，与 §3D 预判一致。
+- 可行路径（均需后端）：bot `sendVideo` 把成片发回聊天让用户存照片；或上传公网 HTTPS 后 `Telegram.WebApp.downloadFile(url)`（带正确响应头）。
+
+### 总结论（更新）
+从"部分可行、决定性未知在真机"升级为：**技术闭环在 iOS 真机成立**（摄像头 + 提词入画 + 成片生成全 PASS）。唯一缺口是交付后端，属工程投入而非技术风险。**建议：值得做**，下一步补交付后端 + 真机复测修复后的声音，再决定是否接内部轨道。全程不接收银台、不收费。
 
 ---
 

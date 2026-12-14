@@ -429,11 +429,16 @@ function startRecording(){
     var options = {videoBitsPerSecond: quality.bitrate};
     if (chosen) options.mimeType = chosen;
     var cs = canvas.captureStream(quality.fps);
+    // 真机 r132 发现：canvas.captureStream() 只含视频轨，成片无声。
+    // 把 getUserMedia 的音频轨显式并入合成流（否则只有画面、没有声音）。
+    var audioTracks = (stream && typeof stream.getAudioTracks==='function') ? stream.getAudioTracks() : [];
+    audioTracks.forEach(function(t){ try { cs.addTrack(t); } catch(e){ err('addAudioTrack', e); } });
     captureStreamTrackCount = cs.getTracks().length;
     D.recorder = {
       chosenMime: chosen||'(browser default)',
       videoBitsPerSecond: quality.bitrate,
       captureStreamTracks: captureStreamTrackCount,
+      audioTracksMerged: audioTracks.length,
       timesliceMs: 1000,
       timesliceReason:'WebKit bug 315091: iOS 26/27 上 mp4 不传 timeslice 会在 13~16s 后冻结视频轨；start(1000) 已验证规避'
     };

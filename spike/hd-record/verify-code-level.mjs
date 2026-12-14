@@ -97,6 +97,13 @@ try {
   check('MediaRecorder 生成非空成片 blob', blob && blob.size > 1000,
     { state, blob, errors: await page.evaluate(() => window.__HD_SPIKE__.errors) });
 
+  // 音频轨并入合成流（真机 r132 无声 bug 的回归门禁）
+  const recInfo = await page.evaluate(() => window.__HD_SPIKE__.recorder);
+  const streamAudio = (streamInfo && streamInfo.audioTracks) || 0;
+  check('音频轨并入合成流（成片有声）',
+    recInfo && recInfo.audioTracksMerged === streamAudio && recInfo.captureStreamTracks >= 1 + streamAudio,
+    { streamAudio, recorder: recInfo });
+
   // 像素采样：校验画面里确实出现大量白色提词文字（区别于旧版只有摄像头帧）
   const whitePixels = await page.evaluate(() => {
     const c = document.getElementById('out');
