@@ -8,6 +8,13 @@
 
 
 
+## 2026-12-15（r133 CI 门禁修复）fix — V-E2E-1 在 GitHub Actions 成片 773B 失败
+
+- **改了什么**：`e2e/video-export.spec.mjs` 的 V-E2E-1 等待条件改为「真实绘制条件就绪 **且** 最短录制时长 1300ms」双条件；仅测试代码，产品代码零改动。
+- **为什么**：上一条把固定 `waitForTimeout(1300)` 改成「绘制条件一满足就停」，本机跑 12/12 全过，但 GitHub Actions（Ubuntu）上成片只有 773 字节、卡在 `blob.size > 1000`——条件在几百毫秒就满足，录制被提前掐断，Ubuntu 的 MediaRecorder 只封装出空壳片。固定等待则会因并发下 `drawFrame` 起步晚而在采样时 `offsetPx` 还没推进（本地偶发失败）。两个坑都要防，不能二选一。
+- **怎么验证**：本地连跑 12/12 通过、实测成片 152KB；提交 `d65cc73` 推双远端，Gitee + GitHub 两次 pre-push 均 188/188；GitHub Actions run `49422216906`（commit `d65cc734`）**所有步骤 success**（Node/i18n/iOS/Worker smoke/E2E 全过）。
+- **涉及文件**：`e2e/video-export.spec.mjs`、本文件。
+
 ## 2026-12-15（r133 部署回填）chore — Worker 上线成功，sendVideo 交付链路达到可真机状态
 
 - **改了什么**：无代码改动。把昨晚卡住的 Worker 部署完成：`CLOUDFLARE_API_TOKEN` 从本机 `~/.workbuddy/cf-api-token.txt` 注入（凭据一直在，非缺失），生产 D1 幂等建表（`video_send_limits` / `video_deliveries` 两表确认存在），`wrangler deploy` 上传成功，Worker 版本 `a520ab20-a684-4cf6-b1f5-14b505d3704b`。
