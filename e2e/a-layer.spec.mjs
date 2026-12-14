@@ -5943,3 +5943,46 @@ test('A114 r131：孤儿稿（云端查无此 cloudId）自动清理+备份+一�
   expect(r.afterRestore, '恢复后孤儿稿回来').toEqual(expect.arrayContaining(['孤儿1', '孤儿2', '孤儿3']));
   expect(r.restoredCloudIds, '恢复时清空失效 cloudId').toEqual([null, null, null]);
 });
+
+test('A115 r132：到期前7天提醒 / 降级数据保留提示 / 从未买过不打扰', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const now = Date.now();
+    const mk = function (pro, st) { return proNoticeKind(pro, st, now); };
+    const cases = {
+      expiring: mk(true, { proExpiresAt: now + 3 * 86400000 }),
+      early: mk(true, { proExpiresAt: now + 30 * 86400000 }),
+      expired: mk(false, { proExpiresAt: 0, proEverActive: true }),
+      never: mk(false, { proExpiresAt: 0, proEverActive: false }),
+      boundary: mk(true, { proExpiresAt: now + 7 * 86400000 }),
+      noExpiry: mk(true, { proExpiresAt: 0 })
+    };
+    const note = document.getElementById('proNotice');
+    state.scripts = [];
+    state.isPro = false; state.proExpiresAt = 0; state.proEverActive = true;
+    renderProState();
+    const kept = { kind: note.dataset.kind, hidden: note.hidden, text: note.textContent, expected: t('proDataKept') };
+    state.isPro = true; state.proExpiresAt = now + 2 * 86400000;
+    renderProState();
+    const expiring = { kind: note.dataset.kind, hidden: note.hidden, text: note.textContent,
+      expected: fmt(t('proExpiringSoon'), { date: formatProExpiryDate(now + 2 * 86400000) }) };
+    state.isPro = false; state.proExpiresAt = 0; state.proEverActive = false;
+    renderProState();
+    const never = { kind: note.dataset.kind, hidden: note.hidden };
+    return { cases: cases, kept: kept, expiring: expiring, never: never };
+  });
+  expect(r.cases.expiring, '3天后到期显示提醒').toBe('expiring');
+  expect(r.cases.boundary, '恰好7天边界显示提醒').toBe('expiring');
+  expect(r.cases.early, '30天后不打扰').toBe('');
+  expect(r.cases.noExpiry, '无权威到期时间不显示').toBe('');
+  expect(r.cases.expired, '曾买过已过期显示数据保留').toBe('kept');
+  expect(r.cases.never, '从未买过不显示').toBe('');
+  expect(r.kept.kind, '降级渲染 kept').toBe('kept');
+  expect(r.kept.hidden, '降级提示可见').toBe(false);
+  expect(r.kept.text, '降级提示取自数据保留 i18n 文案').toBe(r.kept.expected);
+  expect(r.expiring.kind, '到期前渲染 expiring').toBe('expiring');
+  expect(r.expiring.hidden, '到期提示可见').toBe(false);
+  expect(r.expiring.text, '到期提醒取自 i18n 文案且带到期日期').toBe(r.expiring.expected);
+  expect(r.never.kind, '免费用户不显示').toBe('');
+  expect(r.never.hidden, '免费用户提示隐藏').toBe(true);
+});

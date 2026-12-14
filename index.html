@@ -1169,6 +1169,7 @@
       <div class="hint" data-i18n="proNote">价格以 Telegram Stars 结算；Pro 为功能解锁，非自动续费订阅。</div>
       <div class="hint" id="proStatusBadge" style="color:var(--primary); font-weight:600; margin-top:6px;"></div>
       <div class="hint" id="proExpiry" hidden style="color:var(--primary); font-weight:600; margin-top:6px;"></div>
+      <div class="hint" id="proNotice" data-kind="" hidden style="white-space:pre-line; margin-top:8px; padding:8px 10px; border-radius:8px; background:rgba(127,127,127,.1);"></div>
       <button class="btn" id="btnProDevPreview" hidden style="margin-top:6px;"></button>
 
       <div class="sheet-actions" style="margin-top:12px;">
@@ -1684,6 +1685,8 @@ const I18N = {
   proF3:"带水印完成卡",
   proRefund:'14 天无理由退款：购买后 14 天内点击「立即退款」即自动审核，Stars 当场退回、Pro 立即关闭。',
   proExpiry:'有效期至 {date}',
+  proExpiringSoon:'Pro 即将在 {date} 到期（不自动续费）。到期后可手动续期，你的讲稿会全部保留。',
+  proDataKept:'Pro 权益已结束，云同步暂不可用。你的讲稿已全部保留，重新订阅即可继续使用。',
   proRefundCta:'立即退款（14 天内）',
   proRefundGuide:'已打开与机器人的聊天，请点击机器人发来的退款按钮（或发送 /paysupport_<订单>）：系统自动审核并立即退还 Stars、关闭 Pro，无需人工审核。',
   proRefundNone:'当前没有可退款的有效订阅',
@@ -2035,6 +2038,8 @@ const I18N = {
   proF3:"Watermarked result card",
   proRefund:'14-day refund: tap Refund within 14 days of purchase and it is approved automatically - Stars are returned and Pro closes immediately.',
   proExpiry:'Valid until {date}',
+  proExpiringSoon:'Pro expires on {date} (no auto-renewal). Renew manually anytime — your scripts stay safe.',
+  proDataKept:'Pro access has ended and cloud sync is unavailable. All your scripts are kept — resubscribe to continue.',
   proRefundCta:'Refund now (within 14 days)',
   proRefundGuide:'Bot chat opened. Tap the refund button (or send /paysupport_<order>): it is approved automatically, Stars are returned and Pro closes immediately - no manual review.',
   proRefundNone:'No active subscription to refund',
@@ -2398,6 +2403,8 @@ const I18N = {
   proF3:'Karte mit Wasserzeichen',
   proRefund:'14 Tage ohne Begründung: Innerhalb von 14 Tagen auf Erstatten tippen – automatisch genehmigt, Stars sofort zurück, Pro sofort geschlossen.',
   proExpiry:'Gueltig bis {date}',
+  proExpiringSoon:'Pro läuft am {date} ab (keine automatische Verlängerung). Du kannst jederzeit manuell verlängern; deine Skripte bleiben erhalten.',
+  proDataKept:'Pro-Zugang ist beendet, Cloud-Sync ist nicht verfügbar. Alle deine Skripte bleiben erhalten — abonniere erneut, um fortzufahren.',
   proRefundCta:'Jetzt erstatten (innerhalb 14 Tage)',
   proRefundGuide:'Bot-Chat geöffnet. Tippe auf den Erstattungs-Button (oder sende /paysupport_<Auftrag>): automatisch genehmigt, Stars sofort zurück, Pro sofort geschlossen - keine manuelle Prüfung.',
   proRefundNone:'Kein aktives Abonnement zur Erstattung',
@@ -2762,6 +2769,8 @@ const I18N = {
   proF3:'Carte avec filigrane',
   proRefund:'14 jours sans justification : dans les 14 jours, touchez Rembourser – approbation automatique, Stars rendus et Pro fermé immédiatement.',
   proExpiry:'Valable jusqu au {date}',
+  proExpiringSoon:'Pro expire le {date} (pas de renouvellement automatique). Renouvelez manuellement à tout moment ; vos scripts restent conservés.',
+  proDataKept:'La période Pro est terminée et la synchronisation cloud est indisponible. Tous vos scripts sont conservés — réabonnez-vous pour continuer.',
   proRefundCta:'Rembourser maintenant (14 jours)',
   proRefundGuide:'Chat du bot ouvert. Touchez le bouton de remboursement (ou envoyez /paysupport_<commande>) : approbation automatique, Stars rendus et Pro fermé immédiatement, sans validation manuelle.',
   proRefundNone:'Aucun abonnement actif a rembourser',
@@ -3112,6 +3121,8 @@ const I18N = {
   proF3:"透かし入り結果カード",
   proRefund:'14 日間返金保証：購入から 14 日以内に「返金する」を押すと自動承認され、Stars が即時返金され Pro も即時停止します。',
   proExpiry:'有効期限は {date} まで',
+  proExpiringSoon:'Pro は {date} に期限切れます（自動更新なし）。いつでも手動で更新できます。原稿はすべて保持されます。',
+  proDataKept:'Pro 特典が終了し、クラウド同期は利用できません。原稿はすべて保持されています。再購読すると続けて使えます。',
   proRefundCta:'今すぐ返金（14日以内）',
   proRefundGuide:'ボットのチャットを開きました。返金ボタンを押す（または /paysupport_<注文> を送信）と自動承認され、Stars が即時返金され Pro も即時停止します。手動審査は不要です。',
   proRefundNone:'返金できる有効な購読はありません',
@@ -3463,6 +3474,8 @@ const I18N = {
   proF3:"워터마크 포함 결과 카드",
   proRefund:'14일 환불 보장: 구매 후 14일 이내에 환불 버튼을 누르면 자동 승인되어 Stars가 즉시 반환되고 Pro도 즉시 종료됩니다.',
   proExpiry:'유효 기간: {date}',
+  proExpiringSoon:'Pro는 {date}에 만료됩니다(자동 갱신 없음). 언제든 수동으로 갱신할 수 있으며 대본은 모두 보관됩니다.',
+  proDataKept:'Pro 혜택이 종료되어 클라우드 동기화를 사용할 수 없습니다. 대본은 모두 보관됩니다. 다시 구독하면 계속 이용할 수 있습니다.',
   proRefundCta:'지금 환불(14일 이내)',
   proRefundGuide:'봇 채팅을 열었습니다. 환불 버튼을 누르거나 /paysupport_<주문> 를 보내면 자동 승인되어 Stars가 즉시 반환되고 Pro도 즉시 종료됩니다. 수동 심사는 필요 없습니다.',
   proRefundNone:'환불할 수 있는 유효한 구독이 없습니다',
@@ -3814,6 +3827,8 @@ const I18N = {
   proF3:"Итоговая карточка с водяным знаком",
   proRefund:'Возврат в течение 14 дней: нажмите «Вернуть» — запрос одобряется автоматически, Stars возвращаются и Pro закрывается сразу.',
   proExpiry:'Действует до {date}',
+  proExpiringSoon:'Pro истекает {date} (без автопродления). Продлить можно вручную в любой момент — ваши сценарии останутся.',
+  proDataKept:'Срок Pro завершён, облачная синхронизация недоступна. Все ваши сценарии сохранены — возобновите подписку, чтобы продолжить.',
   proRefundCta:'Вернуть сейчас (14 дней)',
   proRefundGuide:'Открыт чат с ботом. Нажмите кнопку возврата или отправьте /paysupport_<заказ>: запрос одобряется автоматически, Stars возвращаются и Pro закрывается сразу, без ручной проверки.',
   proRefundNone:'Нет активной подписки для возврата',
@@ -4057,6 +4072,7 @@ const defaultState = {
   reads: 0, // 完整读完讲稿的次数（驱动免费头衔 + 完成卡；本地保存，不上传）
   isPro: false, // Pro 会员状态（本地缓存；生产以 /payments/pro-status 为准）
   proExpiresAt: 0, // 一百一十轮：服务端权威到期毫秒时间戳，仅 Pro 态有效；退款/到期后清 0
+  proEverActive: false, // r132：曾经真实拥有过 Pro（退款/到期后仍保留，用于判断该不该显示「数据已保留」提示）
   proChargeId: '', // 一百一十一轮：当前 Pro 由哪一笔 charge_id 授予（退款申请要绑定订单）
   proRefundToken: '', // 一百一十一轮：服务端签发的短 token，Telegram start 参数不能塞长 charge_id
   canRefund: false, // 一百一十二轮：服务端权威判据，只有「当前 Pro + 未退订单仍在 14 天内」才为 true
@@ -9733,6 +9749,8 @@ function applyProDowngrade(){
   saveState();
   renderProState();
   if (typeof renderSyncStatus === 'function') renderSyncStatus();
+  // r132：降级是重要状态变化，给一条中性提示；讲稿数据一概不动（宪法数据安全红线）。
+  if (typeof toast === 'function') toast(t('proDataKept'));
 }
 
 // 成片卡导出选项：免费版带水印、1× 分辨率；Pro 版去水印、2× 高清。
@@ -10208,6 +10226,20 @@ function formatProExpiryDate(ms){
   try { return d.toLocaleDateString(curLang, { year:'numeric', month:'long', day:'numeric' }); }
   catch(e){ return d.toISOString().slice(0, 10); }
 }
+/* r132：到期前提醒 + 数据保留提示。纯函数便于单测，不依赖 DOM / i18n。
+   - Pro 仍有效且距到期 ≤ 7 天 → 'expiring'（提醒手动续期；宪法禁止自动续费）
+   - Pro 已失效但曾经真实拥有过 Pro → 'kept'（明确告知讲稿已全部保留，不删数据）
+   - 其余（从未买过 / 离到期还早）→ '' 不显示，避免打扰免费用户 */
+const PRO_EXPIRY_WARN_MS = 7 * 24 * 60 * 60 * 1000;
+function proNoticeKind(pro, st, now){
+  if (pro === true) {
+    const exp = Number(st && st.proExpiresAt);
+    if (!(exp > 0) || !Number.isFinite(exp)) return '';
+    const remain = exp - (Number(now) || Date.now());
+    return remain >= 0 && remain <= PRO_EXPIRY_WARN_MS ? 'expiring' : '';
+  }
+  return st && st.proEverActive === true ? 'kept' : '';
+}
 function renderProState(){
   const badge = document.getElementById('proStatusBadge');
   if (badge) {
@@ -10220,6 +10252,23 @@ function renderProState(){
     const date = isPro() ? formatProExpiryDate(state.proExpiresAt) : '';
     if (date) { expiry.textContent = fmt(t('proExpiry'), { date: date }); expiry.hidden = false; }
     else { expiry.textContent = ''; expiry.hidden = true; }
+  }
+  // r132：到期前提醒 / 降级后数据保留提示，两者互斥；从未买过 Pro 的用户不打扰。
+  const notice = document.getElementById('proNotice');
+  if (notice) {
+    const kind = proNoticeKind(isPro(), state, Date.now());
+    notice.dataset.kind = kind;
+    if (kind === 'expiring') {
+      notice.textContent = fmt(t('proExpiringSoon'), { date: formatProExpiryDate(state.proExpiresAt) });
+      notice.style.color = 'var(--primary)';
+      notice.hidden = false;
+    } else if (kind === 'kept') {
+      notice.textContent = t('proDataKept');
+      notice.style.color = '';
+      notice.hidden = false;
+    } else {
+      notice.textContent = ''; notice.hidden = true;
+    }
   }
   // 一百一十二轮：退款申请入口必须随权威权益收口。退款后 pro=false / canRefund=false / 无短 token，
   // 三者任一不满足都隐藏按钮，避免「已退款还留着一个能点的申请退款」。
@@ -10313,6 +10362,8 @@ async function checkProStatus(){
       state.canRefund = canRefund; state.refundChargeId = refundChargeId;
       saveState();
     }
+    // r132：服务端确认过真实 Pro 就永久记住，退款/到期后据此显示「讲稿已保留」提示。
+    if (pro && state.proEverActive !== true) { state.proEverActive = true; saveState(); }
     if (!pro && (state.isPro || wasPro)) applyProDowngrade();
     else {
       renderProState();

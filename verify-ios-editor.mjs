@@ -1787,6 +1787,24 @@ check('r131 一键恢复按钮存在且恢复时清空失效 cloudId 重新上�
   /cloudId: null/.test(html) &&
   /btnRestoreOrphans\.addEventListener\('click'/.test(html));
 
+check('r132 到期前提醒+数据保留提示：纯函数/7天阈值/七语键/DOM/权威确认后打标',
+  /const PRO_EXPIRY_WARN_MS = 7 \* 24 \* 60 \* 60 \* 1000/.test(html) &&
+  /function proNoticeKind\(pro, st, now\)/.test(html) &&
+  /remain >= 0 && remain <= PRO_EXPIRY_WARN_MS \? 'expiring' : ''/.test(html) &&
+  /return st && st\.proEverActive === true \? 'kept' : ''/.test(html) &&
+  /id="proNotice"/.test(html) &&
+  /proEverActive: false/.test(html) &&
+  /proExpiringSoon:/.test(html) &&
+  /proDataKept:/.test(html) &&
+  /notice\.dataset\.kind = kind/.test(html) &&
+  /if \(pro && state\.proEverActive !== true\) \{ state\.proEverActive = true; saveState\(\); \}/.test(html));
+
+const downgradeBody132 = (html.match(/function applyProDowngrade\(\)\{[\s\S]*?\n\}/) || [''])[0];
+check('r132 降级只清权益不清 proEverActive（退款后仍显示数据保留提示）',
+  /function applyProDowngrade\(\)/.test(html) &&
+  /toast\(t\('proDataKept'\)\)/.test(downgradeBody132) &&
+  !/proEverActive/.test(downgradeBody132));
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);
