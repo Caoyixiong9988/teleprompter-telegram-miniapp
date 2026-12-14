@@ -55,6 +55,7 @@
     <button id="btnReset">重置</button>
   </div>
   <div id="status">idle</div>
+  <div id="recDiag" style="font:11px/1.5 ui-monospace,Consolas,monospace;color:#9fb2cc;word-break:break-all">尚未开始录制</div>
   <canvas id="out" width="720" height="1280"></canvas>
   <pre id="diag"></pre>
 </div>
@@ -264,7 +265,7 @@ function tierConfig(){
 
 /* ---------- 录制主流程 ---------- */
 var stream=null, videoEl=null, canvas=null, ctx=null, recorder=null, chunks=[], raf=0;
-var anim=null, quality=null, lastTs=0, captureStreamTrackCount=0;
+var anim=null, quality=null, lastTs=0, captureStreamTrackCount=0, lastDiagAt=0;
 
 function setState(s, detail){
   D.state = s;
@@ -299,6 +300,7 @@ async function openCamera(){
     safe(function(){ return videoEl.play(); }, null);
     setState('preview','拿到 ' + vtracks.length + ' 视频轨 / ' + atracks.length + ' 音频轨');
     enableButtons(['rec','stop','dl']);
+    renderDiag();
     return true;
   } catch(e){
     var name = (e && e.name) || 'Error';
@@ -406,6 +408,9 @@ function drawFrame(ts){
       D.composite.scrollEndPx = end;
       if (end > 0 && anim.offset >= end){ D.composite.finished=true; anim.offset=end; }
     }
+    // 诊断面板节流刷新（1 秒一次）：录制中用户在屏幕上就能看到 offsetPx 在涨，
+    // 不必等停止或 reset；否则截图永远是加载时的空值。
+    if (ts - lastDiagAt > 1000){ lastDiagAt = ts; renderDiag(); }
     if (D.composite && D.composite.quality.watermark){
       ctx.font='bold '+Math.max(20,Math.round(W/24))+'px system-ui,sans-serif';
       ctx.fillStyle='rgba(255,255,255,0.75)';
@@ -453,6 +458,7 @@ function startRecording(){
     recorder.onstop = finalize;
     recorder.start(1000); // ★ timeslice 规避 WebKit 冻结
     setState('recording');
+    renderDiag();
     enableButtons(['stop','dl']);
     log('recorder.start mime=' + D.recorder.chosenMime);
   } catch(e){ err('startRecording', e); setState('error','startRecording'); }
@@ -477,6 +483,7 @@ function finalize(){
     D.blob = {type:blob.type, size:blob.size};
     window.__HD_SPIKE_BLOB__ = blob;
     setState('saved', blob.size+' bytes / '+blob.type);
+    renderDiag(); // 停止后定格最终 offset/finished，供用户截图
     enableButtons(['cam','dl']);
     log('blob ' + JSON.stringify(D.blob));
   } catch(e){ err('finalize', e); }
@@ -533,6 +540,18 @@ function renderDiag(){
   if (pre) pre.textContent = JSON.stringify({state:D.state, gumError:D.gumError,
     stream:D.stream, composite:D.composite, recorder:D.recorder, blob:D.blob,
     errors:D.errors, events:D.events}, null, 2);
+  // 实时状态行：录制中/停止后也要刷新，否则诊断面板只在加载和 reset 时更新，
+  // 用户真机截图时看到的是空值（2026-12-14 用户问「截图在哪里」暴露的缺口）。
+  var live = document.getElementById('recDiag');
+  if (live){
+    if (!D.composite) live.textContent = '尚未开始录制';
+    else {
+      var c = D.composite, r = D.recorder;
+      live.textContent = '位移 ' + c.offsetPx + 'px / 终点 ' + c.scrollEndPx + 'px · '
+        + (c.finished ? '已读完' : '滚动中')
+        + (r ? (' · timeslice=' + r.timesliceMs + 'ms · 音轨=' + r.audioTracksMerged) : '');
+    }
+  }
 }
 
 function syncHdFlag(){

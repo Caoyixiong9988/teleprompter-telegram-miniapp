@@ -8,6 +8,13 @@
 
 
 
+## 2026-12-14（spike 诊断可见性）fix — 让用户截图的数值必须真的看得见
+
+- **改了什么**：spike 页新增常驻状态行 `#recDiag`（画布上方），实时显示「位移 Npx / 终点 Npx · 滚动中/已读完 · timeslice=1000ms · 音轨=N」；`renderDiag()` 在开摄像头、开始录制、停止生成各调用一次，并在 `drawFrame()` 内按 1 秒节流刷新。`GO-NOGO.md` 复测清单改为「截这张状态行 + 下方 JSON」。
+- **为什么**：上一轮让用户截图 `D.composite.scrollEndPx/offsetPx/finished`，但 `renderDiag()` 只在页面加载和 reset 时调用，录制中和停止后都不刷新，用户去截图只会看到空值；`timesliceMs` 是 spike 代码里已有的诊断字段（不是新写的测试代码），但同样藏在未刷新的 JSON 里。
+- **怎么验证**：代码层 10/10 不变；线上版本地址与生产别名均确认含 `recDiag` 状态行。
+- **涉及文件**：`spike/hd-record/index.html`、`spike/hd-record/GO-NOGO.md`、`docs/Playwright测试矩阵与执行手册.md` §8.114 补记、本文件。
+
 ## 2026-12-14（spike 第二次真机复核）fix — 提词文字不滚：完成判据不能拿视窗高度反推
 
 - **改了什么**：隔离 spike `spike/hd-record/index.html` 的 `drawFrame()` 完成判据由 `max(0, contentH - bandH*0.7)` 改为与阅读头同源的 `(lines-1)*lineH`，且 `end>0` 才允许 clamp；新增 `scrollEndPx` 诊断字段。`verify-code-level.mjs` 新增「offset 实际推进」断言（用 ≥4 行稿），9/9→10/10。同步修订 `GO-NOGO.md` / `REPORT.md`：闸门 2 从 PASS 改判「修后待复测」。

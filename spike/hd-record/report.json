@@ -1,12 +1,12 @@
 {
   "deviceClass": "emulated (NOT a real Telegram WebView)",
-  "generatedAt": "2026-12-14T12:17:14.961Z",
+  "generatedAt": "2026-12-14T12:37:50.956Z",
   "note": "假摄像头/桌面 WebKit 的代码层验证；不得当作真机结论。",
   "chromium": {
     "deviceClass": "Chromium desktop + --use-fake-device-for-media-stream",
     "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
     "capability": {
-      "at": "2026-12-14T12:17:17.399Z",
+      "at": "2026-12-14T12:37:53.360Z",
       "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
       "isSecureContext": true,
       "protocol": "http:",
@@ -32,13 +32,13 @@
       "audioTracks": 1,
       "settings": {
         "aspectRatio": 1.7777777777777777,
-        "deviceId": "b0fcad8453fec16b8c2b6596ccc3076058dca21dfc70de110a1bef8d117576d2",
+        "deviceId": "1ab7f4a0dc00fb6112e58b2b2091c42bceaaa33d608ea0a8710c32091768d413",
         "exposureMode": "manual",
         "exposureTime": 50,
         "focusDistance": 50,
         "focusMode": "manual",
         "frameRate": 20,
-        "groupId": "de136bd7ab3f42880e4101ba256d94afdb828f6871bb35246a893dfb57288c92",
+        "groupId": "32e7a9594e388423f9068e4a267f3e18afc611c029f058ab31ecaa359067196a",
         "height": 720,
         "resizeMode": "none",
         "screenPixelRatio": 1,
@@ -72,7 +72,7 @@
       "normalPxPerSec": 12.34,
       "effectivePxPerSec": 12.34,
       "cpm": 44.87,
-      "offsetPx": 40.31,
+      "offsetPx": 39.9,
       "finished": false,
       "scrollEndPx": 180
     },
@@ -86,7 +86,7 @@
     },
     "blob": {
       "type": "video/mp4",
-      "size": 439595
+      "size": 447807
     },
     "whitePixels": {
       "white": 6745,
@@ -119,7 +119,7 @@
   "webkit": {
     "deviceClass": "Playwright WebKit desktop（≠ iOS WKWebView）",
     "capability": {
-      "at": "2026-12-14T12:17:31.293Z",
+      "at": "2026-12-14T12:38:03.409Z",
       "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
       "isSecureContext": true,
       "protocol": "http:",
@@ -213,13 +213,13 @@
         "audioTracks": 1,
         "settings": {
           "aspectRatio": 1.7777777777777777,
-          "deviceId": "b0fcad8453fec16b8c2b6596ccc3076058dca21dfc70de110a1bef8d117576d2",
+          "deviceId": "1ab7f4a0dc00fb6112e58b2b2091c42bceaaa33d608ea0a8710c32091768d413",
           "exposureMode": "manual",
           "exposureTime": 50,
           "focusDistance": 50,
           "focusMode": "manual",
           "frameRate": 20,
-          "groupId": "de136bd7ab3f42880e4101ba256d94afdb828f6871bb35246a893dfb57288c92",
+          "groupId": "32e7a9594e388423f9068e4a267f3e18afc611c029f058ab31ecaa359067196a",
           "height": 720,
           "resizeMode": "none",
           "screenPixelRatio": 1,
@@ -241,7 +241,7 @@
       "name": "提词位移实际推进（scrollEndPx>0 且 offsetPx>0）",
       "pass": true,
       "detail": {
-        "offsetPx": 40.31,
+        "offsetPx": 39.9,
         "scrollEndPx": 180,
         "finished": false,
         "lines": 5,
@@ -263,7 +263,7 @@
         "state": "saved",
         "blob": {
           "type": "video/mp4",
-          "size": 439595
+          "size": 447807
         },
         "errors": []
       }
