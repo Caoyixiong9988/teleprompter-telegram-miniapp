@@ -77,7 +77,12 @@ test.describe('r133 视频导出', () => {
   test('V-E2E-1 免费档：720p 可见水印，假摄像头 full loop 成片有声、文字入画且真的在动', async ({ page }) => {
     const uploads = await bootVideo(page, { tier: 'sd' });
     await startAndWait(page);
-    await page.waitForTimeout(1300);
+    // 全量并发下 drawFrame 起步可能晚于固定 1300ms（OV-1 偶发失败），
+    // 改为等真实绘制条件全部就绪；超时仍失败说明合成真没跑，不放宽判据。
+    await page.waitForFunction(() => {
+      const v = window.__SD_VIDEO_EXPORT__;
+      return v.offsetPx > 0 && v.promptTextDrawn && v.watermarkDrawn && v.scrollEndPx > 0;
+    }, null, { timeout: 15000 });
     const d = await diag(page);
     const shown = await page.locator('#sd-video-export-status').textContent();
     const texts = await page.evaluate(() => window.__veDrawTexts.slice());
