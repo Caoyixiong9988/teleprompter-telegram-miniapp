@@ -23,6 +23,9 @@ binding = "AI"
 [vars]
 BOT_USERNAME = "Dfb9988bot"   # 与 BotFather 用户名一致（t.me/<bot>?start=CODE 深链）
 # APP_URL = "https://your-pages.pages.dev"      # 可选：分享卡片跳转用的 Mini App 地址
+# r133 内部测试白名单（逗号分隔 user_id）：仅用于 1080p 无水印档真机验证，不是付费墙。
+# 用 `wrangler secret put INTERNAL_VIDEO_HD_USERS` 写入真实测试账号，切勿提交真实 ID。
+# INTERNAL_VIDEO_HD_USERS = ""
 #
 # 官方测试环境（测试 Stars 免费，见 README_deploy.md §9.6）：需要时才放开下面两行，
 # 并把 BOT_TOKEN 换成「测试版 @BotFather」发的 token；生产部署务必保持注释状态。

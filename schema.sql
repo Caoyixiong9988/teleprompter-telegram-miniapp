@@ -241,3 +241,25 @@ CREATE TABLE IF NOT EXISTS reports (
 
 CREATE INDEX IF NOT EXISTS idx_reports_created ON reports(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_reports_status  ON reports(status);
+
+-- ---------------------------------------------------------------------------
+-- r133 高清视频导出交付（只存元数据，视频本体不落库、不新建 R2/KV）
+-- ---------------------------------------------------------------------------
+-- 每用户每分钟上传次数；bucket=floor(now/60000)，Worker 惰性清理旧桶。
+CREATE TABLE IF NOT EXISTS video_send_limits (
+  user_id TEXT    NOT NULL,
+  bucket  INTEGER NOT NULL,
+  cnt     INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, bucket)
+);
+-- sendVideo 成功后的 file_id 归属记录，供 ≤20MB 的公网下载链接鉴权。
+CREATE TABLE IF NOT EXISTS video_deliveries (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id    TEXT    NOT NULL,
+  file_id    TEXT    NOT NULL,
+  tier       TEXT    NOT NULL,
+  size       INTEGER NOT NULL,
+  mime       TEXT    NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_video_deliveries_user ON video_deliveries(user_id, created_at DESC);

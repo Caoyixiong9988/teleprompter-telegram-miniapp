@@ -10,6 +10,8 @@ const PAGE_URL = pathToFileURL(path.resolve('index.html')).href;
  */
 async function boot(page, opts = {}) {
   await page.addInitScript((o) => {
+    // r133：内部测试轨道高清导出模块按 opt-in 挂载（不影响其余用例的基线 DOM）。
+    if (o.videoExport === true) window.__SD_VIDEO_EXPORT_FORCE__ = true;
     window.__shareCalls = [];
     window.__tgLinks = [];
     window.__opened = [];

@@ -16,7 +16,13 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   projects: [
-    { name: 'chromium' },
+    // r133 视频导出 full loop 需要假摄像头/假麦克风；只对 chromium 加启动参数，
+    // 其余 A 层用例不受影响（没有 getUserMedia 调用时参数无副作用）。
+    { name: 'chromium', use: { launchOptions: { args: [
+      '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream',
+      '--autoplay-policy=no-user-gesture-required',
+    ] } } },
     // WebKit 用 npx playwright install webkit 安装后可用：
     // 逐项差异用 npm run test:e2e:all 观察，主门禁默认跑 chromium。
     { name: 'webkit' },

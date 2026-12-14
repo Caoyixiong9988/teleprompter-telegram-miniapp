@@ -9738,6 +9738,8 @@ function isPro(){
 /* Pro 被退款/到期/后台撤销时，所有 Pro 功能一起收口：
    副作用挂状态边沿，不挂某几个按钮入口。 */
 function applyProDowngrade(){
+  // r133：导出模块在权益边沿立即停录（轮询只是兜底）；不传任何讲稿数据，只撤销正在跑的功能。
+  try { if (typeof window.__SD_VIDEO_EXPORT_ON_DOWNGRADE__ === 'function') window.__SD_VIDEO_EXPORT_ON_DOWNGRADE__(); } catch (e) {}
   if (typeof stopVoiceFollow === 'function') stopVoiceFollow();
   /* 一百一十六轮：不只清 enabled——免费态连旧 minutes 也必须归零，
      否则 disabled+minutes 的存量缓存仍会在主页显示一个假「目标时长」。 */
@@ -12641,6 +12643,47 @@ init();
     const s = document.createElement('script');
     s.src = new URL('modules/recording/recording.js', document.baseURI).href;
     s.onerror = function(){}; // 模块不可用：零感知
+    document.head.appendChild(s);
+  } catch (e) {}
+})();
+
+/* ---------- r133 高清视频导出生产模块挂载（内部测试轨道，默认关闭） ----------
+   与上面的旧 recording spike 完全独立：旧 flag 保持 false，A45 断言不受影响。
+   开启方式：Web App URL 带 ?videoExport=1（会记住），或测试注入
+   window.__SD_VIDEO_EXPORT_FORCE__=true。只注入只读 gate，不暴露 state/isPro。
+   Pro 档必须由服务端 /video/entitlement 权威返回；本地 gate 只能降档。 */
+(function mountVideoExport(){
+  var on = false;
+  try {
+    var q = new URLSearchParams(location.search);
+    on = window.__SD_VIDEO_EXPORT_FORCE__ === true ||
+         q.get('videoExport') === '1' ||
+         localStorage.getItem('sd_video_export_enabled') === '1';
+    if (q.get('videoExport') === '1') localStorage.setItem('sd_video_export_enabled', '1');
+  } catch (e) {}
+  if (!on) return;
+  try {
+    window.__SD_VIDEO_EXPORT_GATE__ = {
+      quality: function(){ return recordingQualityOptions(); },
+      speedPxPerSec: function(){ return pxPerSec(); },
+      content: function(){ return getActiveContent(); },
+      initData: function(){
+        try { return (window.Telegram && Telegram.WebApp && Telegram.WebApp.initData) || ''; }
+        catch (e) { return ''; }
+      },
+      apiUrl: function(p){
+        // E2E 用显式测试替身地址；生产没有这个全局，仍走 CONFIG.API_BASE 单一来源。
+        var stub = window.__SD_VIDEO_EXPORT_API_BASE__;
+        if (stub) return String(stub).replace(/\/+$/, '') + p;
+        return apiUrl(p);
+      },
+      toast: function(msg){ if (typeof toast === 'function') toast(msg); }
+    };
+  } catch (e) { return; }
+  try {
+    var s = document.createElement('script');
+    s.src = new URL('modules/video-export/video-export.js', document.baseURI).href;
+    s.onerror = function(){};
     document.head.appendChild(s);
   } catch (e) {}
 })();

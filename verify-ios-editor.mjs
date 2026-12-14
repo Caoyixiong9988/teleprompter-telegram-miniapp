@@ -2,6 +2,8 @@ import { JSDOM, VirtualConsole } from 'jsdom';
 import { readFileSync } from 'node:fs';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+const veClient = readFileSync(new URL('./modules/video-export/video-export.js', import.meta.url), 'utf8');
+const veWorker = readFileSync(new URL('./video-export/video-worker.js', import.meta.url), 'utf8');
 const errors = [];
 const vc = new VirtualConsole();
 vc.on('jsdomError', e => errors.push(e.message));
@@ -1804,6 +1806,36 @@ check('r132 降级只清权益不清 proEverActive（退款后仍显示数据保
   /function applyProDowngrade\(\)/.test(html) &&
   /toast\(t\('proDataKept'\)\)/.test(downgradeBody132) &&
   !/proEverActive/.test(downgradeBody132));
+
+// r133：高清导出生产模块（内部测试轨道）源码守卫
+check('r133 内部测试轨道 opt-in + 只读 gate，旧 recording spike 仍关闭',
+  html.includes('function mountVideoExport()') &&
+  html.includes("q.get('videoExport') === '1'") &&
+  html.includes('window.__SD_VIDEO_EXPORT_GATE__') &&
+  html.includes('speedPxPerSec: function(){ return pxPerSec(); }') &&
+  html.includes('const RECORDING_ENABLED = false;'));
+check('r133 权益降级边沿立即停导出，不碰讲稿数据',
+  html.includes('__SD_VIDEO_EXPORT_ON_DOWNGRADE__') &&
+  veClient.includes("abort('entitlement_downgrade')") &&
+  veClient.includes('绝不写 state/openTabs/讲稿库'));
+check('r133 滚动完成判据与音频轨并入、诊断字段可见',
+  veClient.includes('(lines.length - 1) * lineHeight') &&
+  !veClient.includes('bandH * 0.7') &&
+  veClient.includes('cs.addTrack(t)') &&
+  veClient.includes('D.audioTracksMerged') &&
+  veClient.includes('D.scrollEndPx') &&
+  veClient.includes('D.finished') &&
+  veClient.includes('renderStatus()') &&
+  veClient.includes('fillText(lines[i]'));
+check('r133 服务端二次验权 + sendVideo + 下载响应头',
+  veWorker.includes('tier_denied') &&
+  veWorker.includes('sendVideo') &&
+  veWorker.includes('verifyInitData') &&
+  veWorker.includes('content-disposition') &&
+  veWorker.includes('https://web.telegram.org'));
+check('r133 模块不接收银台、不含价格与付费墙文案',
+  !veClient.includes('invoice') && !veClient.includes('PRO_PRICE') &&
+  !veWorker.includes('STARS_PRODUCTS') && !veWorker.includes('createInvoiceLink'));
 
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);

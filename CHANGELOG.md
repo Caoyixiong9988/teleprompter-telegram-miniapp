@@ -8,6 +8,14 @@
 
 
 
+## 2026-12-14（第一百三十三轮 · 内部测试轨道）feat — 高清视频导出 + Pro 服务端门禁 + sendVideo 交付闭环
+
+- **改了什么**：新增独立生产模块 `modules/video-export/video-export.js`（IIFE，不污染主页面全局变量），复用 spike 的「逐帧 drawImage + fillText → canvas.captureStream → MediaRecorder」合成链路；速度直调生产同源 `pxPerSec()`，滚动完成判据改为 `(lines-1)*lineH` 且 `end>0` 才 clamp，暴露 `offsetPx / scrollEndPx / finished / 音轨 / 合成轨` 并在画布上方常驻实时带单位状态行。新增 `video-export/video-worker.js` 挂到单体 Worker `/video`：`entitlement` 服务端权威档位、`send` 二次验权 + initData HMAC + 每用户限流 + MIME/50MB 白名单 + Bot API `sendVideo` 回聊天（视频本体不落库，只存 file_id 元数据）、`file` 小片 HTTPS 下载带 `Content-Disposition: attachment` 与 `Access-Control-Allow-Origin: https://web.telegram.org`。降级由 `applyProDowngrade` 边沿立即中止导出，轮询仅兜底，讲稿数据一概不动。
+- **为什么**：spike 三闸门最终结论是「摄像头 PASS / 成片 PASS / 交付缺后端」，可以开工；同时 §8.114 证明旧完成判据会把短稿 offset 永久钉成 0，§8.113 证明 `captureStream()` 默认无音频轨。本轮把两处 spike 修复固化为生产判据，并把「录得出≠存得下」的交付缺口单独补成后端闭环。全程不接收银台、不改价格（月付 1⭐ / 年付 4000⭐ 测试价原样保留）、不碰 Play 仓；`?videoExport=1` 才是内部测试开关，`INTERNAL_VIDEO_HD_USERS` 只是服务端 1080p 真机白名单，不是付费墙。
+- **怎么验证**：Node 217/217（新增 V1–V8）、iOS 源码守卫 456→461、i18n 七语全过、Chromium E2E 184→188（新增 V-E2E-1～4：假摄像头 full loop 有声轨并入 + 白字入画 + offset 推进；服务端拒绝 Pro 时只走标清；offset 到终点才 finished；服务端授权时 1080p 无水印）。`wrangler.toml` 确认无 R2/KV 绑定，未新建付费资源；>20MB 的 `downloadFile` 路径记为待办（Bot API getFile 上限 20MB），主路径走 sendVideo。
+- **待真机验证**：① 勾内部白名单后 1080p 无水印档真机录一段；② sendVideo 发回聊天→长按存照片；③ >500 字长稿持续滚动。三项在手册 §8.115 逐条列明，未做之前不声称已验证。
+- **涉及文件**：`modules/video-export/video-export.js`、`video-export/video-worker.js`、`video-export/test-video.mjs`、`e2e/video-export.spec.mjs`、`index.html`、`worker.js`、`schema.sql`、`wrangler.toml`、`playwright.config.mjs`、`package.json`、`verify-ios-editor.mjs`、`e2e/a-layer.spec.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.115、本文件。
+
 ## 2026-12-14（spike 第三次真机 · 收尾）docs — 闸门 2 正式 PASS，Spike 测试完成
 
 - **改了什么**：仅更新 `GO-NOGO.md` / `REPORT.md` 验收结论，无代码改动。用户 20:54 / 20:57 按新状态行录两段并回传 5 张真机截图。

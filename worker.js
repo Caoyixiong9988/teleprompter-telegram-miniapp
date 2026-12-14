@@ -37,6 +37,7 @@ import paymentsHandler from './p3-payments/payments-worker.js';
 import growthHandler from './p5-growth/growth-worker.js';
 import enhanceHandler from './p6-enhance/enhance-worker.js';
 import complianceHandler from './p7-compliance/compliance-worker.js';
+import videoHandler from './video-export/video-worker.js';
 
 // 前缀 → 模块 handler（顺序无关，首个命中前缀即分发）
 const ROUTES = [
@@ -48,12 +49,13 @@ const ROUTES = [
   ['/remote', enhanceHandler],
   ['/templates', enhanceHandler],
   ['/compliance', complianceHandler],
+  ['/video', videoHandler],       // r133 高清导出交付：服务端权威档位 + sendVideo 回聊天
 ];
 
 // 全局 CORS 预检（各模块 handler 内部不再各自处理 OPTIONS，统一在此拦截）
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-headers': 'content-type, x-telegram-bot-api-secret-token, x-admin-secret',
+  'access-control-allow-headers': 'content-type, x-telegram-bot-api-secret-token, x-admin-secret, content-disposition',
   'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
 };
 
