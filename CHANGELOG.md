@@ -8,6 +8,13 @@
 
 
 
+## 2026-12-14（spike 第三次真机 · 收尾）docs — 闸门 2 正式 PASS，Spike 测试完成
+
+- **改了什么**：仅更新 `GO-NOGO.md` / `REPORT.md` 验收结论，无代码改动。用户 20:54 / 20:57 按新状态行录两段并回传 5 张真机截图。
+- **为什么**：状态行 `位移 180.21px / 终点 180px · 已读完 · timeslice=1000ms · 音轨=1` 证明文字滚动修复真机生效（offset 从 0 走到终点）；用户确认影像到片尾未冻结，WebKit 315091 规避持续有效；`captureStreamTracks:2 / audioTracksMerged:1 / errors:[] / video/mp4 20–29MB` 证明音视频双轨成片正常。`sdkDownloadFile.available=false / acceptsLocalBlob=false` 再次坐实闸门 3 缺后端。三闸门 1/2 PASS + 3 需后端 → 决策卡第 3 行「可实现但要补后端」，spike 测试完成。
+- **怎么验证**：本条为证据回填，无新门禁；代码层仍 10/10。剩余待验证（不阻塞开工）：1080p 高清档需勾内部测试开关后真机补测；后端交付做完后测 sendVideo 存相册；长稿 >500 字持续滚动。
+- **涉及文件**：`spike/hd-record/GO-NOGO.md`、`spike/hd-record/REPORT.md`、本文件。
+
 ## 2026-12-14（spike 诊断可见性）fix — 让用户截图的数值必须真的看得见
 
 - **改了什么**：spike 页新增常驻状态行 `#recDiag`（画布上方），实时显示「位移 Npx / 终点 Npx · 滚动中/已读完 · timeslice=1000ms · 音轨=N」；`renderDiag()` 在开摄像头、开始录制、停止生成各调用一次，并在 `drawFrame()` 内按 1 秒节流刷新。`GO-NOGO.md` 复测清单改为「截这张状态行 + 下方 JSON」。
