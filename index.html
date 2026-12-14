@@ -847,6 +847,7 @@
         <label data-i18n="cloudSyncTitle">云同步（Pro）</label>
         <div class="hint" id="scriptSyncStatus" style="white-space:pre-line;">本地模式：讲稿仅保存在本设备，不会上传服务器。</div>
         <div class="hint" id="scriptSyncDiag" data-diag="cloud" style="white-space:pre-line;font-size:.82em;opacity:.75;"></div>
+        <button class="btn" id="btnRestoreOrphans" data-mode="locked" style="display:none;">恢复误清理的讲稿</button>
         <button class="btn" id="btnSyncNow" data-mode="locked">🔒 云同步 · Pro</button>
       </div>
 
@@ -10596,6 +10597,60 @@ let syncLastOutcome = ''; // r130 诊断：最近一次拉取 outcome（成功�
 let syncInFlight = false;
 let syncRerunQueued = false;
 function cloudOnlyKey(c){ return String(c.title || '') + '\u0000' + String(c.content || ''); }
+
+/* r131：孤儿稿清理 + 可恢复备份。
+   背景：测试前曾直接清空 D1 历史稿（没走删除 API，服务端无墓碑），iPhone 重新同步后云端只剩 3 篇，
+   但电脑端 localStorage 里那批旧稿仍带着失效的 cloudId，合并逻辑认「已上云」而保留 → 幽灵稿堆积。
+   判据（极保守，只删确定是孤儿的）：本地稿 cloudId 非空 && 服务端列表里查无此 id && 不在任何墓碑里。
+   安全护栏：① 服务端 GET /scripts 已确认全量无分页；② 只在 cloud 非空时清理（cloud 为空可能是拉取异常，
+   宁可不删）；③ 删除前整份写入 localStorage 备份，用户可一键恢复；④ 墓碑稿先由 reconcileScripts 处理，
+   不被这里二次判孤儿。绝不碰 cloudId=null 的纯本地稿。 */
+const ORPHAN_BACKUP_KEY = 'teleprompter_orphan_backup_v1';
+let orphanCleanLastCount = 0; // 最近一次清理条数，供诊断行显示
+function getOrphanBackup(){
+  try {
+    const raw = localStorage.getItem(ORPHAN_BACKUP_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr : [];
+  } catch (e) { return []; }
+}
+function backupOrphans(orphans){
+  const existing = getOrphanBackup();
+  const known = new Set(existing.map(function (x) { return String(x && x.id); }));
+  const fresh = orphans.filter(function (s) { return !known.has(String(s.id)); })
+    .map(function (s) { return { id: s.id, title: s.title, content: s.content, updatedAt: s.updatedAt, cloudId: s.cloudId, backupAt: Date.now() }; });
+  if (!fresh.length) return;
+  try { localStorage.setItem(ORPHAN_BACKUP_KEY, JSON.stringify(existing.concat(fresh))); } catch (e) {}
+}
+function restoreOrphanBackup(){
+  const backup = getOrphanBackup();
+  if (!backup.length) return 0;
+  const known = new Set((state.scripts || []).map(function (s) { return String(s.id); }));
+  let restored = 0;
+  backup.forEach(function (o) {
+    if (known.has(String(o.id))) return;
+    // 恢复时清掉失效的 cloudId，让它以纯本地稿重新上传，避免一同步又被判孤儿。
+    state.scripts.push({ id: o.id, title: o.title, content: o.content, updatedAt: o.updatedAt, cloudId: null });
+    known.add(String(o.id)); restored++;
+  });
+  try { localStorage.removeItem(ORPHAN_BACKUP_KEY); } catch (e) {}
+  if (restored) { saveState(); renderScriptList(); loadActiveIntoEditor(); renderSyncDiag(); toast(t('scriptImported') || ('已恢复 ' + restored + ' 篇讲稿'), 4000); }
+  return restored;
+}
+// 清理孤儿稿：返回被清理的稿件数组（未落盘/未写备份，由 syncScripts 统一处理）
+function findOrphanScripts(scripts, cloud, tombstones, serverTombstones){
+  const cloudIds = new Set((cloud || []).map(function (c) { return String(c.id); }));
+  // tombstones 在调用点是 Set，serverTombstones 是数组；两种都兼容，别假设有 .concat。
+  const gone = new Set(Array.from(tombstones || []).concat(Array.from(serverTombstones || [])).map(function (x) { return String(x); }));
+  // cloud 为空不作清理：无法区分「云端真的空了」与「拉取到空快照」，保守跳过。
+  if (!cloudIds.size) return [];
+  return (scripts || []).filter(function (s) {
+    if (s.cloudId == null) return false;                     // 纯本地稿永不清理
+    if (gone.has(String(s.cloudId))) return false;           // 墓碑稿由 reconcileScripts 负责
+    return !cloudIds.has(String(s.cloudId));                 // 云端查无此 id = 孤儿
+  });
+}
 async function syncScripts(){
   if (!canCloudSync()) {
     // r130：把「为什么不拉」写进诊断行，避免网页端静默失败无从排查。
@@ -10633,6 +10688,19 @@ async function syncScripts(){
       merged.push({ id: uid(), title: c.title, content: c.content, updatedAt: c.updated_at, cloudId: c.id });
     });
     state.scripts = merged;
+    // r131：孤儿稿清理。云端全量列表里查无此 cloudId、且不在墓碑里的本地稿 = 已被其他途径删除的残留。
+    // 先把整份写备份（可恢复），再从工作集移除；同步清掉它的标签/进度/激活引用，避免幽灵标签。
+    // 上传循环在后面，孤儿稿本来也不会被重传（cloud.find 落空 → 条件为 false），此处移除无副作用。
+    const orphans = findOrphanScripts(state.scripts, cloud, tombstones, serverTombstones);
+    orphanCleanLastCount = orphans.length;
+    if (orphans.length){
+      backupOrphans(orphans);
+      const orphanIdSet = new Set(orphans.map(function (s) { return s.id; }));
+      state.scripts = state.scripts.filter(function (s) { return !orphanIdSet.has(s.id); });
+      if (state.openTabs) state.openTabs = state.openTabs.filter(function (id) { return !orphanIdSet.has(id); });
+      if (state.docProgress) orphanIdSet.forEach(function (id) { delete state.docProgress[id]; });
+      if (orphanIdSet.has(state.activeScriptId)) state.activeScriptId = (state.scripts[0] || {}).id;
+    }
     // 回写本地（新增/更新）→ 拿到 cloudId
     // 单篇失败（如后端 409 配额已满 / 400 正文超长）时停止后续上传，
     // 但必须把已成功拿到 cloudId 的部分落盘，否则刷新后会重复新增、再次撞上限。
@@ -10724,13 +10792,18 @@ function renderSyncDiag(){
   const host = (typeof location !== 'undefined' && location.hostname) ? location.hostname : '';
   const localN = (state.scripts || []).length;
   const withCloud = (state.scripts || []).filter(function (s) { return s.cloudId != null; }).length;
+  const backupN = getOrphanBackup().length;
   const lines = [
     '诊断 · uid=' + (uid || '未取到') + ' · Pro=' + (proNow ? '是' : '否') +
       ' · initData=' + (hasInit ? '有' : '无') + ' · API=' + (CONFIG.API_BASE || '本地'),
     'host=' + host + ' · 本地稿=' + localN + '（已上云 ' + withCloud + '）' +
-      (syncLastOutcome ? ' · 上次拉取=' + syncLastOutcome : '')
+      (syncLastOutcome ? ' · 上次拉取=' + syncLastOutcome : ''),
+    (orphanCleanLastCount ? '本次清理孤儿稿 ' + orphanCleanLastCount + ' 篇' : '') +
+      (backupN ? (orphanCleanLastCount ? ' · ' : '') + '可恢复备份 ' + backupN + ' 篇' : '')
   ];
-  d.textContent = lines.join('\n');
+  d.textContent = lines.filter(function (x) { return x; }).join('\n');
+  const rb = document.getElementById('btnRestoreOrphans');
+  if (rb) rb.style.display = backupN ? '' : 'none';
 }
 
 let syncTimer = null;
@@ -10964,6 +11037,10 @@ if (btnSyncNow) btnSyncNow.addEventListener('click', function(){
   // 一个按钮、一个语义：云同步入口。未解锁 → 引导升级；可用 → 真正同步。
   if (!canCloudSync()){ if (typeof openProSheetSafe === 'function') openProSheetSafe(); return; }
   syncScripts();
+});
+const btnRestoreOrphans = document.getElementById('btnRestoreOrphans');
+if (btnRestoreOrphans) btnRestoreOrphans.addEventListener('click', function(){
+  restoreOrphanBackup();
 });
 function changeFontSize(px){
   const v = Math.max(24, Math.min(96, Math.round(+px || 44)));

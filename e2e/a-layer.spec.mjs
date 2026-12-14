@@ -5882,3 +5882,64 @@ test('A113 r130：诊断行显示 uid/Pro/initData；非 Pro 跳过同步写明�
   expect(r.outcome, '跳过原因写明非 Pro').toContain('跳过:非Pro');
   expect(r.scriptsCalls, '非 Pro 零 /scripts 请求').toBe(0);
 });
+
+test('A114 r131：孤儿稿（云端查无此 cloudId）自动清理+备份+一键恢复，纯本地稿保留', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(async () => {
+    CONFIG.API_BASE = 'https://fake.test/api';
+    window.fetch = async function (u, opt) {
+      const url = String(u), method = (opt && opt.method) || 'GET';
+      if (url.indexOf('/scripts/stats') >= 0) return { ok: true, json: async () => ({ stats: { reads: 0 } }) };
+      if (url.indexOf('/scripts') < 0) return { ok: true, json: async () => ({}) };
+      if (method === 'GET') return { ok: true, json: async () => ({
+        scripts: [
+          { id: 241, title: '云端稿A', content: '甲', updated_at: 1000 },
+          { id: 244, title: '云端稿B', content: '乙', updated_at: 1001 },
+          { id: 245, title: '云端稿C', content: '丙', updated_at: 1002 }
+        ], tombstones: [], stats: { reads: 0 }
+      }) };
+      let body = {}; try { body = JSON.parse((opt && opt.body) || '{}'); } catch (_) {}
+      return { ok: true, json: async () => ({ script: { id: body.id || 999 } }) };
+    };
+    localStorage.removeItem('teleprompter_orphan_backup_v1');
+    state.isPro = true; state.proExpiresAt = Date.now() + 86400000; state.reads = 0;
+    state.scripts = [
+      { id: 'orphan1', title: '孤儿1', content: '旧1', updatedAt: 300, cloudId: 991 },
+      { id: 'orphan2', title: '孤儿2', content: '旧2', updatedAt: 301, cloudId: 992 },
+      { id: 'orphan3', title: '孤儿3', content: '旧3', updatedAt: 302, cloudId: 993 },
+      { id: 'local', title: '本机未上云稿', content: '本机', updatedAt: 200, cloudId: null },
+      { id: 'synced', title: '云端稿A', content: '甲', updatedAt: 1000, cloudId: 241 }
+    ];
+    state.activeScriptId = 'orphan1'; state.openTabs = ['orphan1', 'local'];
+    await syncScripts();
+    const afterClean = {
+      outcome: syncLastOutcome, errDetail: syncErrDetail, phase: syncPhase,
+      titles: state.scripts.map(function (s) { return s.title; }),
+      cleanCount: orphanCleanLastCount,
+      backup: getOrphanBackup().map(function (o) { return o.title; }),
+      diag: document.getElementById('scriptSyncDiag').textContent,
+      restoreVisible: document.getElementById('btnRestoreOrphans').style.display !== 'none',
+      tabs: state.openTabs.slice()
+    };
+    const restored = restoreOrphanBackup();
+    return {
+      afterClean: afterClean,
+      restored: restored,
+      afterRestore: state.scripts.map(function (s) { return s.title; }),
+      restoredCloudIds: state.scripts.filter(function (s) { return ['orphan1','orphan2','orphan3'].indexOf(s.id) >= 0; }).map(function (s) { return s.cloudId; })
+    };
+  });
+  expect(r.afterClean.outcome + ' | ' + r.afterClean.errDetail, '同步不应报错').not.toContain('失败:');
+  expect(r.afterClean.cleanCount, '清理 3 篇孤儿').toBe(3);
+  expect(r.afterClean.titles, '孤儿被清理').not.toContain('孤儿1');
+  expect(r.afterClean.titles, '纯本地稿保留').toContain('本机未上云稿');
+  expect(r.afterClean.titles, '云端稿本地副本保留').toContain('云端稿A');
+  expect(r.afterClean.titles, '云端新稿拉取').toEqual(expect.arrayContaining(['云端稿B', '云端稿C']));
+  expect(r.afterClean.backup, '备份含 3 篇孤儿').toEqual(expect.arrayContaining(['孤儿1', '孤儿2', '孤儿3']));
+  expect(r.afterClean.diag, '诊断行显示清理数').toContain('清理孤儿稿 3 篇');
+  expect(r.afterClean.restoreVisible, '恢复按钮显示').toBe(true);
+  expect(r.afterClean.tabs, '孤儿标签被移除').not.toContain('orphan1');
+  expect(r.restored, '恢复 3 篇').toBe(3);
+  expect(r.afterRestore, '恢复后孤儿稿回来').toEqual(expect.arrayContaining(['孤儿1', '孤儿2', '孤儿3']));
+  expect(r.restoredCloudIds, '恢复时清空失效 cloudId').toEqual([null, null, null]);
+});

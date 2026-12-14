@@ -1768,6 +1768,25 @@ check('r130 冷启动兜底轮询：仅首刻无 initData 时等就绪补拉，�
   /if \(initAtBoot \|\| !CONFIG\.API_BASE\)/.test(html) &&
   /checkProStatus\(\)\.then\(function \(\) \{ renderSyncDiag\(\); \}\)/.test(html));
 
+// r131：孤儿稿清理 + 可恢复备份（D1 被直接清空后本地残留的失效 cloudId 稿）
+check('r131 孤儿判据：cloudId 非空 + 云端查无此 id + 不在墓碑，且 cloud 为空时不清理',
+  /function findOrphanScripts\(scripts, cloud, tombstones, serverTombstones\)/.test(html) &&
+  /if \(!cloudIds\.size\) return \[\];/.test(html) &&
+  /if \(s\.cloudId == null\) return false;/.test(html) &&
+  /if \(gone\.has\(String\(s\.cloudId\)\)\) return false;/.test(html) &&
+  /return !cloudIds\.has\(String\(s\.cloudId\)\);/.test(html));
+check('r131 清理前整份备份到 localStorage，清理时同步移除标签/进度/激活引用',
+  /ORPHAN_BACKUP_KEY = 'teleprompter_orphan_backup_v1'/.test(html) &&
+  /function backupOrphans\(orphans\)/.test(html) &&
+  /backupOrphans\(orphans\);/.test(html) &&
+  /state\.openTabs = state\.openTabs\.filter/.test(html) &&
+  /delete state\.docProgress\[id\]/.test(html));
+check('r131 一键恢复按钮存在且恢复时清空失效 cloudId 重新上云',
+  /id="btnRestoreOrphans"/.test(html) &&
+  /function restoreOrphanBackup\(\)/.test(html) &&
+  /cloudId: null/.test(html) &&
+  /btnRestoreOrphans\.addEventListener\('click'/.test(html));
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);

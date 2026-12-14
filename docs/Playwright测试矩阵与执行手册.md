@@ -2914,3 +2914,11 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
   - 冷启动兜底 `bootstrapPull()`：Telegram Web 版 `initData` 常延迟注入，`init()` 首刻 `checkProStatus()` 会因「无 initData」提前 return、之后再无可见性变化就永不补拉。加 500ms×24（12 秒）轮询，等 `initData && API_BASE` 就绪补一次权威确认（内含 30 秒节流，不重复拉），超时只刷新诊断不发请求 —— 继续守「免费态零请求」红线。
 - **通用判据**：**当服务端、数据、部署、代理、源码逻辑全部可证正确，而用户端仍失败时，不要再靠猜改业务代码——先给客户端加一个「自证式诊断行」，让运行时把 uid / 权益 / 凭据 / 结果直接吐出来**。诊断元素必须与被测/被断言元素物理隔离，否则污染测试契约。异步环境注入（`initData`、SDK 参数）晚于 `init()` 是常态，冷启动逻辑必须有「等就绪补一次」的兜底，不能指望单次首帧命中。
 - **Playwright / iOS 复用点**：A113 覆盖「诊断行显示真实 uid/Pro/initData + 非 Pro 跳过写明原因且零 `/scripts` 请求」；iOS 守卫 +4 条源码断言（诊断行隔离、字段、三态 outcome、兜底轮询）。Play / iOS 线接云同步时同样要留一个不影响产品文案与测试契约的诊断出口。
+
+### 8.111 孤儿稿清理：云端被带外清空后，本地失效 cloudId 稿的识别与安全回收（r131，2026-12-14）
+- **现象**：r130 诊断行证明 `uid` 正确、`Pro=是`、`initData=有`、上次拉取「成功(3 篇云端)」，云端三篇（超限测试/第二个讲稿/第三个讲稿）也确实下来了，但电脑端讲稿库仍堆着一堆旧稿。诊断额外显示「本地 17 篇全部已上云，云端只剩 3 篇」。
+- **根因**：云同步测试前曾**直接操作 D1 清空历史稿**（没走删除 API，服务端 `script_tombstones` 为空），iPhone 重新同步后云端只剩 3 篇，但电脑端 localStorage 里那批旧稿仍带失效 `cloudId`。`reconcileScripts` 的判据是 `cloudId != null` 即认「已上云」而保留，且上传循环条件 `(local.updatedAt >= cloud.find(id).updated_at)` 因 `cloud.find` 落空返回 `false`、不会重传——这批稿既不被删也不被传，永久滞留成「幽灵稿」。**这是「带外删除 + 本地缓存陈旧」的组合，不是拉取失败。**
+- **修法**：`syncScripts` 在 `reconcileScripts` 之后、上传循环之前插入孤儿清理：`findOrphanScripts()` 判据 = `cloudId 非空 && 云端全量列表查无此 id && 不在任何墓碑（本地+服务端）`。清理时整份写入 `localStorage` 的 `teleprompter_orphan_backup_v1`，同步移除 `openTabs`/`docProgress`/`activeScriptId` 引用；设置页加「恢复误清理的讲稿」按钮，恢复时清空失效 `cloudId` 让其以纯本地稿重新上云，避免一同步又被判孤儿。
+- **安全护栏（缺一不可）**：① 先证实服务端 `GET /scripts` 是 `SELECT ... WHERE user_id=?` **全量无 LIMIT 无分页**，否则「云端没有」可能是分页假象；② `cloud` 为空时**不清理**（无法区分真空/异常快照）；③ 只删 `cloudId` 非空者，`cloudId=null` 的纯本地稿绝不碰；④ 墓碑稿先由 `reconcileScripts` 消费，不二次判孤儿；⑤ 删除前必先落备份，可一键恢复。曾有参数陷阱：`tombstones` 在调用点是 `Set`、服务端墓碑是数组，对 Set 直接 `.concat` 抛 `is not a function` 把同步打成 err 态——统一 `Array.from()` 后再 concat。
+- **通用判据**：**「带外删除」（后台直改库/管理操作/别端绕过 API）不会产生墓碑，靠墓碑同步永远清不掉对端残留**。需要一条独立的「云端权威存在性对账」：以服务端全量 id 集合为准，本地声称已上云但服务端查无的即孤儿。但回收必须满足「服务端列表可信（全量）+ 空列表不删 + 删前可恢复」三条件，否则一次异常响应就能清空用户全部稿件。判据里的集合类型（Set/数组）要在调用点和函数内对齐，别靠名字猜。
+- **Playwright / iOS 复用点**：A114 覆盖「3 篇孤儿清理 + 纯本地稿保留 + 云端副本保留 + 云端新稿拉取 + 备份含孤儿 + 诊断显示清理数 + 恢复按钮显示 + 恢复后 cloudId 清空」；iOS 守卫 +3 条源码断言（孤儿判据与空列表护栏、清理前备份与引用清理、恢复按钮与 cloudId 清空）。Play / iOS 线接云同步时，若也存在带外删除（客服后台/退款撤数据），必须补同样的存在性对账与可恢复回收。
