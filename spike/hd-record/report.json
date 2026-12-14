@@ -1,12 +1,12 @@
 {
   "deviceClass": "emulated (NOT a real Telegram WebView)",
-  "generatedAt": "2026-12-14T11:29:44.572Z",
+  "generatedAt": "2026-12-14T12:17:14.961Z",
   "note": "假摄像头/桌面 WebKit 的代码层验证；不得当作真机结论。",
   "chromium": {
     "deviceClass": "Chromium desktop + --use-fake-device-for-media-stream",
     "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
     "capability": {
-      "at": "2026-12-14T11:29:48.139Z",
+      "at": "2026-12-14T12:17:17.399Z",
       "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.6 Safari/537.36",
       "isSecureContext": true,
       "protocol": "http:",
@@ -32,13 +32,13 @@
       "audioTracks": 1,
       "settings": {
         "aspectRatio": 1.7777777777777777,
-        "deviceId": "a717f5ef9d2ace9bc5a66b7a32750af129131d82292de25d3ac2864edf562c17",
+        "deviceId": "b0fcad8453fec16b8c2b6596ccc3076058dca21dfc70de110a1bef8d117576d2",
         "exposureMode": "manual",
         "exposureTime": 50,
         "focusDistance": 50,
         "focusMode": "manual",
         "frameRate": 20,
-        "groupId": "09599d67f23ab8e68c61a885b8787226f1497c7ea92799451a00e689390b0719",
+        "groupId": "de136bd7ab3f42880e4101ba256d94afdb828f6871bb35246a893dfb57288c92",
         "height": 720,
         "resizeMode": "none",
         "screenPixelRatio": 1,
@@ -60,20 +60,21 @@
         "fps": 30
       },
       "units": {
-        "cjk": 22,
-        "latin": 7,
-        "total": 29
+        "cjk": 76,
+        "latin": 0,
+        "total": 76
       },
       "fontPx": 30,
       "lineHeight": 45,
-      "lines": 2,
-      "contentHeightPx": 90,
+      "lines": 5,
+      "contentHeightPx": 225,
       "scrollWindowPx": 538,
-      "normalPxPerSec": 15.05,
-      "effectivePxPerSec": 15.05,
-      "cpm": 54.73,
-      "offsetPx": 0.25,
-      "finished": true
+      "normalPxPerSec": 12.34,
+      "effectivePxPerSec": 12.34,
+      "cpm": 44.87,
+      "offsetPx": 40.31,
+      "finished": false,
+      "scrollEndPx": 180
     },
     "recorder": {
       "chosenMime": "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
@@ -85,12 +86,12 @@
     },
     "blob": {
       "type": "video/mp4",
-      "size": 380794
+      "size": 439595
     },
     "whitePixels": {
-      "white": 2382,
+      "white": 6745,
       "total": 69120,
-      "ratio": 0.03446180555555556
+      "ratio": 0.09758391203703703
     },
     "pageErrors": [],
     "delivery": {
@@ -118,7 +119,7 @@
   "webkit": {
     "deviceClass": "Playwright WebKit desktop（≠ iOS WKWebView）",
     "capability": {
-      "at": "2026-12-14T11:30:00.080Z",
+      "at": "2026-12-14T12:17:31.293Z",
       "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
       "isSecureContext": true,
       "protocol": "http:",
@@ -212,13 +213,13 @@
         "audioTracks": 1,
         "settings": {
           "aspectRatio": 1.7777777777777777,
-          "deviceId": "a717f5ef9d2ace9bc5a66b7a32750af129131d82292de25d3ac2864edf562c17",
+          "deviceId": "b0fcad8453fec16b8c2b6596ccc3076058dca21dfc70de110a1bef8d117576d2",
           "exposureMode": "manual",
           "exposureTime": 50,
           "focusDistance": 50,
           "focusMode": "manual",
           "frameRate": 20,
-          "groupId": "09599d67f23ab8e68c61a885b8787226f1497c7ea92799451a00e689390b0719",
+          "groupId": "de136bd7ab3f42880e4101ba256d94afdb828f6871bb35246a893dfb57288c92",
           "height": 720,
           "resizeMode": "none",
           "screenPixelRatio": 1,
@@ -231,9 +232,20 @@
       "pass": true,
       "detail": {
         "textDrawn": true,
-        "lines": 2,
-        "normalPxPerSec": 15.05,
-        "effectivePxPerSec": 15.05
+        "lines": 5,
+        "normalPxPerSec": 12.34,
+        "effectivePxPerSec": 12.34
+      }
+    },
+    {
+      "name": "提词位移实际推进（scrollEndPx>0 且 offsetPx>0）",
+      "pass": true,
+      "detail": {
+        "offsetPx": 40.31,
+        "scrollEndPx": 180,
+        "finished": false,
+        "lines": 5,
+        "bandH": 538
       }
     },
     {
@@ -251,7 +263,7 @@
         "state": "saved",
         "blob": {
           "type": "video/mp4",
-          "size": 380794
+          "size": 439595
         },
         "errors": []
       }
@@ -275,9 +287,9 @@
       "name": "提词文字像素可见（白色文字占比 > 0.2%）",
       "pass": true,
       "detail": {
-        "white": 2382,
+        "white": 6745,
         "total": 69120,
-        "ratio": 0.03446180555555556
+        "ratio": 0.09758391203703703
       }
     },
     {

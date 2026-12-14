@@ -79,13 +79,19 @@ try {
   check('getUserMedia 拿到 >=1 视频轨（假设备）', streamInfo && streamInfo.videoTracks >= 1, streamInfo);
 
   // 注入测试讲稿 + 录制 3 秒（timeslice=1000）
-  await page.evaluate(() => window.__HD_SPIKE_API__.setText('这是提词入画的验证文本。ABCDEFG 12345。滚动应当与生产速度一致。'));
+  // 用 >=4 行的稿子：短稿会命中「bandH > contentH」的旧 end=0 bug（真机文字不滚，2026-12-14）。
+  const scriptText = '大家好，欢迎来到今天的分享。这一条视频用来验证提词文字能否真正写进画面。请注意看文字是否清晰、是否跟随滚动。段落较长时应当自动换行并按同一速度模型推进，直到读完为止。';
+  await page.evaluate(t => window.__HD_SPIKE_API__.setText(t), scriptText);
   await page.evaluate(() => window.__HD_SPIKE_API__.startRecording());
   await page.waitForTimeout(3200);
   const midComposite = await page.evaluate(() => window.__HD_SPIKE__.composite);
   check('提词文字写入 canvas（textDrawn=true）', midComposite && midComposite.textDrawn === true,
     midComposite && { textDrawn: midComposite.textDrawn, lines: midComposite.lines,
       normalPxPerSec: midComposite.normalPxPerSec, effectivePxPerSec: midComposite.effectivePxPerSec });
+  check('提词位移实际推进（scrollEndPx>0 且 offsetPx>0）',
+    midComposite && midComposite.scrollEndPx > 0 && midComposite.offsetPx > 0 && midComposite.finished === false,
+    midComposite && { offsetPx: midComposite.offsetPx, scrollEndPx: midComposite.scrollEndPx,
+      finished: midComposite.finished, lines: midComposite.lines, bandH: midComposite.scrollWindowPx });
   check('canvas 尺寸 >= 720x1280 竖屏', midComposite && midComposite.canvas.width >= 720 && midComposite.canvas.height >= 1280,
     midComposite && midComposite.canvas);
 

@@ -8,6 +8,13 @@
 
 
 
+## 2026-12-14（spike 第二次真机复核）fix — 提词文字不滚：完成判据不能拿视窗高度反推
+
+- **改了什么**：隔离 spike `spike/hd-record/index.html` 的 `drawFrame()` 完成判据由 `max(0, contentH - bandH*0.7)` 改为与阅读头同源的 `(lines-1)*lineH`，且 `end>0` 才允许 clamp；新增 `scrollEndPx` 诊断字段。`verify-code-level.mjs` 新增「offset 实际推进」断言（用 ≥4 行稿），9/9→10/10。同步修订 `GO-NOGO.md` / `REPORT.md`：闸门 2 从 PASS 改判「修后待复测」。
+- **为什么**：用户第二次真机录 19.6 秒反馈「有声音但文字不滚」。逐帧抽帧确认文字位置六帧不变；根因是竖屏视窗 538px 大于默认稿 180px，旧公式第一帧算出 `end=0` 并把 offset 永久钉死。此前代码层只断言 `textDrawn=true`（首帧即可满足），假阳性漏到真机。用户发来的 mp4 是第二台设备拍屏录像、不是导出成片，不能拿它的音轨证明导出片有声，也不能拿拍摄设备掉帧判定导出片冻结。
+- **怎么验证**：代码层 10/10 通过（含新断言）；**真机复测待做**——重新部署后录 25 秒，确认文字逐行上移、单独播放导出片有声且不冻结，再决定能否开工生产模块。
+- **涉及文件**：`spike/hd-record/index.html`、`spike/hd-record/verify-code-level.mjs`、`spike/hd-record/GO-NOGO.md`、`spike/hd-record/REPORT.md`、`docs/Playwright测试矩阵与执行手册.md` §8.114、本文件。
+
 ## 2026-12-14（第一百三十二轮）feat — Pro 到期前提醒 + 数据保留提示（不删任何讲稿）
 
 - **改了什么**：Pro 卡片新增状态提示行：Pro 有效且距到期 ≤ 7 天显示「即将到期，可手动续期，讲稿已保留」；退款 / 到期后显示「云同步暂不可用，讲稿已全部保留，重新订阅即可继续使用」（并弹一次提示）；从未买过 Pro 的用户不显示。新增 `state.proEverActive` 记录「曾经真实拥有过 Pro」，降级时保留。

@@ -356,7 +356,7 @@ function beginComposite(){
     scrollWindowPx:scrollWindowPx,
     normalPxPerSec:normal, effectivePxPerSec:speed,
     cpm: cpmFromPx(speed, fontPx*0.55),
-    offsetPx:0, finished:false
+    offsetPx:0, finished:false, scrollEndPx:0
   };
   anim = {lines:lines, offset:0, last:0};
   lastTs = 0;
@@ -399,8 +399,12 @@ function drawFrame(ts){
         D.composite.textDrawn = true;
       }
       ctx.shadowBlur=0;
-      var end = Math.max(0, anim.lines.length*lineH - bandH*0.7);
-      if (anim.offset >= end){ D.composite.finished=true; anim.offset=end; }
+      // 完成判据必须与「阅读头抵达最后一行」同源，不能用 contentH - bandH*0.7：
+      // 竖屏 bandH=0.42*1280=538px，短稿 contentH 只有 180px，旧公式第一帧就算出
+      // end=0，offset 被立刻 clamp 回 0 → 真机表现为文字完全不滚（2026-12-14 实测）。
+      var end = Math.max(0, (anim.lines.length - 1) * lineH);
+      D.composite.scrollEndPx = end;
+      if (end > 0 && anim.offset >= end){ D.composite.finished=true; anim.offset=end; }
     }
     if (D.composite && D.composite.quality.watermark){
       ctx.font='bold '+Math.max(20,Math.round(W/24))+'px system-ui,sans-serif';
