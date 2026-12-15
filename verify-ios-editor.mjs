@@ -1826,7 +1826,10 @@ check('r133 滚动完成判据与音频轨并入、诊断字段可见',
   veClient.includes('D.scrollEndPx') &&
   veClient.includes('D.finished') &&
   veClient.includes('renderStatus()') &&
-  veClient.includes('fillText(lines[i]'));
+  // r133 三测：提词只在预览 overlay 滚动，采集 canvas 上不得 fillText 讲稿行。
+  veClient.includes("overlayEl.textContent = lines.join('\\n')") &&
+  veClient.includes("overlayEl.style.transform = 'translateY(-'") &&
+  !veClient.includes('ctx.fillText(lines[i]'));
 check('r133 服务端二次验权 + sendVideo + 下载响应头',
   veWorker.includes('tier_denied') &&
   veWorker.includes('sendVideo') &&

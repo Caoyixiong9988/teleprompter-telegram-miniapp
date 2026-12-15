@@ -11,6 +11,11 @@
    5. canvas.captureStream() 无音频轨，必须 addTrack(getUserMedia 音频轨)。
    6. 档位由服务端 /video/entitlement 权威裁定；本地 gate 只能降档不能升档。
       服务端 /video/send 二次验权；降级时立即中止导出且绝不碰讲稿数据。
+   7. ★ 提词文字只在面板的「假悬浮」预览层给说话人看，绝不 fillText 进
+      captureStream 的采集 canvas——成片只有影像（+ 免费档水印），这是提词器
+      的基本语义，不是「文字入画」。spike 里文字入画只是证明绘制循环在跑。
+   8. MP4 时长修复必须改整条时间轴（trun/stts → tfdt → mvhd/tkhd/mdhd/mehd），
+      只改 moov 头字段会被 ffprobe/Telegram/微信按样本时长继续读成 1988 小时。
    ============================================================ */
 (function () {
   'use strict';
@@ -37,6 +42,8 @@
       lines: 0,
       lineHeightPx: 0,
       promptTextDrawn: false,
+      overlayTextRendered: false,
+      captureTextDrawn: false,
       watermarkDrawn: false,
       timesliceMs: TIMESLICE_MS,
       audioTracksMerged: 0,
@@ -108,6 +115,8 @@
   var videoEl = null;
   var previewEl = null;
   var liveWrap = null;
+  var overlayEl = null;      // 「假悬浮」提词层：只在面板预览，不进 captureStream
+  var overlayScale = 1;
   var uploadTimer = 0;
   var uploadWaitSec = 0;
   var statusEl = null;
@@ -152,7 +161,7 @@
   // 不能只给一个 saving 英文词让用户干等猜（§8.114 诊断要实时可见）。
   function stateText() {
     if (D.state === 'saving') {
-      return '上传中 ' + uploadWaitSec + 's（大文件约需 40-90 秒，请勿关闭）';
+      return '上传中 ' + uploadWaitSec + 's（大文件约需 40-90 秒，请勿关闭；成片无提词文字）';
     }
     if (D.state === 'saved') {
       return '已发回聊天 → 回聊天长按视频存照片（不自动进相册）';
@@ -162,8 +171,8 @@
       return '失败 @ ' + (le.stage || '?') + '：' + (le.message || 'unknown');
     }
     if (D.state === 'checking') return '校验档位权限…';
-    if (D.state === 'recording') return '录制中';
-    if (D.state === 'ready') return '成片已生成（未回传）';
+    if (D.state === 'recording') return '录制中（提词只在面板预览，成片无文字）';
+    if (D.state === 'ready') return '成片已生成（仅影像，无提词文字）';
     return D.state;
   }
 
@@ -179,7 +188,9 @@
       ' · 音轨=' + D.audioTracksMerged +
       ' · 合成轨=' + D.captureStreamTracks +
       (D.durationFix ? ' · 时长=' + (D.durationFix.durationMs / 1000).toFixed(1) + 's' +
-        (D.durationFix.applied ? '(已校正)' : '(原始)') : '') +
+        (D.durationFix.applied
+          ? '(已校正·时间轴重建' + (D.durationFix.trunClamped ? '/坏样本' + D.durationFix.trunClamped : '') + ')'
+          : '(原始)') : '') +
       ' · ' + stateText();
   }
 
@@ -250,11 +261,20 @@
     stopBtn.disabled = true;
     cancelBtn.disabled = true;
 
-    // 录制中实时取景：合成 canvas 直接显示（captureStream 与是否在 DOM 无关）。
+    // 录制中实时取景：采集 canvas 直接显示（captureStream 与是否在 DOM 无关）。
     // 不显示时用户以为「没在录」，spike 与本次真机都踩过这个坑。
     liveWrap = document.createElement('div');
     liveWrap.id = 'sd-video-export-live';
-    liveWrap.style.cssText = 'display:none;margin-top:8px;border-radius:6px;overflow:hidden;background:#000';
+    liveWrap.style.cssText = 'position:relative;display:none;margin-top:8px;border-radius:6px;' +
+      'overflow:hidden;background:#000';
+
+    // ★ 提词「假悬浮」预览层：DOM 文字盖在取景画面上，只给说话人看。
+    // 采集 canvas 上只有摄像头影像（+ 免费档水印），所以成片不会烧进文字。
+    overlayEl = document.createElement('div');
+    overlayEl.id = 'sd-video-export-overlay';
+    overlayEl.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;' +
+      'display:none;pointer-events:none;overflow:hidden;color:#fff;font-family:system-ui,sans-serif;' +
+      'font-weight:600;white-space:pre;text-shadow:0 1px 3px #000,0 0 6px #000;will-change:transform';
 
     previewEl = document.createElement('video');
     previewEl.id = 'sd-video-export-preview';
@@ -270,6 +290,7 @@
     root.appendChild(stopBtn);
     root.appendChild(cancelBtn);
     root.appendChild(liveWrap);
+    liveWrap.appendChild(overlayEl);
     root.appendChild(previewEl);
     (document.body || document.documentElement).appendChild(root);
 
@@ -378,7 +399,9 @@
     // 服务端明确授权 hd → 用高清；其余（无凭据 / 拒绝 / 本地缓存过期）一律标清。
     if (ent && ent.tier === 'hd') {
       q = {
-        tier: 'hd', width: 1080, height: 1920, bitrate: 4000000, fps: 30,
+        // 3Mbps 足够 1080p 竖屏人像；真实机卡顿的主因是 MP4 时间戳回绕，
+        // 降码率只是顺带减轻上传/解码压力，并不改变分辨率与水印策略。
+        tier: 'hd', width: 1080, height: 1920, bitrate: 3000000, fps: 30,
         watermark: false, hiRes: true
       };
     } else {
@@ -438,6 +461,8 @@
     D.lines = 0;
     D.lineHeightPx = 0;
     D.promptTextDrawn = false;
+    D.overlayTextRendered = false;
+    D.captureTextDrawn = false;
     D.watermarkDrawn = false;
     D.audioTracksMerged = 0;
     D.captureStreamTracks = 0;
@@ -447,7 +472,16 @@
       try { previewEl.pause(); previewEl.removeAttribute('src'); previewEl.style.display = 'none'; previewEl.load(); } catch (e) {}
     }
     if (liveWrap) {
-      try { liveWrap.style.display = 'none'; liveWrap.innerHTML = ''; } catch (e) {}
+      try { liveWrap.style.display = 'none'; } catch (e) {}
+      // 只清采集 canvas，保留 overlayEl 节点供下一次录制复用，避免重复创建。
+      try {
+        Array.prototype.slice.call(liveWrap.children).forEach(function (c) {
+          if (c !== overlayEl && c.parentNode === liveWrap) liveWrap.removeChild(c);
+        });
+      } catch (e) {}
+    }
+    if (overlayEl) {
+      try { overlayEl.style.display = 'none'; overlayEl.textContent = ''; overlayEl.style.transform = ''; } catch (e) {}
     }
     if (uploadTimer) { clearInterval(uploadTimer); uploadTimer = 0; }
     uploadWaitSec = 0;
@@ -465,19 +499,51 @@
     if (statusEl) statusEl.textContent += ' · 讲稿未改动';
   }
 
-  // ---- MP4 时长元数据修复（iOS Safari 真机专属坑）----
-  // Safari 的 MediaRecorder 边录边写 mp4，moov 里的 duration 被写成不可靠的
-  // 绝对时间戳；微信/图库/Telegram 读到 1988:xx:xx 直接拒绝分享。
-  // 这里按真实墙钟录制时长重写 mvhd/tkhd/mdhd 的 duration 字段。
-  // 纯 DataView 实现，不引外部依赖；解析失败原样返回，绝不破坏成片。
+  // ---- MP4 时间轴修复（iOS Safari WebKit Bug 328645 专属坑）----
+  // 真机 1988 小时不是「绝对时间戳写在 moov」，而是 Safari MediaRecorder 偶发把
+  // 视频样本的 DTS 倒退 1 tick 写成 uint32 0xFFFFFFFF：
+  //   2^32 / 600(timescale) ≈ 7,158,279s ≈ 1988h（两次回绕就 ≈3976h）。
+  // 只重写 mvhd/tkhd/mdhd 会让状态行显示「已校正」但 Telegram/微信/ffprobe
+  // 仍按 trun/stts 的坏样本时长算总长，必须整条时间轴一起修：
+  //   trun/stts 夹回 1 tick → 按轨道重算 tfdt → 重写 moov 头与 mehd/elst/sidx。
+  // 纯 DataView 原地写，不改结构长度；解析失败原样返回，绝不破坏成片。
   var MP4_CONTAINERS = {
     moov: 1, trak: 1, mdia: 1, edts: 1, dinf: 1, minf: 1,
     stbl: 1, mvex: 1, moof: 1, traf: 1, udta: 1
   };
+  var BIG_ZERO = (typeof BigInt === 'function') ? BigInt(0) : 0;
+
+  function toBig(v) {
+    if (typeof BigInt === 'function') return BigInt(v);
+    return Number(v);
+  }
+  function addBig(a, b) { return a + b; }
+  function readBig(dv, off, bytes) {
+    if (bytes === 8) {
+      if (typeof dv.getBigUint64 === 'function') return dv.getBigUint64(off, false);
+      return toBig(dv.getUint32(off, false)) * toBig(4294967296) + toBig(dv.getUint32(off + 4, false));
+    }
+    return toBig(dv.getUint32(off, false));
+  }
+  function writeBig(dv, off, bytes, v) {
+    if (bytes === 8) {
+      if (typeof dv.setBigUint64 === 'function') { dv.setBigUint64(off, v, false); return; }
+      var n = Number(v);
+      dv.setUint32(off, Math.floor(n / 4294967296), false);
+      dv.setUint32(off + 4, n >>> 0, false);
+      return;
+    }
+    dv.setUint32(off, Math.min(0xFFFFFFFF, Number(v)), false);
+  }
+  function isBadSampleDuration(d, timescale) {
+    if (!(d > 0)) return false;
+    if (d >= 0xFFFFFF00) return true;                 // uint32 回绕的典型值
+    return d > Math.max(1, Math.floor(timescale * 5)); // 单样本 >5 秒必异常
+  }
 
   function walkMp4Boxes(dv, start, end, cb, depth) {
     depth = depth || 0;
-    if (depth > 12) return;
+    if (depth > 16) return;
     var p = start;
     while (p + 8 <= end) {
       var size32 = dv.getUint32(p, false);
@@ -488,7 +554,7 @@
       var size = size32;
       if (size32 === 1) {
         if (p + 16 > end) return;
-        size = Number(dv.getBigUint64(p + 8, false));
+        size = Number(readBig(dv, p + 8, 8));
         header = 16;
       } else if (size32 === 0) {
         size = end - p;
@@ -496,14 +562,18 @@
       if (size < header || p + size > end) return;
       var payload = p + header;
       var bodyEnd = p + size;
-      cb(type, payload, bodyEnd);
+      cb(type, p, payload, bodyEnd, depth);
       if (MP4_CONTAINERS[type]) walkMp4Boxes(dv, payload, bodyEnd, cb, depth + 1);
       p += size;
     }
   }
 
   function fixMp4Duration(buffer, durationMs) {
-    var info = { applied: false, boxes: [], error: null, durationMs: Math.round(durationMs) };
+    var info = {
+      applied: false, boxes: [], error: null, durationMs: Math.round(durationMs),
+      movieTimescale: 1000, trunClamped: 0, sttsClamped: 0, tfdtRebased: 0,
+      elstNormalized: 0, sidxRebased: 0
+    };
     if (!buffer || typeof ArrayBuffer === 'undefined' || !(buffer instanceof ArrayBuffer) ||
         !isFinite(durationMs) || durationMs <= 0) {
       info.error = 'bad_input';
@@ -513,51 +583,187 @@
       var dv = new DataView(buffer);
       var bufLen = buffer.byteLength;
       var movieTs = 1000;
-
-      // pass 1：先取 movie timescale（tkhd 的 duration 用它）。
-      walkMp4Boxes(dv, 0, bufLen, function (type, payload, bodyEnd) {
-        if (type !== 'mvhd') return;
-        var v = dv.getUint8(payload);
-        if (v !== 0 && v !== 1) return;
-        var tsOff = v === 1 ? payload + 20 : payload + 12;
-        var tsBytes = v === 1 ? 8 : 4;
-        if (tsOff + tsBytes > bodyEnd) return;
-        var ts = v === 1 ? Number(dv.getBigUint64(tsOff, false)) : dv.getUint32(tsOff, false);
-        if (ts > 0) movieTs = ts;
-      }, 0);
-
-      // pass 2：收集 mvhd/mdhd/tkhd 的 duration 位置。
+      var movieTicks = Math.round(durationMs / 1000 * movieTs);
       var patches = [];
-      walkMp4Boxes(dv, 0, bufLen, function (type, payload, bodyEnd) {
-        var v = dv.getUint8(payload);
-        if (v !== 0 && v !== 1) return;
-        if (type === 'mvhd' || type === 'mdhd') {
-          var tsOff2 = v === 1 ? payload + 20 : payload + 12;
-          var duOff2 = v === 1 ? payload + 24 : payload + 16;
-          var duBytes2 = v === 1 ? 8 : 4;
-          if (duOff2 + duBytes2 > bodyEnd) return;
-          var ts2 = v === 1 ? Number(dv.getBigUint64(tsOff2, false)) : dv.getUint32(tsOff2, false);
-          if (!(ts2 > 0)) return;
-          patches.push({ off: duOff2, bytes: duBytes2, val: Math.round(durationMs / 1000 * ts2), name: type });
-        } else if (type === 'tkhd') {
-          var duOff3 = v === 1 ? payload + 28 : payload + 20;
-          var duBytes3 = v === 1 ? 8 : 4;
-          if (duOff3 + duBytes3 > bodyEnd) return;
-          patches.push({ off: duOff3, bytes: duBytes3, val: Math.round(durationMs / 1000 * movieTs), name: type });
+      var tracks = {};          // trackId -> { timescale }
+      var trexDefaults = {};    // trackId -> default_sample_duration
+      var running = {};         // trackId -> 已重建的累计 tick（BigInt）
+      var moov = null;
+
+      walkMp4Boxes(dv, 0, bufLen, function (type, boxStart, payload, end) {
+        if (type === 'moov' && !moov) moov = { start: payload, end: end };
+      }, 0);
+      if (!moov) {
+        info.error = 'no_moov';
+        return { buffer: buffer, info: info };
+      }
+
+      // pass 1：moov 头 + 每条轨道的 timescale，并夹回非分片 stts 的坏样本。
+      walkMp4Boxes(dv, moov.start, moov.end, function (type, boxStart, p, end) {
+        if (type === 'mvhd') {
+          var v = dv.getUint8(p);
+          if (v !== 0 && v !== 1) return;
+          var tsOff = p + (v === 1 ? 20 : 12);
+          var nb = v === 1 ? 8 : 4;
+          if (tsOff + nb > end) return;
+          var ts = v === 1 ? Number(readBig(dv, tsOff, nb)) : dv.getUint32(tsOff, false);
+          if (ts > 0) { movieTs = ts; movieTicks = Math.round(durationMs / 1000 * ts); }
+          var duOff = p + (v === 1 ? 24 : 16);
+          if (duOff + nb <= end) patches.push({ off: duOff, bytes: nb, val: toBig(movieTicks), label: 'mvhd=' + movieTicks });
+        } else if (type === 'mehd') {
+          var vm = dv.getUint8(p);
+          if (vm !== 0 && vm !== 1) return;
+          var nb2 = vm === 1 ? 8 : 4;
+          if (p + 4 + nb2 <= end) patches.push({ off: p + 4, bytes: nb2, val: toBig(movieTicks), label: 'mehd=' + movieTicks });
+        } else if (type === 'sidx') {
+          var vs = dv.getUint8(p);
+          if (vs !== 0 && vs !== 1) return;
+          var nbs = vs === 1 ? 8 : 4;
+          if (p + 12 + nbs <= end) {
+            patches.push({ off: p + 12, bytes: nbs, val: BIG_ZERO, label: 'sidxEarliest=0' });
+            info.sidxRebased++;
+          }
+        } else if (type === 'trex') {
+          var tid = dv.getUint32(p + 4, false);
+          var dd = dv.getUint32(p + 12, false);
+          if (tid && typeof dd === 'number') trexDefaults[tid] = dd;
+        } else if (type === 'trak') {
+          var trackId = 0;
+          var trackTs = 0;
+          walkMp4Boxes(dv, p, end, function (t, b2, p2, e2) {
+            if (t === 'tkhd') {
+              var vt = dv.getUint8(p2);
+              if (vt !== 0 && vt !== 1) return;
+              var idOff = p2 + (vt === 1 ? 20 : 12);
+              if (idOff + 4 <= e2) trackId = dv.getUint32(idOff, false);
+              var tdu = p2 + (vt === 1 ? 28 : 20);
+              var tn = vt === 1 ? 8 : 4;
+              if (tdu + tn <= e2) patches.push({ off: tdu, bytes: tn, val: toBig(movieTicks), label: 'tkhd=' + movieTicks });
+            } else if (t === 'mdhd') {
+              var vd = dv.getUint8(p2);
+              if (vd !== 0 && vd !== 1) return;
+              var dn = vd === 1 ? 8 : 4;
+              var dto = p2 + (vd === 1 ? 20 : 12);
+              if (dto + dn <= e2) {
+                var dts = vd === 1 ? Number(readBig(dv, dto, dn)) : dv.getUint32(dto, false);
+                if (dts > 0) {
+                  trackTs = dts;
+                  var realDur = Math.round(durationMs / 1000 * dts);
+                  patches.push({ off: dto + dn, bytes: dn, val: toBig(realDur), label: 'mdhd=' + realDur });
+                }
+              }
+            } else if (t === 'stts' && trackTs > 0) {
+              var cnt = dv.getUint32(p2 + 4, false);
+              var q = p2 + 8;
+              var cap = Math.min(cnt, 200000);
+              for (var i = 0; i < cap && q + 8 <= e2; i++) {
+                var delta = dv.getUint32(q + 4, false);
+                if (isBadSampleDuration(delta, trackTs)) {
+                  patches.push({ off: q + 4, bytes: 4, val: toBig(1), label: 'sttsClamped=' + delta });
+                  info.sttsClamped++;
+                }
+                q += 8;
+              }
+            } else if (t === 'elst') {
+              var ve = dv.getUint8(p2);
+              if (ve !== 0 && ve !== 1) return;
+              var entryBytes = ve === 1 ? 20 : 12;
+              var fieldBytes = ve === 1 ? 8 : 4;
+              var ec = dv.getUint32(p2 + 4, false);
+              var eq = p2 + 8;
+              for (var k = 0; k < Math.min(ec, 64) && eq + entryBytes <= e2; k++) {
+                var segVal = k === 0 ? movieTicks : 0;
+                patches.push({ off: eq, bytes: fieldBytes, val: toBig(segVal), label: 'elstSeg=' + segVal });
+                patches.push({ off: eq + fieldBytes, bytes: fieldBytes, val: BIG_ZERO, label: 'elstMedia=0' });
+                info.elstNormalized++;
+                eq += entryBytes;
+              }
+            }
+          }, 0);
+          if (trackId) tracks[trackId] = { timescale: trackTs || movieTs };
         }
       }, 0);
 
+      // pass 2：分片轨——夹回 trun 坏样本，按轨道从 0 重算 tfdt。
+      walkMp4Boxes(dv, 0, bufLen, function (type, boxStart, p, end) {
+        if (type !== 'moof') return;
+        walkMp4Boxes(dv, p, end, function (t2, b2, p2, e2) {
+          if (t2 !== 'traf') return;
+          var tid = 0;
+          var defaultDur = 0;
+          var tfdtPatch = null;
+          var runs = [];
+          walkMp4Boxes(dv, p2, e2, function (t3, b3, p3, e3) {
+            if (t3 === 'tfhd') {
+              var fl = dv.getUint32(p3, false) & 0xffffff;
+              tid = dv.getUint32(p3 + 4, false);
+              var dOff = p3 + 8 + ((fl & 0x1) ? 8 : 0) + ((fl & 0x2) ? 4 : 0);
+              if ((fl & 0x8) && dOff + 4 <= e3) {
+                var dd = dv.getUint32(dOff, false);
+                var tsD = (tracks[tid] && tracks[tid].timescale) || movieTs;
+                if (isBadSampleDuration(dd, tsD)) {
+                  patches.push({ off: dOff, bytes: 4, val: toBig(1), label: 'tfhdDefaultClamped=' + dd });
+                  defaultDur = 1;
+                  info.trunClamped++;
+                } else defaultDur = dd;
+              }
+            } else if (t3 === 'tfdt') {
+              var vf = dv.getUint8(p3);
+              if (vf !== 0 && vf !== 1) return;
+              var nf = vf === 1 ? 8 : 4;
+              if (p3 + 4 + nf <= e3) tfdtPatch = { off: p3 + 4, bytes: nf };
+            } else if (t3 === 'trun') {
+              var fl2 = dv.getUint32(p3, false) & 0xffffff;
+              var count = dv.getUint32(p3 + 4, false);
+              var q2 = p3 + 8;
+              if (fl2 & 0x1) q2 += 4;
+              if (fl2 & 0x4) q2 += 4;
+              var hasDur = !!(fl2 & 0x100);
+              var tsR = (tracks[tid] && tracks[tid].timescale) || movieTs;
+              var durs = [];
+              for (var i2 = 0; i2 < Math.min(count, 200000); i2++) {
+                if (hasDur) {
+                  if (q2 + 4 > e3) break;
+                  var d2 = dv.getUint32(q2, false);
+                  if (isBadSampleDuration(d2, tsR)) {
+                    patches.push({ off: q2, bytes: 4, val: toBig(1), label: 'trunClamped=' + d2 });
+                    durs.push(1);
+                    info.trunClamped++;
+                  } else durs.push(d2);
+                  q2 += 4;
+                } else durs.push(defaultDur || trexDefaults[tid] || 1);
+                if (fl2 & 0x200) q2 += 4;
+                if (fl2 & 0x400) q2 += 4;
+                if (fl2 & 0x800) q2 += 4;
+              }
+              runs.push({ durs: durs });
+            }
+          }, 0);
+          if (!tid) tid = 1;
+          var fragTicks = BIG_ZERO;
+          runs.forEach(function (r) {
+            r.durs.forEach(function (d) { fragTicks = addBig(fragTicks, toBig(d)); });
+          });
+          var startTick = running[tid] || BIG_ZERO;
+          if (tfdtPatch) {
+            patches.push({ off: tfdtPatch.off, bytes: tfdtPatch.bytes, val: startTick, label: 'tfdtRebase=' + startTick.toString() });
+            info.tfdtRebased++;
+          }
+          running[tid] = addBig(startTick, fragTicks);
+        }, 0);
+      }, 0);
+
       if (!patches.length) {
-        info.error = 'no_duration_box';
+        info.error = 'no_time_field';
         return { buffer: buffer, info: info };
       }
       patches.forEach(function (pt) {
-        var val = Math.max(0, pt.val);
-        if (pt.bytes === 4) dv.setUint32(pt.off, Math.min(0xFFFFFFFF, val), false);
-        else if (typeof BigInt === 'function') dv.setBigUint64(pt.off, BigInt(val), false);
-        info.boxes.push(pt.name + '=' + val);
+        if (pt.bytes === 8) writeBig(dv, pt.off, 8, pt.val);
+        else dv.setUint32(pt.off, Math.min(0xFFFFFFFF, Number(pt.val)), false);
+        if (info.boxes.length < 60) info.boxes.push(pt.label);
       });
       info.applied = true;
+      info.movieTimescale = movieTs;
     } catch (e) {
       info.error = String((e && e.message) || e);
     }
@@ -582,16 +788,47 @@
     return out;
   }
 
+  /** 等比例 cover 裁切，避免把横屏摄像头拉伸成竖屏成片。 */
+  function drawCover(video, w, h) {
+    var vw = video.videoWidth || 0;
+    var vh = video.videoHeight || 0;
+    if (!vw || !vh) {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, w, h);
+      return;
+    }
+    var srcAspect = vw / vh;
+    var dstAspect = w / h;
+    var sw, sh, sx, sy;
+    if (srcAspect > dstAspect) {
+      sh = vh; sw = vh * dstAspect; sx = (vw - sw) / 2; sy = 0;
+    } else {
+      sw = vw; sh = vw / dstAspect; sx = 0; sy = (vh - sh) / 2;
+    }
+    try { ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h); }
+    catch (e) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h); }
+  }
+
   function startRecording(q) {
     currentQuality = q;
+    // 这是「采集 canvas」：captureStream 只从这里取画面。
+    // 提词文字绝不画到它上面，否则就变成把字幕烧进成片，违背提词器语义。
     canvas = document.createElement('canvas');
+    canvas.id = 'sd-video-export-capture';
     canvas.width = q.width;
     canvas.height = q.height;
     canvas.style.cssText = 'display:block;width:100%;height:auto;max-height:34vh';
     ctx = canvas.getContext('2d');
     D.quality = q;
     if (liveWrap) {
-      try { liveWrap.innerHTML = ''; liveWrap.appendChild(canvas); liveWrap.style.display = 'block'; } catch (e) {}
+      try {
+        Array.prototype.slice.call(liveWrap.children).forEach(function (c) {
+          if (c !== overlayEl && c.parentNode === liveWrap) liveWrap.removeChild(c);
+        });
+        liveWrap.appendChild(canvas);
+        if (overlayEl && overlayEl.parentNode !== liveWrap) liveWrap.appendChild(overlayEl);
+        liveWrap.style.display = 'block';
+      } catch (e) {}
     }
 
     var fontSize = Math.max(28, Math.round(q.width * 0.042));
@@ -608,16 +845,35 @@
     D.offsetPx = 0;
     D.finished = false;
     D.promptTextDrawn = false;
+    D.overlayTextRendered = false;
+    D.captureTextDrawn = false;
     D.watermarkDrawn = false;
+
+    var readHeadY = Math.round(q.height * 0.62);
+    var pad = Math.round(q.width * 0.05);
+
+    // 假悬浮预览：DOM 文字层按采集 canvas 的显示比例缩放，位置/速度同源。
+    overlayScale = (liveWrap && liveWrap.clientWidth ? liveWrap.clientWidth : q.width) / q.width;
+    if (overlayEl) {
+      try {
+        overlayEl.textContent = lines.join('\n');
+        overlayEl.style.display = 'block';
+        overlayEl.style.left = (pad * overlayScale) + 'px';
+        overlayEl.style.top = (readHeadY * overlayScale) + 'px';
+        overlayEl.style.width = ((q.width - pad * 2) * overlayScale) + 'px';
+        overlayEl.style.fontSize = (fontSize * overlayScale) + 'px';
+        overlayEl.style.lineHeight = (lineHeight * overlayScale) + 'px';
+        overlayEl.style.transform = 'translateY(0px)';
+        D.overlayTextRendered = true;
+        D.promptTextDrawn = true;
+      } catch (e) {}
+    }
 
     videoEl = document.createElement('video');
     videoEl.muted = true;
     videoEl.setAttribute('playsinline', '');
     videoEl.srcObject = stream;
     try { videoEl.play(); } catch (e) {}
-
-    var readHeadY = Math.round(q.height * 0.62);
-    var pad = Math.round(q.width * 0.05);
 
     function drawFrame(ts) {
       try {
@@ -636,28 +892,18 @@
         }
         D.offsetPx = Math.round(offset * 100) / 100;
 
-        if (videoEl.videoWidth) ctx.drawImage(videoEl, 0, 0, q.width, q.height);
-        else { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, q.width, q.height); }
-
-        ctx.fillStyle = 'rgba(0,0,0,.55)';
-        ctx.fillRect(0, readHeadY - lineHeight, q.width, lineHeight * 2.2);
-        ctx.font = '600 ' + fontSize + 'px system-ui, sans-serif';
-        ctx.fillStyle = '#fff';
-        ctx.shadowColor = '#000';
-        ctx.shadowBlur = 6;
-        for (var i = 0; i < lines.length; i++) {
-          var y = readHeadY - offset + i * lineHeight;
-          if (y < -lineHeight || y > q.height + lineHeight) continue;
-          ctx.fillText(lines[i], pad, y);
-          D.promptTextDrawn = true;
-        }
-        ctx.shadowBlur = 0;
-
+        // 采集 canvas 只画影像；免费档水印属于交付物，仍烧进成片。
+        drawCover(videoEl, q.width, q.height);
         if (q.watermark) {
           ctx.font = 'bold ' + Math.max(20, Math.round(q.width / 28)) + 'px system-ui, sans-serif';
           ctx.fillStyle = 'rgba(255,255,255,.78)';
           ctx.fillText('ScriptDeck · SD', pad, q.height - Math.round(q.height * 0.03));
           D.watermarkDrawn = true;
+        }
+
+        // 提词只在预览层滚动；成片里没有文字（这就是"假悬浮"）。
+        if (overlayEl && D.overlayTextRendered) {
+          overlayEl.style.transform = 'translateY(-' + (offset * overlayScale).toFixed(2) + 'px)';
         }
         if (now - lastStatusMs >= 1000) { lastStatusMs = now; renderStatus(); }
       } catch (e) {
@@ -708,8 +954,9 @@
     requestedTier = requestTier || 'auto';
     setState('requesting');
     // getUserMedia 必须先于任何 await，iOS WKWebView 才认这是用户手势。
+    // 竖屏成片就该用竖屏取景源；drawCover() 再做等比裁切，避免拉伸变形。
     return navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: { facingMode: 'user', width: { ideal: 1080 }, height: { ideal: 1920 } },
       audio: true
     }).then(function (s) {
       stream = s;
@@ -757,7 +1004,15 @@
     }
     D.blob = { type: blob.type, size: blob.size };
     if (liveWrap) {
-      try { liveWrap.style.display = 'none'; liveWrap.innerHTML = ''; } catch (e) {}
+      try { liveWrap.style.display = 'none'; } catch (e) {}
+      try {
+        Array.prototype.slice.call(liveWrap.children).forEach(function (c) {
+          if (c !== overlayEl && c.parentNode === liveWrap) liveWrap.removeChild(c);
+        });
+      } catch (e) {}
+    }
+    if (overlayEl) {
+      try { overlayEl.style.display = 'none'; } catch (e) {}
     }
     if (previewEl) {
       try { previewEl.src = URL.createObjectURL(blob); previewEl.style.display = 'block'; } catch (e) {}

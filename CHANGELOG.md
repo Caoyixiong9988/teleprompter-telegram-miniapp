@@ -7,6 +7,11 @@
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
 
+## 2026-12-15（r133 真机三测反馈）fix — 成片仍是 1988h + 提词烧进成片 + 1080p 卡顿
+- **改了什么**：① `modules/video-export/video-export.js` 的 MP4 修复从「只改 moov 头」升级为**整条时间轴重建**：夹回 `trun/stts/tfhd/trex` 里的 `0xFFFFFFFF` 坏样本（>timescale×5 → 1 tick），按 trackId 用 BigInt 从 0 重算 `tfdt`，用真实录制时长重写 `mvhd/tkhd/mdhd/mehd`，归零 `elst.media_time` 与 `sidx.earliest_presentation_time`；状态行改为 `时长=Ns(已校正·时间轴重建/坏样本N)`。② 采集与预览分离：新增 `#sd-video-export-overlay` DOM 假悬浮层，提词只在面板预览滚动，`#sd-video-export-capture` 采集 canvas 上永不画讲稿（免费档水印仍烧进成片）；`drawCover()` 等比裁切，摄像头 ideal 改 1080×1920 竖屏，HD 码率 4→3Mbps。③ 新增 E2E V-E2E-10（分片 MP4 坏样本 + tfdt 重建字节级断言），V-E2E-1 改为断言提词不进采集 canvas；iOS 守卫与真机清单同步更新。Pages 部署 `d83a2939`。
+- **为什么**：真机三测发现上一版「已校正」是假阳性——WebKit Bug 328645 的 1988h 来自样本时长 uint32 回绕（`2^32/600≈1988h`），播放器/微信信 `trun/stts` 而非 `mvhd`，只改头字段无效；荒谬时间戳让 1080p 播放器反复 seek 表现为卡顿，横屏源拉伸 + 每帧高分辨率文字绘制又加重负载。用户同时指出成片不应烧进提词文字——这是提词器基本语义（文字给说话人看，摄像头只拍人像），spike 的「文字入画」只是绘制循环证明，不能照抄进生产。聊天视频自动播放是 Telegram 客户端设置，未改 `sendVideo`/`supports_streaming`，避免丢掉长按存相册。
+- **怎么验证**：Node 221/221、iOS 守卫 461/461、七语 i18n 全过；Chromium E2E 194/194（视频专项 10/10，含新增分片坏样本用例）；全量双项目 388 项中 381 通过，7 项失败均为 WebKit 视频 full-loop 的 `getUserMedia Not supported`——Windows 本机 WebKit 无假摄像头能力，CI 门禁按配置只跑 chromium，非产品回归。线上专属 URL 与别名模块均确认含 `sd-video-export-overlay` / `trunClamped` / `时间轴重建` / `假悬浮` 四个新标记；Worker 未改，`/api/video/entitlement` 无参仍返回 `401 {"error":"empty"}` 证明链路通。
+- **涉及文件**：`modules/video-export/video-export.js`、`e2e/video-export.spec.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.118（并更正 §8.117 错误根因）、`docs/真机实测清单_高清导出r133.md`。价格/收银台/Play 仓/Worker 均未动。
 
 ## 2026-12-15（r133 真机二测反馈）fix — 1988 小时时长无法分享 + 缺档位选择界面
 - **改了什么**：① `modules/video-export/video-export.js` 新增纯 DataView 的 MP4 时长修复器 `fixMp4Duration()`：录制开始/结束记墙钟时间，`finalize()` 里对 mp4 成片重写 `mvhd/tkhd/mdhd` 的 duration 字段（iOS Safari 的 MediaRecorder 边录边写，把绝对时间戳写进 duration，微信/图库/Telegram 读到 `1988:25:08` 直接拒绝分享）；解析失败原样返回绝不破坏成片，文件结构/长度不变只改字节值。状态行新增 `时长=Ns(已校正/原始)`。② 面板新增档位选择界面（`#sd-video-export-tier` 的「标清 720p（水印）」/「高清 1080p（无水印）」两按钮）与授权提示框（`#sd-video-export-notice`）：打开即按服务端 entitlement 初始化选中态并写明授权/未授权原因；点高清但服务端未授权时弹可见红色禁止框且二次验权强制降级，绝不靠本地缓存升档。③ 新增 E2E V-E2E-7/8/9（档位界面可见 + 授权提示 / 未授权禁止提示 + 仍走标清 / 字节级验证 3e9 坏 duration 被重写为 2500）。Pages 部署 `b2a431ca`。

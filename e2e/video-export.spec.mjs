@@ -25,7 +25,9 @@ async function bootVideo(page, opts = {}) {
       const proto = window.CanvasRenderingContext2D.prototype;
       const orig = proto.fillText;
       proto.fillText = function (text, x, y, maxW) {
-        window.__veDrawTexts.push(String(text));
+        // 记录落在哪个 canvas 上：提词文字只允许出现在预览层，采集 canvas 上
+        // 只能有免费档水印（r133 三测：成片不得烧进提词文字）。
+        window.__veDrawTexts.push({ text: String(text), canvasId: (this.canvas && this.canvas.id) || '' });
         return orig.call(this, text, x, y, maxW);
       };
     }
@@ -94,7 +96,7 @@ async function startAndWait(page) {
 }
 
 test.describe('r133 视频导出', () => {
-  test('V-E2E-1 免费档：720p 可见水印，假摄像头 full loop 成片有声、文字入画且真的在动', async ({ page }) => {
+  test('V-E2E-1 免费档：720p 可见水印，假摄像头 full loop 成片有声、提词只在预览层滚动', async ({ page }) => {
     const uploads = await bootVideo(page, { tier: 'sd' });
     await startAndWait(page);
     const startedAt = Date.now();
@@ -111,6 +113,8 @@ test.describe('r133 视频导出', () => {
     const d = await diag(page);
     const shown = await page.locator('#sd-video-export-status').textContent();
     const texts = await page.evaluate(() => window.__veDrawTexts.slice());
+    const overlay = page.locator('#sd-video-export-overlay');
+    const overlayAtStart = await overlay.evaluate((el) => el.style.transform);
 
     expect(d.tier).toBe('sd');
     expect(d.quality.width).toBe(720);
@@ -130,7 +134,19 @@ test.describe('r133 视频导出', () => {
     expect(shown).toContain('px');
     expect(shown).toContain('timeslice=1000ms');
     expect(shown).toMatch(/音轨=\d+/);
-    expect(texts.some((t) => t.indexOf('第1行提词内容') !== -1), '讲稿文字必须真正 fillText 进 canvas').toBe(true);
+    expect(await overlay.isVisible(), '提词必须在假悬浮预览层可见').toBe(true);
+    expect(await overlay.textContent(), '提词必须真的渲染到预览层').toContain('第1行提词内容');
+    const overlayNow = await overlay.evaluate((el) => el.style.transform);
+    expect(overlayNow, '预览层提词必须随时间滚动').not.toBe(overlayAtStart);
+    expect(overlayNow).toMatch(/translateY\(-\d/);
+    expect(
+      texts.some((r) => r.canvasId === 'sd-video-export-capture' && r.text.indexOf('第1行提词内容') !== -1),
+      '★ 成片采集 canvas 上绝不能出现提词文字（提词器语义：文字只给说话人看）'
+    ).toBe(false);
+    expect(
+      texts.some((r) => r.canvasId === 'sd-video-export-capture' && r.text.indexOf('ScriptDeck · SD') !== -1),
+      '免费档水印仍应烧进采集 canvas'
+    ).toBe(true);
 
     await page.click('#sd-video-export-stop');
     await page.waitForFunction(() => ['saved', 'error'].includes(window.__SD_VIDEO_EXPORT__.state), null, { timeout: 20000 });
@@ -289,6 +305,108 @@ test.describe('r133 视频导出', () => {
     const d = await diag(page);
     expect(d.state).toBe('saved');
     expect(d.blob.size).toBeGreaterThan(1000);
+  });
+
+  test('V-E2E-10 WebKit 328645 分片 MP4：坏样本 0xFFFFFFFF 必须夹回并从 0 重建 tfdt', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+    const out = await page.evaluate(() => {
+      const u8 = new Uint8Array(4096);
+      const dv = new DataView(u8.buffer);
+      let cursor = 0;
+      const stack = [];
+      const open = (type) => {
+        const start = cursor;
+        dv.setUint32(start, 0, false);
+        for (let i = 0; i < 4; i++) dv.setUint8(start + 4 + i, type.charCodeAt(i));
+        cursor += 8;
+        stack.push({ start, payload: start + 8 });
+        return stack[stack.length - 1];
+      };
+      const close = () => { const b = stack.pop(); dv.setUint32(b.start, cursor - b.start, false); return b; };
+      const u32 = (off, v) => dv.setUint32(off, v, false);
+      const v0 = (off) => dv.setUint8(off, 0);
+
+      open('ftyp'); cursor += 8; close();
+      let mvhdDurOff = 0, mehdDurOff = 0;
+      open('moov');
+        const mvhd = open('mvhd'); cursor += 100;
+        v0(mvhd.payload); u32(mvhd.payload + 12, 1000);
+        mvhdDurOff = mvhd.payload + 16; u32(mvhdDurOff, 3000000000);
+        close();
+        const trak = open('trak');
+          const tkhd = open('tkhd'); cursor += 84;
+          v0(tkhd.payload); u32(tkhd.payload + 12, 1); u32(tkhd.payload + 20, 3000000000);
+          close();
+          const mdia = open('mdia');
+            const mdhd = open('mdhd'); cursor += 24;
+            v0(mdhd.payload); u32(mdhd.payload + 12, 600); u32(mdhd.payload + 16, 3000000000);
+            close();
+          close();
+        close();
+        const mvex = open('mvex');
+          const trex = open('trex'); cursor += 24;
+          v0(trex.payload); u32(trex.payload + 4, 1); u32(trex.payload + 12, 20);
+          close();
+          const mehd = open('mehd'); cursor += 8;
+          v0(mehd.payload); mehdDurOff = mehd.payload + 4; u32(mehdDurOff, 3000000000);
+          close();
+        close();
+      close();
+
+      let badDurOff = 0;
+      const tfdtOffs = [];
+      const makeMoof = (tfdtValue, durations) => {
+        open('moof');
+          const mfhd = open('mfhd'); cursor += 8; v0(mfhd.payload); close();
+          const traf = open('traf');
+            const tfhd = open('tfhd'); cursor += 8;
+            u32(tfhd.payload, 0); u32(tfhd.payload + 4, 1); close();
+            const tfdt = open('tfdt'); cursor += 8;
+            v0(tfdt.payload); tfdtOffs.push(tfdt.payload + 4); u32(tfdt.payload + 4, tfdtValue); close();
+            const trun = open('trun'); cursor += 8 + durations.length * 4;
+            u32(trun.payload, 0x100); u32(trun.payload + 4, durations.length);
+            durations.forEach((d, i) => {
+              const off = trun.payload + 8 + i * 4;
+              if (d === 0xffffffff) badDurOff = off;
+              u32(off, d);
+            });
+            close();
+          close();
+        close();
+        open('mdat'); cursor += 16; close();
+      };
+      makeMoof(4000000000, [20, 0xffffffff, 20]);
+      makeMoof(4000000000, [20, 20]);
+
+      const buf = u8.buffer.slice(0, cursor);
+      const r = window.__SD_VIDEO_EXPORT_API__.fixDuration(buf, 32400);
+      const dv2 = new DataView(buf);
+      return {
+        applied: r.info.applied,
+        trunClamped: r.info.trunClamped,
+        tfdtRebased: r.info.tfdtRebased,
+        boxes: r.info.boxes,
+        bytes: r.buffer.byteLength,
+        originalBytes: cursor,
+        badBefore: 4294967295,
+        badAfter: dv2.getUint32(badDurOff, false),
+        tfdt1: dv2.getUint32(tfdtOffs[0], false),
+        tfdt2: dv2.getUint32(tfdtOffs[1], false),
+        mvhd: dv2.getUint32(mvhdDurOff, false),
+        mehd: dv2.getUint32(mehdDurOff, false),
+      };
+    });
+    expect(out.applied, '整条时间轴修复必须命中').toBe(true);
+    expect(out.trunClamped).toBe(1);
+    expect(out.tfdtRebased).toBe(2);
+    expect(out.boxes.join(',')).toContain('trunClamped=4294967295');
+    expect(out.boxes.join(',')).toContain('tfdtRebase=0');
+    expect(out.badAfter, '0xFFFFFFFF 必须夹回 1 tick').toBe(1);
+    expect(out.tfdt1, '第一个分片必须从 0 开始').toBe(0);
+    expect(out.tfdt2, '第二个分片必须是夹回后的累计 tick').toBe(41);
+    expect(out.mvhd).toBe(32400);  // 32.4s × 1000 timescale
+    expect(out.mehd).toBe(32400);
+    expect(out.bytes).toBe(out.originalBytes); // 原地 patch：未改结构长度
   });
 
   test('V-E2E-5 真机入口：Telegram 深链 startapp=videoExport 能开启面板（无 URL 参数、无 FORCE）', async ({ page }) => {
