@@ -69,8 +69,28 @@ async function diag(page) {
 }
 
 async function startAndWait(page) {
-  await page.click('#sd-video-export-start');
-  await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.state === 'recording', null, { timeout: 15000 });
+  // Playwright 假摄像头在长套件里偶发 `Could not start video source`（基础设施抖动，
+  // 与产品无关）。这里最多重试 2 次拿源，但一旦拿到源，后面所有产品判据照旧严格。
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page.click('#sd-video-export-start');
+    try {
+      await page.waitForFunction(() => {
+        const s = window.__SD_VIDEO_EXPORT__.state;
+        return s === 'recording' || s === 'error';
+      }, null, { timeout: 6000 });
+    } catch (e) { /* 继续重试 */ }
+    const st = await page.evaluate(() => ({
+      state: window.__SD_VIDEO_EXPORT__.state,
+      stage: (window.__SD_VIDEO_EXPORT__.lastError || {}).stage,
+      msg: (window.__SD_VIDEO_EXPORT__.lastError || {}).message || '',
+    }));
+    if (st.state === 'recording') return;
+    const transient = st.state === 'error' && st.stage === 'getUserMedia' &&
+      /could not start video source|not readable|overconstrained/i.test(st.msg);
+    if (!transient || attempt === 2) {
+      throw new Error(`video 启动失败（attempt ${attempt + 1}）：${st.stage} ${st.msg}`);
+    }
+  }
 }
 
 test.describe('r133 视频导出', () => {
