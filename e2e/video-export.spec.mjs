@@ -104,6 +104,8 @@ test.describe('r133 视频导出', () => {
     expect(d.captureStreamTracks).toBeGreaterThanOrEqual(2);
     expect(d.recorderMime).toBeTruthy();
     expect(d.blob.size).toBe(0); // 还没停，成片尚未生成
+    expect(await page.locator('#sd-video-export-live').isVisible(), '录制中必须有实时取景，不能让用户对着空白猜').toBe(true);
+    expect(await page.locator('#sd-video-export-live canvas').count()).toBe(1);
     expect(shown).toContain('位移 ');
     expect(shown).toContain('px');
     expect(shown).toContain('timeslice=1000ms');
@@ -118,6 +120,29 @@ test.describe('r133 视频导出', () => {
     expect(done.delivery.savedToChat).toBe(true);
     expect(uploads.length).toBe(1);
     expect(uploads[0].text).toMatch(/name="tier"\r\n\r\nsd/);
+    const savedText = await page.locator('#sd-video-export-status').textContent();
+    expect(savedText, '成功后必须明确告诉用户去聊天长按存照片，不自动进相册').toContain('已发回聊天');
+    expect(savedText).toContain('长按视频存照片');
+    expect(await page.locator('#sd-video-export-live').isVisible()).toBe(false);
+  });
+
+  test('V-E2E-6 上传失败：状态行给出可读原因，不再停在无声的 saving', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+    // 覆盖 send 路由为明确的失败响应，验证失败原因可见。
+    await page.route((u) => u.pathname.endsWith('/video/send'), (route) => route.fulfill({
+      status: 403,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: false, error: 'tier_denied' }),
+    }));
+    await startAndWait(page);
+    await page.click('#sd-video-export-stop');
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.state === 'error', null, { timeout: 20000 });
+    const d = await diag(page);
+    expect(d.state).toBe('error');
+    expect(d.lastError.stage).toBe('upload');
+    const shown = await page.locator('#sd-video-export-status').textContent();
+    expect(shown).toContain('失败');
+    expect(shown).toContain('tier_denied');
   });
 
   test('V-E2E-2 服务端拒绝高清：客户端只能免费档，不越权升档', async ({ page }) => {

@@ -8,6 +8,12 @@
 
 
 
+## 2026-12-15（r133 真机首测反馈）fix — 录制中看不到画面 + 上传失败原因不可见
+- **改了什么**：`modules/video-export/video-export.js` 三处——① 录制中把合成 canvas 挂进面板实时显示（新增 `#sd-video-export-live` 取景框，captureStream 与是否在 DOM 无关），停止后切回成片预览；② 状态行从英文 state 改为中文分阶段人话：`录制中` / `上传中 Ns（大文件约需 40-90 秒，请勿关闭）` / `已发回聊天 → 回聊天长按视频存照片（不自动进相册）` / `失败 @ <阶段>：<原因>`；③ 上传计时器每秒刷新，成功/失败/降级都清理。新增 E2E V-E2E-6（上传失败原因可见）与 V-E2E-1 两条取景框断言。Pages 部署 `f7964816`。
+- **为什么**：用户真机反馈「点录制后看不到自己影像和滚动文字」「停止后查相册没有视频」。前者是离屏 canvas 合成没做实时取景（用户对着空白以为没在录）；后者是双重错位——交付设计本是「发回聊天→长按存照片」不自动进相册，加上 20MB 视频上传需 40～90 秒、状态只显示 `saving` 无进度无原因，用户提前判定失败并查错地方。线上交付表/限流表皆空，用 15MB 假视频探针实测穿越 Pages 代理需 32 秒，证实是慢而非丢。
+- **怎么验证**：Node 221/221、iOS 守卫 461/461、七语 i18n 全过、Chromium E2E 190/190（含新增失败可见用例）；线上分段核验模块含 `上传中`/`失败 @`/`sd-video-export-live`/`已发回聊天` 全部标记。真机复测项更新进清单：录制中应见实时取景、停止后须等中文「已发回聊天」再去聊天长按存照片。
+- **涉及文件**：`modules/video-export/video-export.js`、`e2e/video-export.spec.mjs`、`docs/真机实测清单_高清导出r133.md`。价格/收银台/Play 仓未动。
+
 ## 2026-12-15（r133 真机入口二次修复）fix — 聊天内点自身深链 no-op，改用 bot 原生按钮
 - **改了什么**：`p3-payments/payments-worker.js` 的 webhook 增 `/video` 命令，回一条带 `web_app` 内联按钮的消息（URL `https://teleprompter-49y.pages.dev/?videoExport=1`）；新增 `p3-payments/test-video-entry.mjs`（V-BOT-1~4：按钮 URL/无收银台/普通消息不触发/错 secret 拒绝）。清单开启方式改为「给 bot 发 `/video` 点按钮」。
 - **为什么**：用户把深链发在 bot 聊天里点，Telegram 把「指向 bot 自身的 startapp 深链」视作 no-op（绿色预览卡点了没反应），真机仍开不了面板。Bot API 原生 `web_app` 按钮由 Telegram 直接带完整 URL 启动 Mini App，是真机唯一稳定入口。

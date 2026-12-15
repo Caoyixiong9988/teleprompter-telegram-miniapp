@@ -105,6 +105,9 @@
   var ctx = null;
   var videoEl = null;
   var previewEl = null;
+  var liveWrap = null;
+  var uploadTimer = 0;
+  var uploadWaitSec = 0;
   var statusEl = null;
   var root = null;
   var startBtn = null;
@@ -137,6 +140,24 @@
     renderStatus();
   }
 
+  // 状态行必须把「正在做什么 / 失败原因 / 成功后去哪找」写成一句人话，
+  // 不能只给一个 saving 英文词让用户干等猜（§8.114 诊断要实时可见）。
+  function stateText() {
+    if (D.state === 'saving') {
+      return '上传中 ' + uploadWaitSec + 's（大文件约需 40-90 秒，请勿关闭）';
+    }
+    if (D.state === 'saved') {
+      return '已发回聊天 → 回聊天长按视频存照片（不自动进相册）';
+    }
+    if (D.state === 'error') {
+      var le = D.lastError || {};
+      return '失败 @ ' + (le.stage || '?') + '：' + (le.message || 'unknown');
+    }
+    if (D.state === 'recording') return '录制中';
+    if (D.state === 'ready') return '成片已生成（未回传）';
+    return D.state;
+  }
+
   function renderStatus() {
     if (!statusEl) return;
     var tierText = D.tier === 'hd' ? 'HD 1080x1920' : 'SD 720x1280';
@@ -148,7 +169,7 @@
       ' · timeslice=' + D.timesliceMs + 'ms' +
       ' · 音轨=' + D.audioTracksMerged +
       ' · 合成轨=' + D.captureStreamTracks +
-      ' · ' + D.state;
+      ' · ' + stateText();
   }
 
   function buildUI() {
@@ -188,6 +209,12 @@
     stopBtn.disabled = true;
     cancelBtn.disabled = true;
 
+    // 录制中实时取景：合成 canvas 直接显示（captureStream 与是否在 DOM 无关）。
+    // 不显示时用户以为「没在录」，spike 与本次真机都踩过这个坑。
+    liveWrap = document.createElement('div');
+    liveWrap.id = 'sd-video-export-live';
+    liveWrap.style.cssText = 'display:none;margin-top:8px;border-radius:6px;overflow:hidden;background:#000';
+
     previewEl = document.createElement('video');
     previewEl.id = 'sd-video-export-preview';
     previewEl.setAttribute('playsinline', '');
@@ -199,6 +226,7 @@
     root.appendChild(startBtn);
     root.appendChild(stopBtn);
     root.appendChild(cancelBtn);
+    root.appendChild(liveWrap);
     root.appendChild(previewEl);
     (document.body || document.documentElement).appendChild(root);
 
@@ -297,6 +325,11 @@
     if (previewEl) {
       try { previewEl.pause(); previewEl.removeAttribute('src'); previewEl.style.display = 'none'; previewEl.load(); } catch (e) {}
     }
+    if (liveWrap) {
+      try { liveWrap.style.display = 'none'; liveWrap.innerHTML = ''; } catch (e) {}
+    }
+    if (uploadTimer) { clearInterval(uploadTimer); uploadTimer = 0; }
+    uploadWaitSec = 0;
     if (startBtn) startBtn.disabled = false;
     if (stopBtn) stopBtn.disabled = true;
     if (cancelBtn) cancelBtn.disabled = true;
@@ -334,8 +367,12 @@
     canvas = document.createElement('canvas');
     canvas.width = q.width;
     canvas.height = q.height;
+    canvas.style.cssText = 'display:block;width:100%;height:auto;max-height:34vh';
     ctx = canvas.getContext('2d');
     D.quality = q;
+    if (liveWrap) {
+      try { liveWrap.innerHTML = ''; liveWrap.appendChild(canvas); liveWrap.style.display = 'block'; } catch (e) {}
+    }
 
     var fontSize = Math.max(28, Math.round(q.width * 0.042));
     lineHeight = Math.round(fontSize * 1.35);
@@ -480,6 +517,9 @@
       ? String(D.recorderMime).split(';')[0] : 'video/webm';
     var blob = new Blob(chunks, { type: mime });
     D.blob = { type: blob.type, size: blob.size };
+    if (liveWrap) {
+      try { liveWrap.style.display = 'none'; liveWrap.innerHTML = ''; } catch (e) {}
+    }
     if (previewEl) {
       try { previewEl.src = URL.createObjectURL(blob); previewEl.style.display = 'block'; } catch (e) {}
     }
@@ -495,6 +535,12 @@
       setError('upload', 'file too large: ' + blob.size + 'B > ' + MAX_UPLOAD_BYTES + 'B');
       return Promise.resolve();
     }
+    uploadWaitSec = 0;
+    if (uploadTimer) clearInterval(uploadTimer);
+    uploadTimer = setInterval(function () {
+      uploadWaitSec++;
+      if (D.state === 'saving') renderStatus();
+    }, 1000);
     var ext = blob.type.indexOf('mp4') !== -1 ? 'mp4' : 'webm';
     var fd = new FormData();
     var initData = '';
@@ -505,6 +551,7 @@
     return fetch(gate.apiUrl('/video/send'), { method: 'POST', body: fd }).then(function (r) {
       return r.json().then(function (j) { return { ok: r.ok, status: r.status, body: j }; });
     }).then(function (out) {
+      if (uploadTimer) { clearInterval(uploadTimer); uploadTimer = 0; }
       if (!out.ok || !out.body || !out.body.ok) {
         throw new Error((out.body && (out.body.error || out.body.description)) || ('http_' + out.status));
       }
@@ -516,8 +563,11 @@
         tier: D.tier
       };
       setState('saved');
-      try { if (typeof gate.toast === 'function') gate.toast('成片已发回聊天，长按可存照片'); } catch (e) {}
-    }).catch(function (e) { setError('upload', e); });
+      try { if (typeof gate.toast === 'function') gate.toast('成片已发回聊天，回聊天长按视频可存照片'); } catch (e) {}
+    }).catch(function (e) {
+      if (uploadTimer) { clearInterval(uploadTimer); uploadTimer = 0; }
+      setError('upload', e);
+    });
   }
 
   // 服务端权威降级：宿主 applyProDowngrade 立即回调，本模块马上停；轮询作兜底。
