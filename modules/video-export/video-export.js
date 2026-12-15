@@ -28,6 +28,7 @@
       capability: null,
       state: 'unavailable',
       tier: 'sd',
+      entitlementTier: 'unknown',
       authoritative: false,
       quality: null,
       offsetPx: 0,
@@ -42,6 +43,7 @@
       captureStreamTracks: 0,
       recorderMime: '',
       blob: { type: '', size: 0 },
+      durationFix: null,
       delivery: null,
       lastError: null
     };
@@ -109,6 +111,10 @@
   var uploadTimer = 0;
   var uploadWaitSec = 0;
   var statusEl = null;
+  var tierRow = null;
+  var tierSdBtn = null;
+  var tierHdBtn = null;
+  var noticeEl = null;
   var root = null;
   var startBtn = null;
   var stopBtn = null;
@@ -121,6 +127,8 @@
   var requestedTier = 'auto';
   var pendingDeliver = false;
   var currentQuality = null;
+  var recordStartedAt = 0;
+  var recordStoppedAt = 0;
 
   var SD_QUALITY = {
     tier: 'sd', width: 720, height: 1280, bitrate: 2000000, fps: 30,
@@ -153,6 +161,7 @@
       var le = D.lastError || {};
       return '失败 @ ' + (le.stage || '?') + '：' + (le.message || 'unknown');
     }
+    if (D.state === 'checking') return '校验档位权限…';
     if (D.state === 'recording') return '录制中';
     if (D.state === 'ready') return '成片已生成（未回传）';
     return D.state;
@@ -169,6 +178,8 @@
       ' · timeslice=' + D.timesliceMs + 'ms' +
       ' · 音轨=' + D.audioTracksMerged +
       ' · 合成轨=' + D.captureStreamTracks +
+      (D.durationFix ? ' · 时长=' + (D.durationFix.durationMs / 1000).toFixed(1) + 's' +
+        (D.durationFix.applied ? '(已校正)' : '(原始)') : '') +
       ' · ' + stateText();
   }
 
@@ -189,6 +200,36 @@
     statusEl = document.createElement('div');
     statusEl.id = 'sd-video-export-status';
     statusEl.style.cssText = 'font-variant-numeric:tabular-nums;opacity:.92;white-space:pre-wrap';
+
+    // 档位选择：只作「用户偏好」，最终档位仍由服务端 entitlement 裁定，不能升档。
+    tierRow = document.createElement('div');
+    tierRow.id = 'sd-video-export-tier';
+    tierRow.style.cssText = 'margin-top:6px';
+    var tierLabel = document.createElement('span');
+    tierLabel.textContent = '档位：';
+    tierLabel.style.cssText = 'opacity:.85';
+    tierSdBtn = document.createElement('button');
+    tierSdBtn.type = 'button';
+    tierSdBtn.id = 'sd-video-export-tier-sd';
+    tierSdBtn.textContent = '标清 720p（水印）';
+    tierHdBtn = document.createElement('button');
+    tierHdBtn.type = 'button';
+    tierHdBtn.id = 'sd-video-export-tier-hd';
+    tierHdBtn.textContent = '高清 1080p（无水印）';
+    [tierSdBtn, tierHdBtn].forEach(function (b) {
+      b.style.cssText = 'margin:0 4px 0 0;padding:4px 7px;border:1px solid #5b8def;' +
+        'border-radius:5px;background:#12213a;color:#9fb8dd;cursor:pointer;font-size:11px';
+    });
+    tierRow.appendChild(tierLabel);
+    tierRow.appendChild(tierSdBtn);
+    tierRow.appendChild(tierHdBtn);
+
+    noticeEl = document.createElement('div');
+    noticeEl.id = 'sd-video-export-notice';
+    noticeEl.style.cssText = 'display:none;margin-top:6px;padding:5px 7px;border-radius:5px;' +
+      'font-size:11px;line-height:1.5';
+    tierSdBtn.addEventListener('click', function () { chooseTier('sd'); });
+    tierHdBtn.addEventListener('click', function () { chooseTier('hd'); });
 
     startBtn = document.createElement('button');
     startBtn.type = 'button';
@@ -223,6 +264,8 @@
 
     root.appendChild(title);
     root.appendChild(statusEl);
+    root.appendChild(tierRow);
+    root.appendChild(noticeEl);
     root.appendChild(startBtn);
     root.appendChild(stopBtn);
     root.appendChild(cancelBtn);
@@ -230,10 +273,88 @@
     root.appendChild(previewEl);
     (document.body || document.documentElement).appendChild(root);
 
-    startBtn.addEventListener('click', function () { startFlow('auto'); });
+    startBtn.addEventListener('click', function () { startFlow(requestedTier); });
     stopBtn.addEventListener('click', function () { stopFlow(true); });
     cancelBtn.addEventListener('click', function () { abort('user_cancelled'); });
     renderStatus();
+    renderTierChoice();
+    initTierChoice();
+  }
+
+  function renderTierChoice() {
+    if (!tierSdBtn || !tierHdBtn) return;
+    [[tierSdBtn, 'sd'], [tierHdBtn, 'hd']].forEach(function (pair) {
+      var on = requestedTier === pair[1];
+      pair[0].style.background = on ? '#1b3b6f' : '#12213a';
+      pair[0].style.color = on ? '#fff' : '#9fb8dd';
+      pair[0].setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function showNotice(kind, text) {
+    if (!noticeEl) return;
+    noticeEl.style.display = 'block';
+    noticeEl.textContent = text;
+    if (kind === 'block') {
+      noticeEl.style.background = 'rgba(120,36,36,.9)';
+      noticeEl.style.border = '1px solid #d97070';
+      noticeEl.style.color = '#ffd9d9';
+    } else {
+      noticeEl.style.background = 'rgba(30,80,52,.9)';
+      noticeEl.style.border = '1px solid #5fa878';
+      noticeEl.style.color = '#d6f2df';
+    }
+  }
+
+  function hideNotice() {
+    if (noticeEl) { noticeEl.style.display = 'none'; noticeEl.textContent = ''; }
+  }
+
+  /** 打开面板即按服务端权威档位初始化选中状态，并把授权/未授权原因写在可见处。 */
+  function initTierChoice() {
+    fetchEntitlement().then(function (ent) {
+      var hd = !!(ent && ent.tier === 'hd');
+      requestedTier = hd ? 'hd' : 'sd';
+      D.entitlementTier = ent ? ent.tier : 'unknown';
+      renderTierChoice();
+      if (hd) {
+        showNotice('ok', '服务端已授权 1080p 无水印（内部测试轨道，不收费）');
+      } else {
+        showNotice('block', '1080p 未授权：仅 720p 标清带水印可用（Pro 或内部白名单才可解锁高清）');
+      }
+    }).catch(function () {
+      D.entitlementTier = 'unknown';
+      renderTierChoice();
+      showNotice('block', '服务端档位校验失败，按标清带水印处理');
+    });
+  }
+
+  /** 用户点档位按钮只改偏好；真正能否升档由 startFlow→fetchEntitlement 二次裁定。 */
+  function chooseTier(tier) {
+    if (D.state === 'recording' || D.state === 'saving') {
+      showNotice('block', '录制/上传中不能切换档位，请先停止或放弃');
+      return;
+    }
+    requestedTier = tier === 'hd' ? 'hd' : 'sd';
+    renderTierChoice();
+    setState('checking');
+    fetchEntitlement().then(function (ent) {
+      var hd = !!(ent && ent.tier === 'hd');
+      D.entitlementTier = ent ? ent.tier : 'unknown';
+      D.state = 'idle';
+      renderStatus();
+      if (requestedTier === 'hd' && !hd) {
+        showNotice('block', '已请求 1080p，但服务端未授权：将按 720p 标清带水印导出（Pro 或内部白名单才可解锁高清）');
+      } else if (requestedTier === 'hd') {
+        showNotice('ok', '1080p 无水印已授权（内部测试轨道，不收费）');
+      } else {
+        showNotice('ok', '720p 标清带水印 · 免费可用');
+      }
+    }).catch(function () {
+      D.state = 'idle';
+      renderStatus();
+      showNotice('block', '档位校验失败：按 720p 标清带水印处理');
+    });
   }
 
   function pickMimeType() {
@@ -342,6 +463,105 @@
     D.lastError = { stage: 'abort', message: String(reason || 'aborted') };
     renderStatus();
     if (statusEl) statusEl.textContent += ' · 讲稿未改动';
+  }
+
+  // ---- MP4 时长元数据修复（iOS Safari 真机专属坑）----
+  // Safari 的 MediaRecorder 边录边写 mp4，moov 里的 duration 被写成不可靠的
+  // 绝对时间戳；微信/图库/Telegram 读到 1988:xx:xx 直接拒绝分享。
+  // 这里按真实墙钟录制时长重写 mvhd/tkhd/mdhd 的 duration 字段。
+  // 纯 DataView 实现，不引外部依赖；解析失败原样返回，绝不破坏成片。
+  var MP4_CONTAINERS = {
+    moov: 1, trak: 1, mdia: 1, edts: 1, dinf: 1, minf: 1,
+    stbl: 1, mvex: 1, moof: 1, traf: 1, udta: 1
+  };
+
+  function walkMp4Boxes(dv, start, end, cb, depth) {
+    depth = depth || 0;
+    if (depth > 12) return;
+    var p = start;
+    while (p + 8 <= end) {
+      var size32 = dv.getUint32(p, false);
+      var type = String.fromCharCode(
+        dv.getUint8(p + 4), dv.getUint8(p + 5), dv.getUint8(p + 6), dv.getUint8(p + 7)
+      );
+      var header = 8;
+      var size = size32;
+      if (size32 === 1) {
+        if (p + 16 > end) return;
+        size = Number(dv.getBigUint64(p + 8, false));
+        header = 16;
+      } else if (size32 === 0) {
+        size = end - p;
+      }
+      if (size < header || p + size > end) return;
+      var payload = p + header;
+      var bodyEnd = p + size;
+      cb(type, payload, bodyEnd);
+      if (MP4_CONTAINERS[type]) walkMp4Boxes(dv, payload, bodyEnd, cb, depth + 1);
+      p += size;
+    }
+  }
+
+  function fixMp4Duration(buffer, durationMs) {
+    var info = { applied: false, boxes: [], error: null, durationMs: Math.round(durationMs) };
+    if (!buffer || typeof ArrayBuffer === 'undefined' || !(buffer instanceof ArrayBuffer) ||
+        !isFinite(durationMs) || durationMs <= 0) {
+      info.error = 'bad_input';
+      return { buffer: buffer, info: info };
+    }
+    try {
+      var dv = new DataView(buffer);
+      var bufLen = buffer.byteLength;
+      var movieTs = 1000;
+
+      // pass 1：先取 movie timescale（tkhd 的 duration 用它）。
+      walkMp4Boxes(dv, 0, bufLen, function (type, payload, bodyEnd) {
+        if (type !== 'mvhd') return;
+        var v = dv.getUint8(payload);
+        if (v !== 0 && v !== 1) return;
+        var tsOff = v === 1 ? payload + 20 : payload + 12;
+        var tsBytes = v === 1 ? 8 : 4;
+        if (tsOff + tsBytes > bodyEnd) return;
+        var ts = v === 1 ? Number(dv.getBigUint64(tsOff, false)) : dv.getUint32(tsOff, false);
+        if (ts > 0) movieTs = ts;
+      }, 0);
+
+      // pass 2：收集 mvhd/mdhd/tkhd 的 duration 位置。
+      var patches = [];
+      walkMp4Boxes(dv, 0, bufLen, function (type, payload, bodyEnd) {
+        var v = dv.getUint8(payload);
+        if (v !== 0 && v !== 1) return;
+        if (type === 'mvhd' || type === 'mdhd') {
+          var tsOff2 = v === 1 ? payload + 20 : payload + 12;
+          var duOff2 = v === 1 ? payload + 24 : payload + 16;
+          var duBytes2 = v === 1 ? 8 : 4;
+          if (duOff2 + duBytes2 > bodyEnd) return;
+          var ts2 = v === 1 ? Number(dv.getBigUint64(tsOff2, false)) : dv.getUint32(tsOff2, false);
+          if (!(ts2 > 0)) return;
+          patches.push({ off: duOff2, bytes: duBytes2, val: Math.round(durationMs / 1000 * ts2), name: type });
+        } else if (type === 'tkhd') {
+          var duOff3 = v === 1 ? payload + 28 : payload + 20;
+          var duBytes3 = v === 1 ? 8 : 4;
+          if (duOff3 + duBytes3 > bodyEnd) return;
+          patches.push({ off: duOff3, bytes: duBytes3, val: Math.round(durationMs / 1000 * movieTs), name: type });
+        }
+      }, 0);
+
+      if (!patches.length) {
+        info.error = 'no_duration_box';
+        return { buffer: buffer, info: info };
+      }
+      patches.forEach(function (pt) {
+        var val = Math.max(0, pt.val);
+        if (pt.bytes === 4) dv.setUint32(pt.off, Math.min(0xFFFFFFFF, val), false);
+        else if (typeof BigInt === 'function') dv.setBigUint64(pt.off, BigInt(val), false);
+        info.boxes.push(pt.name + '=' + val);
+      });
+      info.applied = true;
+    } catch (e) {
+      info.error = String((e && e.message) || e);
+    }
+    return { buffer: buffer, info: info };
   }
 
   function wrapLines(text, maxWidth) {
@@ -472,6 +692,9 @@
     recorder.onerror = function (ev) { setError('recorder', ev && ev.error); };
     recorder.onstop = finalize;
     recorder.start(TIMESLICE_MS);
+    recordStartedAt = Date.now();
+    recordStoppedAt = 0;
+    D.durationFix = null;
     D.state = 'recording';
     if (startBtn) startBtn.disabled = true;
     if (stopBtn) stopBtn.disabled = false;
@@ -496,7 +719,10 @@
     }).then(function (ent) {
       var q = applyEntitlement(ent);
       if (requestedTier === 'hd' && q.tier !== 'hd') {
+        showNotice('block', '服务端二次验权拒绝 1080p：已强制降为 720p 标清带水印，讲稿未改动');
         try { if (typeof gate.toast === 'function') gate.toast('服务端未授权高清，已降为标清带水印'); } catch (e) {}
+      } else {
+        hideNotice();
       }
       startRecording(q);
     }).catch(function (e) { setError('getUserMedia', e); });
@@ -504,18 +730,31 @@
 
   function stopFlow(deliver) {
     if (!recorder || recorder.state === 'inactive') return;
+    recordStoppedAt = Date.now();
     pendingDeliver = !!deliver;
     setState('saving');
     try { recorder.stop(); } catch (e) { setError('stopFlow', e); }
   }
 
-  function finalize() {
+  async function finalize() {
     if (raf) { try { cancelAnimationFrame(raf); } catch (e) {} raf = 0; }
     stopAllTracks();
     if (!chunks.length) { setError('finalize', 'no chunks'); return; }
     var mime = D.recorderMime && D.recorderMime !== '(browser default)'
       ? String(D.recorderMime).split(';')[0] : 'video/webm';
     var blob = new Blob(chunks, { type: mime });
+
+    // iOS Safari 的 mp4 duration 元数据是绝对时间戳（真机读到 1988h 无法分享），
+    // 按真实墙钟录制时长重写 mvhd/tkhd/mdhd；非 mp4 原样保留。
+    if (mime.indexOf('mp4') !== -1 && recordStartedAt && recordStoppedAt > recordStartedAt) {
+      try {
+        var fixed = fixMp4Duration(await blob.arrayBuffer(), recordStoppedAt - recordStartedAt);
+        D.durationFix = fixed.info;
+        if (fixed.info.applied) blob = new Blob([fixed.buffer], { type: mime });
+      } catch (e) {
+        D.durationFix = { applied: false, error: String((e && e.message) || e) };
+      }
+    }
     D.blob = { type: blob.type, size: blob.size };
     if (liveWrap) {
       try { liveWrap.style.display = 'none'; liveWrap.innerHTML = ''; } catch (e) {}
@@ -590,7 +829,8 @@
     stop: function () { stopFlow(true); },
     cancel: function () { abort('user_cancelled'); },
     requestTier: function (tier) { requestedTier = tier === 'hd' ? 'hd' : 'sd'; return requestedTier; },
-    entitlement: function () { return fetchEntitlement(); }
+    entitlement: function () { return fetchEntitlement(); },
+    fixDuration: function (buffer, ms) { return fixMp4Duration(buffer, ms); }
   };
   try { window[API_KEY] = api; } catch (e) {}
 

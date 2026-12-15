@@ -218,6 +218,79 @@ test.describe('r133 视频导出', () => {
     expect(uploads[0].text).toMatch(/name="tier"\r\n\r\nhd/);
   });
 
+  test('V-E2E-7 档位选择界面：720p/1080p 按钮可见，授权态显示绿色提示', async ({ page }) => {
+    await bootVideo(page, { tier: 'hd' });
+    await expect(page.locator('#sd-video-export-tier')).toBeVisible();
+    await expect(page.locator('#sd-video-export-tier-sd')).toHaveText('标清 720p（水印）');
+    await expect(page.locator('#sd-video-export-tier-hd')).toHaveText('高清 1080p（无水印）');
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.entitlementTier === 'hd', null, { timeout: 8000 });
+    await expect(page.locator('#sd-video-export-notice')).toBeVisible();
+    const notice = await page.locator('#sd-video-export-notice').textContent();
+    expect(notice).toContain('1080p');
+    expect(notice).not.toContain('未授权');
+    expect(await page.locator('#sd-video-export-tier-hd').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  test('V-E2E-8 未授权 1080p：点高清按钮弹出可见禁止提示，且实际仍走标清', async ({ page }) => {
+    const uploads = await bootVideo(page, { tier: 'sd' });
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.entitlementTier !== 'unknown', null, { timeout: 8000 });
+    await page.click('#sd-video-export-tier-hd');
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.state === 'idle', null, { timeout: 8000 });
+    const notice = await page.locator('#sd-video-export-notice').textContent();
+    expect(notice, '未授权必须给出可见禁止消息框，不能静默降级').toContain('未授权');
+    expect(notice).toContain('720p');
+    const d = await diag(page);
+    expect(d.entitlementTier).toBe('sd');
+    await startAndWait(page);
+    await page.click('#sd-video-export-stop');
+    await page.waitForFunction(() => ['saved', 'error'].includes(window.__SD_VIDEO_EXPORT__.state), null, { timeout: 20000 });
+    expect((await diag(page)).tier).toBe('sd');
+    expect(uploads[0].text).toMatch(/name="tier"\r\n\r\nsd/);
+  });
+
+  test('V-E2E-9 MP4 时长元数据修复：伪造 1988h duration 必须按真实录制时长重写', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+    // 造一个最小 moov>mvhd：size=108, 'mvhd', version0, timescale=1000,
+    // duration 写成 1988h（7,159,000 秒 × 1000）。模块必须改回真实 2.5s。
+    const fixed = await page.evaluate(() => {
+      const buf = new ArrayBuffer(108);
+      const dv = new DataView(buf);
+      const bytes = [109, 111, 111, 118]; // moov
+      bytes.forEach((b, i) => dv.setUint8(i + 4, b));
+      dv.setUint32(0, 108, false);
+      // 内层 mvhd 从 offset 8 开始，size=100
+      dv.setUint32(8, 100, false);
+      'mvhd'.split('').forEach((c, i) => dv.setUint8(12 + i, c.charCodeAt(0)));
+      dv.setUint8(16, 0); // version 0
+      // timescale @ payload+12 = 16+12 = 28
+      dv.setUint32(28, 1000, false);
+      // duration @ payload+16 = 16+16 = 32，写成异常大值（3e9 ≈ 833h，uint32 上限内）
+      dv.setUint32(32, 3000000000, false);
+      const before = dv.getUint32(32, false);
+      const out = window.__SD_VIDEO_EXPORT_API__.fixDuration(buf, 2500);
+      return {
+        before,
+        applied: out.info.applied,
+        boxes: out.info.boxes,
+        durationAfter: dv.getUint32(32, false),
+        bytes: out.buffer.byteLength,
+      };
+    });
+    expect(fixed.before).toBeGreaterThan(3000000); // 先确认"坏值"确实异常
+    expect(fixed.applied, 'mvhd 补丁必须命中').toBe(true);
+    expect(fixed.durationAfter).toBe(2500); // 2.5s × timescale 1000
+    expect(fixed.boxes.join(',')).toContain('mvhd=2500');
+    expect(fixed.bytes).toBe(108); // 不改动文件结构与长度，只改字节值
+
+    await startAndWait(page);
+    await page.waitForTimeout(1400);
+    await page.click('#sd-video-export-stop');
+    await page.waitForFunction(() => ['saved', 'error'].includes(window.__SD_VIDEO_EXPORT__.state), null, { timeout: 20000 });
+    const d = await diag(page);
+    expect(d.state).toBe('saved');
+    expect(d.blob.size).toBeGreaterThan(1000);
+  });
+
   test('V-E2E-5 真机入口：Telegram 深链 startapp=videoExport 能开启面板（无 URL 参数、无 FORCE）', async ({ page }) => {
     // 真机 Mini App 地址栏不可编辑，只能靠 start_param 传开关。
     // 这里不设 __SD_VIDEO_EXPORT_FORCE__、也不带 ?videoExport=1，仅注入 start_param。
