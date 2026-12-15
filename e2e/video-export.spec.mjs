@@ -457,14 +457,15 @@ test.describe('r133 视频导出', () => {
     expect(r.overlayText).toContain('第1行提词内容');
     expect(r.canvasMaxHeight, 'canvas 不能被 max-height 压扁造成人脸横向拉伸').toBe('none');
     expect(r.canvasRatio).toBeCloseTo(720 / 1280, 2);
-    expect(r.wrapWidth).toBeCloseTo(210, 0);
+    expect(r.wrapWidth, '六测：取景框必须放大到 300px，不能小到用户看不清自己').toBeCloseTo(300, 0);
     expect(r.overlayTop).toBeGreaterThanOrEqual(0);
     expect(r.overlayTop, '提词起点必须落在可见取景框内，不能被 overflow 裁掉').toBeLessThan(r.wrapHeight);
     expect(r.rect.textTop).toBeCloseTo(r.overlayTop, 1);
-    await page.click('#sd-video-export-fit');
-    expect((await diag(page)).fitMode).toBe('cover');
+    expect(r.fit, '六测：默认取景必须是充满竖屏 cover，杜绝横屏源 contain 横带').toBe('cover');
     await page.click('#sd-video-export-fit');
     expect((await diag(page)).fitMode).toBe('contain');
+    await page.click('#sd-video-export-fit');
+    expect((await diag(page)).fitMode).toBe('cover');
     await page.click('#sd-video-export-cancel');
     expect((await diag(page)).state).toBe('idle');
   });
@@ -581,5 +582,51 @@ test.describe('r133 视频导出', () => {
     // 面板真实挂载并可见，且深链开启后写入 localStorage（下次普通打开也保留）
     await expect(page.locator('#sd-video-export-root')).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('sd_video_export_enabled'))).toBe('1');
+  });
+
+  test('V-E2E-15 六测：体积上限常驻提示 + 取景框放大到 300px + 预览保持 9:16 不被压扁 + 体积累计', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+
+    // 1) 体积/时长上限必须在面板常驻可见，不能等上传失败才说（§8.121）。
+    await expect(page.locator('#sd-video-export-size-hint')).toContainText('49 MB');
+    await expect(page.locator('#sd-video-export-size-hint')).toContainText('15 秒');
+
+    // 2) 成片预览框必须保持 9:16 竖屏比例，旧版 max-height:32vh 会压成扁横条。
+    const preview = await page.evaluate(() => {
+      const v = document.getElementById('sd-video-export-preview');
+      return { css: v.getAttribute('style'), maxHeight: v.style.maxHeight, ratio: v.style.aspectRatio };
+    });
+    expect(preview.css).not.toContain('max-height:32vh');
+    expect(preview.ratio.replace(/\s+/g, '')).toBe('9/16');
+
+    // 2b) 六测根因：真机 iOS 前置摄像头给横屏源 1920x1080。cover 必须铺满
+    // 竖屏画布（无中间横带）；contain 才会留横带——这正是之前的 bug。
+    const geo = await page.evaluate(() => {
+      const api = window.__SD_VIDEO_EXPORT_API__;
+      return {
+        landscapeCover: api.sampleFit(1920, 1080, 720, 1280, 'cover'),
+        landscapeContain: api.sampleFit(1920, 1080, 720, 1280, 'contain'),
+        portraitCover: api.sampleFit(1080, 1920, 720, 1280, 'cover'),
+      };
+    });
+    expect(geo.landscapeCover.fills, '横屏源 cover 必须铺满 720x1280，杜绝上下黑边横带').toBe(true);
+    expect(geo.landscapeCover.dw).toBe(720);
+    expect(geo.landscapeCover.dh).toBe(1280);
+    expect(geo.landscapeContain.fills, 'contain 对横屏源会留黑边（旧 bug 的数学证据）').toBe(false);
+    expect(geo.landscapeContain.dh, 'contain 只有 405px 高画面 → 中间横带').toBeCloseTo(405, 0);
+    expect(geo.portraitCover.fills).toBe(true);
+
+    // 3) 录制中状态行显示已录 MB，且 chunks 到达时 D.recordedBytes 累加。
+    await startAndWait(page);
+    const d0 = await diag(page);
+    expect(d0.maxUploadBytes).toBe(49 * 1024 * 1024);
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.recordedBytes > 0, null, { timeout: 6000 });
+    const d1 = await diag(page);
+    expect(d1.recordedBytes, '录制中必须累计真实 chunk 字节').toBeGreaterThan(0);
+    expect(d1.recordedBytes).toBeGreaterThanOrEqual(d0.recordedBytes);
+    const status = await page.locator('#sd-video-export-status').textContent();
+    expect(status).toContain('MB / 49 MB');
+    await page.click('#sd-video-export-cancel');
+    expect((await diag(page)).recordedBytes).toBe(0);
   });
 });

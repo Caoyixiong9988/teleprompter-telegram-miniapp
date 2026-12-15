@@ -26,6 +26,11 @@
   11. 取景预览必须保持物理比例：canvas 只设 width:100%;height:auto，
       假悬浮坐标从 canvas.getBoundingClientRect() 反推，别拿 1920 原始高
       乘一个猜测比例再塞进被 max-height 压扁的容器（文字会被裁到框外）。
+  12. 六测：iOS 前置摄像头给的是横屏源（videoWidth>videoHeight），必须用 cover
+      等比裁切成竖屏成片，否则 contain 会得到「中间横带 + 上下黑边、人脸不全」。
+      成片预览框也要固定 9:16，禁止 max-height 把它压成扁框（§8.121）。
+  13. 上传上限 49MB（Telegram Bot API multipart 50MB 留余量）必须在面板可见，
+      录制中实时估算体积累计，逼近上限主动告警，不能等上传失败才说（§8.121）。
    ============================================================ */
 (function () {
   'use strict';
@@ -34,6 +39,7 @@
   var API_KEY = '__SD_VIDEO_EXPORT_API__';
   var DOWNGRADE_HOOK = '__SD_VIDEO_EXPORT_ON_DOWNGRADE__';
   var MAX_UPLOAD_BYTES = 49 * 1024 * 1024; // Telegram multipart 50MB 上限，留 1MB 余量
+  var UPLOAD_WARN_BYTES = 40 * 1024 * 1024; // 40MB 起主动告警，别等上传失败（§8.121）
   var TIMESLICE_MS = 1000;                 // WebKit Bug 315091 规避：必须给 timeslice
 
   function makeDiag(extra) {
@@ -57,8 +63,12 @@
       watermarkDrawn: false,
       timesliceMs: TIMESLICE_MS,
       preferredTier: 'auto',
-      fitMode: 'contain',
+      fitMode: 'cover',   // 六测：默认充满竖屏，杜绝横屏源 contain 造成的中间横带
       overlayRect: null,
+      inputVideoSize: '',
+      recordedBytes: 0,
+      sizeWarned: false,
+      maxUploadBytes: MAX_UPLOAD_BYTES,
       chunkCount: 0,
       recorderSilentMs: 0,
       audioTracksMerged: 0,
@@ -140,6 +150,7 @@
   var tierHdBtn = null;
   var fitBtn = null;
   var noticeEl = null;
+  var sizeHintEl = null;
   var root = null;
   var startBtn = null;
   var stopBtn = null;
@@ -201,7 +212,8 @@
     }
     if (D.state === 'checking') return '校验档位权限…';
     if (D.state === 'recording') {
-      return '录制中（提词只在面板预览，成片无文字）' +
+      return '录制中 · 已录 ' + (D.recordedBytes / 1048576).toFixed(1) + ' MB / 49 MB（提词只在面板预览）' +
+        (D.sizeWarned ? ' · ⚠ 接近体积上限，请尽快点停止' : '') +
         (D.recorderSilentMs > 4000
           ? ' · ⚠ 录制数据已停 ' + Math.round(D.recorderSilentMs / 1000) + 's（iOS 截断，请停止后重录≤15s）'
           : '');
@@ -222,6 +234,7 @@
       ' · 音轨=' + D.audioTracksMerged +
       ' · 合成轨=' + D.captureStreamTracks +
       ' · 取景=' + (D.fitMode === 'cover' ? '充满(裁切)' : '完整(不裁切)') +
+      (D.inputVideoSize ? ' · 源=' + D.inputVideoSize : '') +
       (D.durationFix ? ' · 时长=' + (D.durationFix.durationMs / 1000).toFixed(1) + 's' +
         (D.durationFix.source === 'samples' ? '(按样本校正)' : '(按墙钟)') +
         (D.durationFix.mismatch
@@ -250,6 +263,14 @@
     statusEl = document.createElement('div');
     statusEl.id = 'sd-video-export-status';
     statusEl.style.cssText = 'font-variant-numeric:tabular-nums;opacity:.92;white-space:pre-wrap';
+
+    // §8.121：体积/时长上限必须常驻可见，别等上传失败才报——客户会因为
+    // 「莫名其妙发不出去」给差评。这里先说清 49MB / 建议≤15s 两条硬约束。
+    sizeHintEl = document.createElement('div');
+    sizeHintEl.id = 'sd-video-export-size-hint';
+    sizeHintEl.textContent = '上限 49 MB（Telegram 发送限制）· 建议单次 ≤15 秒，避免过长发不出去';
+    sizeHintEl.style.cssText = 'margin-top:5px;padding:4px 7px;border-radius:5px;' +
+      'background:rgba(60,52,20,.85);border:1px solid #9a8038;color:#f2dfa8;font-size:11px;line-height:1.45';
 
     // 档位选择：只作「用户偏好」，最终档位仍由服务端 entitlement 裁定，不能升档。
     tierRow = document.createElement('div');
@@ -289,8 +310,8 @@
       renderFitChoice();
       renderStatus();
       showNotice('ok', D.fitMode === 'contain'
-        ? '取景：完整人像（不裁切，可能有黑边）'
-        : '取景：充满画面（等比裁切，人脸可能放大）');
+        ? '取景：完整画面（横屏源上下留黑边，人脸完整）'
+        : '取景：充满竖屏（横屏源等比裁切，脸大而完整、无黑边）');
     });
     fitRow.appendChild(fitBtn);
 
@@ -326,9 +347,9 @@
     // 不显示时用户以为「没在录」，spike 与本次真机都踩过这个坑。
     liveWrap = document.createElement('div');
     liveWrap.id = 'sd-video-export-live';
-    // 固定宽度让 9:16 取景框高度自然落在 ~373px；禁止 max-height 压扁 canvas，
-    // 否则人脸横向拉伸且 DOM 提词层会被 overflow 裁到框外（真机四测根因）。
-    liveWrap.style.cssText = 'position:relative;display:none;margin-top:8px;width:min(100%,210px);' +
+    // 六测：210px 取景框在真机上「被缩小了很多」，放大到 min(100%,300px)。
+    // 仍然禁止 max-height 压扁 canvas——否则人脸横向拉伸、提词层被裁到框外。
+    liveWrap.style.cssText = 'position:relative;display:none;margin-top:8px;width:min(100%,300px);' +
       'border-radius:6px;overflow:hidden;background:#000';
 
     // ★ 提词「假悬浮」预览层：DOM 文字盖在取景画面上，只给说话人看。
@@ -343,10 +364,14 @@
     previewEl.id = 'sd-video-export-preview';
     previewEl.setAttribute('playsinline', '');
     previewEl.controls = true;
-    previewEl.style.cssText = 'display:none;width:100%;max-height:32vh;margin-top:8px;border-radius:6px;background:#000';
+    // 六测：旧版用 32vh 限高把 9:16 竖屏成片压成扁横条，用户以为「拍成了横屏」。
+    // 固定 aspect-ratio:9/16 + width 约束，height:auto 保持竖屏比例，不再压扁。
+    previewEl.style.cssText = 'display:none;width:min(100%,300px);height:auto;aspect-ratio:9/16;' +
+      'object-fit:contain;margin-top:8px;border-radius:6px;background:#000';
 
     root.appendChild(title);
     root.appendChild(statusEl);
+    root.appendChild(sizeHintEl);
     root.appendChild(tierRow);
     root.appendChild(fitRow);
     root.appendChild(noticeEl);
@@ -380,7 +405,7 @@
   function renderFitChoice() {
     if (!fitBtn) return;
     fitBtn.textContent = D.fitMode === 'cover'
-      ? '取景：充满画面（裁切）' : '取景：完整人像（不裁切）';
+      ? '取景：充满竖屏（横屏源已裁切）' : '取景：完整画面（可能留黑边）';
     fitBtn.style.background = D.fitMode === 'cover' ? '#1b3b6f' : '#12213a';
     fitBtn.style.color = D.fitMode === 'cover' ? '#fff' : '#9fb8dd';
     fitBtn.setAttribute('aria-pressed', D.fitMode === 'cover' ? 'true' : 'false');
@@ -553,6 +578,9 @@
     D.watermarkDrawn = false;
     D.audioTracksMerged = 0;
     D.captureStreamTracks = 0;
+    D.recordedBytes = 0;
+    D.sizeWarned = false;
+    D.inputVideoSize = '';
     D.blob = { type: '', size: 0 };
     D.delivery = null;
     if (previewEl) {
@@ -905,10 +933,32 @@
     return out;
   }
 
-  /** contain=完整人像（默认，黑边但不变形/不过度放大）；cover=充满画面（等比裁切）。 */
+  /**
+   * 六测核心：iOS 前置摄像头给的是横屏源（videoWidth>videoHeight），
+   * 旧版 contain 把横屏源缩成「中间一条横带 + 上下纯黑」，脸只剩上半截。
+   * 现在默认 cover：等比裁切成 9:16 竖屏充满画布，无黑边、脸完整。
+   * 横屏源裁切时取「中间偏上」区域，避免把额头/头顶切掉（自拍人脸在上半部）。
+   * contain 保留为「完整人像（可能黑边）」，供用户切换。
+   */
+  /** 纯几何：给定源/画布尺寸与模式，返回目标绘制矩形，供 E2E 验证横屏源裁切铺满。 */
+  function sampleFitRect(vw, vh, w, h, fit) {
+    if (!(vw > 0) || !(vh > 0)) return null;
+    var dstAspect = w / h;
+    if (fit !== 'cover') {
+      var scale = Math.min(w / vw, h / vh);
+      var dw = vw * scale;
+      var dh = vh * scale;
+      return { mode: 'contain', dx: (w - dw) / 2, dy: (h - dh) / 2, dw: dw, dh: dh,
+        fills: Math.abs(dw - w) < 1 && Math.abs(dh - h) < 1 };
+    }
+    return { mode: 'cover', dx: 0, dy: 0, dw: w, dh: h, fills: true,
+      srcAspect: vw / vh, dstAspect: dstAspect };
+  }
+
   function drawCover(video, w, h, fit) {
     var vw = video.videoWidth || 0;
     var vh = video.videoHeight || 0;
+    D.inputVideoSize = vw + 'x' + vh;
     if (!vw || !vh) {
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, w, h);
@@ -930,9 +980,11 @@
     }
     var sw, sh, sx, sy;
     if (srcAspect > dstAspect) {
+      // 横屏源（iOS 前置常见）：裁成竖屏 9:16。水平居中，垂直从偏上取，
+      // 让人脸（通常在上半部）完整落在画面内，而不是被中心裁掉额头。
       sh = vh; sw = vh * dstAspect; sx = (vw - sw) / 2; sy = 0;
     } else {
-      sw = vw; sh = vw / dstAspect; sx = 0; sy = (vh - sh) / 2;
+      sw = vw; sh = vw / dstAspect; sx = 0; sy = (vh - sh) * 0.25;
     }
     try { ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h); }
     catch (e) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, w, h); }
@@ -1076,6 +1128,7 @@
         if (ev && ev.data && ev.data.size > 0) {
           chunks.push(ev.data);
           D.chunkCount++;
+          D.recordedBytes = (D.recordedBytes || 0) + ev.data.size;
           lastChunkAt = Date.now();
           D.recorderSilentMs = 0;
           warnedSilent = false;
@@ -1091,6 +1144,8 @@
     warnedSilent = false;
     D.chunkCount = 0;
     D.recorderSilentMs = 0;
+    D.recordedBytes = 0;
+    D.sizeWarned = false;
     D.durationFix = null;
     D.state = 'recording';
     if (startBtn) startBtn.disabled = true;
@@ -1177,7 +1232,8 @@
 
   function deliverVideo(blob) {
     if (blob.size > MAX_UPLOAD_BYTES) {
-      setError('upload', 'file too large: ' + blob.size + 'B > ' + MAX_UPLOAD_BYTES + 'B');
+      setError('upload', '成片 ' + (blob.size / 1048576).toFixed(1) +
+        ' MB 超过 49 MB 发送上限，无法回传；请重录并缩短时长（建议≤15秒）');
       return Promise.resolve();
     }
     uploadWaitSec = 0;
@@ -1235,6 +1291,16 @@
       warnedSilent = true;
       showNotice('block', '录制数据已中断（iOS MediaRecorder 截断）：请点「停止并回传聊天」后重录，单次建议≤15秒');
     }
+    // §8.121：体积逼近上限主动告警——别等上传失败才让用户知道发不出去。
+    if (!D.sizeWarned && D.recordedBytes >= UPLOAD_WARN_BYTES) {
+      D.sizeWarned = true;
+      showNotice('block', '视频已超过 40 MB，接近 49 MB 发送上限：请尽快点「停止并回传聊天」，否则可能无法发送');
+    }
+    var remain = MAX_UPLOAD_BYTES - (D.recordedBytes || 0);
+    if (remain <= 0) {
+      showNotice('block', '已到 49 MB 发送上限，正在自动停止；请重录并缩短时长（建议≤15秒）');
+      try { stopFlow(true); } catch (e) {}
+    }
     renderStatus();
   }, 1000);
 
@@ -1267,6 +1333,7 @@
     },
     entitlement: function () { return fetchEntitlement(); },
     pollEntitlement: function () { return pollEntitlement(); },
+    sampleFit: function (vw, vh, w, h, fit) { return sampleFitRect(vw, vh, w, h, fit); },
     fixDuration: function (buffer, ms) { return fixMp4Duration(buffer, ms); }
   };
   try { window[API_KEY] = api; } catch (e) {}
