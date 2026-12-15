@@ -12649,17 +12649,24 @@ init();
 
 /* ---------- r133 高清视频导出生产模块挂载（内部测试轨道，默认关闭） ----------
    与上面的旧 recording spike 完全独立：旧 flag 保持 false，A45 断言不受影响。
-   开启方式：Web App URL 带 ?videoExport=1（会记住），或测试注入
-   window.__SD_VIDEO_EXPORT_FORCE__=true。只注入只读 gate，不暴露 state/isPro。
-   Pro 档必须由服务端 /video/entitlement 权威返回；本地 gate 只能降档。 */
+   开启方式（任一，会记住）：
+     · Web App URL 带 ?videoExport=1
+     · Telegram 深链 t.me/<bot>?startapp=videoExport（真机唯一可行入口：
+       Mini App 地址栏不可编辑，start_param 是唯一能随 bot 按钮传进来的开关）
+     · 测试注入 window.__SD_VIDEO_EXPORT_FORCE__=true
+   只注入只读 gate，不暴露 state/isPro；Pro 档由服务端 /video/entitlement 权威裁定。 */
 (function mountVideoExport(){
   var on = false;
   try {
     var q = new URLSearchParams(location.search);
+    var sp = '';
+    var tg = window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initDataUnsafe;
+    if (tg && tg.start_param) sp = String(tg.start_param);
+    var deepLinkOn = sp === 'videoExport' || q.get('startapp') === 'videoExport';
     on = window.__SD_VIDEO_EXPORT_FORCE__ === true ||
-         q.get('videoExport') === '1' ||
+         q.get('videoExport') === '1' || deepLinkOn ||
          localStorage.getItem('sd_video_export_enabled') === '1';
-    if (q.get('videoExport') === '1') localStorage.setItem('sd_video_export_enabled', '1');
+    if (q.get('videoExport') === '1' || deepLinkOn) localStorage.setItem('sd_video_export_enabled', '1');
   } catch (e) {}
   if (!on) return;
   try {

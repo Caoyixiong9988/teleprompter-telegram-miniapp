@@ -8,6 +8,12 @@
 
 
 
+## 2026-12-15（r133 真机入口修复）fix — Mini App 地址栏不可编辑，视频导出面板无法开启
+- **改了什么**：`mountVideoExport()` 增补 Telegram 深链开关 `t.me/<bot>?startapp=videoExport`（读 `initDataUnsafe.start_param`，回落 `?startapp=`），开启后写 localStorage 记住；新增 E2E `V-E2E-5` 仅用 start_param 验证面板挂载可见；`docs/真机实测清单_高清导出r133.md` 开启方式改为点深链。
+- **为什么**：真机 Mini App 地址栏不可编辑，用户无法在网址后加 `?videoExport=1`；面板默认关闭是有意设计（普通用户看不到内部测试轨道），导致用户从 bot 按钮进来找不到任何入口。start_param 是唯一能随 bot 按钮带进来的开关，与既有 `startapp=remote_` 遥控深链同一机制。
+- **怎么验证**：深链 E2E 通过；iOS 守卫 461/461；Node 217/217；Chromium E2E 189/189；线上页面已确认含 `sp === 'videoExport'`（部署 `76af6634`）。
+- **涉及文件**：`index.html`、`e2e/video-export.spec.mjs`、`docs/真机实测清单_高清导出r133.md`。价格/收银台/Play 仓均未动。
+
 ## 2026-12-15（r133 CI 门禁修复）fix — V-E2E-1 在 GitHub Actions 成片 773B 失败
 
 - **改了什么**：`e2e/video-export.spec.mjs` 的 V-E2E-1 等待条件改为「真实绘制条件就绪 **且** 最短录制时长 1300ms」双条件；仅测试代码，产品代码零改动。

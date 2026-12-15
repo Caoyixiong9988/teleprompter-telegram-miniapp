@@ -172,4 +172,24 @@ test.describe('r133 视频导出', () => {
     expect((await diag(page)).state).toBe('saved');
     expect(uploads[0].text).toMatch(/name="tier"\r\n\r\nhd/);
   });
+
+  test('V-E2E-5 真机入口：Telegram 深链 startapp=videoExport 能开启面板（无 URL 参数、无 FORCE）', async ({ page }) => {
+    // 真机 Mini App 地址栏不可编辑，只能靠 start_param 传开关。
+    // 这里不设 __SD_VIDEO_EXPORT_FORCE__、也不带 ?videoExport=1，仅注入 start_param。
+    await page.addInitScript(() => {
+      window.Telegram = {
+        WebApp: {
+          initData: 'deeplink-init-r133',
+          initDataUnsafe: { start_param: 'videoExport', user: { id: 42, first_name: 'Tester' } },
+          ready() {}, expand() {}, setHeaderColor() {}, setBackgroundColor() {},
+        },
+      };
+    });
+    await page.route('https://telegram.org/js/telegram-web-app.js', (route) => route.abort());
+    await page.goto(PAGE_URL);
+    await page.waitForFunction(() => !!window.__SD_VIDEO_EXPORT__ && window.__SD_VIDEO_EXPORT__.enabled === true, null, { timeout: 15000 });
+    // 面板真实挂载并可见，且深链开启后写入 localStorage（下次普通打开也保留）
+    await expect(page.locator('#sd-video-export-root')).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem('sd_video_export_enabled'))).toBe('1');
+  });
 });
