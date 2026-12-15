@@ -710,6 +710,31 @@ async function handleWebhook(request, env) {
       refundRequestRecorded: recorded, orderShort: owned ? orderShortOf(chargeId) : '' });
   }
 
+  /* r133 内部测试轨道：Mini App 地址栏不可编辑、聊天里点自己的 startapp 深链
+     被 Telegram 视作 no-op，真机无法开启「高清导出」面板。用 Bot API 原生
+     web_app 内联按钮回一条「打开」消息，点按钮由 Telegram 直接带完整 URL
+     （含 ?videoExport=1）启动 Mini App——这是真机唯一稳定入口。
+     仅内部测试、不接收银台、不涉及价格；任意用户发 /video 都能拿到入口按钮，
+     但档位仍由 /video/entitlement 服务端权威裁定，普通用户拿不到 HD。 */
+  const videoCmd = refundText.match(/^\/(?:start\s+)?video\b/i);
+  if (msg && videoCmd) {
+    const appUrl = 'https://teleprompter-49y.pages.dev/?videoExport=1';
+    const replyMarkup = {
+      inline_keyboard: [[{ text: '打开高清导出测试面板', web_app: { url: appUrl } }]],
+    };
+    const text = '点下面按钮打开「高清视频导出」内部测试面板（测试轨道，不收费）：';
+    try {
+      if (env.BOT_TOKEN && msg.chat && msg.chat.id) {
+        await fetch(botApiUrl(env, 'sendMessage'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ chat_id: msg.chat.id, text, reply_markup: replyMarkup }),
+        });
+      }
+    } catch (e) {}
+    return json({ ok: true, video_entry: true });
+  }
+
   // 其它更新（普通消息等）忽略
   return json({ ok: true });
 }

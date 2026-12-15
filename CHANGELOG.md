@@ -8,6 +8,12 @@
 
 
 
+## 2026-12-15（r133 真机入口二次修复）fix — 聊天内点自身深链 no-op，改用 bot 原生按钮
+- **改了什么**：`p3-payments/payments-worker.js` 的 webhook 增 `/video` 命令，回一条带 `web_app` 内联按钮的消息（URL `https://teleprompter-49y.pages.dev/?videoExport=1`）；新增 `p3-payments/test-video-entry.mjs`（V-BOT-1~4：按钮 URL/无收银台/普通消息不触发/错 secret 拒绝）。清单开启方式改为「给 bot 发 `/video` 点按钮」。
+- **为什么**：用户把深链发在 bot 聊天里点，Telegram 把「指向 bot 自身的 startapp 深链」视作 no-op（绿色预览卡点了没反应），真机仍开不了面板。Bot API 原生 `web_app` 按钮由 Telegram 直接带完整 URL 启动 Mini App，是真机唯一稳定入口。
+- **怎么验证**：V-BOT-1~4 全过；Node 221/221；Worker 部署 `000dad01`。档位仍由服务端 `/video/entitlement` 权威裁定，普通用户点按钮也只是免费档，不越权。
+- **涉及文件**：`p3-payments/payments-worker.js`、`p3-payments/test-video-entry.mjs`、`package.json`、`docs/真机实测清单_高清导出r133.md`。价格/收银台/Play 仓均未动。
+
 ## 2026-12-15（r133 真机入口修复）fix — Mini App 地址栏不可编辑，视频导出面板无法开启
 - **改了什么**：`mountVideoExport()` 增补 Telegram 深链开关 `t.me/<bot>?startapp=videoExport`（读 `initDataUnsafe.start_param`，回落 `?startapp=`），开启后写 localStorage 记住；新增 E2E `V-E2E-5` 仅用 start_param 验证面板挂载可见；`docs/真机实测清单_高清导出r133.md` 开启方式改为点深链。
 - **为什么**：真机 Mini App 地址栏不可编辑，用户无法在网址后加 `?videoExport=1`；面板默认关闭是有意设计（普通用户看不到内部测试轨道），导致用户从 bot 按钮进来找不到任何入口。start_param 是唯一能随 bot 按钮带进来的开关，与既有 `startapp=remote_` 遥控深链同一机制。
