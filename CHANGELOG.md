@@ -7,6 +7,12 @@
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
 
+## 2026-12-15（r133 真机四测反馈）fix — 选 720p 录成 1080p、提词消失、34s 变 17s、无水印
+- **改了什么**：① `applyEntitlement(ent, prefer)` 让「用户档位偏好」真正生效：升档仍需服务端授权，降档是用户权利，白名单账号点 `标清 720p` 现在真走 720×1280 + `ScriptDeck · SD` 水印。② 取景新增 `取景：完整人像（不裁切）` ⇄ `充满画面（裁切）` 开关，默认不裁切；canvas CSS 去掉 `max-height:34vh` 防止横向拉伸，假悬浮提词坐标改由 `getBoundingClientRect()` 反推，确保在可见取景框内。③ `fixMp4Duration()` 改为按 `stts/trun` 的**实际样本时长**写头（墙钟只作一致性检查），状态行输出 `时长=Ns(按样本校正)` 或 `⚠媒体17.0s≠墙钟34.0s`；新增 4 秒无 chunk 的静默截断告警，提示单次录制 ≤15 秒。④ 新增 E2E V-E2E-11/12/13，iOS 守卫加对应断言。Pages 部署 `82f29b97`。
+- **为什么**：四测截图状态行显示 `HD 1080x1920` 而用户选的是 720p——旧代码只看服务端授权、忽略用户偏好，一并造成「无水印」与 1080p 负载；提词消失是坐标按原始画布高猜测、叠加容器 `overflow:hidden` 裁切；人脸过大是横屏源被 cover 强裁成 9:16 且 canvas 被压高拉伸。随附 MP4 字节实测 `mvhd/stts` 均为 16.947s、无分片盒，证明 17s 是媒体真值，34s 是旧版把墙钟写进头的假时长（WebKit Bug 299164/315091/328266：iOS MP4 录制静默中途停样本）。
+- **怎么验证**：Node 221/221、iOS 守卫 462/462、七语 i18n 全过、Chromium E2E 197/197（视频专项 13/13，含新增三项）；线上专属 URL 已确认含 `sd-video-export-fit` / `按样本校正` / `getBoundingClientRect()` / `录制数据已中断` / `max-height:none` 五个新标记。Worker 未改，`/api/video/entitlement` 链路不变。
+- **涉及文件**：`modules/video-export/video-export.js`、`e2e/video-export.spec.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.119、`docs/真机实测清单_高清导出r133.md`。价格、收银台、Play 仓、Worker 均未动。
+
 ## 2026-12-15（r133 真机三测反馈）fix — 成片仍是 1988h + 提词烧进成片 + 1080p 卡顿
 - **改了什么**：① `modules/video-export/video-export.js` 的 MP4 修复从「只改 moov 头」升级为**整条时间轴重建**：夹回 `trun/stts/tfhd/trex` 里的 `0xFFFFFFFF` 坏样本（>timescale×5 → 1 tick），按 trackId 用 BigInt 从 0 重算 `tfdt`，用真实录制时长重写 `mvhd/tkhd/mdhd/mehd`，归零 `elst.media_time` 与 `sidx.earliest_presentation_time`；状态行改为 `时长=Ns(已校正·时间轴重建/坏样本N)`。② 采集与预览分离：新增 `#sd-video-export-overlay` DOM 假悬浮层，提词只在面板预览滚动，`#sd-video-export-capture` 采集 canvas 上永不画讲稿（免费档水印仍烧进成片）；`drawCover()` 等比裁切，摄像头 ideal 改 1080×1920 竖屏，HD 码率 4→3Mbps。③ 新增 E2E V-E2E-10（分片 MP4 坏样本 + tfdt 重建字节级断言），V-E2E-1 改为断言提词不进采集 canvas；iOS 守卫与真机清单同步更新。Pages 部署 `d83a2939`。
 - **为什么**：真机三测发现上一版「已校正」是假阳性——WebKit Bug 328645 的 1988h 来自样本时长 uint32 回绕（`2^32/600≈1988h`），播放器/微信信 `trun/stts` 而非 `mvhd`，只改头字段无效；荒谬时间戳让 1080p 播放器反复 seek 表现为卡顿，横屏源拉伸 + 每帧高分辨率文字绘制又加重负载。用户同时指出成片不应烧进提词文字——这是提词器基本语义（文字给说话人看，摄像头只拍人像），spike 的「文字入画」只是绘制循环证明，不能照抄进生产。聊天视频自动播放是 Telegram 客户端设置，未改 `sendVideo`/`supports_streaming`，避免丢掉长按存相册。

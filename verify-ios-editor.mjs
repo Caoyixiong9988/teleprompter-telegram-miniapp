@@ -1830,6 +1830,15 @@ check('r133 滚动完成判据与音频轨并入、诊断字段可见',
   veClient.includes("overlayEl.textContent = lines.join('\\n')") &&
   veClient.includes("overlayEl.style.transform = 'translateY(-'") &&
   !veClient.includes('ctx.fillText(lines[i]'));
+check('r133 四测：档位偏好生效、取景不变形、样本时长为准、截断可见告警',
+  veClient.includes('var wantHd = prefer ===') &&
+  veClient.includes("applyEntitlement(ent, requestTier)") &&
+  veClient.includes('getBoundingClientRect()') &&
+  veClient.includes("canvas.style.cssText = 'display:block;width:100%;height:auto;max-height:none'") &&
+  veClient.includes("info.source = (mediaMs > 0 && targetMs === mediaMs) ? 'samples' : 'wallclock'") &&
+  veClient.includes('info.mismatch = mediaMs > 0') &&
+  veClient.includes('录制数据已中断') &&
+  !veClient.includes('max-height:34vh'));
 check('r133 服务端二次验权 + sendVideo + 下载响应头',
   veWorker.includes('tier_denied') &&
   veWorker.includes('sendVideo') &&

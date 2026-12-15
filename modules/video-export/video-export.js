@@ -16,6 +16,14 @@
       的基本语义，不是「文字入画」。spike 里文字入画只是证明绘制循环在跑。
    8. MP4 时长修复必须改整条时间轴（trun/stts → tfdt → mvhd/tkhd/mdhd/mehd），
       只改 moov 头字段会被 ffprobe/Telegram/微信按样本时长继续读成 1988 小时。
+   9. 用户点的档位偏好必须真正参与 applyEntitlement：服务端授权只决定上限，
+      授权 HD 也允许主动选 SD；忽略偏好会让白名单用户永远录 1080p、没有水印。
+  10. 时长以「媒体样本」为准、墙钟只做一致性检查。iOS 26/27 MediaRecorder
+      会静默中途停止（WebKit 299164/315091），把墙钟写进头就是 34s→17s
+      的假时长；不一致必须在状态行显式告警，不许假装已校正。
+  11. 取景预览必须保持物理比例：canvas 只设 width:100%;height:auto，
+      假悬浮坐标从 canvas.getBoundingClientRect() 反推，别拿 1920 原始高
+      乘一个猜测比例再塞进被 max-height 压扁的容器（文字会被裁到框外）。
    ============================================================ */
 (function () {
   'use strict';
@@ -46,6 +54,11 @@
       captureTextDrawn: false,
       watermarkDrawn: false,
       timesliceMs: TIMESLICE_MS,
+      preferredTier: 'auto',
+      fitMode: 'contain',
+      overlayRect: null,
+      chunkCount: 0,
+      recorderSilentMs: 0,
       audioTracksMerged: 0,
       captureStreamTracks: 0,
       recorderMime: '',
@@ -123,6 +136,7 @@
   var tierRow = null;
   var tierSdBtn = null;
   var tierHdBtn = null;
+  var fitBtn = null;
   var noticeEl = null;
   var root = null;
   var startBtn = null;
@@ -138,6 +152,8 @@
   var currentQuality = null;
   var recordStartedAt = 0;
   var recordStoppedAt = 0;
+  var lastChunkAt = 0;
+  var warnedSilent = false;
 
   var SD_QUALITY = {
     tier: 'sd', width: 720, height: 1280, bitrate: 2000000, fps: 30,
@@ -171,7 +187,12 @@
       return '失败 @ ' + (le.stage || '?') + '：' + (le.message || 'unknown');
     }
     if (D.state === 'checking') return '校验档位权限…';
-    if (D.state === 'recording') return '录制中（提词只在面板预览，成片无文字）';
+    if (D.state === 'recording') {
+      return '录制中（提词只在面板预览，成片无文字）' +
+        (D.recorderSilentMs > 4000
+          ? ' · ⚠ 录制数据已停 ' + Math.round(D.recorderSilentMs / 1000) + 's（iOS 截断，请停止后重录≤15s）'
+          : '');
+    }
     if (D.state === 'ready') return '成片已生成（仅影像，无提词文字）';
     return D.state;
   }
@@ -187,10 +208,15 @@
       ' · timeslice=' + D.timesliceMs + 'ms' +
       ' · 音轨=' + D.audioTracksMerged +
       ' · 合成轨=' + D.captureStreamTracks +
+      ' · 取景=' + (D.fitMode === 'cover' ? '充满(裁切)' : '完整(不裁切)') +
       (D.durationFix ? ' · 时长=' + (D.durationFix.durationMs / 1000).toFixed(1) + 's' +
-        (D.durationFix.applied
-          ? '(已校正·时间轴重建' + (D.durationFix.trunClamped ? '/坏样本' + D.durationFix.trunClamped : '') + ')'
-          : '(原始)') : '') +
+        (D.durationFix.source === 'samples' ? '(按样本校正)' : '(按墙钟)') +
+        (D.durationFix.mismatch
+          ? ' ⚠媒体' + (D.durationFix.mediaDurationMs / 1000).toFixed(1) + 's≠墙钟' +
+            (D.durationFix.wallClockMs / 1000).toFixed(1) + 's（iOS 截断，建议重录≤15s）'
+          : (D.durationFix.applied
+            ? '(已校正·时间轴重建' + (D.durationFix.trunClamped ? '/坏样本' + D.durationFix.trunClamped : '') + ')'
+            : '')) : '') +
       ' · ' + stateText();
   }
 
@@ -235,6 +261,26 @@
     tierRow.appendChild(tierSdBtn);
     tierRow.appendChild(tierHdBtn);
 
+    // 取景比例开关：横屏摄像头源被 center-crop 到竖屏会放大人脸，
+    // 用户必须能在「完整人像（不裁切）」与「充满画面（裁切）」之间切换。
+    var fitRow = document.createElement('div');
+    fitRow.id = 'sd-video-export-fit-row';
+    fitRow.style.cssText = 'margin-top:6px';
+    fitBtn = document.createElement('button');
+    fitBtn.type = 'button';
+    fitBtn.id = 'sd-video-export-fit';
+    fitBtn.style.cssText = 'padding:4px 7px;border:1px solid #5b8def;border-radius:5px;' +
+      'background:#12213a;color:#9fb8dd;cursor:pointer;font-size:11px';
+    fitBtn.addEventListener('click', function () {
+      D.fitMode = D.fitMode === 'cover' ? 'contain' : 'cover';
+      renderFitChoice();
+      renderStatus();
+      showNotice('ok', D.fitMode === 'contain'
+        ? '取景：完整人像（不裁切，可能有黑边）'
+        : '取景：充满画面（等比裁切，人脸可能放大）');
+    });
+    fitRow.appendChild(fitBtn);
+
     noticeEl = document.createElement('div');
     noticeEl.id = 'sd-video-export-notice';
     noticeEl.style.cssText = 'display:none;margin-top:6px;padding:5px 7px;border-radius:5px;' +
@@ -265,8 +311,10 @@
     // 不显示时用户以为「没在录」，spike 与本次真机都踩过这个坑。
     liveWrap = document.createElement('div');
     liveWrap.id = 'sd-video-export-live';
-    liveWrap.style.cssText = 'position:relative;display:none;margin-top:8px;border-radius:6px;' +
-      'overflow:hidden;background:#000';
+    // 固定宽度让 9:16 取景框高度自然落在 ~373px；禁止 max-height 压扁 canvas，
+    // 否则人脸横向拉伸且 DOM 提词层会被 overflow 裁到框外（真机四测根因）。
+    liveWrap.style.cssText = 'position:relative;display:none;margin-top:8px;width:min(100%,210px);' +
+      'border-radius:6px;overflow:hidden;background:#000';
 
     // ★ 提词「假悬浮」预览层：DOM 文字盖在取景画面上，只给说话人看。
     // 采集 canvas 上只有摄像头影像（+ 免费档水印），所以成片不会烧进文字。
@@ -274,7 +322,7 @@
     overlayEl.id = 'sd-video-export-overlay';
     overlayEl.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;' +
       'display:none;pointer-events:none;overflow:hidden;color:#fff;font-family:system-ui,sans-serif;' +
-      'font-weight:600;white-space:pre;text-shadow:0 1px 3px #000,0 0 6px #000;will-change:transform';
+      'font-weight:600;white-space:pre;text-shadow:0 1px 3px #000,0 0 6px #000;will-change:transform;z-index:2';
 
     previewEl = document.createElement('video');
     previewEl.id = 'sd-video-export-preview';
@@ -285,6 +333,7 @@
     root.appendChild(title);
     root.appendChild(statusEl);
     root.appendChild(tierRow);
+    root.appendChild(fitRow);
     root.appendChild(noticeEl);
     root.appendChild(startBtn);
     root.appendChild(stopBtn);
@@ -299,7 +348,17 @@
     cancelBtn.addEventListener('click', function () { abort('user_cancelled'); });
     renderStatus();
     renderTierChoice();
+    renderFitChoice();
     initTierChoice();
+  }
+
+  function renderFitChoice() {
+    if (!fitBtn) return;
+    fitBtn.textContent = D.fitMode === 'cover'
+      ? '取景：充满画面（裁切）' : '取景：完整人像（不裁切）';
+    fitBtn.style.background = D.fitMode === 'cover' ? '#1b3b6f' : '#12213a';
+    fitBtn.style.color = D.fitMode === 'cover' ? '#fff' : '#9fb8dd';
+    fitBtn.setAttribute('aria-pressed', D.fitMode === 'cover' ? 'true' : 'false');
   }
 
   function renderTierChoice() {
@@ -393,11 +452,13 @@
     return { chosen: supported[0] || '', supported: supported };
   }
 
-  /** 服务端权威档位：ent 说 hd 才 hd，本地 gate 只作展示参考，绝不参与升档。 */
-  function applyEntitlement(ent) {
+  /** 服务端授权只决定「上限」；用户主动选 SD 时即使授权 HD 也必须走标清带水印。 */
+  function applyEntitlement(ent, prefer) {
     var q;
-    // 服务端明确授权 hd → 用高清；其余（无凭据 / 拒绝 / 本地缓存过期）一律标清。
-    if (ent && ent.tier === 'hd') {
+    D.preferredTier = prefer || 'auto';
+    // 升档必须服务端授权；降档是用户权利，不需要服务端同意。
+    var wantHd = prefer === 'hd' || (prefer !== 'sd' && !!(ent && ent.tier === 'hd'));
+    if (wantHd && ent && ent.tier === 'hd') {
       q = {
         // 3Mbps 足够 1080p 竖屏人像；真实机卡顿的主因是 MP4 时间戳回绕，
         // 降码率只是顺带减轻上传/解码压力，并不改变分辨率与水印策略。
@@ -462,6 +523,7 @@
     D.lineHeightPx = 0;
     D.promptTextDrawn = false;
     D.overlayTextRendered = false;
+    D.overlayRect = null;
     D.captureTextDrawn = false;
     D.watermarkDrawn = false;
     D.audioTracksMerged = 0;
@@ -569,10 +631,12 @@
   }
 
   function fixMp4Duration(buffer, durationMs) {
+    var wallMs = Math.max(0, Math.round(durationMs || 0));
     var info = {
-      applied: false, boxes: [], error: null, durationMs: Math.round(durationMs),
+      applied: false, boxes: [], error: null, durationMs: wallMs,
       movieTimescale: 1000, trunClamped: 0, sttsClamped: 0, tfdtRebased: 0,
-      elstNormalized: 0, sidxRebased: 0
+      elstNormalized: 0, sidxRebased: 0,
+      wallClockMs: wallMs, mediaDurationMs: 0, mismatch: false, source: 'wallclock'
     };
     if (!buffer || typeof ArrayBuffer === 'undefined' || !(buffer instanceof ArrayBuffer) ||
         !isFinite(durationMs) || durationMs <= 0) {
@@ -583,11 +647,12 @@
       var dv = new DataView(buffer);
       var bufLen = buffer.byteLength;
       var movieTs = 1000;
-      var movieTicks = Math.round(durationMs / 1000 * movieTs);
-      var patches = [];
-      var tracks = {};          // trackId -> { timescale }
-      var trexDefaults = {};    // trackId -> default_sample_duration
-      var running = {};         // trackId -> 已重建的累计 tick（BigInt）
+      var patches = [];        // 值已确定的字节补丁
+      var headerDesc = [];    // 依赖最终 targetMs 的头字段，最后统一生成
+      var tracks = {};         // trackId -> { timescale, sttsTicks }
+      var fragmentTicks = {};  // trackId -> 分片累计 tick
+      var trexDefaults = {};
+      var running = {};
       var moov = null;
 
       walkMp4Boxes(dv, 0, bufLen, function (type, boxStart, payload, end) {
@@ -598,7 +663,7 @@
         return { buffer: buffer, info: info };
       }
 
-      // pass 1：moov 头 + 每条轨道的 timescale，并夹回非分片 stts 的坏样本。
+      // pass 1：读 timescale、夹回坏样本，并登记需要按最终时长重写的头字段。
       walkMp4Boxes(dv, moov.start, moov.end, function (type, boxStart, p, end) {
         if (type === 'mvhd') {
           var v = dv.getUint8(p);
@@ -607,14 +672,14 @@
           var nb = v === 1 ? 8 : 4;
           if (tsOff + nb > end) return;
           var ts = v === 1 ? Number(readBig(dv, tsOff, nb)) : dv.getUint32(tsOff, false);
-          if (ts > 0) { movieTs = ts; movieTicks = Math.round(durationMs / 1000 * ts); }
+          if (ts > 0) movieTs = ts;
           var duOff = p + (v === 1 ? 24 : 16);
-          if (duOff + nb <= end) patches.push({ off: duOff, bytes: nb, val: toBig(movieTicks), label: 'mvhd=' + movieTicks });
+          if (duOff + nb <= end) headerDesc.push({ off: duOff, bytes: nb, kind: 'movie', label: 'mvhd=' });
         } else if (type === 'mehd') {
           var vm = dv.getUint8(p);
           if (vm !== 0 && vm !== 1) return;
           var nb2 = vm === 1 ? 8 : 4;
-          if (p + 4 + nb2 <= end) patches.push({ off: p + 4, bytes: nb2, val: toBig(movieTicks), label: 'mehd=' + movieTicks });
+          if (p + 4 + nb2 <= end) headerDesc.push({ off: p + 4, bytes: nb2, kind: 'movie', label: 'mehd=' });
         } else if (type === 'sidx') {
           var vs = dv.getUint8(p);
           if (vs !== 0 && vs !== 1) return;
@@ -624,12 +689,12 @@
             info.sidxRebased++;
           }
         } else if (type === 'trex') {
-          var tid = dv.getUint32(p + 4, false);
-          var dd = dv.getUint32(p + 12, false);
-          if (tid && typeof dd === 'number') trexDefaults[tid] = dd;
+          var tid0 = dv.getUint32(p + 4, false);
+          if (tid0 && p + 16 <= end) trexDefaults[tid0] = dv.getUint32(p + 12, false);
         } else if (type === 'trak') {
           var trackId = 0;
           var trackTs = 0;
+          var sttsTicks = BIG_ZERO;
           walkMp4Boxes(dv, p, end, function (t, b2, p2, e2) {
             if (t === 'tkhd') {
               var vt = dv.getUint8(p2);
@@ -638,7 +703,7 @@
               if (idOff + 4 <= e2) trackId = dv.getUint32(idOff, false);
               var tdu = p2 + (vt === 1 ? 28 : 20);
               var tn = vt === 1 ? 8 : 4;
-              if (tdu + tn <= e2) patches.push({ off: tdu, bytes: tn, val: toBig(movieTicks), label: 'tkhd=' + movieTicks });
+              if (tdu + tn <= e2) headerDesc.push({ off: tdu, bytes: tn, kind: 'movie', label: 'tkhd=' });
             } else if (t === 'mdhd') {
               var vd = dv.getUint8(p2);
               if (vd !== 0 && vd !== 1) return;
@@ -648,20 +713,22 @@
                 var dts = vd === 1 ? Number(readBig(dv, dto, dn)) : dv.getUint32(dto, false);
                 if (dts > 0) {
                   trackTs = dts;
-                  var realDur = Math.round(durationMs / 1000 * dts);
-                  patches.push({ off: dto + dn, bytes: dn, val: toBig(realDur), label: 'mdhd=' + realDur });
+                  headerDesc.push({ off: dto + dn, bytes: dn, kind: 'track', ts: dts, label: 'mdhd=' });
                 }
               }
             } else if (t === 'stts' && trackTs > 0) {
               var cnt = dv.getUint32(p2 + 4, false);
               var q = p2 + 8;
-              var cap = Math.min(cnt, 200000);
-              for (var i = 0; i < cap && q + 8 <= e2; i++) {
+              for (var i = 0; i < Math.min(cnt, 200000) && q + 8 <= e2; i++) {
+                var n = dv.getUint32(q, false);
                 var delta = dv.getUint32(q + 4, false);
+                var effective = delta;
                 if (isBadSampleDuration(delta, trackTs)) {
                   patches.push({ off: q + 4, bytes: 4, val: toBig(1), label: 'sttsClamped=' + delta });
                   info.sttsClamped++;
+                  effective = 1;
                 }
+                sttsTicks = addBig(sttsTicks, toBig(n) * toBig(effective));
                 q += 8;
               }
             } else if (t === 'elst') {
@@ -672,19 +739,19 @@
               var ec = dv.getUint32(p2 + 4, false);
               var eq = p2 + 8;
               for (var k = 0; k < Math.min(ec, 64) && eq + entryBytes <= e2; k++) {
-                var segVal = k === 0 ? movieTicks : 0;
-                patches.push({ off: eq, bytes: fieldBytes, val: toBig(segVal), label: 'elstSeg=' + segVal });
+                if (k === 0) headerDesc.push({ off: eq, bytes: fieldBytes, kind: 'movie', label: 'elstSeg=' });
+                else patches.push({ off: eq, bytes: fieldBytes, val: BIG_ZERO, label: 'elstSeg=0' });
                 patches.push({ off: eq + fieldBytes, bytes: fieldBytes, val: BIG_ZERO, label: 'elstMedia=0' });
                 info.elstNormalized++;
                 eq += entryBytes;
               }
             }
           }, 0);
-          if (trackId) tracks[trackId] = { timescale: trackTs || movieTs };
+          if (trackId) tracks[trackId] = { timescale: trackTs || movieTs, sttsTicks: sttsTicks };
         }
       }, 0);
 
-      // pass 2：分片轨——夹回 trun 坏样本，按轨道从 0 重算 tfdt。
+      // pass 2：分片轨——夹回 trun 坏样本，按轨道从 0 重算 tfdt，并累计真实样本时长。
       walkMp4Boxes(dv, 0, bufLen, function (type, boxStart, p, end) {
         if (type !== 'moof') return;
         walkMp4Boxes(dv, p, end, function (t2, b2, p2, e2) {
@@ -750,8 +817,31 @@
             info.tfdtRebased++;
           }
           running[tid] = addBig(startTick, fragTicks);
+          fragmentTicks[tid] = addBig(fragmentTicks[tid] || BIG_ZERO, fragTicks);
         }, 0);
       }, 0);
+
+      // ★ 目标时长取「媒体样本」而不是墙钟：iOS 26/27 MediaRecorder 中途静默
+      // 停止时墙钟 34s、样本 17s，写墙钟会得到「发送时 34s、收到 17s」的假时长。
+      // 样本极短（<墙钟 15%，如只有几帧的测试夹具）视为样本不可信，回退墙钟。
+      var mediaMs = 0;
+      Object.keys(tracks).forEach(function (id) {
+        var t = tracks[id];
+        if (!(t.timescale > 0)) return;
+        var ticks = t.sttsTicks > (fragmentTicks[id] || BIG_ZERO) ? t.sttsTicks : (fragmentTicks[id] || BIG_ZERO);
+        if (ticks > 0) mediaMs = Math.max(mediaMs, Number(ticks) / t.timescale * 1000);
+      });
+      info.mediaDurationMs = Math.round(mediaMs);
+      info.mismatch = mediaMs > 0 && wallMs > 0 && Math.abs(wallMs - mediaMs) / wallMs > 0.1;
+      var targetMs = (mediaMs > 0 && (!wallMs || mediaMs >= wallMs * 0.15)) ? mediaMs : wallMs;
+      info.source = (mediaMs > 0 && targetMs === mediaMs) ? 'samples' : 'wallclock';
+      info.durationMs = Math.round(targetMs);
+
+      headerDesc.forEach(function (h) {
+        var ts2 = h.kind === 'track' ? h.ts : movieTs;
+        var ticks2 = Math.max(0, Math.round(targetMs / 1000 * ts2));
+        patches.push({ off: h.off, bytes: h.bytes, val: toBig(ticks2), label: h.label + ticks2 });
+      });
 
       if (!patches.length) {
         info.error = 'no_time_field';
@@ -788,8 +878,8 @@
     return out;
   }
 
-  /** 等比例 cover 裁切，避免把横屏摄像头拉伸成竖屏成片。 */
-  function drawCover(video, w, h) {
+  /** contain=完整人像（默认，黑边但不变形/不过度放大）；cover=充满画面（等比裁切）。 */
+  function drawCover(video, w, h, fit) {
     var vw = video.videoWidth || 0;
     var vh = video.videoHeight || 0;
     if (!vw || !vh) {
@@ -799,6 +889,18 @@
     }
     var srcAspect = vw / vh;
     var dstAspect = w / h;
+    if (fit !== 'cover') {
+      var scale = Math.min(w / vw, h / vh);
+      var dw = Math.round(vw * scale);
+      var dh = Math.round(vh * scale);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, w, h);
+      try {
+        ctx.drawImage(video, 0, 0, vw, vh,
+          Math.round((w - dw) / 2), Math.round((h - dh) / 2), dw, dh);
+      } catch (e) {}
+      return;
+    }
     var sw, sh, sx, sy;
     if (srcAspect > dstAspect) {
       sh = vh; sw = vh * dstAspect; sx = (vw - sw) / 2; sy = 0;
@@ -817,7 +919,7 @@
     canvas.id = 'sd-video-export-capture';
     canvas.width = q.width;
     canvas.height = q.height;
-    canvas.style.cssText = 'display:block;width:100%;height:auto;max-height:34vh';
+    canvas.style.cssText = 'display:block;width:100%;height:auto;max-height:none';
     ctx = canvas.getContext('2d');
     D.quality = q;
     if (liveWrap) {
@@ -846,23 +948,33 @@
     D.finished = false;
     D.promptTextDrawn = false;
     D.overlayTextRendered = false;
+    D.overlayRect = null;
     D.captureTextDrawn = false;
     D.watermarkDrawn = false;
 
     var readHeadY = Math.round(q.height * 0.62);
     var pad = Math.round(q.width * 0.05);
 
-    // 假悬浮预览：DOM 文字层按采集 canvas 的显示比例缩放，位置/速度同源。
-    overlayScale = (liveWrap && liveWrap.clientWidth ? liveWrap.clientWidth : q.width) / q.width;
+    // 假悬浮预览：坐标必须来自 canvas 实际渲染矩形，不能拿 1920 原始高
+    // 乘猜测比例；否则 top 会落到被裁掉的容器外，用户「看不到提词」。
+    var cvRect = canvas.getBoundingClientRect();
+    var wrapRect = liveWrap ? liveWrap.getBoundingClientRect() : { top: 0, left: 0 };
+    overlayScale = (cvRect.width || (liveWrap && liveWrap.clientWidth) || q.width) / q.width;
+    var canvasTop = Math.max(0, (cvRect.top || 0) - (wrapRect.top || 0));
+    var overlayTop = canvasTop + readHeadY * overlayScale;
+    D.overlayRect = {
+      scale: overlayScale, canvasTop: canvasTop,
+      canvasHeight: cvRect.height || 0, textTop: overlayTop
+    };
     if (overlayEl) {
       try {
         overlayEl.textContent = lines.join('\n');
         overlayEl.style.display = 'block';
         overlayEl.style.left = (pad * overlayScale) + 'px';
-        overlayEl.style.top = (readHeadY * overlayScale) + 'px';
+        overlayEl.style.top = overlayTop + 'px';
         overlayEl.style.width = ((q.width - pad * 2) * overlayScale) + 'px';
-        overlayEl.style.fontSize = (fontSize * overlayScale) + 'px';
-        overlayEl.style.lineHeight = (lineHeight * overlayScale) + 'px';
+        overlayEl.style.fontSize = Math.max(11, fontSize * overlayScale) + 'px';
+        overlayEl.style.lineHeight = Math.max(14, lineHeight * overlayScale) + 'px';
         overlayEl.style.transform = 'translateY(0px)';
         D.overlayTextRendered = true;
         D.promptTextDrawn = true;
@@ -893,7 +1005,7 @@
         D.offsetPx = Math.round(offset * 100) / 100;
 
         // 采集 canvas 只画影像；免费档水印属于交付物，仍烧进成片。
-        drawCover(videoEl, q.width, q.height);
+        drawCover(videoEl, q.width, q.height, D.fitMode);
         if (q.watermark) {
           ctx.font = 'bold ' + Math.max(20, Math.round(q.width / 28)) + 'px system-ui, sans-serif';
           ctx.fillStyle = 'rgba(255,255,255,.78)';
@@ -933,13 +1045,25 @@
     D.recorderMime = mime.chosen || '(browser default)';
     chunks = [];
     recorder.ondataavailable = function (ev) {
-      try { if (ev && ev.data && ev.data.size > 0) chunks.push(ev.data); } catch (e) {}
+      try {
+        if (ev && ev.data && ev.data.size > 0) {
+          chunks.push(ev.data);
+          D.chunkCount++;
+          lastChunkAt = Date.now();
+          D.recorderSilentMs = 0;
+          warnedSilent = false;
+        }
+      } catch (e) {}
     };
     recorder.onerror = function (ev) { setError('recorder', ev && ev.error); };
     recorder.onstop = finalize;
     recorder.start(TIMESLICE_MS);
     recordStartedAt = Date.now();
     recordStoppedAt = 0;
+    lastChunkAt = Date.now();
+    warnedSilent = false;
+    D.chunkCount = 0;
+    D.recorderSilentMs = 0;
     D.durationFix = null;
     D.state = 'recording';
     if (startBtn) startBtn.disabled = true;
@@ -964,7 +1088,7 @@
       D.inputTracks = { video: v.length, audio: (stream.getAudioTracks() || []).length };
       return fetchEntitlement();
     }).then(function (ent) {
-      var q = applyEntitlement(ent);
+      var q = applyEntitlement(ent, requestTier);
       if (requestedTier === 'hd' && q.tier !== 'hd') {
         showNotice('block', '服务端二次验权拒绝 1080p：已强制降为 720p 标清带水印，讲稿未改动');
         try { if (typeof gate.toast === 'function') gate.toast('服务端未授权高清，已降为标清带水印'); } catch (e) {}
@@ -1071,6 +1195,19 @@
     };
   } catch (e) {}
 
+  // iOS MediaRecorder 静默截断看门狗：timeslice 数据 4 秒不再到达就显式告警，
+  // 不再让用户录满 34 秒才发现只有 17 秒媒体。
+  setInterval(function () {
+    if (D.state !== 'recording' || !lastChunkAt) return;
+    var silent = Date.now() - lastChunkAt;
+    D.recorderSilentMs = silent;
+    if (silent > 4000 && !warnedSilent) {
+      warnedSilent = true;
+      showNotice('block', '录制数据已中断（iOS MediaRecorder 截断）：请点「停止并回传聊天」后重录，单次建议≤15秒');
+    }
+    renderStatus();
+  }, 1000);
+
   setInterval(function () {
     if (D.state !== 'recording') return;
     fetchEntitlement().then(function (ent) {
@@ -1084,6 +1221,11 @@
     stop: function () { stopFlow(true); },
     cancel: function () { abort('user_cancelled'); },
     requestTier: function (tier) { requestedTier = tier === 'hd' ? 'hd' : 'sd'; return requestedTier; },
+    setFitMode: function (m) {
+      D.fitMode = m === 'cover' ? 'cover' : 'contain';
+      renderFitChoice(); renderStatus();
+      return D.fitMode;
+    },
     entitlement: function () { return fetchEntitlement(); },
     fixDuration: function (buffer, ms) { return fixMp4Duration(buffer, ms); }
   };

@@ -409,6 +409,118 @@ test.describe('r133 视频导出', () => {
     expect(out.bytes).toBe(out.originalBytes); // 原地 patch：未改结构长度
   });
 
+  test('V-E2E-11 已授权 HD 但用户主动选 720p：必须真降档、带水印、上传 sd', async ({ page }) => {
+    const uploads = await bootVideo(page, { tier: 'hd' });
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.entitlementTier === 'hd', null, { timeout: 8000 });
+    await page.click('#sd-video-export-tier-sd');
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.state === 'idle', null, { timeout: 8000 });
+    await startAndWait(page);
+    await page.waitForTimeout(500);
+    const d = await diag(page);
+    expect(d.entitlementTier, '服务端仍授权高清，只是用户主动降档').toBe('hd');
+    expect(d.tier).toBe('sd');
+    expect(d.quality.width).toBe(720);
+    expect(d.quality.height).toBe(1280);
+    expect(d.quality.watermark).toBe(true);
+    expect(d.watermarkDrawn, '720p 必须真的把水印画进采集 canvas').toBe(true);
+    await page.click('#sd-video-export-stop');
+    await page.waitForFunction(() => ['saved', 'error'].includes(window.__SD_VIDEO_EXPORT__.state), null, { timeout: 20000 });
+    expect((await diag(page)).state).toBe('saved');
+    expect(uploads.length).toBe(1);
+    expect(uploads[0].text).toMatch(/name="tier"\r\n\r\nsd/);
+  });
+
+  test('V-E2E-12 假悬浮提词必须落在取景框内；contain/cover 可切换且 canvas 不变形', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+    await startAndWait(page);
+    const r = await page.evaluate(() => {
+      const d = window.__SD_VIDEO_EXPORT__;
+      const cv = document.getElementById('sd-video-export-capture');
+      const wrap = document.getElementById('sd-video-export-live');
+      const ov = document.getElementById('sd-video-export-overlay');
+      const cvb = cv.getBoundingClientRect();
+      const wb = wrap.getBoundingClientRect();
+      return {
+        fit: d.fitMode, rect: d.overlayRect,
+        overlayTop: parseFloat(ov.style.top),
+        overlayDisplay: getComputedStyle(ov).display,
+        canvasMaxHeight: cv.style.maxHeight,
+        canvasRatio: cvb.width / cvb.height,
+        wrapWidth: wb.width, wrapHeight: wb.height,
+        overlayText: ov.textContent,
+      };
+    });
+    expect(r.overlayDisplay).toBe('block');
+    expect(r.overlayText).toContain('第1行提词内容');
+    expect(r.canvasMaxHeight, 'canvas 不能被 max-height 压扁造成人脸横向拉伸').toBe('none');
+    expect(r.canvasRatio).toBeCloseTo(720 / 1280, 2);
+    expect(r.wrapWidth).toBeCloseTo(210, 0);
+    expect(r.overlayTop).toBeGreaterThanOrEqual(0);
+    expect(r.overlayTop, '提词起点必须落在可见取景框内，不能被 overflow 裁掉').toBeLessThan(r.wrapHeight);
+    expect(r.rect.textTop).toBeCloseTo(r.overlayTop, 1);
+    await page.click('#sd-video-export-fit');
+    expect((await diag(page)).fitMode).toBe('cover');
+    await page.click('#sd-video-export-fit');
+    expect((await diag(page)).fitMode).toBe('contain');
+    await page.click('#sd-video-export-cancel');
+    expect((await diag(page)).state).toBe('idle');
+  });
+
+  test('V-E2E-13 iOS 静默截断：墙钟 34s / 样本 17s 必须按样本写头并显式标记不一致', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+    const out = await page.evaluate(() => {
+      const u8 = new Uint8Array(2048);
+      const dv = new DataView(u8.buffer);
+      let cur = 0;
+      const stack = [];
+      const open = (type) => {
+        const s = cur;
+        for (let i = 0; i < 4; i++) dv.setUint8(s + 4 + i, type.charCodeAt(i));
+        cur += 8;
+        stack.push({ s, p: s + 8 });
+        return stack[stack.length - 1];
+      };
+      const close = () => { const b = stack.pop(); dv.setUint32(b.s, cur - b.s, false); return b; };
+      const u32 = (o, v) => dv.setUint32(o, v, false);
+
+      open('moov');
+        const mvhd = open('mvhd'); cur += 100;
+        dv.setUint8(mvhd.p, 0); u32(mvhd.p + 12, 1000); u32(mvhd.p + 16, 34000); close();
+        const trak = open('trak');
+          const tkhd = open('tkhd'); cur += 84;
+          dv.setUint8(tkhd.p, 0); u32(tkhd.p + 12, 1); u32(tkhd.p + 20, 34000); close();
+          const mdia = open('mdia');
+            const mdhd = open('mdhd'); cur += 24;
+            dv.setUint8(mdhd.p, 0); u32(mdhd.p + 12, 600); u32(mdhd.p + 16, 20400); close();
+            const minf = open('minf');
+              const stbl = open('stbl');
+                const stts = open('stts'); cur += 16;
+                dv.setUint8(stts.p, 0); u32(stts.p + 4, 1);
+                u32(stts.p + 8, 510); u32(stts.p + 12, 20); close();
+              close();
+            close();
+          close();
+        close();
+      close();
+
+      const buf = u8.buffer.slice(0, cur);
+      const r = window.__SD_VIDEO_EXPORT_API__.fixDuration(buf, 34000);
+      const dv2 = new DataView(buf);
+      return {
+        info: r.info,
+        mvhd: dv2.getUint32(mvhd.p + 16, false),
+        mdhd: dv2.getUint32(mdhd.p + 16, false),
+      };
+    });
+    expect(out.info.applied).toBe(true);
+    expect(out.info.source, '时长必须取自媒体样本而非墙钟').toBe('samples');
+    expect(out.info.wallClockMs).toBe(34000);
+    expect(out.info.mediaDurationMs).toBe(17000);
+    expect(out.info.mismatch, '34s 墙钟 / 17s 样本必须在状态行告警').toBe(true);
+    expect(out.mvhd).toBe(17000);
+    expect(out.mdhd).toBe(10200); // 17s × 600 timescale
+  });
+
   test('V-E2E-5 真机入口：Telegram 深链 startapp=videoExport 能开启面板（无 URL 参数、无 FORCE）', async ({ page }) => {
     // 真机 Mini App 地址栏不可编辑，只能靠 start_param 传开关。
     // 这里不设 __SD_VIDEO_EXPORT_FORCE__、也不带 ?videoExport=1，仅注入 start_param。
