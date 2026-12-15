@@ -1839,6 +1839,12 @@ check('r133 四测：档位偏好生效、取景不变形、样本时长为准�
   veClient.includes('info.mismatch = mediaMs > 0') &&
   veClient.includes('录制数据已中断') &&
   !veClient.includes('max-height:34vh'));
+check('r133 五测：授权轮询只判真实降级，中止原因必须可见',
+  veClient.includes("if (ent && D.tier === 'hd' && ent.tier !== 'hd') abort('entitlement_downgrade')") &&
+  !veClient.includes("if (ent && ent.tier !== D.tier) abort('entitlement_downgrade')") &&
+  veClient.includes('function abortReasonText(reason)') &&
+  veClient.includes("stopBtn.addEventListener('click', function () {") &&
+  veClient.includes('当前没有正在录制的视频'));
 check('r133 服务端二次验权 + sendVideo + 下载响应头',
   veWorker.includes('tier_denied') &&
   veWorker.includes('sendVideo') &&

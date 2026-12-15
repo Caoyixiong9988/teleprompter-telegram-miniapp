@@ -11,6 +11,8 @@
    5. canvas.captureStream() 无音频轨，必须 addTrack(getUserMedia 音频轨)。
    6. 档位由服务端 /video/entitlement 权威裁定；本地 gate 只能降档不能升档。
       服务端 /video/send 二次验权；降级时立即中止导出且绝不碰讲稿数据。
+      轮询只防「真实降级」：仅当前档位是 hd 且服务端不再授权 hd 才中止；
+      授权 hd 而用户主动选 sd 是合法状态，禁止用 ent.tier !== D.tier 误杀（§8.120）。
    7. ★ 提词文字只在面板的「假悬浮」预览层给说话人看，绝不 fillText 进
       captureStream 的采集 canvas——成片只有影像（+ 免费档水印），这是提词器
       的基本语义，不是「文字入画」。spike 里文字入画只是证明绘制循环在跑。
@@ -173,9 +175,20 @@
     renderStatus();
   }
 
+  function abortReasonText(reason) {
+    var r = String(reason || 'aborted');
+    if (r === 'entitlement_downgrade') return '档位授权已降低，本次导出已停止（讲稿未改动）';
+    if (r === 'user_cancelled') return '已放弃本次导出（讲稿未改动）';
+    return '录制已中止：' + r + '（讲稿未改动）';
+  }
+
   // 状态行必须把「正在做什么 / 失败原因 / 成功后去哪找」写成一句人话，
   // 不能只给一个 saving 英文词让用户干等猜（§8.114 诊断要实时可见）。
   function stateText() {
+    // §8.120：abort 后不能只留一句 idle——用户会以为「没反应」，必须写清原因。
+    if (D.state === 'idle' && D.lastError && D.lastError.stage === 'abort') {
+      return abortReasonText(D.lastError.message);
+    }
     if (D.state === 'saving') {
       return '上传中 ' + uploadWaitSec + 's（大文件约需 40-90 秒，请勿关闭；成片无提词文字）';
     }
@@ -304,7 +317,9 @@
       b.style.cssText = 'display:inline-block;margin:6px 6px 0 0;padding:5px 9px;' +
         'border:1px solid #5b8def;border-radius:6px;background:#1b3b6f;color:#fff;cursor:pointer';
     });
-    stopBtn.disabled = true;
+    // 停止按钮保持可点：无录制时给出「请先录制」提示，而不是 WKWebView 上静默无反应。
+    stopBtn.disabled = false;
+    stopBtn.style.opacity = '0.55';
     cancelBtn.disabled = true;
 
     // 录制中实时取景：采集 canvas 直接显示（captureStream 与是否在 DOM 无关）。
@@ -344,7 +359,17 @@
     (document.body || document.documentElement).appendChild(root);
 
     startBtn.addEventListener('click', function () { startFlow(requestedTier); });
-    stopBtn.addEventListener('click', function () { stopFlow(true); });
+    // §8.120：录制已中止后 stop 按钮是 disabled，但原生 WKWebView 上用户
+    // 仍会点它并得到「完全没反应」的体验；这里给一句可见提示而不是静默 return。
+    stopBtn.addEventListener('click', function () {
+      if (D.state !== 'recording' || !recorder || recorder.state === 'inactive') {
+        showNotice('block', D.state === 'saving'
+          ? '成片正在上传，请稍候…'
+          : '当前没有正在录制的视频：请先点「录制并导出」，再点停止');
+        return;
+      }
+      stopFlow(true);
+    });
     cancelBtn.addEventListener('click', function () { abort('user_cancelled'); });
     renderStatus();
     renderTierChoice();
@@ -548,7 +573,7 @@
     if (uploadTimer) { clearInterval(uploadTimer); uploadTimer = 0; }
     uploadWaitSec = 0;
     if (startBtn) startBtn.disabled = false;
-    if (stopBtn) stopBtn.disabled = true;
+    if (stopBtn) { stopBtn.disabled = false; stopBtn.style.opacity = '0.55'; }
     if (cancelBtn) cancelBtn.disabled = true;
   }
 
@@ -558,7 +583,9 @@
     D.state = 'idle';
     D.lastError = { stage: 'abort', message: String(reason || 'aborted') };
     renderStatus();
-    if (statusEl) statusEl.textContent += ' · 讲稿未改动';
+    var text = abortReasonText(reason) + '；可重新点「录制并导出」';
+    if (statusEl) statusEl.textContent += ' · ' + text;
+    showNotice('block', text);
   }
 
   // ---- MP4 时间轴修复（iOS Safari WebKit Bug 328645 专属坑）----
@@ -1067,7 +1094,7 @@
     D.durationFix = null;
     D.state = 'recording';
     if (startBtn) startBtn.disabled = true;
-    if (stopBtn) stopBtn.disabled = false;
+    if (stopBtn) { stopBtn.disabled = false; stopBtn.style.opacity = '1'; }
     if (cancelBtn) cancelBtn.disabled = false;
     renderStatus();
   }
@@ -1142,7 +1169,7 @@
       try { previewEl.src = URL.createObjectURL(blob); previewEl.style.display = 'block'; } catch (e) {}
     }
     if (startBtn) startBtn.disabled = false;
-    if (stopBtn) stopBtn.disabled = true;
+    if (stopBtn) { stopBtn.disabled = false; stopBtn.style.opacity = '0.55'; }
     if (cancelBtn) cancelBtn.disabled = false;
     if (!pendingDeliver) { setState('ready'); return; }
     deliverVideo(blob);
@@ -1189,9 +1216,12 @@
   }
 
   // 服务端权威降级：宿主 applyProDowngrade 立即回调，本模块马上停；轮询作兜底。
+  // §8.120：免费 SD 不依赖 Pro，宿主 Pro 变化时不该打断合法标清录制。
   try {
     window[DOWNGRADE_HOOK] = function () {
-      if (D.state === 'recording' || D.state === 'saving') abort('entitlement_downgrade');
+      if (D.tier === 'hd' && (D.state === 'recording' || D.state === 'saving')) {
+        abort('entitlement_downgrade');
+      }
     };
   } catch (e) {}
 
@@ -1208,12 +1238,21 @@
     renderStatus();
   }, 1000);
 
-  setInterval(function () {
-    if (D.state !== 'recording') return;
-    fetchEntitlement().then(function (ent) {
-      if (ent && ent.tier !== D.tier) abort('entitlement_downgrade');
+  /**
+   * 轮询只防「真实降级」：当前实际档位是 hd、服务端不再授权 hd 才中止。
+   * ★ §8.120：上一版用 ent.tier !== D.tier 判定，白名单用户在服务端仍是 hd、
+   * 自己主动选了 SD 时被误判成降级，录制 1~2 秒后画面/提词消失且停止无响应。
+   * 授权高于实际档位是合法状态；网络抖动返回 null 也不降级。
+   */
+  function pollEntitlement() {
+    if (D.state !== 'recording') return Promise.resolve(null);
+    return fetchEntitlement().then(function (ent) {
+      if (ent && D.tier === 'hd' && ent.tier !== 'hd') abort('entitlement_downgrade');
+      return ent;
     });
-  }, 5000);
+  }
+
+  setInterval(function () { pollEntitlement(); }, 5000);
 
   var api = {
     diag: function () { return D; },
@@ -1227,6 +1266,7 @@
       return D.fitMode;
     },
     entitlement: function () { return fetchEntitlement(); },
+    pollEntitlement: function () { return pollEntitlement(); },
     fixDuration: function (buffer, ms) { return fixMp4Duration(buffer, ms); }
   };
   try { window[API_KEY] = api; } catch (e) {}

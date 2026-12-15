@@ -8,6 +8,9 @@ const SCRIPT = Array.from({ length: 9 }, (_, i) => '第' + (i + 1) + '行提词�
 
 async function bootVideo(page, opts = {}) {
   const tier = opts.tier || 'sd';
+  // tierRef 让单个用例在录制中模拟「服务端真的降级」，不必重建页面。
+  const tierRef = opts.tierRef || null;
+  const resolvedTier = () => (tierRef ? tierRef.tier : tier);
   const uploads = [];
   await page.addInitScript(() => {
     window.__SD_VIDEO_EXPORT_FORCE__ = true;
@@ -36,11 +39,11 @@ async function bootVideo(page, opts = {}) {
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({
-      ok: true, tier,
-      pro: tier === 'hd',
-      watermark: tier !== 'hd',
-      width: tier === 'hd' ? 1080 : 720,
-      height: tier === 'hd' ? 1920 : 1280,
+      ok: true, tier: resolvedTier(),
+      pro: resolvedTier() === 'hd',
+      watermark: resolvedTier() !== 'hd',
+      width: resolvedTier() === 'hd' ? 1080 : 720,
+      height: resolvedTier() === 'hd' ? 1920 : 1280,
     }),
   }));
   await page.route((u) => u.pathname.endsWith('/video/send'), async (route) => {
@@ -519,6 +522,45 @@ test.describe('r133 视频导出', () => {
     expect(out.info.mismatch, '34s 墙钟 / 17s 样本必须在状态行告警').toBe(true);
     expect(out.mvhd).toBe(17000);
     expect(out.mdhd).toBe(10200); // 17s × 600 timescale
+  });
+
+  test('V-E2E-14 授权 HD 但用户选 SD：轮询不得误判降级；真实降级才中止且原因可见', async ({ page }) => {
+    const tierRef = { tier: 'hd' };
+    await bootVideo(page, { tier: 'hd', tierRef });
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.entitlementTier === 'hd', null, { timeout: 8000 });
+    await page.click('#sd-video-export-tier-sd');
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.state === 'idle', null, { timeout: 8000 });
+
+    // 中止后点「停止并回传聊天」必须给出可见提示，不能静默无反应。
+    await page.click('#sd-video-export-stop');
+    await expect(page.locator('#sd-video-export-notice')).toContainText('当前没有正在录制的视频');
+
+    await startAndWait(page);
+    await page.waitForTimeout(500);
+    const before = await diag(page);
+    expect(before.tier, '用户主动降档必须仍是 720p').toBe('sd');
+    expect(before.entitlementTier, '服务端仍授权高清').toBe('hd');
+
+    // 服务端授权高于实际档位是合法状态：轮询后必须仍在录制。
+    await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__.pollEntitlement());
+    await page.waitForTimeout(150);
+    expect((await diag(page)).state, '授权 hd + 实际 sd 不是降级，禁止中止录制').toBe('recording');
+
+    // 服务端真的掉到 sd 才中止：要先切回实际的 HD 录制，SD 本来就不依赖授权，
+    // 即使服务端掉档也没有可降的空间，不应误杀。
+    await page.click('#sd-video-export-cancel');
+    await page.click('#sd-video-export-tier-hd');
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.state === 'idle', null, { timeout: 8000 });
+    await startAndWait(page);
+    await page.waitForTimeout(300);
+    expect((await diag(page)).tier).toBe('hd');
+    tierRef.tier = 'sd';
+    await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__.pollEntitlement());
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.state === 'idle', null, { timeout: 5000 });
+    const shown = await page.locator('#sd-video-export-status').textContent();
+    expect(shown).toContain('档位授权已降低');
+    expect(shown).toContain('讲稿未改动');
+    await expect(page.locator('#sd-video-export-notice')).toContainText('档位授权已降低');
   });
 
   test('V-E2E-5 真机入口：Telegram 深链 startapp=videoExport 能开启面板（无 URL 参数、无 FORCE）', async ({ page }) => {
