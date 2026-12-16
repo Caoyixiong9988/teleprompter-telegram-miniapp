@@ -1889,6 +1889,17 @@ check('r133 十测：ctts(DTS→PTS 偏移)异常膨胀必须夹回，状态行�
   veClient.includes('compositionInflated: false') &&
   veClient.includes("'/PTS偏移' + D.durationFix.cttsClamped") &&
   veClient.includes('⚠PTS偏移异常已夹回'));
+check('r133 十一测：放弃导出真正掐断在飞上传 + 会话代号隔离残留回调，不再误导出',
+  veClient.includes('var uploadAbort = null;') &&
+  veClient.includes('var sessionSeq = 0;') &&
+  veClient.includes('var activeSession = 0;') &&
+  veClient.includes('activeSession = ++sessionSeq;') &&
+  veClient.includes('if (uploadAbort) { try { uploadAbort.abort(); } catch (e) {} uploadAbort = null; }') &&
+  veClient.includes('var sess = activeSession;') &&
+  veClient.includes('if (sess !== activeSession) return;') &&
+  veClient.includes('uploadAbort = new AbortController()') &&
+  veClient.includes('fetchOpts.signal = uploadAbort.signal') &&
+  veClient.includes('abortName === \'AbortError\''));
 check('r133 服务端二次验权 + sendVideo + 下载响应头',
   veWorker.includes('tier_denied') &&
   veWorker.includes('sendVideo') &&

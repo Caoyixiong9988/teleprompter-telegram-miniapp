@@ -151,6 +151,9 @@
   var overlayScale = 1;
   var uploadTimer = 0;
   var uploadWaitSec = 0;
+  var uploadAbort = null;    // r142 十一测：本次上传的 AbortController，放弃时真正掐断在飞 fetch
+  var sessionSeq = 0;        // r142 十一测：会话代号，旧 finalize/fetch 回调据此识别并丢弃，防状态污染
+  var activeSession = 0;
   var statusEl = null;
   var tierRow = null;
   var tierSdBtn = null;
@@ -591,6 +594,12 @@
   }
 
   function clearSession() {
+    // r142 十一测：作废当前会话代号，让在飞的 finalize(await) / fetch 回调
+    // 一旦发现代号不匹配就自行放弃写状态，避免「放弃后又冒出 saved / 状态打架」。
+    activeSession = ++sessionSeq;
+    // r142：真正掐断在飞的 /video/send 上传——只清 uploadTimer 不够，
+    // fetch 请求一旦发出就会跑完并把状态写成 saved，导致「放弃失效、视频照样导出」。
+    if (uploadAbort) { try { uploadAbort.abort(); } catch (e) {} uploadAbort = null; }
     if (raf) { try { cancelAnimationFrame(raf); } catch (e) {} raf = 0; }
     if (recorder && recorder.state !== 'inactive') {
       try { recorder.onstop = null; recorder.ondataavailable = null; recorder.onerror = null; recorder.stop(); } catch (e) {}
@@ -1319,6 +1328,9 @@
   }
 
   async function finalize() {
+    // r142 十一测：捕获会话代号；await fixMp4Duration 期间用户点了放弃，
+    // clearSession 会作废代号，恢复执行时必须直接退出，不再生成成片/上传。
+    var sess = activeSession;
     if (raf) { try { cancelAnimationFrame(raf); } catch (e) {} raf = 0; }
     stopAllTracks();
     if (!chunks.length) { setError('finalize', 'no chunks'); return; }
@@ -1331,12 +1343,15 @@
     if (mime.indexOf('mp4') !== -1 && recordStartedAt && recordStoppedAt > recordStartedAt) {
       try {
         var fixed = fixMp4Duration(await blob.arrayBuffer(), recordStoppedAt - recordStartedAt);
+        if (sess !== activeSession) return; // 放弃发生在 await 期间：丢弃整个 finalize
         D.durationFix = fixed.info;
         if (fixed.info.applied) blob = new Blob([fixed.buffer], { type: mime });
       } catch (e) {
+        if (sess !== activeSession) return;
         D.durationFix = { applied: false, error: String((e && e.message) || e) };
       }
     }
+    if (sess !== activeSession) return; // 非 mp4 路径同样要挡住放弃后的残留 finalize
     D.blob = { type: blob.type, size: blob.size };
     if (liveWrap) {
       try { liveWrap.style.display = 'none'; } catch (e) {}
@@ -1365,6 +1380,7 @@
         ' MB 超过 49 MB 发送上限，无法回传；请重录并缩短时长（建议≤15秒）');
       return Promise.resolve();
     }
+    var sess = activeSession; // r142：本次上传代号，回调里核对，放弃后不再写状态
     uploadWaitSec = 0;
     if (uploadTimer) clearInterval(uploadTimer);
     uploadTimer = setInterval(function () {
@@ -1378,10 +1394,21 @@
     fd.append('initData', initData);
     fd.append('tier', D.tier);
     fd.append('video', blob, 'scriptdeck-' + Date.now() + '.' + ext);
-    return fetch(gate.apiUrl('/video/send'), { method: 'POST', body: fd }).then(function (r) {
+    // r142 十一测：AbortController 让「放弃本次导出」能真正掐断在飞上传，
+    // 不再只清 UI 计时器；clearSession() 会调用 uploadAbort.abort()。
+    if (typeof AbortController === 'function') {
+      uploadAbort = new AbortController();
+    } else {
+      uploadAbort = null;
+    }
+    var fetchOpts = { method: 'POST', body: fd };
+    if (uploadAbort) fetchOpts.signal = uploadAbort.signal;
+    return fetch(gate.apiUrl('/video/send'), fetchOpts).then(function (r) {
       return r.json().then(function (j) { return { ok: r.ok, status: r.status, body: j }; });
     }).then(function (out) {
       if (uploadTimer) { clearInterval(uploadTimer); uploadTimer = 0; }
+      uploadAbort = null;
+      if (sess !== activeSession) return; // 已放弃或已开新会话：丢弃这次上传结果
       if (!out.ok || !out.body || !out.body.ok) {
         throw new Error((out.body && (out.body.error || out.body.description)) || ('http_' + out.status));
       }
@@ -1396,6 +1423,10 @@
       try { if (typeof gate.toast === 'function') gate.toast('成片已发回聊天，回聊天长按视频可存照片'); } catch (e) {}
     }).catch(function (e) {
       if (uploadTimer) { clearInterval(uploadTimer); uploadTimer = 0; }
+      uploadAbort = null;
+      var abortName = (e && e.name) || '';
+      // 被放弃导致的 abort 错误：吞掉，不弹失败；会话代号不匹配同样丢弃。
+      if (sess !== activeSession || abortName === 'AbortError') return;
       setError('upload', e);
     });
   }

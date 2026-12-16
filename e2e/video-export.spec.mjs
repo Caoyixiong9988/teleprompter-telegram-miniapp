@@ -24,6 +24,18 @@ async function bootVideo(page, opts = {}) {
       },
     };
     window.__veDrawTexts = [];
+    // r142 十一测：包装 fetch，捕获 /video/send 的 AbortSignal，验证「放弃」是否真掐断上传。
+    window.__veSendSignals = [];
+    const origFetch = window.fetch;
+    window.fetch = function (input, init) {
+      try {
+        const u = (input && input.url) || input;
+        if (typeof u === 'string' && u.indexOf('/video/send') !== -1) {
+          window.__veSendSignals.push((init && init.signal) || null);
+        }
+      } catch (e) {}
+      return origFetch.apply(this, arguments);
+    };
     if (window.CanvasRenderingContext2D) {
       const proto = window.CanvasRenderingContext2D.prototype;
       const orig = proto.fillText;
@@ -49,11 +61,18 @@ async function bootVideo(page, opts = {}) {
   await page.route((u) => u.pathname.endsWith('/video/send'), async (route) => {
     const buf = await route.request().postDataBuffer();
     uploads.push({ bytes: buf.length, text: buf.toString('latin1') });
-    await route.fulfill({
-      status: opts.sendStatus || 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ ok: true, fileId: 'FILE133', downloadUrl: 'https://example.test/video/file' }),
-    });
+    // r142：可控延迟，打开「上传中」时间窗供放弃用例断言。
+    // 客户端 abort 后 fulfill 可能失败，吞掉即可；断言在浏览器侧读 AbortSignal。
+    if (opts.sendDelayMs) {
+      await new Promise((resolve) => setTimeout(resolve, opts.sendDelayMs));
+    }
+    try {
+      await route.fulfill({
+        status: opts.sendStatus || 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, fileId: 'FILE133', downloadUrl: 'https://example.test/video/file' }),
+      });
+    } catch (e) { /* 客户端已 abort，忽略 */ }
   });
   await page.route('https://telegram.org/js/telegram-web-app.js', (route) => route.abort());
   await page.goto(PAGE_URL);
@@ -889,5 +908,46 @@ test.describe('r133 视频导出', () => {
     expect(geo.cvW, '画布宽度必须等于取景容器宽度，杜绝右半黑底').toBeGreaterThanOrEqual(geo.wrapW - 2);
     expect(Math.abs(geo.cvLeft - geo.wrapLeft)).toBeLessThan(2);
     await page.click('#sd-video-export-cancel');
+  });
+
+  test('V-E2E-21 十一测：上传中点放弃真正掐断 fetch，会话代号隔离残留回调，不再误导出', async ({ page }) => {
+    // 真机反馈：状态行「上传中8s」时点「放弃本次导出」无效，视频照样回传；
+    // 再点「录制并导出」又冒出矛盾提示。根因是 abort() 只清了 uploadTimer，
+    // 在飞的 /video/send 没有 AbortController，回调仍写 saved；finalize 的 await
+    // 期间放弃也会留下残留回调。修复：AbortController + 会话代号隔离。
+    const signalRef = { aborted: false };
+    await bootVideo(page, { tier: 'sd', sendDelayMs: 1600, signalRef });
+    await startAndWait(page);
+    await page.click('#sd-video-export-stop');
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.state === 'saving', null, { timeout: 8000 });
+
+    const sigs = await page.evaluate(() => window.__veSendSignals || []);
+    expect(sigs.length, '上传请求必须已发出').toBe(1);
+    expect(sigs[0], 'fetch 必须携带 AbortSignal（放弃时要能掐断）').toBeTruthy();
+
+    // 在上传中放弃
+    await page.click('#sd-video-export-cancel');
+    const afterCancel = await diag(page);
+    expect(afterCancel.state, '放弃后必须立刻回 idle').toBe('idle');
+    expect((afterCancel.lastError || {}).stage).toBe('abort');
+    expect(afterCancel.delivery, '放弃后不得有回传记录').toBe(null);
+
+    // AbortSignal 必须真的被触发（不是只清 UI 计时器）
+    await page.waitForFunction(() => {
+      const s = (window.__veSendSignals || [])[0];
+      return !!s && s.aborted === true;
+    }, null, { timeout: 3000 });
+
+    // 等到原上传延迟窗口过去；残留 fetch/finalize 回调不得把状态改成 saved/ready
+    await page.waitForTimeout(2200);
+    const settled = await diag(page);
+    expect(settled.state, '放弃后残留回调不得复活成 saved').toBe('idle');
+    expect(settled.delivery).toBe(null);
+
+    // 放弃后立刻重录：必须干净进入 recording，不再冒「当前没有视频」矛盾提示
+    await startAndWait(page);
+    expect((await diag(page)).state).toBe('recording');
+    await page.click('#sd-video-export-cancel');
+    expect((await diag(page)).state).toBe('idle');
   });
 });

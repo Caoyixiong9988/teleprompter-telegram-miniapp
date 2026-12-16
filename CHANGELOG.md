@@ -7,6 +7,12 @@
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
 
+## 2026-12-16（r133 真机十一测反馈）fix — 上传中点放弃无效、视频照样导出；放弃后重录冒矛盾提示
+- **改了什么**：`abort()`/`clearSession()` 现在会触发 AbortController 真正掐断在飞的 `/video/send` 上传，并用会话代号（sessionSeq/activeSession）作废旧会话；`finalize()` 的每个 await 后、`deliverVideo()` 的成功/失败回调都校验代号，不匹配即丢弃；AbortError 静默处理。新增 V-E2E-21（可控延迟 mock 打开「上传中」时间窗，断言放弃后 fetch 被 abort、延迟回调不复活成 saved、放弃后可干净重录）与 iOS 守卫判据。
+- **为什么**：真机截图状态行「上传中 8s」时点「放弃本次导出」，只清了 UI 计时器、在飞的 fetch 无人中止，跑完仍写 saved 并回传；finalize 的 await 期间放弃还会留下残留回调与新录制打架，冒出「当前没有视频」矛盾提示。用户提供的成片经字节级取证 10.6s 自洽，确认非时长问题、纯交互竞态。
+- **怎么验证**：`npx playwright test e2e/video-export.spec.mjs --project=chromium`（视频专项 21/21）、`node verify-ios-editor.mjs`（469 判据）、`npm test`、`node test_i18n_real.mjs` 全绿。
+- **涉及文件**：`modules/video-export/video-export.js`、`e2e/video-export.spec.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.126。
+
 ## 2026-12-16（r133 真机十测反馈）fix — ctts(DTS→PTS 偏移)膨胀盲区：状态行 14.1s 但播放器显示 28s
 - **改了什么**：`fixMp4Duration()` 新增 `ctts` 分支——按轨道 timescale 取 1 秒阈值，单帧 composition offset 绝对值超阈值即夹回 0（version0 用有符号读，避免正常负偏移误判），计数 `cttsClamped`；状态行追加「⚠PTS偏移异常已夹回N处（播放器原显示约2倍时长）」与「/PTS偏移N」自证；新增 V-E2E-20、iOS 守卫十测判据。既有 stts/sampleInflated 语义不变。手册 §8.125 五段式回填。
 - **为什么**：用户截图状态行「时长=14.1s(按样本校正)」无告警，但相册/右下角显示 28s（~2 倍）。附上成片 `c7b1824a...` 经取证为微信转码版（544×960/Lavf60/cprt、全字段 14.067s、ctts 正常），非显示 28s 的原始 blob——微信按真实帧重编码把元数据洗成 14s，反证原始画面仅 14s。修复函数此前修了整条 DTS 轴（mvhd/tkhd/mdhd/stts/trun/tfdt/elst）却从不碰 `ctts`；播放器按 PTS=DTS+offset 呈现，iOS 若把 offset 写成接近视频时长的异常累积值即得 ~2 倍，而按 DTS 算的 14s 正确、无告警，正好解释分裂。
