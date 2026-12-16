@@ -2,6 +2,7 @@
 import { test, expect } from '@playwright/test';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
+import fs from 'node:fs';
 
 const PAGE_URL = pathToFileURL(path.resolve('index.html')).href;
 const SCRIPT = Array.from({ length: 9 }, (_, i) => '第' + (i + 1) + '行提词内容用于验证逐行向上滚动').join('\n');
@@ -950,4 +951,72 @@ test.describe('r133 视频导出', () => {
     await page.click('#sd-video-export-cancel');
     expect((await diag(page)).state).toBe('idle');
   });
+
+  test('V-E2E-22 十二测：fMP4 扁平化为普通 MP4，消除 iOS 相册时长双计（8.38s 被显示 17s）', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+    // 用真机成片（8.38s 的 fMP4，moof+mdat 交错）作为夹具，覆盖真实 moof/trun/trex 路径。
+    const fixture = 'C:/Users/maste/Downloads/scriptdeck-1797399831023.mp4';
+    test.skip(!fs.existsSync(fixture), '真机 fMP4 夹具不存在则跳过');
+    const bytes = fs.readFileSync(fixture);
+    const base64 = bytes.toString('base64');
+    const out = await page.evaluate((b64) => {
+      const bin = atob(b64);
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const r = window.__SD_VIDEO_EXPORT_API__.flatten(u8.buffer);
+      const dv = new DataView(r.buffer);
+      // 顶层 box 类型列表
+      const tops = [];
+      let p = 0;
+      while (p + 8 <= r.buffer.byteLength) {
+        const sz = dv.getUint32(p, false);
+        const type = String.fromCharCode(dv.getUint8(p + 4), dv.getUint8(p + 5), dv.getUint8(p + 6), dv.getUint8(p + 7));
+        if (!sz) break;
+        tops.push(type);
+        p += sz;
+      }
+      // 从 moov 深度解析出 stco/stsz/stts，确认时长样本表存在且偏移有效
+      const CONTAINERS = { moov:1, trak:1, mdia:1, minf:1, stbl:1, dinf:1 };
+      function boxes(s, e) {
+        const l = []; let q = s;
+        while (q + 8 <= e) { const z = dv.getUint32(q, false); const t = String.fromCharCode(dv.getUint8(q+4),dv.getUint8(q+5),dv.getUint8(q+6),dv.getUint8(q+7)); if (z < 8 || q + z > e) break; l.push({ t, p:q, h:q+8, e:q+z }); q += z; }
+        return l;
+      }
+      function walk(bx, d) { d = d || 0; let o = []; if (d > 8) return o; for (const k of boxes(bx.h, bx.e)) { o.push(k); if (CONTAINERS[k.t]) o = o.concat(walk(k, d+1)); } return o; }
+      const moov = boxes(0, r.buffer.byteLength).find(b => b.t === 'moov');
+      const all = moov ? walk(moov, 0) : [];
+      const mvhd = all.find(b => b.t === 'mvhd');
+      const stts = all.filter(b => b.t === 'stts');
+      const stco = all.filter(b => b.t === 'stco');
+      const mdhd = all.filter(b => b.t === 'mdhd');
+      const videoMdhd = mdhd[1] || mdhd[0]; // 第二条是视频轨（timescale 600），第一条音频是 48000
+      const ts = videoMdhd ? dv.getUint32(videoMdhd.h + 12, false) : 0;
+      const movieTs = mvhd ? dv.getUint32(mvhd.h + 12, false) : 0; // 容器头用自己的 timescale
+      const videoStts = stts[1] || stts[0]; // 视频轨的 stts，用视频 timescale 换算
+      const sttsTicks = videoStts ? (() => { const c = dv.getUint32(videoStts.h + 4, false); let sum = 0; for (let i = 0; i < c; i++) sum += dv.getUint32(videoStts.h + 8 + i*8, false) * dv.getUint32(videoStts.h + 12 + i*8, false); return sum; })() : 0;
+      const stcoValid = stco.length && stco.every(b => { const c = dv.getUint32(b.h + 4, false); if (!c) return false; for (let i = 0; i < c; i++) { const off = dv.getUint32(b.h + 8 + i*4, false); if (off < moov.e || off >= r.buffer.byteLength) return false; } return true; });
+      return {
+        info: r.info, tops,
+        mvhdSec: mvhd && movieTs ? +(dv.getUint32(mvhd.h + 16, false) / movieTs).toFixed(3) : null,
+        sttsSec: ts ? +(sttsTicks / ts).toFixed(3) : null,
+        stcoValid: !!stcoValid,
+        sttsTracks: stts.length, stcoTracks: stco.length,
+      };
+    }, base64);
+
+    expect(out.info.applied, '扁平化必须成功应用').toBe(true);
+    expect(out.info.tracks, '必须保留音视频双轨').toBe(2);
+    expect(out.info.samples, '必须有样本被重建').toBeGreaterThan(100);
+    expect(out.tops, '顶层必须无 moof（根治 iOS 相册双计的关键）').not.toContain('moof');
+    expect(out.tops).toContain('moov');
+    expect(out.tops).toContain('mdat');
+    expect(out.tops.filter(t => t === 'mdat').length, 'mdat 必须合并为单一盒').toBe(1);
+    expect(out.mvhdSec, 'mvhd 时长必须仍是 8.383s，不因扁平化改变').toBeCloseTo(8.383, 2);
+    expect(out.sttsSec, '样本时长表必须与容器头一致（约 8.32s）').toBeGreaterThan(8);
+    expect(out.sttsSec).toBeLessThan(8.5);
+    expect(out.stcoValid, '所有 stco 偏移必须落在 moov 之后的文件内').toBe(true);
+    expect(out.sttsTracks, 'stts 必须覆盖双轨').toBe(2);
+    expect(out.stcoTracks, 'stco 必须覆盖双轨').toBe(2);
+  });
+
 });

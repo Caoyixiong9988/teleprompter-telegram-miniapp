@@ -1900,6 +1900,17 @@ check('r133 十一测：放弃导出真正掐断在飞上传 + 会话代号隔�
   veClient.includes('uploadAbort = new AbortController()') &&
   veClient.includes('fetchOpts.signal = uploadAbort.signal') &&
   veClient.includes('abortName === \'AbortError\''));
+check('r143 十二测：fMP4 扁平化为普通 MP4，根治 iOS 相册时长双计（8.38s 显示 17s）',
+  veClient.includes('function flattenFmp4(src)') &&
+  veClient.includes("if (!hasMoof) { info.error = 'not_fragmented';") &&
+  veClient.includes("var moov0 = buildMoov({});") &&
+  veClient.includes("var mdatDataStart = ftyp.length + moov0.length + 8;") &&
+  veClient.includes("if (!offs) { offs = []; for (var oi0 = 0; oi0 < samples.length; oi0++) offs.push(0); }") &&
+  veClient.includes("var mdat = flatBox('mdat', [allData]);") &&
+  veClient.includes("if (flat.info.applied) blob = new Blob([flat.buffer], { type: mime });") &&
+  veClient.includes("D.durationFix.flat = flat.info;") &&
+  veClient.includes('已扁平化(普通MP4·相册不双计') &&
+  veClient.includes('flatten: function (buffer) { return flattenFmp4(buffer); }'));
 check('r133 服务端二次验权 + sendVideo + 下载响应头',
   veWorker.includes('tier_denied') &&
   veWorker.includes('sendVideo') &&

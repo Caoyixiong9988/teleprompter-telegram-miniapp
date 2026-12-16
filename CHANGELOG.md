@@ -7,6 +7,12 @@
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
 
+## 2026-12-16（r143 真机十二测反馈）fix — 相册显示 17 秒但成片只有 8 秒多：fMP4 被 iOS 相册时长双计，扁平化根治
+- **改了什么**：`modules/video-export/video-export.js` 新增 `flattenFmp4()`——把 MediaRecorder 产出的 fMP4（moof+mdat 交错）在时长修复后扁平化为普通 MP4（单一 moov 样本表 + 单一 mdat，遍历 moof/trun 收集每样本 offset/size/duration/flags，重建 stts/stss/stsc/stsz/stco，保留 stsd/tkhd/mdhd，去 moof/mvex）。`finalize()` 在 `fixMp4Duration()` 之后调用，失败则保留修正后的 fMP4 不影响既有交付；状态行追加「已扁平化(普通MP4·相册不双计N帧)」自证，API 暴露 `flatten()` 供测试。双遍构建确保 stco 占位等长（否则偏移错位）。新增 V-E2E-22（真机 8.38s fMP4 夹具，断言扁平化后无 moof、单一 mdat、mvhd 8.383s、stco 偏移有效）与 iOS 守卫十二测判据。
+- **为什么**：真机成片 `scriptdeck-1797399831023.mp4` 经字节级取证，mvhd/tkhd/mdhd 全为 8.383s、音视频双轨时间轴自洽、ctts/elst/sidx 均无异常、WebKit 播放器也读 8.383s——文件本身完全正确。但 iOS 相册显示 17 秒（≈8.38×2）。根因是**导出格式为 fMP4（moof+mdat 交错）**，iOS 相册/AVPlayer 对分段 MP4 有时长双计 bug：容器头时长 + 分片累计时长被相加显示成约 2 倍。这也解释了前几轮「9.5→19、14→28」为何改时长字段后仍反复——那些修的是文件内部，iOS 相册这一层始终按 fMP4 双计。普通 MP4 只有 stts/stsz/stco 单一时间轴，没有 moof，任何播放器都按单一时长读，根治双计。
+- **怎么验证**：真机两份成片（8.38s/10.6s）经产品代码扁平化后 WebKit 均可播放/seek、mvhd 仍 8.383s、顶层无 moof、fragmentCount=0；Node 全量、`node verify-ios-editor.mjs`（470 判据）、i18n 全过、Chromium 全量 + 视频专项 22/22（含新增 V-E2E-22）。
+- **涉及文件**：`modules/video-export/video-export.js`、`e2e/video-export.spec.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md` §8.127、`docs/真机实测清单_高清导出r133.md`、本文件。
+
 ## 2026-12-16（r133 真机十一测反馈）fix — 上传中点放弃无效、视频照样导出；放弃后重录冒矛盾提示
 - **改了什么**：`abort()`/`clearSession()` 现在会触发 AbortController 真正掐断在飞的 `/video/send` 上传，并用会话代号（sessionSeq/activeSession）作废旧会话；`finalize()` 的每个 await 后、`deliverVideo()` 的成功/失败回调都校验代号，不匹配即丢弃；AbortError 静默处理。新增 V-E2E-21（可控延迟 mock 打开「上传中」时间窗，断言放弃后 fetch 被 abort、延迟回调不复活成 saved、放弃后可干净重录）与 iOS 守卫判据。
 - **为什么**：真机截图状态行「上传中 8s」时点「放弃本次导出」，只清了 UI 计时器、在飞的 fetch 无人中止，跑完仍写 saved 并回传；finalize 的 await 期间放弃还会留下残留回调与新录制打架，冒出「当前没有视频」矛盾提示。用户提供的成片经字节级取证 10.6s 自洽，确认非时长问题、纯交互竞态。

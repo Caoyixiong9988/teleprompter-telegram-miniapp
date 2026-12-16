@@ -262,7 +262,11 @@
           : (D.durationFix.applied
             ? '(已校正·时间轴重建' + (D.durationFix.trunClamped ? '/坏样本' + D.durationFix.trunClamped : '') +
               (D.durationFix.cttsClamped ? '/PTS偏移' + D.durationFix.cttsClamped : '') + ')'
-            : '')) + (D.durationFix.cttsClamped
+            : '')) + (D.durationFix.flat
+            ? (D.durationFix.flat.applied
+              ? ' · 已扁平化(普通MP4·相册不双计' + D.durationFix.flat.samples + '帧)'
+              : ' · 扁平化跳过(' + (D.durationFix.flat.error || 'n/a') + ')')
+            : '') + (D.durationFix.cttsClamped
             ? ' ⚠PTS偏移异常已夹回' + D.durationFix.cttsClamped + '处（播放器原显示约2倍时长）'
             : '') : '') +
       ' · ' + stateText();
@@ -999,6 +1003,254 @@
     return { buffer: buffer, info: info };
   }
 
+  // r143 十二测：把 iOS MediaRecorder 产出的 fMP4（moof+mdat 交错）扁平化为
+  // 普通 MP4（单一 moov 样本表 + 单一 mdat）。根因：iOS 相册/AVPlayer 对 fMP4
+  // 有时长双计 bug——容器头 8.38s + 分片累计 8.38s 被相加显示成 ~17s。普通 MP4
+  // 只有 stts/stsz/stco 样本表，无 moof，任何播放器都按单一时长读，根治双计。
+  var FLAT_CONTAINERS = {
+    moov:1, trak:1, mdia:1, minf:1, stbl:1, edts:1, mvex:1,
+    moof:1, traf:1, dinf:1, udta:1
+  };
+  function flatParseBoxes(dv, start, end) {
+    var list = [], p = start;
+    while (p + 8 <= end) {
+      var sz = dv.getUint32(p, false);
+      var type = String.fromCharCode(dv.getUint8(p + 4), dv.getUint8(p + 5),
+        dv.getUint8(p + 6), dv.getUint8(p + 7));
+      var hdr = 8;
+      if (sz === 1) { if (p + 16 > end) break; sz = Number(readBig(dv, p + 8, 8)); hdr = 16; }
+      else if (sz === 0) sz = end - p;
+      if (sz < hdr || p + sz > end) break;
+      list.push({ type: type, start: p, payload: p + hdr, end: p + sz, size: sz });
+      p += sz;
+    }
+    return list;
+  }
+  function flatWalk(dv, bx, depth) {
+    depth = depth || 0;
+    var out = [];
+    if (depth > 10) return out;
+    var kids = flatParseBoxes(dv, bx.payload, bx.end);
+    for (var i = 0; i < kids.length; i++) {
+      out.push(kids[i]);
+      if (FLAT_CONTAINERS[kids[i].type]) out = out.concat(flatWalk(dv, kids[i], depth + 1));
+    }
+    return out;
+  }
+  function flatBox(type, payloads) {
+    var size = 8, i, j;
+    for (i = 0; i < payloads.length; i++) size += payloads[i].length;
+    var b = new Uint8Array(size);
+    var bd = new DataView(b.buffer);
+    bd.setUint32(0, size, false);
+    for (i = 0; i < 4; i++) b[4 + i] = type.charCodeAt(i);
+    var off = 8;
+    for (i = 0; i < payloads.length; i++) {
+      for (j = 0; j < payloads[i].length; j++) b[off + j] = payloads[i][j];
+      off += payloads[i].length;
+    }
+    return b;
+  }
+  function flatU32(v) {
+    var b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, v >>> 0, false); return b;
+  }
+  function flatFull(type, version, flags, payloads) {
+    var h = new Uint8Array(4);
+    h[0] = version; h[1] = (flags >>> 16) & 255; h[2] = (flags >>> 8) & 255; h[3] = flags & 255;
+    return flatBox(type, [h].concat(payloads));
+  }
+  function flattenFmp4(src) {
+    var info = { applied: false, error: null, tracks: 0, samples: 0, srcBytes: src ? src.byteLength : 0, outBytes: 0 };
+    if (!src || typeof ArrayBuffer !== 'undefined' && !(src instanceof ArrayBuffer)) {
+      info.error = 'bad_input'; return { buffer: src, info: info };
+    }
+    try {
+      var dv = new DataView(src);
+      var top = flatParseBoxes(dv, 0, src.byteLength);
+      var ftypBox = null, moovBox = null;
+      for (var t = 0; t < top.length; t++) {
+        if (top[t].type === 'ftyp' && !ftypBox) ftypBox = top[t];
+        if (top[t].type === 'moov' && !moovBox) moovBox = top[t];
+      }
+      if (!ftypBox || !moovBox) { info.error = 'no_ftyp_moov'; return { buffer: src, info: info }; }
+      var hasMoof = false;
+      for (var m = 0; m < top.length; m++) if (top[m].type === 'moof') { hasMoof = true; break; }
+      if (!hasMoof) { info.error = 'not_fragmented'; return { buffer: src, info: info }; }
+
+      var moovKids = flatWalk(dv, moovBox);
+      var mvhd = null, traks = [], trex = {};
+      for (var k = 0; k < moovKids.length; k++) {
+        var kb = moovKids[k];
+        if (kb.type === 'mvhd' && !mvhd) mvhd = kb;
+        else if (kb.type === 'trak') traks.push(kb);
+        else if (kb.type === 'trex') {
+          var tid = dv.getUint32(kb.payload + 4, false);
+          trex[tid] = { dur: dv.getUint32(kb.payload + 12, false), size: dv.getUint32(kb.payload + 16, false), flags: dv.getUint32(kb.payload + 20, false) };
+        }
+      }
+      if (!mvhd || !traks.length) { info.error = 'no_mvhd_trak'; return { buffer: src, info: info }; }
+
+      var tracks = {};
+      for (var a = 0; a < traks.length; a++) {
+        var kids = flatWalk(dv, traks[a]);
+        var el = {};
+        for (var q = 0; q < kids.length; q++) el[kids[q].type] = kids[q];
+        if (!el.tkhd || !el.mdhd || !el.hdlr || !el.stsd || !el.dinf) continue;
+        var vt = dv.getUint8(el.tkhd.payload);
+        var id = dv.getUint32(el.tkhd.payload + (vt === 1 ? 20 : 12), false);
+        var mdv = dv.getUint8(el.mdhd.payload);
+        var ts = mdv === 1 ? Number(readBig(dv, el.mdhd.payload + 20, 8)) : dv.getUint32(el.mdhd.payload + 12, false);
+        function sliceBox(bx) { return new Uint8Array(src, bx.start, bx.size); }
+        tracks[id] = {
+          id: id, ts: ts, samples: [],
+          tkhd: sliceBox(el.tkhd), mdhd: sliceBox(el.mdhd), hdlr: sliceBox(el.hdlr),
+          stsd: sliceBox(el.stsd), dinf: sliceBox(el.dinf),
+          mediaHdr: el.vmhd ? sliceBox(el.vmhd) : (el.smhd ? sliceBox(el.smhd) : new Uint8Array(0))
+        };
+      }
+
+      var moofs = [];
+      for (var z = 0; z < top.length; z++) if (top[z].type === 'moof') moofs.push(top[z]);
+      for (var f = 0; f < moofs.length; f++) {
+        var moof = moofs[f];
+        var trafs = [];
+        var moofKids = flatParseBoxes(dv, moof.payload, moof.end);
+        for (var tk = 0; tk < moofKids.length; tk++) if (moofKids[tk].type === 'traf') trafs.push(moofKids[tk]);
+        for (var r = 0; r < trafs.length; r++) {
+          var tkKids = flatParseBoxes(dv, trafs[r].payload, trafs[r].end);
+          var tfhd = null, truns = [];
+          for (var tn = 0; tn < tkKids.length; tn++) {
+            if (tkKids[tn].type === 'tfhd' && !tfhd) tfhd = tkKids[tn];
+            else if (tkKids[tn].type === 'trun') truns.push(tkKids[tn]);
+          }
+          if (!tfhd) continue;
+          var fl = dv.getUint32(tfhd.payload, false) & 0xffffff;
+          var tid2 = dv.getUint32(tfhd.payload + 4, false);
+          var q2 = tfhd.payload + 8, baseOff = null, defDur = null, defSize = null, defFlags = null;
+          if (fl & 0x1) { baseOff = Number(readBig(dv, q2, 8)); q2 += 8; }
+          if (fl & 0x2) q2 += 4;
+          if (fl & 0x8) { defDur = dv.getUint32(q2, false); q2 += 4; }
+          if (fl & 0x10) { defSize = dv.getUint32(q2, false); q2 += 4; }
+          if (fl & 0x20) { defFlags = dv.getUint32(q2, false); q2 += 4; }
+          var dd = trex[tid2] || {};
+          var base = baseOff !== null ? baseOff : moof.start;
+          var dDur = defDur !== null ? defDur : (dd.dur || 1);
+          var dSize = defSize !== null ? defSize : (dd.size || 0);
+          var dFlags = defFlags !== null ? defFlags : (dd.flags || 0);
+          var tr = tracks[tid2];
+          if (!tr) continue;
+          for (var u = 0; u < truns.length; u++) {
+            var fl2 = dv.getUint32(truns[u].payload, false) & 0xffffff;
+            var cnt = dv.getUint32(truns[u].payload + 4, false);
+            var rr = truns[u].payload + 8, dataOff = 0, firstFlags = null;
+            if (fl2 & 0x1) { dataOff = dv.getInt32(rr, false); rr += 4; }
+            if (fl2 & 0x4) { firstFlags = dv.getUint32(rr, false); rr += 4; }
+            var hasDur = !!(fl2 & 0x100), hasSize = !!(fl2 & 0x200),
+              hasFlags = !!(fl2 & 0x400), hasCto = !!(fl2 & 0x800);
+            var absOff = base + dataOff;
+            for (var s = 0; s < cnt; s++) {
+              var dur = hasDur ? dv.getUint32(rr, false) : dDur; if (hasDur) rr += 4;
+              var size = hasSize ? dv.getUint32(rr, false) : dSize; if (hasSize) rr += 4;
+              var flags = hasFlags ? dv.getUint32(rr, false) : (s === 0 && firstFlags !== null ? firstFlags : dFlags); if (hasFlags) rr += 4;
+              if (hasCto) rr += 4;
+              if (size > 0 && absOff >= 0 && absOff + size <= src.byteLength) {
+                tr.samples.push({ offset: absOff, size: size, dur: dur, flags: flags });
+              }
+              absOff += size;
+            }
+          }
+        }
+      }
+
+      var active = [], tidx;
+      for (tidx in tracks) if (tracks[tidx].samples.length) active.push(tracks[tidx]);
+      if (!active.length) { info.error = 'no_samples'; return { buffer: src, info: info }; }
+
+      var mvhdNew = new Uint8Array(src, mvhd.start, mvhd.size);
+      function buildMoov(offsetMap) {
+        var newTraks = [];
+        for (var ai = 0; ai < active.length; ai++) {
+          var tr2 = active[ai], samples = tr2.samples;
+          var sttsEntries = [];
+          for (var si = 0; si < samples.length; si++) {
+            var last = sttsEntries[sttsEntries.length - 1];
+            if (last && last.dur === samples[si].dur) last.count++;
+            else sttsEntries.push({ count: 1, dur: samples[si].dur });
+          }
+          var sttsPayload = [flatU32(sttsEntries.length)];
+          for (var ei = 0; ei < sttsEntries.length; ei++) {
+            sttsPayload.push(flatU32(sttsEntries[ei].count), flatU32(sttsEntries[ei].dur));
+          }
+          var stts = flatFull('stts', 0, 0, sttsPayload);
+          var sync = [];
+          for (var yi = 0; yi < samples.length; yi++) {
+            if (!(samples[yi].flags & 0x10000)) sync.push(yi + 1);
+          }
+          var stblParts = [tr2.stsd, stts];
+          if (sync.length && sync.length < samples.length) {
+            var stssPayload = [flatU32(sync.length)];
+            for (var gi = 0; gi < sync.length; gi++) stssPayload.push(flatU32(sync[gi]));
+            stblParts.push(flatFull('stss', 0, 0, stssPayload));
+          }
+          stblParts.push(flatFull('stsc', 0, 0, [flatU32(1), flatU32(1), flatU32(1), flatU32(1)]));
+          var stszPayload = [flatU32(0), flatU32(samples.length)];
+          for (var zi = 0; zi < samples.length; zi++) stszPayload.push(flatU32(samples[zi].size));
+          stblParts.push(flatFull('stsz', 0, 0, stszPayload));
+          // 第一遍 buildMoov({}) 只量长度：stco 必须写入等长占位，
+          // 否则 moov0 偏短、mdatDataStart 算错，所有样本偏移整体错位。
+          var offs = offsetMap[tr2.id];
+          if (!offs) { offs = []; for (var oi0 = 0; oi0 < samples.length; oi0++) offs.push(0); }
+          var stcoPayload = [flatU32(samples.length)];
+          for (var oi = 0; oi < offs.length; oi++) stcoPayload.push(flatU32(offs[oi]));
+          stblParts.push(flatFull('stco', 0, 0, stcoPayload));
+          var stbl = flatBox('stbl', stblParts);
+          var minf = flatBox('minf', [tr2.mediaHdr, tr2.dinf, stbl]);
+          var mdia = flatBox('mdia', [tr2.mdhd, tr2.hdlr, minf]);
+          newTraks.push(flatBox('trak', [tr2.tkhd, mdia]));
+        }
+        return flatBox('moov', [mvhdNew].concat(newTraks));
+      }
+
+      var ftyp = new Uint8Array(src, ftypBox.start, ftypBox.size);
+      var moov0 = buildMoov({});
+      var mdatDataStart = ftyp.length + moov0.length + 8;
+      var offsetMap = {}, sampleCount = 0, allLen = 0;
+      for (var oi2 = 0; oi2 < active.length; oi2++) {
+        var tr3 = active[oi2], dataPos = 0, offArr = [];
+        for (var sj = 0; sj < tr3.samples.length; sj++) {
+          offArr.push(mdatDataStart + dataPos);
+          dataPos += tr3.samples[sj].size;
+        }
+        offsetMap[tr3.id] = offArr;
+        allLen += dataPos;
+        sampleCount += tr3.samples.length;
+      }
+      var moov = buildMoov(offsetMap);
+      var allData = new Uint8Array(allLen);
+      var dp = 0;
+      for (var ad = 0; ad < active.length; ad++) {
+        var smp = active[ad].samples;
+        for (var sd = 0; sd < smp.length; sd++) {
+          allData.set(new Uint8Array(src, smp[sd].offset, smp[sd].size), dp);
+          dp += smp[sd].size;
+        }
+      }
+      var mdat = flatBox('mdat', [allData]);
+      var out = new Uint8Array(ftyp.length + moov.length + mdat.length);
+      out.set(ftyp, 0);
+      out.set(moov, ftyp.length);
+      out.set(mdat, ftyp.length + moov.length);
+      info.applied = true;
+      info.tracks = active.length;
+      info.samples = sampleCount;
+      info.outBytes = out.length;
+      return { buffer: out.buffer, info: info };
+    } catch (e) {
+      info.error = String((e && e.message) || e);
+      return { buffer: src, info: info };
+    }
+  }
+
   function wrapLines(text, maxWidth) {
     var out = [];
     String(text || '').replace(/\r\n?/g, '\n').split('\n').forEach(function (para) {
@@ -1346,6 +1598,18 @@
         if (sess !== activeSession) return; // 放弃发生在 await 期间：丢弃整个 finalize
         D.durationFix = fixed.info;
         if (fixed.info.applied) blob = new Blob([fixed.buffer], { type: mime });
+        // r143 十二测：扁平化 fMP4 -> 普通 MP4，根治 iOS 相册时长双计
+        // （8.38s 成片在相册显示 17s = 容器头 + 分片累计被相加）。
+        // 扁平化失败时保留修正后的 fMP4，不影响既有交付，只是相册仍可能双计。
+        try {
+          var flat = flattenFmp4(await blob.arrayBuffer());
+          if (sess !== activeSession) return;
+          D.durationFix.flat = flat.info;
+          if (flat.info.applied) blob = new Blob([flat.buffer], { type: mime });
+        } catch (e2) {
+          if (sess !== activeSession) return;
+          D.durationFix.flat = { applied: false, error: String((e2 && e2.message) || e2) };
+        }
       } catch (e) {
         if (sess !== activeSession) return;
         D.durationFix = { applied: false, error: String((e && e.message) || e) };
@@ -1494,7 +1758,8 @@
     entitlement: function () { return fetchEntitlement(); },
     pollEntitlement: function () { return pollEntitlement(); },
     sampleFit: function (vw, vh, w, h, fit) { return sampleFitRect(vw, vh, w, h, fit); },
-    fixDuration: function (buffer, ms) { return fixMp4Duration(buffer, ms); }
+    fixDuration: function (buffer, ms) { return fixMp4Duration(buffer, ms); },
+    flatten: function (buffer) { return flattenFmp4(buffer); }
   };
   try { window[API_KEY] = api; } catch (e) {}
 
