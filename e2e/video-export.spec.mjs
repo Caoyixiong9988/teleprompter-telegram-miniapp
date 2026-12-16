@@ -449,6 +449,7 @@ test.describe('r133 视频导出', () => {
         overlayDisplay: getComputedStyle(ov).display,
         canvasMaxHeight: cv.style.maxHeight,
         canvasCss: cv.getAttribute('style'),
+        canvasWidth: cvb.width,
         canvasRatio: cvb.width / cvb.height,
         wrapWidth: wb.width, wrapHeight: wb.height,
         overlayText: ov.textContent,
@@ -456,11 +457,12 @@ test.describe('r133 视频导出', () => {
     });
     expect(r.overlayDisplay).toBe('block');
     expect(r.overlayText).toContain('第1行提词内容');
-    // 八测：允许按视口限高，但元素比例必须仍是 9:16（width 同步收窄），
-    // 不能被 max-height 单独压扁造成人脸横向拉伸。
-    expect(r.canvasMaxHeight).toMatch(/dvh/);
-    expect(r.canvasCss.replace(/\s+/g, '')).toMatch(/width:min\(100%,[^;]*dvh[^;]*\)/);
+    // 九测：画布必须满宽铺满取景容器（八测限高收窄造成右半黑底已回退），
+    // 同时元素仍是 9:16、不被 max-height 压扁。
+    expect(r.canvasMaxHeight).toBe('none');
+    expect(r.canvasCss.replace(/\s+/g, '')).toContain('width:100%');
     expect(r.canvasRatio).toBeCloseTo(720 / 1280, 2);
+    expect(r.canvasWidth, '画布必须铺满取景容器宽度，杜绝右半黑底').toBeGreaterThanOrEqual(r.wrapWidth - 2);
     expect(r.wrapWidth, '七测：取景框必须≥300px并占满面板，不能小到用户看不清自己').toBeGreaterThanOrEqual(300);
     expect(r.overlayTop).toBeGreaterThanOrEqual(0);
     expect(r.overlayTop, '提词起点必须落在可见取景框内，不能被 overflow 裁掉').toBeLessThan(r.wrapHeight);
@@ -694,7 +696,7 @@ test.describe('r133 视频导出', () => {
     expect((await diag(page)).state).toBe('idle');
   });
 
-  test('V-E2E-17 八测：小视口录制时三个控制按钮常驻可见可点，画布按视口限高且保持 9:16', async ({ page }) => {
+  test('V-E2E-17 八测：小视口录制时三个控制按钮常驻可见可点，画布满宽且保持 9:16', async ({ page }) => {
     // 真机 09:25 截图：720x1280 画布按 100% 宽渲染 ≈747px 高，整个固定面板
     // 底部对齐后被顶出屏幕，用户只看到速度条，「录制并导出/停止并回传/放弃」全没了。
     await page.setViewportSize({ width: 390, height: 690 });
@@ -733,7 +735,7 @@ test.describe('r133 视频导出', () => {
         vh, btns,
         canvasCss: cv.getAttribute('style'),
         canvasMaxHeight: cv.style.maxHeight,
-        canvasObjectFit: getComputedStyle(cv).objectFit,
+        canvasWidth: cr.width, wrapWidth: wrap.width,
         canvasRatio: cr.width / cr.height,
         canvasBottom: cr.bottom, wrapBottom: wrap.bottom,
         rootTop: root.top, rootBottom: root.bottom,
@@ -743,15 +745,85 @@ test.describe('r133 视频导出', () => {
       expect(b.inViewport, `${b.id} 必须在可视区内（不能再被画布挤出屏幕）`).toBe(true);
       expect(b.hit, `${b.id} 必须真实可点，不能被 sticky 层/画布遮挡`).toBe(true);
     }
-    expect(layout.canvasCss.replace(/\s+/g, '')).toContain('aspect-ratio:9/16');
-    expect(layout.canvasMaxHeight, '画布必须按视口限高').toMatch(/dvh/);
-    expect(layout.canvasRatio).toBeCloseTo(720 / 1280, 2);
-    expect(layout.canvasBottom, '限高后画布不得溢出取景框').toBeLessThanOrEqual(layout.wrapBottom + 1);
+    expect(layout.canvasCss.replace(/\s+/g, '')).toContain('width:100%');
+    expect(layout.canvasMaxHeight, '九测：画布不能再限高，否则右半变黑底').toBe('none');
+    expect(layout.canvasRatio, '画布固有 720x1280 必须仍是 9:16').toBeCloseTo(720 / 1280, 2);
+    expect(layout.canvasWidth, '画布必须铺满容器，杜绝九测右半黑底').toBeGreaterThanOrEqual(layout.wrapWidth - 2);
+    expect(layout.canvasBottom, '画布不得溢出取景框').toBeLessThanOrEqual(layout.wrapBottom + 1);
     expect(layout.rootBottom, '面板底部不得溢出可视区').toBeLessThanOrEqual(layout.vh);
 
     // 按钮在录制中真实可点：点停止必须触发回传流程，而不是被画布盖住无响应。
     await page.click('#sd-video-export-stop');
     await page.waitForFunction(() => ['saving', 'saved', 'idle'].includes(window.__SD_VIDEO_EXPORT__.state), null, { timeout: 12000 });
     expect(['saving', 'saved', 'idle']).toContain((await diag(page)).state);
+  });
+
+  test('V-E2E-19 九测：媒体样本被写膨胀（墙钟9.5s/样本19s）必须按墙钟写头并标记，不能成片翻倍', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+    const out = await page.evaluate(() => {
+      const u8 = new Uint8Array(2048);
+      const dv = new DataView(u8.buffer);
+      let cur = 0; const stack = [];
+      const open = (type) => {
+        const s = cur;
+        for (let i = 0; i < 4; i++) dv.setUint8(s + 4 + i, type.charCodeAt(i));
+        cur += 8; stack.push({ s, p: s + 8 }); return stack[stack.length - 1];
+      };
+      const close = () => { const b = stack.pop(); dv.setUint32(b.s, cur - b.s, false); return b; };
+      const u32 = (o, v) => dv.setUint32(o, v, false);
+      open('moov');
+        const mvhd = open('mvhd'); cur += 100;
+        dv.setUint8(mvhd.p, 0); u32(mvhd.p + 12, 1000); u32(mvhd.p + 16, 9500); close();
+        const trak = open('trak');
+          const tkhd = open('tkhd'); cur += 84;
+          dv.setUint8(tkhd.p, 0); u32(tkhd.p + 12, 1); u32(tkhd.p + 20, 19000); close();
+          const mdia = open('mdia');
+            const mdhd = open('mdhd'); cur += 24;
+            dv.setUint8(mdhd.p, 0); u32(mdhd.p + 12, 1000); u32(mdhd.p + 16, 19000); close();
+            const minf = open('minf');
+              const stbl = open('stbl');
+                const stts = open('stts'); cur += 16;
+                dv.setUint8(stts.p, 0); u32(stts.p + 4, 1);
+                u32(stts.p + 8, 19000); u32(stts.p + 12, 1); close();
+              close();
+            close();
+          close();
+        close();
+      close();
+      const buf = u8.buffer.slice(0, cur);
+      const r = window.__SD_VIDEO_EXPORT_API__.fixDuration(buf, 9500);
+      const dv2 = new DataView(buf);
+      return { info: r.info, mvhd: dv2.getUint32(mvhd.p + 16, false) };
+    });
+    expect(out.info.mediaDurationMs, '样本时长必须被读到').toBe(19000);
+    expect(out.info.sampleInflated, '9.5s 墙钟 / 19s 样本必须识别为膨胀').toBe(true);
+    expect(out.info.source).toBe('wallclock');
+    expect(out.info.durationMs, '成片时长必须按墙钟 9.5s，不能翻倍成 19s').toBe(9500);
+    expect(out.mvhd, 'mvhd 必须写 9500 而不是 19000').toBe(9500);
+  });
+
+  test('V-E2E-18 九测：墙钟起点早于 recorder.start + 水印状态行可见 + 画布铺满容器无黑边', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+    await startAndWait(page);
+    const d = await diag(page);
+    // 九测时长 bug：旧代码 recordStartedAt 写在 recorder.start() 之后，iOS 上 start()
+    // 阻塞数秒会系统性截短墙钟（显示 9.5s / 成片 19s）。新代码在 start() 前记起点。
+    expect(d.wallClock, '必须暴露墙钟起点用于自证').toBeTruthy();
+    expect(d.wallClock.startedAt, '墙钟起点必须是有效时间戳').toBeGreaterThan(0);
+    expect(d.wallClock.startElapsedMs, 'start() 耗时必须可观测').toBeGreaterThanOrEqual(0);
+    expect(d.wallClock.startElapsedMs, 'start() 不应阻塞到分钟级（墙钟截短的根因）').toBeLessThan(30000);
+
+    const shown = await page.locator('#sd-video-export-status').textContent();
+    expect(shown, '状态行必须写清水印状态，便于真机自证成片档位').toContain('水印=');
+    expect(d.watermarkDrawn, '标清档水印必须烧进采集 canvas').toBe(true);
+    // 九测取景框右半黑底：canvas 必须满宽覆盖 liveWrap，不能只占左半。
+    const geo = await page.evaluate(() => {
+      const cv = document.getElementById('sd-video-export-capture').getBoundingClientRect();
+      const wrap = document.getElementById('sd-video-export-live').getBoundingClientRect();
+      return { cvW: cv.width, wrapW: wrap.width, cvLeft: cv.left, wrapLeft: wrap.left };
+    });
+    expect(geo.cvW, '画布宽度必须等于取景容器宽度，杜绝右半黑底').toBeGreaterThanOrEqual(geo.wrapW - 2);
+    expect(Math.abs(geo.cvLeft - geo.wrapLeft)).toBeLessThan(2);
+    await page.click('#sd-video-export-cancel');
   });
 });

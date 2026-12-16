@@ -1834,7 +1834,7 @@ check('r133 四测：档位偏好生效、取景不变形、样本时长为准�
   veClient.includes('var wantHd = prefer ===') &&
   veClient.includes("applyEntitlement(ent, requestTier)") &&
   veClient.includes('getBoundingClientRect()') &&
-  veClient.includes("canvas.style.cssText = 'display:block;width:min(100%,calc((100dvh - 400px) * 9 / 16));'") &&
+  veClient.includes("canvas.style.cssText = 'display:block;width:100%;height:auto;max-height:none'") &&
   veClient.includes("info.source = (mediaMs > 0 && targetMs === mediaMs) ? 'samples' : 'wallclock'") &&
   veClient.includes('info.mismatch = mediaMs > 0') &&
   veClient.includes('录制数据已中断') &&
@@ -1861,16 +1861,25 @@ check('r133 七测：短稿预览层必须跑马灯循环，成片判据与预�
   veClient.includes("translateY(-' + (previewOffset * overlayScale)") &&
   veClient.includes('讲稿读完·预览循环') &&
   veClient.includes('max-width:min(420px,96vw)'));
-check('r133 八测：控制按钮置顶常驻可点，录制画布按视口限高不挤出按钮',
+check('r133 八测：控制按钮置顶常驻可点，面板限高内部滚动兜底',
   veClient.includes("controlsEl.id = 'sd-video-export-controls'") &&
   veClient.includes('position:sticky;top:0;z-index:5;display:flex') &&
   veClient.includes("root.appendChild(controlsEl)") &&
   veClient.indexOf('root.appendChild(controlsEl)') < veClient.indexOf('root.appendChild(liveWrap)') &&
   veClient.includes('max-height:calc(100dvh - 86px);overflow-y:auto') &&
-  veClient.includes('aspect-ratio:9/16;') &&
-  veClient.includes('max-height:calc(100dvh - 400px)') &&
-  veClient.includes('overlayScale = dispW / q.width') &&
-  veClient.includes('drawX: 0, drawY: 0'));
+  veClient.includes('overlayScale = dispW / q.width'));
+check('r133 九测：画布满宽铺容器（回退八测限高黑底）+ 墙钟起点早于 recorder.start + 水印状态可见',
+  veClient.includes("canvas.style.cssText = 'display:block;width:100%;height:auto;max-height:none'") &&
+  !veClient.includes('width:min(100%,calc((100dvh - 400px) * 9 / 16))') &&
+  veClient.includes('recordStartedAt = Date.now();') &&
+  veClient.indexOf('recordStartedAt = Date.now();') < veClient.indexOf('recorder.start(TIMESLICE_MS)') &&
+  veClient.includes('startElapsedMs: Date.now() - recordStartedAt') &&
+  veClient.includes("' · 水印=' + (D.watermarkDrawn ? '已烧入'") &&
+  veClient.includes("ctx.strokeText(wmText, pad, wmY)") &&
+  veClient.includes("ctx.fillStyle = '#fff';") &&
+  veClient.includes('var sampleInflated = mediaMs > 0 && wallMs > 1000 && mediaMs > wallMs * 1.5') &&
+  veClient.includes('sampleInflated: false') &&
+  veClient.includes('样本膨胀，已按实际墙钟写时长'));
 check('r133 服务端二次验权 + sendVideo + 下载响应头',
   veWorker.includes('tier_denied') &&
   veWorker.includes('sendVideo') &&

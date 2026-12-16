@@ -81,6 +81,7 @@
       captureStreamTracks: 0,
       recorderMime: '',
       blob: { type: '', size: 0 },
+      wallClock: null,
       durationFix: null,
       delivery: null,
       lastError: null
@@ -247,12 +248,14 @@
       ' · 音轨=' + D.audioTracksMerged +
       ' · 合成轨=' + D.captureStreamTracks +
       ' · 取景=' + (D.fitMode === 'cover' ? '充满(裁切)' : '完整(不裁切)') +
+      ' · 水印=' + (D.watermarkDrawn ? '已烧入' : (D.quality && D.quality.watermark ? '待绘制' : '无(HD)')) +
       (D.inputVideoSize ? ' · 源=' + D.inputVideoSize : '') +
       (D.durationFix ? ' · 时长=' + (D.durationFix.durationMs / 1000).toFixed(1) + 's' +
         (D.durationFix.source === 'samples' ? '(按样本校正)' : '(按墙钟)') +
         (D.durationFix.mismatch
           ? ' ⚠媒体' + (D.durationFix.mediaDurationMs / 1000).toFixed(1) + 's≠墙钟' +
-            (D.durationFix.wallClockMs / 1000).toFixed(1) + 's（iOS 截断，建议重录≤15s）'
+            (D.durationFix.wallClockMs / 1000).toFixed(1) + 's（' +
+            (D.durationFix.sampleInflated ? '样本膨胀，已按实际墙钟写时长' : 'iOS 截断，建议重录≤15s') + '）'
           : (D.durationFix.applied
             ? '(已校正·时间轴重建' + (D.durationFix.trunClamped ? '/坏样本' + D.durationFix.trunClamped : '') + ')'
             : '')) : '') +
@@ -373,10 +376,10 @@
     // 不显示时用户以为「没在录」，spike 与本次真机都踩过这个坑。
     liveWrap = document.createElement('div');
     liveWrap.id = 'sd-video-export-live';
-    // 七测：300px 取景框在真机上仍显小、周围一大圈黑板。改为占满面板内容宽度。
-    // 八测：宽度拉满后 720x1280 画布按 100% 宽算高 ≈747px，会把整个固定面板
-    // 顶出屏幕、按钮不可见。这里让 canvas 用 aspect-ratio:9/16 + max-height
-    // 等比缩小（宽度随高度自动收窄），元素始终是 9:16，不再靠 object-fit 留边。
+    // 九测：八测给 canvas 加 max-height 让它在 100dvh-400px 处收窄到约 233px，
+    // 但容器仍是面板满宽 420px → 右半边一大块纯黑底，正是真机截图「画面只占左半」。
+    // 正确解法：canvas 恢复满宽（height:auto 自然 9:16，物理比例不变），溢出交给
+    // 面板自身 overflow-y:auto + 控制区 sticky 兜底（八测已验证按钮常驻可点）。
     liveWrap.style.cssText = 'position:relative;display:none;margin-top:8px;width:100%;' +
       'border-radius:6px;overflow:hidden;background:#000';
 
@@ -730,7 +733,8 @@
       applied: false, boxes: [], error: null, durationMs: wallMs,
       movieTimescale: 1000, trunClamped: 0, sttsClamped: 0, tfdtRebased: 0,
       elstNormalized: 0, sidxRebased: 0,
-      wallClockMs: wallMs, mediaDurationMs: 0, mismatch: false, source: 'wallclock'
+      wallClockMs: wallMs, mediaDurationMs: 0, mismatch: false, source: 'wallclock',
+      sampleInflated: false
     };
     if (!buffer || typeof ArrayBuffer === 'undefined' || !(buffer instanceof ArrayBuffer) ||
         !isFinite(durationMs) || durationMs <= 0) {
@@ -927,7 +931,15 @@
       });
       info.mediaDurationMs = Math.round(mediaMs);
       info.mismatch = mediaMs > 0 && wallMs > 0 && Math.abs(wallMs - mediaMs) / wallMs > 0.1;
-      var targetMs = (mediaMs > 0 && (!wallMs || mediaMs >= wallMs * 0.15)) ? mediaMs : wallMs;
+      // 九测：真机「录 9.5s、成片 19s」——媒体样本被 iOS timeslice 写膨胀到墙钟的
+      // ~2 倍。旧逻辑 mediaMs 永远优先，把错误时长当"样本事实"写进头。
+      // 判据：样本比墙钟长 50% 以上且墙钟可信（>1s）→ 视为样本 delta 膨胀，
+      // 按墙钟写头并显式标记 sampleInflated；样本短于墙钟仍是 iOS 截断、按样本。
+      var sampleInflated = mediaMs > 0 && wallMs > 1000 && mediaMs > wallMs * 1.5;
+      info.sampleInflated = sampleInflated;
+      var targetMs = mediaMs > 0 && (!wallMs || mediaMs >= wallMs * 0.15)
+        ? (sampleInflated ? wallMs : mediaMs)
+        : wallMs;
       info.source = (mediaMs > 0 && targetMs === mediaMs) ? 'samples' : 'wallclock';
       info.durationMs = Math.round(targetMs);
 
@@ -1037,13 +1049,10 @@
     canvas.id = 'sd-video-export-capture';
     canvas.width = q.width;
     canvas.height = q.height;
-    // r139 八测：max-height 只限制显示尺寸，aspect-ratio 让 width 随高度等比收窄，
-    // 元素盒子始终是 9:16（不留黑边、不拉伸）；画布像素分辨率与 captureStream 不变。
-    // 关键：canvas 有真实 width/height 属性时，只设 max-height 会在浏览器里
-    // 压缩高度但不收窄 width（元素内部比例被拉伸）；必须显式给 height:auto 之外
-    // 的 width:min(100%,calc(maxH*9/16))，两者同时受同一上限约束才真正等比。
-    canvas.style.cssText = 'display:block;width:min(100%,calc((100dvh - 400px) * 9 / 16));' +
-      'height:auto;aspect-ratio:9/16;max-height:calc(100dvh - 400px)';
+    // 九测：回退八测的 max-height 限高（它让画布只有约 233px 宽、容器仍是 420px
+    // 满宽，右半变成纯黑底）。恢复满宽 + height:auto，canvas 固有 720x1280 自然是
+    // 9:16、不拉伸不留边；高度溢出由面板 overflow-y:auto 消化，控制区 sticky 常驻。
+    canvas.style.cssText = 'display:block;width:100%;height:auto;max-height:none';
     ctx = canvas.getContext('2d');
     D.quality = q;
     if (liveWrap) {
@@ -1087,8 +1096,8 @@
     // 乘猜测比例；否则 top 会落到被裁掉的容器外，用户「看不到提词」。
     var cvRect = canvas.getBoundingClientRect();
     var wrapRect = liveWrap ? liveWrap.getBoundingClientRect() : { top: 0, left: 0 };
-    // r139：canvas 元素本身保持 9:16（aspect-ratio + max-height），取景框宽度
-    // 自适应收紧，因此 cvRect 就是真实画面矩形；overlay 坐标仍从实测矩形反推。
+    // 九测：canvas 恢复满宽 + height:auto，cvRect 就是真实画面矩形（占满容器）。
+    // overlay 坐标继续从实测矩形反推，不拿原始像素高乘猜测比例。
     var dispW = cvRect.width || (liveWrap && liveWrap.clientWidth) || q.width;
     var dispH = cvRect.height || dispW * q.height / q.width;
     overlayScale = dispW / q.width;
@@ -1096,7 +1105,7 @@
     var overlayTop = canvasTop + readHeadY * overlayScale;
     D.overlayRect = {
       scale: overlayScale, canvasTop: canvasTop,
-      canvasHeight: dispH, drawX: 0, drawY: 0, textTop: overlayTop
+      canvasHeight: dispH, textTop: overlayTop
     };
     if (overlayEl) {
       try {
@@ -1157,9 +1166,23 @@
         // 采集 canvas 只画影像；免费档水印属于交付物，仍烧进成片。
         drawCover(videoEl, q.width, q.height, D.fitMode);
         if (q.watermark) {
-          ctx.font = 'bold ' + Math.max(20, Math.round(q.width / 28)) + 'px system-ui, sans-serif';
-          ctx.fillStyle = 'rgba(255,255,255,.78)';
-          ctx.fillText('ScriptDeck · SD', pad, q.height - Math.round(q.height * 0.03));
+          // 九测：旧水印 26px / .78 白，经微信/Telegram 重编码压到 544 宽后
+          // 约 20px、浅色画面上几乎看不见，被误判成「成片没有水印」。
+          // 放大字号 + 黑色描边 + 深色底条，压缩后仍清晰可辨。
+          var wmSize = Math.max(30, Math.round(q.width / 20));
+          var wmText = 'ScriptDeck · SD';
+          var wmY = q.height - Math.round(q.height * 0.05);
+          ctx.font = 'bold ' + wmSize + 'px system-ui, sans-serif';
+          ctx.textBaseline = 'alphabetic';
+          var wmW = 0;
+          try { wmW = ctx.measureText(wmText).width; } catch (e) { wmW = wmText.length * wmSize * 0.55; }
+          ctx.fillStyle = 'rgba(0,0,0,.42)';
+          ctx.fillRect(Math.max(0, pad - 8), wmY - wmSize, wmW + 16, wmSize + 14);
+          ctx.lineWidth = Math.max(2, Math.round(wmSize / 9));
+          ctx.strokeStyle = 'rgba(0,0,0,.9)';
+          ctx.strokeText(wmText, pad, wmY);
+          ctx.fillStyle = '#fff';
+          ctx.fillText(wmText, pad, wmY);
           D.watermarkDrawn = true;
         }
 
@@ -1209,9 +1232,16 @@
     };
     recorder.onerror = function (ev) { setError('recorder', ev && ev.error); };
     recorder.onstop = finalize;
-    recorder.start(TIMESLICE_MS);
+    // 九测：墙钟起点必须在 recorder.start() 之前。iOS WKWebView 上 start() 可能
+    // 阻塞若干秒等首帧/编码器就绪，媒体样本可能已从首帧计时；旧代码在 start()
+    // 之后才记起点，墙钟被系统性截短（真机显示 9.5s、成片 19s 的同源症状）。
+    // 起点提前后墙钟只会 ≥ 媒体时长，fixMp4Duration 按样本为准的语义不变。
     recordStartedAt = Date.now();
+    recorder.start(TIMESLICE_MS);
     recordStoppedAt = 0;
+    try {
+      D.wallClock = { startedAt: recordStartedAt, startElapsedMs: Date.now() - recordStartedAt };
+    } catch (e) {}
     lastChunkAt = Date.now();
     warnedSilent = false;
     D.chunkCount = 0;
@@ -1256,6 +1286,9 @@
   function stopFlow(deliver) {
     if (!recorder || recorder.state === 'inactive') return;
     recordStoppedAt = Date.now();
+    try {
+      if (D.wallClock) D.wallClock.stoppedAt = recordStoppedAt;
+    } catch (e) {}
     pendingDeliver = !!deliver;
     setState('saving');
     try { recorder.stop(); } catch (e) { setError('stopFlow', e); }
