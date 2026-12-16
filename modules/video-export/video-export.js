@@ -55,6 +55,12 @@
       offsetPx: 0,
       scrollEndPx: 0,
       finished: false,
+      // 七测：预览层独立滚动相位。短稿 (lines-1)*lineH 只有几十 px，58px/s 下
+      // 1~2s 就 finished 并钉死，预览台词从此不动=用户看到的「台词不滚」。
+      // 成片判据(offset/finished/scrollEndPx)保持生产语义不变；预览层改跑马灯，
+      // 到达终点后回 0 循环，保证录制全程可见滚动。
+      previewOffsetPx: 0,
+      previewLoops: 0,
       lines: 0,
       lineHeightPx: 0,
       promptTextDrawn: false,
@@ -158,6 +164,8 @@
   var lastFrameMs = 0;
   var lastStatusMs = 0;
   var offset = 0;
+  var previewOffset = 0;   // 预览层滚动相位：不 clamp、短稿循环，与成片判据解耦
+  var previewLoops = 0;
   var lines = [];
   var lineHeight = 0;
   var requestedTier = 'auto';
@@ -225,10 +233,14 @@
   function renderStatus() {
     if (!statusEl) return;
     var tierText = D.tier === 'hd' ? 'HD 1080x1920' : 'SD 720x1280';
-    var moving = D.finished ? '已读完' : '滚动中';
+    // 七测：finished 只表示「成片判据走完」，预览层是跑马灯会继续滚。
+    // 不能只写「已读完」让用户以为台词停了；把预览相位也写进状态行。
+    var moving = D.finished ? '讲稿读完·预览循环' : '滚动中';
     statusEl.textContent = tierText +
       ' · 位移 ' + Number(D.offsetPx || 0).toFixed(2) + 'px' +
       ' / 终点 ' + Number(D.scrollEndPx || 0).toFixed(2) + 'px' +
+      ' · 预览 ' + Number(D.previewOffsetPx || 0).toFixed(1) + 'px' +
+      (D.previewLoops ? '(循环' + D.previewLoops + ')' : '') +
       ' · ' + moving +
       ' · timeslice=' + D.timesliceMs + 'ms' +
       ' · 音轨=' + D.audioTracksMerged +
@@ -252,7 +264,7 @@
     root.id = 'sd-video-export-root';
     root.setAttribute('data-sd-video-export', '1');
     root.style.cssText = 'position:fixed;left:10px;bottom:76px;z-index:2147483200;' +
-      'max-width:min(360px,94vw);padding:8px 10px;border-radius:10px;' +
+      'max-width:min(420px,96vw);padding:8px 10px;border-radius:10px;' +
       'background:rgba(16,18,24,.94);color:#fff;font:12px/1.5 system-ui,sans-serif;' +
       'box-shadow:0 4px 18px rgba(0,0,0,.4)';
 
@@ -347,9 +359,10 @@
     // 不显示时用户以为「没在录」，spike 与本次真机都踩过这个坑。
     liveWrap = document.createElement('div');
     liveWrap.id = 'sd-video-export-live';
-    // 六测：210px 取景框在真机上「被缩小了很多」，放大到 min(100%,300px)。
-    // 仍然禁止 max-height 压扁 canvas——否则人脸横向拉伸、提词层被裁到框外。
-    liveWrap.style.cssText = 'position:relative;display:none;margin-top:8px;width:min(100%,300px);' +
+    // 七测：300px 取景框在真机上仍显小、周围一大圈黑板。改为占满面板内容宽度，
+    // 面板本身也放到 min(420px,96vw)。仍然禁止 max-height 压扁 canvas——
+    // 否则人脸横向拉伸、提词层被裁到框外。
+    liveWrap.style.cssText = 'position:relative;display:none;margin-top:8px;width:100%;' +
       'border-radius:6px;overflow:hidden;background:#000';
 
     // ★ 提词「假悬浮」预览层：DOM 文字盖在取景画面上，只给说话人看。
@@ -366,7 +379,7 @@
     previewEl.controls = true;
     // 六测：旧版用 32vh 限高把 9:16 竖屏成片压成扁横条，用户以为「拍成了横屏」。
     // 固定 aspect-ratio:9/16 + width 约束，height:auto 保持竖屏比例，不再压扁。
-    previewEl.style.cssText = 'display:none;width:min(100%,300px);height:auto;aspect-ratio:9/16;' +
+    previewEl.style.cssText = 'display:none;width:100%;height:auto;aspect-ratio:9/16;' +
       'object-fit:contain;margin-top:8px;border-radius:6px;background:#000';
 
     root.appendChild(title);
@@ -563,10 +576,14 @@
     canvas = null;
     ctx = null;
     offset = 0;
+    previewOffset = 0;
+    previewLoops = 0;
     lines = [];
     lineHeight = 0;
     pendingDeliver = false;
     D.offsetPx = 0;
+    D.previewOffsetPx = 0;
+    D.previewLoops = 0;
     D.scrollEndPx = 0;
     D.finished = false;
     D.lines = 0;
@@ -1024,6 +1041,10 @@
     D.lineHeightPx = lineHeight;
     offset = 0;
     D.offsetPx = 0;
+    previewOffset = 0;
+    previewLoops = 0;
+    D.previewOffsetPx = 0;
+    D.previewLoops = 0;
     D.finished = false;
     D.promptTextDrawn = false;
     D.overlayTextRendered = false;
@@ -1071,10 +1092,11 @@
         var now = Number(ts) || performance.now();
         var dt = lastFrameMs ? Math.min(0.5, Math.max(0, (now - lastFrameMs) / 1000)) : 0;
         lastFrameMs = now;
+        // 速度来自生产同源函数，不另起时间轴。成片判据(offset/finished)与
+        // 预览滚动(previewOffset)共用同一个 speed，只有「是否 clamp」不同。
+        var speed = 0;
+        try { speed = Math.max(0, Number(gate.speedPxPerSec()) || 0); } catch (e) { speed = 0; }
         if (!D.finished) {
-          // 速度来自生产同源函数，不另起时间轴。
-          var speed = 0;
-          try { speed = Math.max(0, Number(gate.speedPxPerSec()) || 0); } catch (e) { speed = 0; }
           offset += speed * dt;
           if (D.scrollEndPx > 0 && offset >= D.scrollEndPx) {
             offset = D.scrollEndPx;
@@ -1082,6 +1104,23 @@
           }
         }
         D.offsetPx = Math.round(offset * 100) / 100;
+
+        // 七测：预览层跑马灯。短稿终点只有几十 px（(lines-1)*lineH），原实现
+        // 到点即钉死，录制后半段台词完全静止=用户说的「未见台词滚动」。
+        // 预览相位不 clamp：累加到「终点 + 一屏缓冲」后回 0 循环，录制全程
+        // 台词持续可见地滚动；成片不带文字，故不影响交付物，只改用户所见的预览。
+        if (speed > 0 && D.overlayTextRendered) {
+          var loopSpan = D.scrollEndPx + (D.lineHeightPx || lineHeight) * 3;
+          if (loopSpan <= 0) loopSpan = Math.max(1, lineHeight || 41) * 3;
+          previewOffset += speed * dt;
+          if (previewOffset >= loopSpan) {
+            // 可能一帧跨多个周期（大 dt），用取模保持稳定。
+            previewLoops += Math.floor(previewOffset / loopSpan);
+            previewOffset = previewOffset % loopSpan;
+          }
+        }
+        D.previewOffsetPx = Math.round(previewOffset * 100) / 100;
+        D.previewLoops = previewLoops;
 
         // 采集 canvas 只画影像；免费档水印属于交付物，仍烧进成片。
         drawCover(videoEl, q.width, q.height, D.fitMode);
@@ -1093,8 +1132,9 @@
         }
 
         // 提词只在预览层滚动；成片里没有文字（这就是"假悬浮"）。
+        // 用 previewOffset（跑马灯相位）而非 offset（成片判据），短稿也能全程滚动。
         if (overlayEl && D.overlayTextRendered) {
-          overlayEl.style.transform = 'translateY(-' + (offset * overlayScale).toFixed(2) + 'px)';
+          overlayEl.style.transform = 'translateY(-' + (previewOffset * overlayScale).toFixed(2) + 'px)';
         }
         if (now - lastStatusMs >= 1000) { lastStatusMs = now; renderStatus(); }
       } catch (e) {

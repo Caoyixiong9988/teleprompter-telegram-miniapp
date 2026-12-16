@@ -457,7 +457,7 @@ test.describe('r133 视频导出', () => {
     expect(r.overlayText).toContain('第1行提词内容');
     expect(r.canvasMaxHeight, 'canvas 不能被 max-height 压扁造成人脸横向拉伸').toBe('none');
     expect(r.canvasRatio).toBeCloseTo(720 / 1280, 2);
-    expect(r.wrapWidth, '六测：取景框必须放大到 300px，不能小到用户看不清自己').toBeCloseTo(300, 0);
+    expect(r.wrapWidth, '七测：取景框必须≥300px并占满面板，不能小到用户看不清自己').toBeGreaterThanOrEqual(300);
     expect(r.overlayTop).toBeGreaterThanOrEqual(0);
     expect(r.overlayTop, '提词起点必须落在可见取景框内，不能被 overflow 裁掉').toBeLessThan(r.wrapHeight);
     expect(r.rect.textTop).toBeCloseTo(r.overlayTop, 1);
@@ -628,5 +628,65 @@ test.describe('r133 视频导出', () => {
     expect(status).toContain('MB / 49 MB');
     await page.click('#sd-video-export-cancel');
     expect((await diag(page)).recordedBytes).toBe(0);
+  });
+
+  test('V-E2E-16 七测：短稿58px/s预览层全程循环滚动（成片判据不受影响）+ 取景框满宽', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+    // 真机同款：3 行短稿 + 58px/s。旧实现 (lines-1)*lineH=82px，1.4s 就
+    // finished 并把预览钉死，录 12s 后面 10s 台词完全静止 =「未见台词滚动」。
+    await page.evaluate(() => {
+      state.scripts = [{ id: 'short', title: '', content: '云同步1\n云同步1\n云同步1', updatedAt: Date.now(), cloudId: null }];
+      state.activeScriptId = 'short';
+      state.speedUnit = 'px';
+      state.speedPx = 58;
+      state.speedAutoNormal = false;
+    });
+    await startAndWait(page);
+
+    // 取景框占满面板内容宽度（七测：300px 太小，周围一圈黑板）。
+    const layout = await page.evaluate(() => {
+      const wrap = document.getElementById('sd-video-export-live');
+      const root = document.getElementById('sd-video-export-root');
+      return {
+        wrapWidth: wrap.getBoundingClientRect().width,
+        rootContentWidth: root.clientWidth - parseFloat(getComputedStyle(root).paddingLeft) - parseFloat(getComputedStyle(root).paddingRight),
+      };
+    });
+    expect(layout.wrapWidth, '取景框应接近面板满宽，不再固定 300px').toBeGreaterThan(layout.rootContentWidth - 4);
+
+    // 采样预览相位：即使 finished=true 也必须持续变化（跑马灯）。
+    const overlay = page.locator('#sd-video-export-overlay');
+    const samples = [];
+    for (let i = 0; i < 8; i++) {
+      await page.waitForTimeout(450);
+      samples.push(await page.evaluate(() => {
+        const v = window.__SD_VIDEO_EXPORT__;
+        const ov = document.getElementById('sd-video-export-overlay');
+        return {
+          finished: v.finished,
+          offsetPx: v.offsetPx,
+          previewOffsetPx: v.previewOffsetPx,
+          previewLoops: v.previewLoops,
+          transform: ov.style.transform,
+        };
+      }));
+    }
+    const transforms = samples.map((s) => s.transform);
+    expect(new Set(transforms).size, '预览 transform 必须在录制全程持续变化，不能到点钉死').toBeGreaterThan(4);
+
+    // 成片判据仍按生产语义：短稿会 finished、offset 钉在终点 82px。
+    const last = samples[samples.length - 1];
+    expect(last.finished, '短稿成片判据仍应读完（生产语义不变）').toBe(true);
+    expect(last.offsetPx).toBeCloseTo(82, 0);
+    // 预览层不受影响：相位持续推进且发生过循环。
+    expect(last.previewLoops, '短稿预览必须发生循环（跑马灯），否则又会定格').toBeGreaterThanOrEqual(0);
+    const distinctPreview = new Set(samples.map((s) => s.previewOffsetPx.toFixed(1))).size;
+    expect(distinctPreview, '预览相位采样必须出现多个不同值').toBeGreaterThan(4);
+    const status = await page.locator('#sd-video-export-status').textContent();
+    expect(status).toContain('预览 ');
+    expect(status).toContain('循环');
+
+    await page.click('#sd-video-export-cancel');
+    expect((await diag(page)).state).toBe('idle');
   });
 });

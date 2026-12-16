@@ -1847,13 +1847,20 @@ check('r133 五测：授权轮询只判真实降级，中止原因必须可见',
   veClient.includes('当前没有正在录制的视频'));
 check('r133 六测：横屏源默认充满竖屏、取景框放大预览保持 9:16、体积上限可见并可累计告警',
   veClient.includes("fitMode: 'cover'") &&
-  veClient.includes('width:min(100%,300px)') &&
+  (veClient.includes('width:100%') || veClient.includes('width:min(100%,300px)')) &&
   veClient.includes('aspect-ratio:9/16') &&
   !veClient.includes('max-height:32vh') &&
   veClient.includes('sd-video-export-size-hint') &&
   veClient.includes('D.recordedBytes = (D.recordedBytes || 0) + ev.data.size') &&
   veClient.includes('UPLOAD_WARN_BYTES') &&
   veClient.includes('已录 '));
+check('r133 七测：短稿预览层必须跑马灯循环，成片判据与预览相位解耦',
+  veClient.includes('previewOffsetPx: 0') &&
+  veClient.includes('previewOffset += speed * dt') &&
+  veClient.includes('previewOffset = previewOffset % loopSpan') &&
+  veClient.includes("translateY(-' + (previewOffset * overlayScale)") &&
+  veClient.includes('讲稿读完·预览循环') &&
+  veClient.includes('max-width:min(420px,96vw)'));
 check('r133 服务端二次验权 + sendVideo + 下载响应头',
   veWorker.includes('tier_denied') &&
   veWorker.includes('sendVideo') &&
