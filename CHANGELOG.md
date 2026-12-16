@@ -7,6 +7,12 @@
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
 
+## 2026-12-16（r133 真机十测反馈）fix — ctts(DTS→PTS 偏移)膨胀盲区：状态行 14.1s 但播放器显示 28s
+- **改了什么**：`fixMp4Duration()` 新增 `ctts` 分支——按轨道 timescale 取 1 秒阈值，单帧 composition offset 绝对值超阈值即夹回 0（version0 用有符号读，避免正常负偏移误判），计数 `cttsClamped`；状态行追加「⚠PTS偏移异常已夹回N处（播放器原显示约2倍时长）」与「/PTS偏移N」自证；新增 V-E2E-20、iOS 守卫十测判据。既有 stts/sampleInflated 语义不变。手册 §8.125 五段式回填。
+- **为什么**：用户截图状态行「时长=14.1s(按样本校正)」无告警，但相册/右下角显示 28s（~2 倍）。附上成片 `c7b1824a...` 经取证为微信转码版（544×960/Lavf60/cprt、全字段 14.067s、ctts 正常），非显示 28s 的原始 blob——微信按真实帧重编码把元数据洗成 14s，反证原始画面仅 14s。修复函数此前修了整条 DTS 轴（mvhd/tkhd/mdhd/stts/trun/tfdt/elst）却从不碰 `ctts`；播放器按 PTS=DTS+offset 呈现，iOS 若把 offset 写成接近视频时长的异常累积值即得 ~2 倍，而按 DTS 算的 14s 正确、无告警，正好解释分裂。
+- **怎么验证**：Node 221/221、iOS 守卫 468/468、i18n 全过、Chromium 全量 + 视频专项 20/20；V-E2E-20 合成 stts=14s + ctts=+15s，断言夹回 0、计数 1、头仍 14s。
+- **涉及文件**：`modules/video-export/video-export.js`、`e2e/video-export.spec.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md`、本文件。
+
 ## 2026-12-16（r133 真机九测反馈）fix — 取景框右半黑底、录制9.5s成片19s、水印可读性
 - **改了什么**：① 回退八测给画布加的视口限高，canvas 恢复 `width:100%;height:auto;max-height:none` 铺满取景容器，消除真机截图「左半画面、右半纯黑」；按钮常驻仍由 sticky 控制区 + 面板内部滚动兜底。② 墙钟起点 `recordStartedAt` 移到 `recorder.start()` 之前，新增 `D.wallClock` 自证字段；`fixMp4Duration()` 新增 `sampleInflated` 判据——媒体样本 > 墙钟 1.5 倍且墙钟 >1s 时按墙钟写头并告警，样本短于墙钟仍按样本（iOS 截断语义不变）。③ 水印升级为 ≥30px + 黑色描边 + 半透明底条，状态行新增 `水印=已烧入/待绘制/无(HD)`。④ 新增 V-E2E-18/19，更新 V-E2E-12/17 画布断言，iOS 守卫加九测判据。手册 §8.124 五段式回填。
 - **为什么**：八测为防按钮溢出给画布限高，画布收窄到约 233px 而容器仍满宽 420px → 右半黑底（真机截图直接确认）；`recordStartedAt` 原写在 `recorder.start()` 之后，iOS 上 start() 阻塞会截短墙钟，加上「样本一律优先」把被 timeslice 写膨胀的样本（9.5s→19s）当成事实写进成片；水印 26px/.78 白经微信重编码到 544 宽后过淡，且用户截图里带 Mini App UI 属拍屏/预览层，不是成片（§8.114）。本轮**只收到截图、没收到成片 mp4**，第②③点按代码层根因修 + 暴露自证字段，未凭截图断言成片内容。

@@ -257,8 +257,11 @@
             (D.durationFix.wallClockMs / 1000).toFixed(1) + 's（' +
             (D.durationFix.sampleInflated ? '样本膨胀，已按实际墙钟写时长' : 'iOS 截断，建议重录≤15s') + '）'
           : (D.durationFix.applied
-            ? '(已校正·时间轴重建' + (D.durationFix.trunClamped ? '/坏样本' + D.durationFix.trunClamped : '') + ')'
-            : '')) : '') +
+            ? '(已校正·时间轴重建' + (D.durationFix.trunClamped ? '/坏样本' + D.durationFix.trunClamped : '') +
+              (D.durationFix.cttsClamped ? '/PTS偏移' + D.durationFix.cttsClamped : '') + ')'
+            : '')) + (D.durationFix.cttsClamped
+            ? ' ⚠PTS偏移异常已夹回' + D.durationFix.cttsClamped + '处（播放器原显示约2倍时长）'
+            : '') : '') +
       ' · ' + stateText();
   }
 
@@ -732,9 +735,9 @@
     var info = {
       applied: false, boxes: [], error: null, durationMs: wallMs,
       movieTimescale: 1000, trunClamped: 0, sttsClamped: 0, tfdtRebased: 0,
-      elstNormalized: 0, sidxRebased: 0,
+      elstNormalized: 0, sidxRebased: 0, cttsClamped: 0,
       wallClockMs: wallMs, mediaDurationMs: 0, mismatch: false, source: 'wallclock',
-      sampleInflated: false
+      sampleInflated: false, compositionInflated: false
     };
     if (!buffer || typeof ArrayBuffer === 'undefined' || !(buffer instanceof ArrayBuffer) ||
         !isFinite(durationMs) || durationMs <= 0) {
@@ -842,6 +845,27 @@
                 patches.push({ off: eq + fieldBytes, bytes: fieldBytes, val: BIG_ZERO, label: 'elstMedia=0' });
                 info.elstNormalized++;
                 eq += entryBytes;
+              }
+            } else if (t === 'ctts' && trackTs > 0) {
+              // 十测：DTS 媒体时长被写对(14s)，但 ctts(DTS→PTS 偏移)被 iOS 写成异常
+              // 累积值，播放器按 PTS=DTS+offset 呈现时得到 ~2 倍(28s)。修复函数
+              // 只改头与 stts，从不碰 ctts——必须把单帧偏移夹回合理范围。
+              // 正常 B 帧重排 offset ≤ 几帧；这里阈值取 1 秒，超过即视为异常膨胀。
+              var vc = dv.getUint8(p2);
+              if (vc !== 0 && vc !== 1) return;
+              var cc = dv.getUint32(p2 + 4, false);
+              var cq = p2 + 8;
+              var limitTicks = Math.max(1, Math.floor(trackTs * 1)); // 1 秒
+              for (var ci = 0; ci < Math.min(cc, 200000) && cq + 8 <= e2; ci++) {
+                var cCount = dv.getUint32(cq, false);
+                // version0 的 sample_offset 是 signed int32，version1 才是 uint32。
+                // 用有符号值取幅值，避免正常负偏移(0xFFFFFFxx)被误判成巨大异常。
+                var cOff = vc === 1 ? dv.getUint32(cq + 4, false) : dv.getInt32(cq + 4, false);
+                if (Math.abs(cOff) > limitTicks) {
+                  patches.push({ off: cq + 4, bytes: 4, val: BIG_ZERO, label: 'cttsClamped=' + cOff });
+                  info.cttsClamped++;
+                }
+                cq += 8;
               }
             }
           }, 0);

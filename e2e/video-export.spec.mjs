@@ -531,6 +531,70 @@ test.describe('r133 视频导出', () => {
     expect(out.mdhd).toBe(10200); // 17s × 600 timescale
   });
 
+  test('V-E2E-20 十测：DTS 时长正确但 ctts(DTS→PTS 偏移)被写膨胀，必须夹回并让播放器回到真实时长', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+    const out = await page.evaluate(() => {
+      const u8 = new Uint8Array(2048);
+      const dv = new DataView(u8.buffer);
+      let cur = 0;
+      const stack = [];
+      const open = (type) => {
+        const s = cur;
+        for (let i = 0; i < 4; i++) dv.setUint8(s + 4 + i, type.charCodeAt(i));
+        cur += 8;
+        stack.push({ s, p: s + 8 });
+        return stack[stack.length - 1];
+      };
+      const close = () => { const b = stack.pop(); dv.setUint32(b.s, cur - b.s, false); return b; };
+      const u32 = (o, v) => dv.setUint32(o, v, false);
+
+      let cttsOff = 0;
+      open('moov');
+        const mvhd = open('mvhd'); cur += 100;
+        dv.setUint8(mvhd.p, 0); u32(mvhd.p + 12, 1000); u32(mvhd.p + 16, 14000); close();
+        const trak = open('trak');
+          const tkhd = open('tkhd'); cur += 84;
+          dv.setUint8(tkhd.p, 0); u32(tkhd.p + 12, 1); u32(tkhd.p + 20, 14000); close();
+          const mdia = open('mdia');
+            const mdhd = open('mdhd'); cur += 24;
+            dv.setUint8(mdhd.p, 0); u32(mdhd.p + 12, 600); u32(mdhd.p + 16, 8400); close();
+            const minf = open('minf');
+              const stbl = open('stbl');
+                const stts = open('stts'); cur += 16;
+                dv.setUint8(stts.p, 0); u32(stts.p + 4, 1);
+                u32(stts.p + 8, 210); u32(stts.p + 12, 40); close(); // 210*40/600=14s
+                const ctts = open('ctts'); cur += 16;
+                dv.setUint8(ctts.p, 0); u32(ctts.p + 4, 1);
+                u32(ctts.p + 8, 210); cttsOff = ctts.p + 12;
+                u32(cttsOff, 9000); close(); // 单帧 +9000 ticks = +15s，异常膨胀
+              close();
+            close();
+          close();
+        close();
+      close();
+
+      const before = new DataView(u8.buffer).getUint32(cttsOff, false);
+      const buf = u8.buffer.slice(0, cur);
+      const r = window.__SD_VIDEO_EXPORT_API__.fixDuration(buf, 14000);
+      const dv2 = new DataView(buf);
+      return {
+        info: r.info,
+        before: before,
+        after: dv2.getUint32(cttsOff, false),
+        mvhd: dv2.getUint32(mvhd.p + 16, false),
+        mdhd: dv2.getUint32(mdhd.p + 16, false),
+      };
+    });
+    expect(out.before, '前置条件：ctts 偏移必须构造为异常大值').toBe(9000);
+    expect(out.after, 'ctts 异常偏移必须被夹回 0').toBe(0);
+    expect(out.info.cttsClamped, '必须记录夹回数量供状态行自证').toBe(1);
+    expect(out.info.boxes.join(',')).toContain('cttsClamped=9000');
+    expect(out.info.applied).toBe(true);
+    expect(out.info.mediaDurationMs, 'DTS 媒体时长应仍是 14s').toBe(14000);
+    expect(out.mvhd).toBe(14000);
+    expect(out.mdhd, '14s × 600 timescale').toBe(8400);
+  });
+
   test('V-E2E-14 授权 HD 但用户选 SD：轮询不得误判降级；真实降级才中止且原因可见', async ({ page }) => {
     const tierRef = { tier: 'hd' };
     await bootVideo(page, { tier: 'hd', tierRef });

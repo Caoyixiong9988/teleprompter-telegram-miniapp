@@ -1880,6 +1880,15 @@ check('r133 九测：画布满宽铺容器（回退八测限高黑底）+ 墙钟
   veClient.includes('var sampleInflated = mediaMs > 0 && wallMs > 1000 && mediaMs > wallMs * 1.5') &&
   veClient.includes('sampleInflated: false') &&
   veClient.includes('样本膨胀，已按实际墙钟写时长'));
+check('r133 十测：ctts(DTS→PTS 偏移)异常膨胀必须夹回，状态行可自证 PTS 偏移',
+  veClient.includes('} else if (t === \'ctts\' && trackTs > 0) {') &&
+  veClient.includes('var limitTicks = Math.max(1, Math.floor(trackTs * 1))') &&
+  veClient.includes("Math.abs(cOff) > limitTicks") &&
+  veClient.includes("label: 'cttsClamped=' + cOff") &&
+  veClient.includes('cttsClamped: 0') &&
+  veClient.includes('compositionInflated: false') &&
+  veClient.includes("'/PTS偏移' + D.durationFix.cttsClamped") &&
+  veClient.includes('⚠PTS偏移异常已夹回'));
 check('r133 服务端二次验权 + sendVideo + 下载响应头',
   veWorker.includes('tier_denied') &&
   veWorker.includes('sendVideo') &&
