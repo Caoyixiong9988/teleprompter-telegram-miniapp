@@ -14,6 +14,8 @@ async function bootVideo(page, opts = {}) {
   const resolvedTier = () => (tierRef ? tierRef.tier : tier);
   const uploads = [];
   await page.addInitScript(() => {
+    // r146：视频文案已多语言化；E2E 固定 zh 基线，避免 CI 浏览器 en-US 让中文断言误判。
+    try { localStorage.setItem('tp_lang', 'zh'); } catch (e) {}
     window.__SD_VIDEO_EXPORT_FORCE__ = true;
     window.__SD_VIDEO_EXPORT_API_BASE__ = 'https://teleprompter.test.workers.dev';
     window.Telegram = {
@@ -86,6 +88,8 @@ async function bootVideo(page, opts = {}) {
     state.speedPx = 40;
     state.speedAutoNormal = false;
   }, SCRIPT);
+  // r146：主界面只有一个入口，所有录制控件在详情层；默认打开详情层以复用既有录制用例。
+  if (opts.autoOpenDetail !== false) await page.click('#sd-video-export-entry');
   return uploads;
 }
 
@@ -153,10 +157,11 @@ test.describe('r133 视频导出', () => {
     expect(d.blob.size).toBe(0); // 还没停，成片尚未生成
     expect(await page.locator('#sd-video-export-live').isVisible(), '录制中必须有实时取景，不能让用户对着空白猜').toBe(true);
     expect(await page.locator('#sd-video-export-live canvas').count()).toBe(1);
-    expect(shown).toContain('位移 ');
-    expect(shown).toContain('px');
-    expect(shown).toContain('timeslice=1000ms');
-    expect(shown).toMatch(/音轨=\d+/);
+    expect(shown, '用户可见状态必须是人话，不暴露诊断串').toContain('录制中');
+    expect(shown).toContain('MB / 49 MB');
+    for (const diagToken of ['位移 ', 'timeslice=', '音轨=', '合成轨=', '水印=', '扁平化', 'PTS偏移']) {
+      expect(shown, `状态行不得出现诊断字段 ${diagToken}`).not.toContain(diagToken);
+    }
     expect(await overlay.isVisible(), '提词必须在假悬浮预览层可见').toBe(true);
     expect(await overlay.textContent(), '提词必须真的渲染到预览层').toContain('第1行提词内容');
     const overlayNow = await overlay.evaluate((el) => el.style.transform);
@@ -260,8 +265,8 @@ test.describe('r133 视频导出', () => {
   test('V-E2E-7 档位选择界面：720p/1080p 按钮可见，授权态显示绿色提示', async ({ page }) => {
     await bootVideo(page, { tier: 'hd' });
     await expect(page.locator('#sd-video-export-tier')).toBeVisible();
-    await expect(page.locator('#sd-video-export-tier-sd')).toHaveText('标清 720p（水印）');
-    await expect(page.locator('#sd-video-export-tier-hd')).toHaveText('高清 1080p（无水印）');
+    await expect(page.locator('#sd-video-export-tier-sd')).toHaveText('标清 720p · 水印');
+    await expect(page.locator('#sd-video-export-tier-hd')).toHaveText('高清 1080p · 无水印');
     await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.entitlementTier === 'hd', null, { timeout: 8000 });
     await expect(page.locator('#sd-video-export-notice')).toBeVisible();
     const notice = await page.locator('#sd-video-export-notice').textContent();
@@ -773,8 +778,8 @@ test.describe('r133 视频导出', () => {
     const distinctPreview = new Set(samples.map((s) => s.previewOffsetPx.toFixed(1))).size;
     expect(distinctPreview, '预览相位采样必须出现多个不同值').toBeGreaterThan(4);
     const status = await page.locator('#sd-video-export-status').textContent();
-    expect(status).toContain('预览 ');
-    expect(status).toContain('循环');
+    expect(status, '预览相位/循环次数只留在诊断对象，用户状态行不展示').not.toContain('预览 ');
+    expect(status).not.toContain('循环');
 
     await page.click('#sd-video-export-cancel');
     expect((await diag(page)).state).toBe('idle');
@@ -786,15 +791,18 @@ test.describe('r133 视频导出', () => {
     await page.setViewportSize({ width: 390, height: 690 });
     await bootVideo(page, { tier: 'sd' });
     const idle = await page.evaluate(() => {
-      const root = document.getElementById('sd-video-export-root');
+      const detail = document.getElementById('sd-video-export-detail-card');
       const controls = document.getElementById('sd-video-export-controls');
+      const root = document.getElementById('sd-video-export-root');
       return {
-        maxHeight: getComputedStyle(root).maxHeight,
-        overflow: getComputedStyle(root).overflowY,
-        controlsFirst: root.firstElementChild === controls,
+        maxHeight: getComputedStyle(detail).maxHeight,
+        overflow: getComputedStyle(detail).overflowY,
+        controlsInDetail: !!(controls && detail && detail.contains(controls)),
+        rootButtons: root.querySelectorAll('button').length,
       };
     });
-    expect(idle.controlsFirst, '控制区必须是面板第一个子元素，确保常驻顶部').toBe(true);
+    expect(idle.controlsInDetail, '录制控件必须在详情层内，主界面只保留入口').toBe(true);
+    expect(idle.rootButtons, '主界面有且只有一个入口按钮').toBe(1);
     expect(idle.overflow).toBe('auto');
     expect(idle.maxHeight).not.toBe('none');
 
@@ -814,7 +822,7 @@ test.describe('r133 视频导出', () => {
       const cv = document.getElementById('sd-video-export-capture');
       const cr = cv.getBoundingClientRect();
       const wrap = document.getElementById('sd-video-export-live').getBoundingClientRect();
-      const root = document.getElementById('sd-video-export-root').getBoundingClientRect();
+      const root = document.getElementById('sd-video-export-detail-card').getBoundingClientRect();
       return {
         vh, btns,
         canvasCss: cv.getAttribute('style'),
@@ -834,7 +842,7 @@ test.describe('r133 视频导出', () => {
     expect(layout.canvasRatio, '画布固有 720x1280 必须仍是 9:16').toBeCloseTo(720 / 1280, 2);
     expect(layout.canvasWidth, '画布必须铺满容器，杜绝九测右半黑底').toBeGreaterThanOrEqual(layout.wrapWidth - 2);
     expect(layout.canvasBottom, '画布不得溢出取景框').toBeLessThanOrEqual(layout.wrapBottom + 1);
-    expect(layout.rootBottom, '面板底部不得溢出可视区').toBeLessThanOrEqual(layout.vh);
+    expect(layout.rootBottom, '详情层底部不得溢出可视区').toBeLessThanOrEqual(layout.vh);
 
     // 按钮在录制中真实可点：点停止必须触发回传流程，而不是被画布盖住无响应。
     await page.click('#sd-video-export-stop');
@@ -898,8 +906,8 @@ test.describe('r133 视频导出', () => {
     expect(d.wallClock.startElapsedMs, 'start() 不应阻塞到分钟级（墙钟截短的根因）').toBeLessThan(30000);
 
     const shown = await page.locator('#sd-video-export-status').textContent();
-    expect(shown, '状态行必须写清水印状态，便于真机自证成片档位').toContain('水印=');
-    expect(d.watermarkDrawn, '标清档水印必须烧进采集 canvas').toBe(true);
+    expect(shown, '用户可见状态不得再暴露水印诊断串').not.toContain('水印=');
+    expect(d.watermarkDrawn, '标清档水印必须烧进采集 canvas（诊断对象仍可自证）').toBe(true);
     // 九测取景框右半黑底：canvas 必须满宽覆盖 liveWrap，不能只占左半。
     const geo = await page.evaluate(() => {
       const cv = document.getElementById('sd-video-export-capture').getBoundingClientRect();
@@ -1063,6 +1071,55 @@ test.describe('r133 视频导出', () => {
     // 长度前缀 = 样本大小 - 4（NAL length 字段本身 4 字节），是真实 avcC 样本的铁证
     expect(video.nal, 'NAL 长度前缀应等于样本大小减 4').toBeGreaterThan(0);
     expect(Math.abs(video.nal - (video.sz0 - 4))).toBeLessThanOrEqual(4);
+  });
+
+  test('V-E2E-24 r146：单入口详情层、无越界交付引导、七语动态重绘', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd', autoOpenDetail: false });
+    const collapsed = await page.evaluate(() => {
+      const root = document.getElementById('sd-video-export-root');
+      const detail = document.getElementById('sd-video-export-detail');
+      return {
+        rootButtons: root.querySelectorAll('button').length,
+        entryText: document.getElementById('sd-video-export-entry').textContent,
+        detailVisible: getComputedStyle(detail).display !== 'none',
+      };
+    });
+    expect(collapsed.rootButtons, '主界面只保留一个「录制视频」入口').toBe(1);
+    expect(collapsed.entryText).toBe('录制视频');
+    expect(collapsed.detailVisible, '未点入口前详情层必须隐藏').toBe(false);
+
+    await page.click('#sd-video-export-entry');
+    await expect(page.locator('#sd-video-export-detail')).toBeVisible();
+    const detailText = await page.locator('#sd-video-export-detail').textContent();
+    // r146：交付只有一条路径；越界能力与诊断串都不允许出现在用户可见详情层。
+    for (const banned of [
+      '存相册后自行发送', '自行发送', '诊断', 'timeslice=', '音轨=', '合成轨=',
+      '位移 ', 'PTS偏移', '扁平化跳过', '1988'
+    ]) {
+      expect(detailText, `详情层不得出现「${banned}」`).not.toContain(banned);
+    }
+    expect(detailText, '详情层必须明确先回传聊天再长按保存').toContain('发回聊天');
+    expect(detailText).toContain('长按视频保存');
+
+    // 七语动态重绘：宿主 applyI18n 调 API.rerenderI18n(curLang)，文案立即切换。
+    for (const [lang, entry, hintFrag] of [
+      ['en', 'Record video', 'sent back to the chat'],
+      ['de', 'Video aufnehmen', 'Chat gesendet'],
+      ['fr', 'Enregistrer la vidéo', 'envoyée dans le chat'],
+      ['ja', '動画を録画', 'チャットに送信'],
+      ['ko', '동영상 녹화', '채팅으로'],
+      ['ru', 'Записать видео', 'чат']
+    ]) {
+      await page.evaluate((l) => window.__SD_VIDEO_EXPORT_API__.rerenderI18n(l), lang);
+      await expect(page.locator('#sd-video-export-entry')).toHaveText(entry);
+      const t = await page.locator('#sd-video-export-detail').textContent();
+      expect(t, `${lang} 详情提示必须切换`).toContain(hintFrag);
+      expect(t, `${lang} 不得残留中文提示`).not.toContain('成片会先发回聊天');
+    }
+    await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__.rerenderI18n('zh'));
+    await expect(page.locator('#sd-video-export-entry')).toHaveText('录制视频');
+    await page.click('#sd-video-export-close');
+    await expect(page.locator('#sd-video-export-detail')).toBeHidden();
   });
 
 });

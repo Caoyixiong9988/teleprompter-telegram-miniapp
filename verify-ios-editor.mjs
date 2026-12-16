@@ -1854,32 +1854,32 @@ check('r133 六测：横屏源默认充满竖屏、取景框放大预览保持 9
   veClient.includes('D.recordedBytes = (D.recordedBytes || 0) + ev.data.size') &&
   veClient.includes('UPLOAD_WARN_BYTES') &&
   veClient.includes('已录 '));
-check('r133 七测：短稿预览层必须跑马灯循环，成片判据与预览相位解耦',
+check('r133 七测：短稿预览层必须跑马灯循环，成片判据与预览相位解耦（诊断只留状态对象）',
   veClient.includes('previewOffsetPx: 0') &&
   veClient.includes('previewOffset += speed * dt') &&
   veClient.includes('previewOffset = previewOffset % loopSpan') &&
   veClient.includes("translateY(-' + (previewOffset * overlayScale)") &&
-  veClient.includes('讲稿读完·预览循环') &&
-  veClient.includes('max-width:min(420px,96vw)'));
+  veClient.includes('max-width:min(420px,96vw)') &&
+  !veClient.includes("' · 位移 '"));
 check('r133 八测：控制按钮置顶常驻可点，面板限高内部滚动兜底',
   veClient.includes("controlsEl.id = 'sd-video-export-controls'") &&
   veClient.includes('position:sticky;top:0;z-index:5;display:flex') &&
-  veClient.includes("root.appendChild(controlsEl)") &&
-  veClient.indexOf('root.appendChild(controlsEl)') < veClient.indexOf('root.appendChild(liveWrap)') &&
+  veClient.includes("card.appendChild(controlsEl)") &&
+  veClient.indexOf('card.appendChild(controlsEl)') < veClient.indexOf('card.appendChild(liveWrap)') &&
   veClient.includes('max-height:calc(100dvh - 86px);overflow-y:auto') &&
   veClient.includes('overlayScale = dispW / q.width'));
-check('r133 九测：画布满宽铺容器（回退八测限高黑底）+ 墙钟起点早于 recorder.start + 水印状态可见',
+check('r133 九测：画布满宽铺容器（回退八测限高黑底）+ 墙钟起点早于 recorder.start + 水印状态可自证',
   veClient.includes("canvas.style.cssText = 'display:block;width:100%;height:auto;max-height:none'") &&
   !veClient.includes('width:min(100%,calc((100dvh - 400px) * 9 / 16))') &&
   veClient.includes('recordStartedAt = Date.now();') &&
   veClient.indexOf('recordStartedAt = Date.now();') < veClient.indexOf('recorder.start(TIMESLICE_MS)') &&
   veClient.includes('startElapsedMs: Date.now() - recordStartedAt') &&
-  veClient.includes("' · 水印=' + (D.watermarkDrawn ? '已烧入'") &&
+  veClient.includes('D.watermarkDrawn = true;') &&
   veClient.includes("ctx.strokeText(wmText, pad, wmY)") &&
   veClient.includes("ctx.fillStyle = '#fff';") &&
   veClient.includes('var sampleInflated = mediaMs > 0 && wallMs > 1000 && mediaMs > wallMs * 1.5') &&
   veClient.includes('sampleInflated: false') &&
-  veClient.includes('样本膨胀，已按实际墙钟写时长'));
+  veClient.includes('info.sampleInflated = sampleInflated;'));
 check('r133 十测：ctts(DTS→PTS 偏移)异常膨胀必须夹回，状态行可自证 PTS 偏移',
   veClient.includes('} else if (t === \'ctts\' && trackTs > 0) {') &&
   veClient.includes('var limitTicks = Math.max(1, Math.floor(trackTs * 1))') &&
@@ -1887,8 +1887,8 @@ check('r133 十测：ctts(DTS→PTS 偏移)异常膨胀必须夹回，状态行�
   veClient.includes("label: 'cttsClamped=' + cOff") &&
   veClient.includes('cttsClamped: 0') &&
   veClient.includes('compositionInflated: false') &&
-  veClient.includes("'/PTS偏移' + D.durationFix.cttsClamped") &&
-  veClient.includes('⚠PTS偏移异常已夹回'));
+  veClient.includes("label: 'cttsClamped=' + cOff") &&
+  veClient.includes('info.cttsClamped++'));
 check('r133 十一测：放弃导出真正掐断在飞上传 + 会话代号隔离残留回调，不再误导出',
   veClient.includes('var uploadAbort = null;') &&
   veClient.includes('var sessionSeq = 0;') &&
@@ -1909,7 +1909,7 @@ check('r143 十二测：fMP4 扁平化为普通 MP4，根治 iOS 相册时长双
   veClient.includes("var mdat = flatBox('mdat', [allData]);") &&
   veClient.includes("if (flat.info.applied) blob = new Blob([flat.buffer], { type: mime });") &&
   veClient.includes("D.durationFix.flat = flat.info;") &&
-  veClient.includes('已扁平化(普通MP4·相册不双计') &&
+  veClient.includes('D.durationFix.flat = flat.info;') &&
   veClient.includes('flatten: function (buffer) { return flattenFmp4(buffer); }'));
 check('r144 十三测：扁平化 stco 跨轨累加（防视频样本落回音频区致全黑有声）',
   veClient.includes('var runningOff = mdatDataStart;') &&
@@ -1919,6 +1919,34 @@ check('r144 十三测：服务端档位=min(用户偏好,授权)，白名单选 
   veWorker.includes('const tier = claim;') &&
   veWorker.includes('授权是「上限」') &&
   veWorker.includes('claim=sd 是用户主动降档'));
+
+check('r146 单入口详情层：主界面只有录制视频入口，详情层不含诊断串',
+  veClient.includes("entryBtn.id = 'sd-video-export-entry'") &&
+  veClient.includes('entryBtn.addEventListener(\'click\', openDetail)') &&
+  veClient.includes("detailEl.id = 'sd-video-export-detail'") &&
+  veClient.includes('function renderI18n()') &&
+  !veClient.includes("' · timeslice='") &&
+  !veClient.includes("' · 音轨='") &&
+  !veClient.includes("' · 合成轨='") &&
+  !veClient.includes("' · 位移 '"));
+check('r146 交付路径唯一：先回传聊天，再在聊天中长按保存；不得出现存相册后自行发送',
+  veClient.includes('statusSaved: \'已发回聊天 → 回聊天长按视频存照片\'') &&
+  veClient.includes('detailHint: \'成片会先发回聊天；请在聊天中长按视频保存到相册。\'') &&
+  !veClient.includes("'成片已发回聊天，回聊天长按视频可存照片'") &&
+  !veClient.includes('上传失败，无法回传；请存相册后自行发送'));
+check('r146 视频七语字典与动态重绘：42 键 × 7 语言齐全，切语言可重绘动态 DOM',
+  html.includes('rerenderI18n(curLang)') &&
+  html.includes('lang: function(){ return curLang; }') &&
+  veClient.includes('var VIDEO_I18N = {') &&
+  veClient.includes('rerenderI18n: function (lang)') &&
+  veClient.includes("entry: '录制视频'") &&
+  veClient.includes("entry: 'Record video'") &&
+  veClient.includes("entry: 'Video aufnehmen'") &&
+  veClient.includes("entry: 'Enregistrer la vidéo'") &&
+  veClient.includes("entry: '動画を録画'") &&
+  veClient.includes("entry: '동영상 녹화'") &&
+  veClient.includes("entry: 'Записать видео'"));
+
 check('r133 服务端二次验权 + sendVideo + 下载响应头',
   veWorker.includes('tier_denied') &&
   veWorker.includes('sendVideo') &&

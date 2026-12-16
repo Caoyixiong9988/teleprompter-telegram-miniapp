@@ -4039,6 +4039,10 @@ function applyI18n() {
   if (ofb) ofb.textContent = t('openFile');
   const qob = document.getElementById('btnQuickOpen');
   if (qob) qob.textContent = t('openFile');
+  // r146：视频模块是独立 IIFE，动态 DOM 文案不挂 data-i18n；切语言后必须显式重绘。
+  if (window.__SD_VIDEO_EXPORT_API__ && typeof window.__SD_VIDEO_EXPORT_API__.rerenderI18n === 'function') {
+    try { window.__SD_VIDEO_EXPORT_API__.rerenderI18n(curLang); } catch (e) {}
+  }
 }
 
 const defaultState = {
@@ -12684,7 +12688,14 @@ init();
         if (stub) return String(stub).replace(/\/+$/, '') + p;
         return apiUrl(p);
       },
-      toast: function(msg){ if (typeof toast === 'function') toast(msg); }
+      toast: function(msg){ if (typeof toast === 'function') toast(msg); },
+      // r146：视频模块自带七语字典，但当前语种必须由宿主提供（与设置面板一致）。
+      lang: function(){ return curLang; },
+      translate: function(k, vars){
+        var s = t(k);
+        if (vars) Object.keys(vars).forEach(function(key){ s = s.split('{' + key + '}').join(String(vars[key])); });
+        return s;
+      }
     };
   } catch (e) { return; }
   try {

@@ -6,6 +6,24 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-16（r146 视频模块 UI/i18n）refactor/copy — 单入口详情层 + 交付口径唯一化 + 七语补齐
+- **类型**：refactor + copy（产品代码、测试、文档；内测入口保留，红线未动）
+- **改了什么**：
+  1. `modules/video-export/video-export.js`：主界面只保留一个「录制视频」入口按钮，点击弹出详情层；开始/停止/放弃、档位、取景、体积提示、状态、取景画面与成片预览全部收进详情层。删掉用户可见的位移/终点/timeslice/音轨/合成轨/水印/扁平化/PTS 等诊断串，诊断仍完整保留在 `__SD_VIDEO_EXPORT__` 状态对象供 E2E 取证。
+  2. 交付口径统一为唯一路径：**成片先回传聊天 → 用户在聊天中长按视频存相册**。成功文案、toast、超限/中断/中止提示全部改为这一口径；「存相册后自行发送」相关设想只作为「明确不做」留在文档，不再出现在产品 UI/代码文案。
+  3. 视频模块内置 `VIDEO_I18N` 七语字典（42 键 × `zh/en/de/fr/ja/ko/ru`），`gate.lang()` 取宿主当前语言；`index.html` 的 `applyI18n()` 末尾调用 `__SD_VIDEO_EXPORT_API__.rerenderI18n(curLang)`，动态按钮/状态/通知随语言切换即时重绘；gate 新增只读 `lang()`/`translate()`。
+- **为什么**：用户截图中常驻三按钮 + 长诊断状态行挤占提词区；越界交付引导与测试流程不一致；视频模块此前全是硬编码中文，海外用户无法使用。
+- **怎么验证**：Node 223/223、iOS 静态守卫 475/475、i18n 全过、Chromium 全量 208/208（视频专项 24/24，新增 V-E2E-24：单入口/详情层/无越界文案/七语重绘）。Pages 部署 `c0307f9e`（Production/main，`Uploading Functions bundle` 已确认），专属 URL 拉回 `video-export.js` SHA-256 `a9af2869…` 与本地逐字节一致；Worker 未改，线上仍 `de17d0a0`。三端推送与 pre-push 门禁结果见下方流水。
+- **涉及文件**：`modules/video-export/video-export.js`、`index.html`、`e2e/video-export.spec.mjs`、`verify-ios-editor.mjs`、`docs/Telegram_MiniApp_spike与跨项目复用.md`（§9.9）、`docs/Playwright测试矩阵与执行手册.md`（§8.130）、`CHANGELOG.md`。
+
+## 2026-12-16（r145 产品决策）docs — 高清导出转正方案留档（未执行，待价格口径确认）
+- **类型**：docs（纯文档，零代码改动）
+- **改了什么**：新增「转正方案」留档——决策为**转正为正式功能 + 保留内测入口**。落点：`docs/Telegram_MiniApp_spike与跨项目复用.md` §9（现状/红线/授权层核对/三件事/分阶段/阻断项/回滚/49MB 结论）、`docs/Playwright测试矩阵与执行手册.md` §8.129（转正测试矩阵 V-P1～V-P5）。
+- **为什么**：三条红线（不改价格/不接收银台/不改 Play 仓）必须先验证能否守住。逐行核对确认授权层已就绪：`resolveTier()` 读 `users_pro.expires_at > Date.now()` 与主产品 `isPro()` 同源，退款先对账；`INTERNAL_VIDEO_HD_USERS` 白名单与 Pro 正交、保留不影响正式门禁；客户端 gate 只读不暴露 isPro。故转正无需新建付费代码，红线可守。价格口径未定前不放正式入口。
+- **怎么验证**：本次仅文档，未改产品代码；内测入口原样保留、线上仍为 r144（Worker `de17d0a0` / Pages `c6069e00`）。阶段 B（真转正）触发前须用户拍板 §9.5 三项口径，改完跑 §8.129 全量门禁。
+- **涉及文件**：`docs/Telegram_MiniApp_spike与跨项目复用.md`、`docs/Playwright测试矩阵与执行手册.md`、`CHANGELOG.md`。
+- **附带结论（用户问题1）**：49MB 只限制「bot 回传」通道、不限制导出/存相册；按 r145 真机实测码率 1080p 5.48Mbps→约 75 秒、720p 3.73Mbps→约 110 秒；当前 ≤15 秒定位下 49MB 不是瓶颈。Telegram 硬限制核对：multipart 50MB / URL 20MB / file_id 转发不限 / 自建 server 2GB。
+
 ## 2026-12-16（r133 真机十三测反馈）fix — 720p 录制成片标注 1080p、成片全黑只有声音、时长只显示 0:02
 - **类型**：fix（三处，根因一条主线 + 一条档位覆盖）
 - **改了什么**：

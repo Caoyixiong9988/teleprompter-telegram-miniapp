@@ -31,6 +31,12 @@
       成片预览框也要固定 9:16，禁止 max-height 把它压成扁框（§8.121）。
   13. 上传上限 49MB（Telegram Bot API multipart 50MB 留余量）必须在面板可见，
       录制中实时估算体积累计，逼近上限主动告警，不能等上传失败才说（§8.121）。
+  14. r146：交付交互只有一条路径——成片先经 bot 回传聊天，用户在聊天中长按
+      视频存相册。Mini App 内不能直存相册，也绝不引导「存相册后自行发送」。
+      UI 收敛为单一「录制视频」入口 + 详情弹层；详情层只放录制必需信息，
+      诊断字段只留在 __SD_VIDEO_EXPORT__ 状态对象与开发者测试里。
+  15. r146：视频模块所有用户可见文案走内置七语字典（zh/en/de/fr/ja/ko/ru），
+      优先用宿主 gate.lang() 当前语言，语言切换后通过 rerenderI18n() 重绘。
    ============================================================ */
 (function () {
   'use strict';
@@ -41,6 +47,281 @@
   var MAX_UPLOAD_BYTES = 49 * 1024 * 1024; // Telegram multipart 50MB 上限，留 1MB 余量
   var UPLOAD_WARN_BYTES = 40 * 1024 * 1024; // 40MB 起主动告警，别等上传失败（§8.121）
   var TIMESLICE_MS = 1000;                 // WebKit Bug 315091 规避：必须给 timeslice
+
+  // r146：模块自带七语文案。宿主 gate.lang() 提供当前界面语言（缺省 zh），
+  // applyI18n() 切语言后调用 API.rerenderI18n() 立即重绘用户可见文案。
+  // 诊断字段不进字典——它们只属于 __SD_VIDEO_EXPORT__ / E2E，不属于用户。
+  var VIDEO_I18N = {
+    zh: {
+      entry: '录制视频', detailTitle: '录制视频',
+      detailHint: '成片会先发回聊天；请在聊天中长按视频保存到相册。',
+      tierLabel: '画质', tierSd: '标清 720p · 水印', tierHd: '高清 1080p · 无水印',
+      fitCover: '满屏（裁切）', fitContain: '完整（留边）',
+      sizeHint: '上限 49 MB · 建议单次 ≤15 秒',
+      btnStart: '开始录制', btnStop: '停止并回传聊天', btnCancel: '放弃本次', btnClose: '关闭',
+      statusChecking: '正在校验画质权限…',
+      statusSaving: '上传中 {s}s，请勿关闭',
+      statusSaved: '已发回聊天 → 回聊天长按视频存照片',
+      statusReady: '成片已生成',
+      statusRecording: '录制中 · 已录 {mb} MB / 49 MB',
+      statusSizeWarn: ' · ⚠ 接近上限，请尽快停止',
+      statusSilent: ' · ⚠ 录制数据已停顿 {s}s，请停止后重录',
+      statusError: '失败 @ {stage}：{msg}',
+      noticeFitCover: '取景：满屏（横屏源等比裁切）',
+      noticeFitContain: '取景：完整画面（可能留黑边）',
+      noticeTierGranted: '已授权高清 1080p（无水印）',
+      noticeTierDenied: '高清未授权：仅可使用标清 720p（带水印）',
+      noticeTierCheckFailed: '画质校验失败：按标清 720p 处理',
+      noticeTierBusy: '录制/上传中不能切换画质',
+      noticeHdRequestedSd: '已请求高清但未授权：将按标清 720p 导出',
+      noticeHdOk: '高清 1080p（无水印）已授权',
+      noticeSdOk: '标清 720p（带水印）可用',
+      noticeDowngradeForced: '服务端未授权高清：已降为标清带水印',
+      toastDowngrade: '未授权高清，已降为标清',
+      abortDowngrade: '档位授权已降低，本次录制已停止（讲稿未改动）；可重新点「录制视频」',
+      abortCancelled: '已放弃本次录制（讲稿未改动）；可重新点「录制视频」',
+      abortGeneric: '录制已中止：{reason}（讲稿未改动）；可重新点「录制视频」',
+      abortRetry: '可重新点「录制视频」',
+      stopNoRecording: '当前没有正在录制的视频：请先点「开始录制」',
+      stopSaving: '成片正在回传，请稍候…',
+      silentNotice: '录制数据已中断：请停止后重录，单次建议 ≤15 秒',
+      sizeWarnNotice: '已超过 40 MB，接近 49 MB 上限：请尽快停止',
+      sizeLimitNotice: '已达 49 MB 上限，正在自动停止；请重录并缩短时长',
+      uploadOversize: '成片 {mb} MB 超过 49 MB 上限，无法回传；请重录并缩短到 15 秒以内'
+    },
+    en: {
+      entry: 'Record video', detailTitle: 'Record video',
+      detailHint: 'The finished video is sent back to the chat first; long-press it there to save to Photos.',
+      tierLabel: 'Quality', tierSd: 'SD 720p · watermark', tierHd: 'HD 1080p · no watermark',
+      fitCover: 'Fill (crop)', fitContain: 'Full frame (letterbox)',
+      sizeHint: '49 MB limit · keep each clip ≤15 s',
+      btnStart: 'Start recording', btnStop: 'Stop & send to chat', btnCancel: 'Discard', btnClose: 'Close',
+      statusChecking: 'Checking quality access…',
+      statusSaving: 'Uploading {s}s — keep the app open',
+      statusSaved: 'Sent to chat → long-press the video there to save',
+      statusReady: 'Video ready',
+      statusRecording: 'Recording · {mb} MB / 49 MB',
+      statusSizeWarn: ' · ⚠ near the limit, stop soon',
+      statusSilent: ' · ⚠ data paused for {s}s — stop and re-record',
+      statusError: 'Failed @ {stage}: {msg}',
+      noticeFitCover: 'Framing: fill (landscape source cropped)',
+      noticeFitContain: 'Framing: full frame (may show bars)',
+      noticeTierGranted: 'HD 1080p authorized (no watermark)',
+      noticeTierDenied: 'HD not authorized: SD 720p with watermark only',
+      noticeTierCheckFailed: 'Quality check failed: using SD 720p',
+      noticeTierBusy: 'Cannot change quality while recording or uploading',
+      noticeHdRequestedSd: 'HD requested but not authorized: exporting SD 720p',
+      noticeHdOk: 'HD 1080p (no watermark) authorized',
+      noticeSdOk: 'SD 720p (with watermark) available',
+      noticeDowngradeForced: 'Server did not authorize HD: downgraded to SD with watermark',
+      toastDowngrade: 'HD not authorized, using SD',
+      abortDowngrade: 'Quality access was reduced; recording stopped (script unchanged)',
+      abortCancelled: 'Recording discarded (script unchanged)',
+      abortGeneric: 'Recording stopped: {reason} (script unchanged)',
+      abortRetry: 'Tap "Record video" to try again',
+      stopNoRecording: 'No recording in progress: tap "Start recording" first',
+      stopSaving: 'Sending the video, please wait…',
+      silentNotice: 'Recording data stopped: please stop and re-record, keep clips ≤15 s',
+      sizeWarnNotice: 'Over 40 MB, near the 49 MB limit: stop soon',
+      sizeLimitNotice: 'Reached the 49 MB limit and stopping automatically; record a shorter clip',
+      uploadOversize: 'Video {mb} MB exceeds the 49 MB limit; re-record a clip under 15 s'
+    },
+    de: {
+      entry: 'Video aufnehmen', detailTitle: 'Video aufnehmen',
+      detailHint: 'Das fertige Video wird zuerst in den Chat gesendet; dort lange antippen, um es in Fotos zu speichern.',
+      tierLabel: 'Qualität', tierSd: 'SD 720p · Wasserzeichen', tierHd: 'HD 1080p · kein Wasserzeichen',
+      fitCover: 'Füllen (zuschneiden)', fitContain: 'Ganzes Bild (mit Rändern)',
+      sizeHint: 'Limit 49 MB · Clip maximal ≤15 s',
+      btnStart: 'Aufnahme starten', btnStop: 'Stoppen & in Chat senden', btnCancel: 'Verwerfen', btnClose: 'Schließen',
+      statusChecking: 'Qualitätsberechtigung wird geprüft…',
+      statusSaving: 'Upload {s}s — App nicht schließen',
+      statusSaved: 'In den Chat gesendet → dort lange antippen zum Speichern',
+      statusReady: 'Video fertig',
+      statusRecording: 'Aufnahme läuft · {mb} MB / 49 MB',
+      statusSizeWarn: ' · ⚠ Grenze erreicht, bitte bald stoppen',
+      statusSilent: ' · ⚠ Daten für {s}s unterbrochen — stoppen und neu aufnehmen',
+      statusError: 'Fehler @ {stage}: {msg}',
+      noticeFitCover: 'Bildausschnitt: füllen (Querformat zugeschnitten)',
+      noticeFitContain: 'Bildausschnitt: ganzes Bild (evtl. schwarze Ränder)',
+      noticeTierGranted: 'HD 1080p freigegeben (kein Wasserzeichen)',
+      noticeTierDenied: 'HD nicht freigegeben: nur SD 720p mit Wasserzeichen',
+      noticeTierCheckFailed: 'Qualitätsprüfung fehlgeschlagen: SD 720p wird verwendet',
+      noticeTierBusy: 'Qualität während Aufnahme/Upload nicht änderbar',
+      noticeHdRequestedSd: 'HD angefordert, aber nicht freigegeben: Export in SD 720p',
+      noticeHdOk: 'HD 1080p (kein Wasserzeichen) freigegeben',
+      noticeSdOk: 'SD 720p (mit Wasserzeichen) verfügbar',
+      noticeDowngradeForced: 'Server hat HD nicht freigegeben: auf SD mit Wasserzeichen reduziert',
+      toastDowngrade: 'HD nicht freigegeben, SD wird verwendet',
+      abortDowngrade: 'Qualitätsberechtigung reduziert; Aufnahme gestoppt (Skript unverändert)',
+      abortCancelled: 'Aufnahme verworfen (Skript unverändert)',
+      abortGeneric: 'Aufnahme gestoppt: {reason} (Skript unverändert)',
+      abortRetry: 'Erneut „Video aufnehmen“ antippen',
+      stopNoRecording: 'Keine Aufnahme läuft: zuerst „Aufnahme starten“ antippen',
+      stopSaving: 'Video wird gesendet, bitte warten…',
+      silentNotice: 'Aufnahmedaten unterbrochen: bitte stoppen und neu aufnehmen, maximal 15 s',
+      sizeWarnNotice: 'Über 40 MB, nahe am 49 MB-Limit: bitte bald stoppen',
+      sizeLimitNotice: '49 MB-Limit erreicht, automatischer Stopp; kürzer aufnehmen',
+      uploadOversize: 'Video {mb} MB überschreitet 49 MB; kürzer als 15 s neu aufnehmen'
+    },
+    fr: {
+      entry: 'Enregistrer la vidéo', detailTitle: 'Enregistrer la vidéo',
+      detailHint: 'La vidéo finale est d’abord renvoyée dans le chat ; appuyez longuement dessus pour l’enregistrer dans Photos.',
+      tierLabel: 'Qualité', tierSd: 'SD 720p · filigrane', tierHd: 'HD 1080p · sans filigrane',
+      fitCover: 'Plein écran (recadrage)', fitContain: 'Image entière (bordures)',
+      sizeHint: 'Limite 49 Mo · vidéo ≤15 s recommandée',
+      btnStart: 'Démarrer l’enregistrement', btnStop: 'Arrêter et envoyer au chat', btnCancel: 'Abandonner', btnClose: 'Fermer',
+      statusChecking: 'Vérification des droits de qualité…',
+      statusSaving: 'Envoi {s}s — ne fermez pas l’application',
+      statusSaved: 'Envoyé dans le chat → appui long sur la vidéo pour l’enregistrer',
+      statusReady: 'Vidéo prête',
+      statusRecording: 'Enregistrement · {mb} Mo / 49 Mo',
+      statusSizeWarn: ' · ⚠ proche de la limite, arrêtez bientôt',
+      statusSilent: ' · ⚠ données en pause depuis {s}s — arrêtez et recommencez',
+      statusError: 'Échec @ {stage} : {msg}',
+      noticeFitCover: 'Cadrage : plein écran (source paysagée recadrée)',
+      noticeFitContain: 'Cadrage : image entière (bordures possibles)',
+      noticeTierGranted: 'HD 1080p autorisé (sans filigrane)',
+      noticeTierDenied: 'HD non autorisé : seulement SD 720p avec filigrane',
+      noticeTierCheckFailed: 'Vérification qualité échouée : SD 720p utilisé',
+      noticeTierBusy: 'Qualité non modifiable pendant l’enregistrement ou l’envoi',
+      noticeHdRequestedSd: 'HD demandé mais non autorisé : export SD 720p',
+      noticeHdOk: 'HD 1080p (sans filigrane) autorisé',
+      noticeSdOk: 'SD 720p (avec filigrane) disponible',
+      noticeDowngradeForced: 'Serveur refuse HD : passage en SD avec filigrane',
+      toastDowngrade: 'HD non autorisé, SD utilisé',
+      abortDowngrade: 'Droits de qualité réduits ; enregistrement arrêté (texte inchangé)',
+      abortCancelled: 'Enregistrement abandonné (texte inchangé)',
+      abortGeneric: 'Enregistrement arrêté : {reason} (texte inchangé)',
+      abortRetry: 'Réappuyez sur « Enregistrer la vidéo »',
+      stopNoRecording: 'Aucun enregistrement en cours : appuyez d’abord sur « Démarrer »',
+      stopSaving: 'Vidéo en cours d’envoi, veuillez patienter…',
+      silentNotice: 'Données interrompues : arrêtez et recommencez, vidéo ≤15 s',
+      sizeWarnNotice: 'Plus de 40 Mo, proche de la limite 49 Mo : arrêtez bientôt',
+      sizeLimitNotice: 'Limite 49 Mo atteinte, arrêt automatique ; enregistrez plus court',
+      uploadOversize: 'Vidéo de {mb} Mo dépasse 49 Mo ; réenregistrez moins de 15 s'
+    },
+    ja: {
+      entry: '動画を録画', detailTitle: '動画を録画',
+      detailHint: '完成した動画はまずチャットに送信されます。チャットで動画を長押しして写真に保存してください。',
+      tierLabel: '画質', tierSd: '標準 720p · 透かし', tierHd: '高画質 1080p · 透かしなし',
+      fitCover: '全体表示（トリミング）', fitContain: '全体（余白あり）',
+      sizeHint: '上限 49 MB · 1 回 ≤15 秒を推奨',
+      btnStart: '録画開始', btnStop: '停止してチャットへ送信', btnCancel: '破棄', btnClose: '閉じる',
+      statusChecking: '画質権限を確認中…',
+      statusSaving: 'アップロード中 {s}s — アプリを閉じないでください',
+      statusSaved: 'チャットに送信しました → 動画を長押しして保存',
+      statusReady: '動画が完成しました',
+      statusRecording: '録画中 · {mb} MB / 49 MB',
+      statusSizeWarn: ' · ⚠ 上限に近づいています。早めに停止してください',
+      statusSilent: ' · ⚠ データが {s}s 止まっています。停止して再録画してください',
+      statusError: '失敗 @ {stage}：{msg}',
+      noticeFitCover: '構図：全体表示（横長映像をトリミング）',
+      noticeFitContain: '構図：全体（黒帯が出る場合があります）',
+      noticeTierGranted: '高画質 1080p が許可されています（透かしなし）',
+      noticeTierDenied: '高画質は未承認：標準 720p（透かしあり）のみ利用できます',
+      noticeTierCheckFailed: '画質確認に失敗：標準 720p で処理します',
+      noticeTierBusy: '録画・アップロード中は画質を変更できません',
+      noticeHdRequestedSd: '高画質を要求しましたが未承認のため標準 720p で書き出します',
+      noticeHdOk: '高画質 1080p（透かしなし）が許可されています',
+      noticeSdOk: '標準 720p（透かしあり）を利用できます',
+      noticeDowngradeForced: 'サーバーが高画質を許可しませんでした：透かし付き標準画質に変更',
+      toastDowngrade: '高画質未承認のため標準画質に変更',
+      abortDowngrade: '画質権限が下がり録画を停止しました（原稿は変更なし）；もう一度「動画を録画」を押してください',
+      abortCancelled: '録画を破棄しました（原稿は変更なし）；もう一度「動画を録画」を押してください',
+      abortGeneric: '録画が停止しました：{reason}（原稿は変更なし）；もう一度「動画を録画」を押してください',
+      abortRetry: '「動画を録画」をもう一度タップしてください',
+      stopNoRecording: '録画中ではありません。先に「録画開始」をタップしてください',
+      stopSaving: '動画を送信中です。お待ちください…',
+      silentNotice: '録画データが途切れました。停止して再録画してください（≤15 秒）',
+      sizeWarnNotice: '40 MB を超え、49 MB 上限に近づいています。早めに停止してください',
+      sizeLimitNotice: '49 MB 上限に達したため自動停止します。短く録画し直してください',
+      uploadOversize: '動画 {mb} MB が 49 MB 上限を超過しています。15 秒以内で再録画してください'
+    },
+    ko: {
+      entry: '동영상 녹화', detailTitle: '동영상 녹화',
+      detailHint: '완성된 영상은 먼저 채팅으로 전송됩니다. 채팅에서 동영상을 길게 눌러 사진에 저장하세요.',
+      tierLabel: '화질', tierSd: '표준 720p · 워터마크', tierHd: '고화질 1080p · 워터마크 없음',
+      fitCover: '화면 채우기(자르기)', fitContain: '전체 화면(여백 있음)',
+      sizeHint: '상한 49 MB · 1회 ≤15초 권장',
+      btnStart: '녹화 시작', btnStop: '중지하고 채팅으로 보내기', btnCancel: '취소', btnClose: '닫기',
+      statusChecking: '화질 권한 확인 중…',
+      statusSaving: '업로드 중 {s}s — 앱을 닫지 마세요',
+      statusSaved: '채팅으로 보냈습니다 → 채팅에서 동영상을 길게 눌러 저장',
+      statusReady: '동영상 준비 완료',
+      statusRecording: '녹화 중 · {mb} MB / 49 MB',
+      statusSizeWarn: ' · ⚠ 한도에 가깝습니다.빨리 중지하세요',
+      statusSilent: ' · ⚠ 데이터가 {s}s 멈췄습니다 — 중지 후 다시 녹화하세요',
+      statusError: '실패 @ {stage}: {msg}',
+      noticeFitCover: '화각: 화면 채우기(가로 소스 자르기)',
+      noticeFitContain: '화면: 전체 화면(검은 여백 가능)',
+      noticeTierGranted: '고화질 1080p 권한 있음(워터마크 없음)',
+      noticeTierDenied: '고화질 미승인: 표준 720p(워터마크)만 사용 가능',
+      noticeTierCheckFailed: '화질 확인 실패: 표준 720p로 처리합니다',
+      noticeTierBusy: '녹화/업로드 중에는 화질을 바꿀 수 없습니다',
+      noticeHdRequestedSd: '고화질 요청했으나 미승인: 표준 720p로 내보냅니다',
+      noticeHdOk: '고화질 1080p(워터마크 없음) 승인됨',
+      noticeSdOk: '표준 720p(워터마크 있음) 사용 가능',
+      noticeDowngradeForced: '서버가 고화질을 승인하지 않아 표준 화질로 낮췄습니다',
+      toastDowngrade: '고화질 미승인, 표준 화질 사용',
+      abortDowngrade: '화질 권한이 낮아져 녹화를 중지했습니다(대본은 변경되지 않음) - "동영상 녹화"를 다시 누르세요',
+      abortCancelled: '녹화를 취소했습니다(대본은 변경되지 않음) - "동영상 녹화"를 다시 누르세요',
+      abortGeneric: '녹화가 중지되었습니다: {reason} (대본은 변경되지 않음) - "동영상 녹화"를 다시 누르세요',
+      abortRetry: '"동영상 녹화"를 다시 눌러 주세요',
+      stopNoRecording: '녹화 중이 아닙니다. 먼저 "녹화 시작"을 누르세요',
+      stopSaving: '동영상을 전송 중입니다. 잠시 기다려 주세요…',
+      silentNotice: '녹화 데이터가 끊겼습니다. 중지 후 다시 녹화하세요(≤15초)',
+      sizeWarnNotice: '40 MB를 넘어 49 MB 한도에 가깝습니다. 빨리 중지하세요',
+      sizeLimitNotice: '49 MB 한도에 도달해 자동 중지합니다. 더 짧게 녹화하세요',
+      uploadOversize: '동영상 {mb} MB가 49 MB 한도를 넘었습니다. 15초 이내로 다시 녹화하세요'
+    },
+    ru: {
+      entry: 'Записать видео', detailTitle: 'Записать видео',
+      detailHint: 'Готовое видео сначала отправляется в чат; нажмите на него долго в чате, чтобы сохранить в «Фото».',
+      tierLabel: 'Качество', tierSd: 'SD 720p · водяной знак', tierHd: 'HD 1080p · без водяного знака',
+      fitCover: 'Заполнить (обрезать)', fitContain: 'Целый кадр (поля)',
+      sizeHint: 'Лимит 49 МБ · ролик до 15 с',
+      btnStart: 'Начать запись', btnStop: 'Остановить и отправить в чат', btnCancel: 'Отменить', btnClose: 'Закрыть',
+      statusChecking: 'Проверка доступа к качеству…',
+      statusSaving: 'Загрузка {s}s — не закрывайте приложение',
+      statusSaved: 'Отправлено в чат → долго нажмите на видео, чтобы сохранить',
+      statusReady: 'Видео готово',
+      statusRecording: 'Запись · {mb} МБ / 49 МБ',
+      statusSizeWarn: ' · ⚠приближаемся к лимиту, остановитесь',
+      statusSilent: ' · ⚠ данные отсутствуют {s}s — остановите и запишите заново',
+      statusError: 'Ошибка @ {stage}: {msg}',
+      noticeFitCover: 'Кадр: заполнить (горизонтальный источник обрезан)',
+      noticeFitContain: 'Кадр: целый (возможны поля)',
+      noticeTierGranted: 'HD 1080p разрешён (без водяного знака)',
+      noticeTierDenied: 'HD недоступен: только SD 720p с водяным знаком',
+      noticeTierCheckFailed: 'Проверка качества не удалась: используется SD 720p',
+      noticeTierBusy: 'Нельзя менять качество во время записи или загрузки',
+      noticeHdRequestedSd: 'HD запрошен, но не разрешён: экспорт в SD 720p',
+      noticeHdOk: 'HD 1080p (без водяного знака) разрешён',
+      noticeSdOk: 'SD 720p (с водяным знаком) доступен',
+      noticeDowngradeForced: 'Сервер не разрешил HD: переключено на SD с водяным знаком',
+      toastDowngrade: 'HD не разрешён, используется SD',
+      abortDowngrade: 'Права на качество снижены; запись остановлена (сценарий не изменён); нажмите «Записать видео» снова',
+      abortCancelled: 'Запись отменена (сценарий не изменён); нажмите «Записать видео» снова',
+      abortGeneric: 'Запись остановлена: {reason} (сценарий не изменён); нажмите «Записать видео» снова',
+      abortRetry: 'Нажмите «Записать видео» снова',
+      stopNoRecording: 'Запись не идёт: сначала нажмите «Начать запись»',
+      stopSaving: 'Видео отправляется, подождите…',
+      silentNotice: 'Запись прервалась: остановитесь и запишите заново (до 15 с)',
+      sizeWarnNotice: 'Более 40 МБ, близко к лимиту 49 МБ: остановитесь',
+      sizeLimitNotice: 'Достигнут лимит 49 МБ, автоматическая остановка; запишите короче',
+      uploadOversize: 'Видео {mb} МБ превышает лимит 49 МБ; запишите ролик короче 15 с'
+    }
+  };
+  function L(key, vars) {
+    var dict = VIDEO_I18N[currentLang] || VIDEO_I18N.zh;
+    var text = dict[key] || VIDEO_I18N.zh[key] || key;
+    if (vars) {
+      Object.keys(vars).forEach(function (k) {
+        text = text.split('{' + k + '}').join(String(vars[k]));
+      });
+    }
+    return text;
+  }
 
   function makeDiag(extra) {
     var d = {
@@ -115,6 +396,12 @@
     return;
   }
 
+  var currentLang = 'zh';
+  try {
+    if (gate && typeof gate.lang === 'function') currentLang = String(gate.lang() || 'zh');
+  } catch (e) {}
+  if (!VIDEO_I18N[currentLang]) currentLang = 'zh';
+
   function detectCapability() {
     var reasons = [];
     try { if (!window.isSecureContext) reasons.push('isSecureContext=false'); } catch (e) {}
@@ -156,6 +443,7 @@
   var activeSession = 0;
   var statusEl = null;
   var tierRow = null;
+  var tierLabelEl = null;
   var tierSdBtn = null;
   var tierHdBtn = null;
   var fitBtn = null;
@@ -163,6 +451,11 @@
   var sizeHintEl = null;
   var controlsEl = null;
   var root = null;
+  var entryBtn = null;
+  var detailEl = null;
+  var detailTitleEl = null;
+  var detailHintEl = null;
+  var closeBtn = null;
   var startBtn = null;
   var stopBtn = null;
   var cancelBtn = null;
@@ -201,133 +494,190 @@
 
   function abortReasonText(reason) {
     var r = String(reason || 'aborted');
-    if (r === 'entitlement_downgrade') return '档位授权已降低，本次导出已停止（讲稿未改动）';
-    if (r === 'user_cancelled') return '已放弃本次导出（讲稿未改动）';
-    return '录制已中止：' + r + '（讲稿未改动）';
+    if (r === 'entitlement_downgrade') return L('abortDowngrade');
+    if (r === 'user_cancelled') return L('abortCancelled');
+    return L('abortGeneric', { reason: r });
   }
 
-  // 状态行必须把「正在做什么 / 失败原因 / 成功后去哪找」写成一句人话，
-  // 不能只给一个 saving 英文词让用户干等猜（§8.114 诊断要实时可见）。
+  // r146：用户可见状态行只写「正在做什么 / 失败原因 / 成功后去哪找」。
+  // 位移/终点/timeslice/音轨/合成轨/水印/扁平化等诊断串只留在 __SD_VIDEO_EXPORT__
+  // 状态对象里供 E2E 与开发者取证，不再占用 Mini App 详情层空间。
   function stateText() {
-    // §8.120：abort 后不能只留一句 idle——用户会以为「没反应」，必须写清原因。
     if (D.state === 'idle' && D.lastError && D.lastError.stage === 'abort') {
       return abortReasonText(D.lastError.message);
     }
-    if (D.state === 'saving') {
-      return '上传中 ' + uploadWaitSec + 's（大文件约需 40-90 秒，请勿关闭；成片无提词文字）';
-    }
-    if (D.state === 'saved') {
-      return '已发回聊天 → 回聊天长按视频存照片（不自动进相册）';
-    }
+    if (D.state === 'saving') return L('statusSaving', { s: uploadWaitSec });
+    if (D.state === 'saved') return L('statusSaved');
     if (D.state === 'error') {
       var le = D.lastError || {};
-      return '失败 @ ' + (le.stage || '?') + '：' + (le.message || 'unknown');
+      return L('statusError', { stage: le.stage || '?', msg: le.message || 'unknown' });
     }
-    if (D.state === 'checking') return '校验档位权限…';
+    if (D.state === 'checking' || D.state === 'requesting') return L('statusChecking');
     if (D.state === 'recording') {
-      return '录制中 · 已录 ' + (D.recordedBytes / 1048576).toFixed(1) + ' MB / 49 MB（提词只在面板预览）' +
-        (D.sizeWarned ? ' · ⚠ 接近体积上限，请尽快点停止' : '') +
+      return L('statusRecording', { mb: (D.recordedBytes / 1048576).toFixed(1) }) +
+        (D.sizeWarned ? L('statusSizeWarn') : '') +
         (D.recorderSilentMs > 4000
-          ? ' · ⚠ 录制数据已停 ' + Math.round(D.recorderSilentMs / 1000) + 's（iOS 截断，请停止后重录≤15s）'
-          : '');
+          ? L('statusSilent', { s: Math.round(D.recorderSilentMs / 1000) }) : '');
     }
-    if (D.state === 'ready') return '成片已生成（仅影像，无提词文字）';
+    if (D.state === 'ready') return L('statusReady');
     return D.state;
   }
 
   function renderStatus() {
-    if (!statusEl) return;
-    var tierText = D.tier === 'hd' ? 'HD 1080x1920' : 'SD 720x1280';
-    // 七测：finished 只表示「成片判据走完」，预览层是跑马灯会继续滚。
-    // 不能只写「已读完」让用户以为台词停了；把预览相位也写进状态行。
-    var moving = D.finished ? '讲稿读完·预览循环' : '滚动中';
-    statusEl.textContent = tierText +
-      ' · 位移 ' + Number(D.offsetPx || 0).toFixed(2) + 'px' +
-      ' / 终点 ' + Number(D.scrollEndPx || 0).toFixed(2) + 'px' +
-      ' · 预览 ' + Number(D.previewOffsetPx || 0).toFixed(1) + 'px' +
-      (D.previewLoops ? '(循环' + D.previewLoops + ')' : '') +
-      ' · ' + moving +
-      ' · timeslice=' + D.timesliceMs + 'ms' +
-      ' · 音轨=' + D.audioTracksMerged +
-      ' · 合成轨=' + D.captureStreamTracks +
-      ' · 取景=' + (D.fitMode === 'cover' ? '充满(裁切)' : '完整(不裁切)') +
-      ' · 水印=' + (D.watermarkDrawn ? '已烧入' : (D.quality && D.quality.watermark ? '待绘制' : '无(HD)')) +
-      (D.inputVideoSize ? ' · 源=' + D.inputVideoSize : '') +
-      (D.durationFix ? ' · 时长=' + (D.durationFix.durationMs / 1000).toFixed(1) + 's' +
-        (D.durationFix.source === 'samples' ? '(按样本校正)' : '(按墙钟)') +
-        (D.durationFix.mismatch
-          ? ' ⚠媒体' + (D.durationFix.mediaDurationMs / 1000).toFixed(1) + 's≠墙钟' +
-            (D.durationFix.wallClockMs / 1000).toFixed(1) + 's（' +
-            (D.durationFix.sampleInflated ? '样本膨胀，已按实际墙钟写时长' : 'iOS 截断，建议重录≤15s') + '）'
-          : (D.durationFix.applied
-            ? '(已校正·时间轴重建' + (D.durationFix.trunClamped ? '/坏样本' + D.durationFix.trunClamped : '') +
-              (D.durationFix.cttsClamped ? '/PTS偏移' + D.durationFix.cttsClamped : '') + ')'
-            : '')) + (D.durationFix.flat
-            ? (D.durationFix.flat.applied
-              ? ' · 已扁平化(普通MP4·相册不双计' + D.durationFix.flat.samples + '帧)'
-              : ' · 扁平化跳过(' + (D.durationFix.flat.error || 'n/a') + ')')
-            : '') + (D.durationFix.cttsClamped
-            ? ' ⚠PTS偏移异常已夹回' + D.durationFix.cttsClamped + '处（播放器原显示约2倍时长）'
-            : '') : '') +
-      ' · ' + stateText();
+    if (statusEl) statusEl.textContent = stateText();
+  }
+
+  function renderI18n() {
+    var c = VIDEO_I18N[currentLang] || VIDEO_I18N.zh;
+    if (entryBtn) entryBtn.textContent = L('entry');
+    if (detailTitleEl) detailTitleEl.textContent = L('detailTitle');
+    if (detailHintEl) detailHintEl.textContent = L('detailHint');
+    if (tierLabelEl) tierLabelEl.textContent = L('tierLabel') + '：';
+    if (tierSdBtn) tierSdBtn.textContent = L('tierSd');
+    if (tierHdBtn) tierHdBtn.textContent = L('tierHd');
+    if (sizeHintEl) sizeHintEl.textContent = L('sizeHint');
+    if (startBtn) startBtn.textContent = L('btnStart');
+    if (stopBtn) stopBtn.textContent = L('btnStop');
+    if (cancelBtn) cancelBtn.textContent = L('btnCancel');
+    if (closeBtn) closeBtn.textContent = L('btnClose');
+    // 通知/授权提示是动态生成的：只重绘仍可见的那一条，避免把成功提示刷成授权提示。
+    if (noticeEl && noticeEl.style.display !== 'none' && noticeEl.dataset.i18nKey) {
+      var vars = {};
+      try { vars = JSON.parse(noticeEl.dataset.i18nVars || '{}'); } catch (e) {}
+      noticeEl.textContent = L(noticeEl.dataset.i18nKey, vars);
+    }
+    renderFitChoice();
+    renderStatus();
+    void c;
+  }
+
+  function openDetail() {
+    if (!detailEl) return;
+    detailEl.style.display = 'flex';
+    try { document.body.style.overflow = 'hidden'; } catch (e) {}
+    renderI18n();
+  }
+
+  function closeDetail() {
+    if (!detailEl) return;
+    detailEl.style.display = 'none';
+    try { document.body.style.overflow = ''; } catch (e) {}
   }
 
   function buildUI() {
     if (document.getElementById('sd-video-export-root')) return;
+
+    // 主界面只留一个入口按钮。详情层承载全部录制控件，避免三按钮常驻挤占提词区。
     root = document.createElement('div');
     root.id = 'sd-video-export-root';
     root.setAttribute('data-sd-video-export', '1');
-    // r139 八测：面板整体必须能塞进 Telegram Mini App 可视区。画布按视口限高后
-    // 仍可能因状态行/提示换行变高；max-height + overflow 让顶部控制区始终可达，
-    // 不再出现「录制区域全屏但按钮被挤出屏幕、无法停止回传」。
-    // 用 dvh 而不是 vh：WKWebView 的 vh 可能大于可视区，导致面板底部被裁。
     root.style.cssText = 'position:fixed;left:10px;bottom:76px;z-index:2147483200;' +
       'max-width:min(420px,96vw);max-height:calc(100dvh - 86px);overflow-y:auto;' +
       'overscroll-behavior:contain;padding:8px 10px;border-radius:10px;' +
       'background:rgba(16,18,24,.94);color:#fff;font:12px/1.5 system-ui,sans-serif;' +
       'box-shadow:0 4px 18px rgba(0,0,0,.4)';
 
-    var title = document.createElement('div');
-    title.textContent = '高清视频导出（内部测试轨道）';
-    title.style.cssText = 'font-weight:600;margin-bottom:6px';
+    entryBtn = document.createElement('button');
+    entryBtn.type = 'button';
+    entryBtn.id = 'sd-video-export-entry';
+    entryBtn.style.cssText = 'display:block;width:100%;padding:8px 12px;border:1px solid #5b8def;' +
+      'border-radius:7px;background:#1b3b6f;color:#fff;cursor:pointer;font-size:13px';
+    entryBtn.addEventListener('click', openDetail);
+    root.appendChild(entryBtn);
+
+    detailEl = document.createElement('div');
+    detailEl.id = 'sd-video-export-detail';
+    detailEl.style.cssText = 'display:none;position:fixed;inset:0;z-index:2147483300;' +
+      'align-items:flex-end;justify-content:center;background:rgba(0,0,0,.62);' +
+      'font:12px/1.5 system-ui,sans-serif;color:#fff';
+
+    var card = document.createElement('div');
+    card.id = 'sd-video-export-detail-card';
+    card.style.cssText = 'width:100%;max-width:min(480px,100vw);max-height:92dvh;overflow-y:auto;' +
+      'overscroll-behavior:contain;background:rgba(16,18,24,.98);border-radius:14px 14px 0 0;' +
+      'padding:10px 12px 14px;box-shadow:0 -6px 24px rgba(0,0,0,.5)';
+
+    var header = document.createElement('div');
+    header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px';
+    detailTitleEl = document.createElement('div');
+    detailTitleEl.id = 'sd-video-export-detail-title';
+    detailTitleEl.style.cssText = 'font-weight:700;font-size:15px';
+    closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.id = 'sd-video-export-close';
+    closeBtn.style.cssText = 'padding:4px 10px;border:1px solid #5b8def;border-radius:6px;' +
+      'background:#12213a;color:#cfe0ff;cursor:pointer;font-size:12px';
+    closeBtn.addEventListener('click', closeDetail);
+    header.appendChild(detailTitleEl);
+    header.appendChild(closeBtn);
+    card.appendChild(header);
+
+    detailHintEl = document.createElement('div');
+    detailHintEl.id = 'sd-video-export-detail-hint';
+    detailHintEl.style.cssText = 'margin-top:6px;color:#cfe0ff;font-size:11px;line-height:1.55';
+    card.appendChild(detailHintEl);
+
+    // 控制区置顶 sticky：录制开始后停止/放弃始终可达，不被画布挤出。
+    controlsEl = document.createElement('div');
+    controlsEl.id = 'sd-video-export-controls';
+    controlsEl.style.cssText = 'position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;' +
+      'gap:5px;margin:6px -2px 4px;padding:4px 2px 5px;' +
+      'background:rgba(16,18,24,.97);border-bottom:1px solid rgba(91,141,239,.35)';
+
+    startBtn = document.createElement('button');
+    startBtn.type = 'button';
+    startBtn.id = 'sd-video-export-start';
+    stopBtn = document.createElement('button');
+    stopBtn.type = 'button';
+    stopBtn.id = 'sd-video-export-stop';
+    cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.id = 'sd-video-export-cancel';
+    [startBtn, stopBtn, cancelBtn].forEach(function (b) {
+      b.style.cssText = 'margin:0;flex:1 1 auto;white-space:nowrap;padding:6px 8px;' +
+        'border:1px solid #5b8def;border-radius:6px;background:#1b3b6f;color:#fff;cursor:pointer';
+    });
+    // 停止按钮不 disabled：无录制时给可见提示，不在 WKWebView 上静默无反应。
+    stopBtn.style.opacity = '0.55';
+    cancelBtn.disabled = true;
+    controlsEl.appendChild(startBtn);
+    controlsEl.appendChild(stopBtn);
+    controlsEl.appendChild(cancelBtn);
+    card.appendChild(controlsEl);
 
     statusEl = document.createElement('div');
     statusEl.id = 'sd-video-export-status';
-    statusEl.style.cssText = 'font-variant-numeric:tabular-nums;opacity:.92;white-space:pre-wrap';
+    statusEl.style.cssText = 'font-variant-numeric:tabular-nums;opacity:.95;white-space:pre-wrap';
+    card.appendChild(statusEl);
 
-    // §8.121：体积/时长上限必须常驻可见，别等上传失败才报——客户会因为
-    // 「莫名其妙发不出去」给差评。这里先说清 49MB / 建议≤15s 两条硬约束。
+    // 体积/时长上限是发送成败的硬约束，详情层必须常驻可见。
     sizeHintEl = document.createElement('div');
     sizeHintEl.id = 'sd-video-export-size-hint';
-    sizeHintEl.textContent = '上限 49 MB（Telegram 发送限制）· 建议单次 ≤15 秒，避免过长发不出去';
     sizeHintEl.style.cssText = 'margin-top:5px;padding:4px 7px;border-radius:5px;' +
       'background:rgba(60,52,20,.85);border:1px solid #9a8038;color:#f2dfa8;font-size:11px;line-height:1.45';
+    card.appendChild(sizeHintEl);
 
-    // 档位选择：只作「用户偏好」，最终档位仍由服务端 entitlement 裁定，不能升档。
+    // 档位选择只表达用户偏好，最终档位由服务端 entitlement 裁定。
     tierRow = document.createElement('div');
     tierRow.id = 'sd-video-export-tier';
     tierRow.style.cssText = 'margin-top:6px';
-    var tierLabel = document.createElement('span');
-    tierLabel.textContent = '档位：';
-    tierLabel.style.cssText = 'opacity:.85';
+    tierLabelEl = document.createElement('span');
+    tierLabelEl.style.cssText = 'opacity:.85';
     tierSdBtn = document.createElement('button');
     tierSdBtn.type = 'button';
     tierSdBtn.id = 'sd-video-export-tier-sd';
-    tierSdBtn.textContent = '标清 720p（水印）';
     tierHdBtn = document.createElement('button');
     tierHdBtn.type = 'button';
     tierHdBtn.id = 'sd-video-export-tier-hd';
-    tierHdBtn.textContent = '高清 1080p（无水印）';
     [tierSdBtn, tierHdBtn].forEach(function (b) {
       b.style.cssText = 'margin:0 4px 0 0;padding:4px 7px;border:1px solid #5b8def;' +
         'border-radius:5px;background:#12213a;color:#9fb8dd;cursor:pointer;font-size:11px';
     });
-    tierRow.appendChild(tierLabel);
+    tierRow.appendChild(tierLabelEl);
     tierRow.appendChild(tierSdBtn);
     tierRow.appendChild(tierHdBtn);
+    card.appendChild(tierRow);
 
-    // 取景比例开关：横屏摄像头源被 center-crop 到竖屏会放大人脸，
-    // 用户必须能在「完整人像（不裁切）」与「充满画面（裁切）」之间切换。
     var fitRow = document.createElement('div');
     fitRow.id = 'sd-video-export-fit-row';
     fitRow.style.cssText = 'margin-top:6px';
@@ -336,124 +686,91 @@
     fitBtn.id = 'sd-video-export-fit';
     fitBtn.style.cssText = 'padding:4px 7px;border:1px solid #5b8def;border-radius:5px;' +
       'background:#12213a;color:#9fb8dd;cursor:pointer;font-size:11px';
-    fitBtn.addEventListener('click', function () {
-      D.fitMode = D.fitMode === 'cover' ? 'contain' : 'cover';
-      renderFitChoice();
-      renderStatus();
-      showNotice('ok', D.fitMode === 'contain'
-        ? '取景：完整画面（横屏源上下留黑边，人脸完整）'
-        : '取景：充满竖屏（横屏源等比裁切，脸大而完整、无黑边）');
-    });
     fitRow.appendChild(fitBtn);
+    card.appendChild(fitRow);
 
     noticeEl = document.createElement('div');
     noticeEl.id = 'sd-video-export-notice';
     noticeEl.style.cssText = 'display:none;margin-top:6px;padding:5px 7px;border-radius:5px;' +
       'font-size:11px;line-height:1.5';
-    tierSdBtn.addEventListener('click', function () { chooseTier('sd'); });
-    tierHdBtn.addEventListener('click', function () { chooseTier('hd'); });
+    card.appendChild(noticeEl);
 
-    startBtn = document.createElement('button');
-    startBtn.type = 'button';
-    startBtn.id = 'sd-video-export-start';
-    startBtn.textContent = '录制并导出';
-    stopBtn = document.createElement('button');
-    stopBtn.type = 'button';
-    stopBtn.id = 'sd-video-export-stop';
-    stopBtn.textContent = '停止并回传聊天';
-    cancelBtn = document.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.id = 'sd-video-export-cancel';
-    cancelBtn.textContent = '放弃本次导出';
-    [startBtn, stopBtn, cancelBtn].forEach(function (b) {
-      b.style.cssText = 'display:inline-block;margin:6px 6px 0 0;padding:5px 9px;' +
-        'border:1px solid #5b8def;border-radius:6px;background:#1b3b6f;color:#fff;cursor:pointer';
-    });
-    // 停止按钮保持可点：无录制时给出「请先录制」提示，而不是 WKWebView 上静默无反应。
-    stopBtn.disabled = false;
-    stopBtn.style.opacity = '0.55';
-    cancelBtn.disabled = true;
-
-    // r139 八测：控制区置顶并做成一行紧凑胶囊，确保录制开始后「停止并回传聊天」
-    // 与「放弃本次导出」永远在面板最上方，一眼可见、可直接点，不会被画布挤出。
-    controlsEl = document.createElement('div');
-    controlsEl.id = 'sd-video-export-controls';
-    controlsEl.style.cssText = 'position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;' +
-      'gap:5px;margin:-4px -2px 6px;padding:4px 2px 5px;' +
-      'background:rgba(16,18,24,.97);border-bottom:1px solid rgba(91,141,239,.35)';
-
-    // 录制中实时取景：采集 canvas 直接显示（captureStream 与是否在 DOM 无关）。
-    // 不显示时用户以为「没在录」，spike 与本次真机都踩过这个坑。
+    // 录制取景与成片预览：canvas 满宽 + height:auto 保持 9:16 物理比例。
     liveWrap = document.createElement('div');
     liveWrap.id = 'sd-video-export-live';
-    // 九测：八测给 canvas 加 max-height 让它在 100dvh-400px 处收窄到约 233px，
-    // 但容器仍是面板满宽 420px → 右半边一大块纯黑底，正是真机截图「画面只占左半」。
-    // 正确解法：canvas 恢复满宽（height:auto 自然 9:16，物理比例不变），溢出交给
-    // 面板自身 overflow-y:auto + 控制区 sticky 兜底（八测已验证按钮常驻可点）。
     liveWrap.style.cssText = 'position:relative;display:none;margin-top:8px;width:100%;' +
       'border-radius:6px;overflow:hidden;background:#000';
-
-    // ★ 提词「假悬浮」预览层：DOM 文字盖在取景画面上，只给说话人看。
-    // 采集 canvas 上只有摄像头影像（+ 免费档水印），所以成片不会烧进文字。
     overlayEl = document.createElement('div');
     overlayEl.id = 'sd-video-export-overlay';
     overlayEl.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;' +
       'display:none;pointer-events:none;overflow:hidden;color:#fff;font-family:system-ui,sans-serif;' +
       'font-weight:600;white-space:pre;text-shadow:0 1px 3px #000,0 0 6px #000;will-change:transform;z-index:2';
+    liveWrap.appendChild(overlayEl);
+    card.appendChild(liveWrap);
 
     previewEl = document.createElement('video');
     previewEl.id = 'sd-video-export-preview';
     previewEl.setAttribute('playsinline', '');
     previewEl.controls = true;
-    // 六测：旧版用 32vh 限高把 9:16 竖屏成片压成扁横条，用户以为「拍成了横屏」。
-    // 固定 aspect-ratio:9/16 + width 约束，height:auto 保持竖屏比例，不再压扁。
     previewEl.style.cssText = 'display:none;width:100%;height:auto;aspect-ratio:9/16;' +
       'object-fit:contain;margin-top:8px;border-radius:6px;background:#000';
+    card.appendChild(previewEl);
 
-    // r139 八测：控制区移到最前面且 sticky，录制中也不会被画布/提示挤出。
-    controlsEl.appendChild(startBtn);
-    controlsEl.appendChild(stopBtn);
-    controlsEl.appendChild(cancelBtn);
-    [startBtn, stopBtn, cancelBtn].forEach(function (b) {
-      b.style.margin = '0';
-      b.style.flex = '1 1 auto';
-      b.style.whiteSpace = 'nowrap';
-    });
-    root.appendChild(controlsEl);
-    root.appendChild(title);
-    root.appendChild(statusEl);
-    root.appendChild(sizeHintEl);
-    root.appendChild(tierRow);
-    root.appendChild(fitRow);
-    root.appendChild(noticeEl);
-    root.appendChild(liveWrap);
-    liveWrap.appendChild(overlayEl);
-    root.appendChild(previewEl);
+    detailEl.appendChild(card);
     (document.body || document.documentElement).appendChild(root);
+    (document.body || document.documentElement).appendChild(detailEl);
 
     startBtn.addEventListener('click', function () { startFlow(requestedTier); });
-    // §8.120：录制已中止后 stop 按钮是 disabled，但原生 WKWebView 上用户
-    // 仍会点它并得到「完全没反应」的体验；这里给一句可见提示而不是静默 return。
     stopBtn.addEventListener('click', function () {
       if (D.state !== 'recording' || !recorder || recorder.state === 'inactive') {
-        showNotice('block', D.state === 'saving'
-          ? '成片正在上传，请稍候…'
-          : '当前没有正在录制的视频：请先点「录制并导出」，再点停止');
+        showNotice('block', D.state === 'saving' ? 'stopSaving' : 'stopNoRecording');
         return;
       }
       stopFlow(true);
     });
     cancelBtn.addEventListener('click', function () { abort('user_cancelled'); });
-    renderStatus();
+    tierSdBtn.addEventListener('click', function () { chooseTier('sd'); });
+    tierHdBtn.addEventListener('click', function () { chooseTier('hd'); });
+    fitBtn.addEventListener('click', function () {
+      D.fitMode = D.fitMode === 'cover' ? 'contain' : 'cover';
+      renderFitChoice();
+      showNotice('ok', D.fitMode === 'contain' ? 'noticeFitContain' : 'noticeFitCover');
+    });
+
+    renderI18n();
     renderTierChoice();
-    renderFitChoice();
     initTierChoice();
+  }
+
+  function showNotice(kind, key, vars) {
+    if (!noticeEl) return;
+    noticeEl.style.display = 'block';
+    noticeEl.dataset.i18nKey = key || '';
+    noticeEl.dataset.i18nVars = JSON.stringify(vars || {});
+    noticeEl.textContent = key ? L(key, vars) : '';
+    if (kind === 'block') {
+      noticeEl.style.background = 'rgba(120,36,36,.9)';
+      noticeEl.style.border = '1px solid #d97070';
+      noticeEl.style.color = '#ffd9d9';
+    } else {
+      noticeEl.style.background = 'rgba(30,80,52,.9)';
+      noticeEl.style.border = '1px solid #5fa878';
+      noticeEl.style.color = '#d6f2df';
+    }
+  }
+
+  function hideNotice() {
+    if (noticeEl) {
+      noticeEl.style.display = 'none';
+      noticeEl.textContent = '';
+      noticeEl.dataset.i18nKey = '';
+      noticeEl.dataset.i18nVars = '{}';
+    }
   }
 
   function renderFitChoice() {
     if (!fitBtn) return;
-    fitBtn.textContent = D.fitMode === 'cover'
-      ? '取景：充满竖屏（横屏源已裁切）' : '取景：完整画面（可能留黑边）';
+    fitBtn.textContent = D.fitMode === 'cover' ? L('fitCover') : L('fitContain');
     fitBtn.style.background = D.fitMode === 'cover' ? '#1b3b6f' : '#12213a';
     fitBtn.style.color = D.fitMode === 'cover' ? '#fff' : '#9fb8dd';
     fitBtn.setAttribute('aria-pressed', D.fitMode === 'cover' ? 'true' : 'false');
@@ -469,24 +786,6 @@
     });
   }
 
-  function showNotice(kind, text) {
-    if (!noticeEl) return;
-    noticeEl.style.display = 'block';
-    noticeEl.textContent = text;
-    if (kind === 'block') {
-      noticeEl.style.background = 'rgba(120,36,36,.9)';
-      noticeEl.style.border = '1px solid #d97070';
-      noticeEl.style.color = '#ffd9d9';
-    } else {
-      noticeEl.style.background = 'rgba(30,80,52,.9)';
-      noticeEl.style.border = '1px solid #5fa878';
-      noticeEl.style.color = '#d6f2df';
-    }
-  }
-
-  function hideNotice() {
-    if (noticeEl) { noticeEl.style.display = 'none'; noticeEl.textContent = ''; }
-  }
 
   /** 打开面板即按服务端权威档位初始化选中状态，并把授权/未授权原因写在可见处。 */
   function initTierChoice() {
@@ -495,22 +794,18 @@
       requestedTier = hd ? 'hd' : 'sd';
       D.entitlementTier = ent ? ent.tier : 'unknown';
       renderTierChoice();
-      if (hd) {
-        showNotice('ok', '服务端已授权 1080p 无水印（内部测试轨道，不收费）');
-      } else {
-        showNotice('block', '1080p 未授权：仅 720p 标清带水印可用（Pro 或内部白名单才可解锁高清）');
-      }
+      showNotice(hd ? 'ok' : 'block', hd ? 'noticeTierGranted' : 'noticeTierDenied');
     }).catch(function () {
       D.entitlementTier = 'unknown';
       renderTierChoice();
-      showNotice('block', '服务端档位校验失败，按标清带水印处理');
+      showNotice('block', 'noticeTierCheckFailed');
     });
   }
 
   /** 用户点档位按钮只改偏好；真正能否升档由 startFlow→fetchEntitlement 二次裁定。 */
   function chooseTier(tier) {
     if (D.state === 'recording' || D.state === 'saving') {
-      showNotice('block', '录制/上传中不能切换档位，请先停止或放弃');
+      showNotice('block', 'noticeTierBusy');
       return;
     }
     requestedTier = tier === 'hd' ? 'hd' : 'sd';
@@ -522,16 +817,16 @@
       D.state = 'idle';
       renderStatus();
       if (requestedTier === 'hd' && !hd) {
-        showNotice('block', '已请求 1080p，但服务端未授权：将按 720p 标清带水印导出（Pro 或内部白名单才可解锁高清）');
+        showNotice('block', 'noticeHdRequestedSd');
       } else if (requestedTier === 'hd') {
-        showNotice('ok', '1080p 无水印已授权（内部测试轨道，不收费）');
+        showNotice('ok', 'noticeHdOk');
       } else {
-        showNotice('ok', '720p 标清带水印 · 免费可用');
+        showNotice('ok', 'noticeSdOk');
       }
     }).catch(function () {
       D.state = 'idle';
       renderStatus();
-      showNotice('block', '档位校验失败：按 720p 标清带水印处理');
+      showNotice('block', 'noticeTierCheckFailed');
     });
   }
 
@@ -669,9 +964,10 @@
     D.state = 'idle';
     D.lastError = { stage: 'abort', message: String(reason || 'aborted') };
     renderStatus();
-    var text = abortReasonText(reason) + '；可重新点「录制并导出」';
-    if (statusEl) statusEl.textContent += ' · ' + text;
-    showNotice('block', text);
+    var r = String(reason || 'aborted');
+    var key = r === 'entitlement_downgrade' ? 'abortDowngrade'
+      : (r === 'user_cancelled' ? 'abortCancelled' : 'abortGeneric');
+    showNotice('block', key, { reason: r });
   }
 
   // ---- MP4 时间轴修复（iOS Safari WebKit Bug 328645 专属坑）----
@@ -1564,8 +1860,8 @@
     }).then(function (ent) {
       var q = applyEntitlement(ent, requestTier);
       if (requestedTier === 'hd' && q.tier !== 'hd') {
-        showNotice('block', '服务端二次验权拒绝 1080p：已强制降为 720p 标清带水印，讲稿未改动');
-        try { if (typeof gate.toast === 'function') gate.toast('服务端未授权高清，已降为标清带水印'); } catch (e) {}
+        showNotice('block', 'noticeDowngradeForced');
+        try { if (typeof gate.toast === 'function') gate.toast(L('toastDowngrade')); } catch (e) {}
       } else {
         hideNotice();
       }
@@ -1645,8 +1941,7 @@
 
   function deliverVideo(blob) {
     if (blob.size > MAX_UPLOAD_BYTES) {
-      setError('upload', '成片 ' + (blob.size / 1048576).toFixed(1) +
-        ' MB 超过 49 MB 发送上限，无法回传；请重录并缩短时长（建议≤15秒）');
+      setError('upload', L('uploadOversize', { mb: (blob.size / 1048576).toFixed(1) }));
       return Promise.resolve();
     }
     var sess = activeSession; // r142：本次上传代号，回调里核对，放弃后不再写状态
@@ -1689,7 +1984,7 @@
         tier: D.tier
       };
       setState('saved');
-      try { if (typeof gate.toast === 'function') gate.toast('成片已发回聊天，回聊天长按视频可存照片'); } catch (e) {}
+      try { if (typeof gate.toast === 'function') gate.toast(L('statusSaved')); } catch (e) {}
     }).catch(function (e) {
       if (uploadTimer) { clearInterval(uploadTimer); uploadTimer = 0; }
       uploadAbort = null;
@@ -1718,16 +2013,16 @@
     D.recorderSilentMs = silent;
     if (silent > 4000 && !warnedSilent) {
       warnedSilent = true;
-      showNotice('block', '录制数据已中断（iOS MediaRecorder 截断）：请点「停止并回传聊天」后重录，单次建议≤15秒');
+      showNotice('block', 'silentNotice');
     }
     // §8.121：体积逼近上限主动告警——别等上传失败才让用户知道发不出去。
     if (!D.sizeWarned && D.recordedBytes >= UPLOAD_WARN_BYTES) {
       D.sizeWarned = true;
-      showNotice('block', '视频已超过 40 MB，接近 49 MB 发送上限：请尽快点「停止并回传聊天」，否则可能无法发送');
+      showNotice('block', 'sizeWarnNotice');
     }
     var remain = MAX_UPLOAD_BYTES - (D.recordedBytes || 0);
     if (remain <= 0) {
-      showNotice('block', '已到 49 MB 发送上限，正在自动停止；请重录并缩短时长（建议≤15秒）');
+      showNotice('block', 'sizeLimitNotice');
       try { stopFlow(true); } catch (e) {}
     }
     renderStatus();
@@ -1764,7 +2059,16 @@
     pollEntitlement: function () { return pollEntitlement(); },
     sampleFit: function (vw, vh, w, h, fit) { return sampleFitRect(vw, vh, w, h, fit); },
     fixDuration: function (buffer, ms) { return fixMp4Duration(buffer, ms); },
-    flatten: function (buffer) { return flattenFmp4(buffer); }
+    flatten: function (buffer) { return flattenFmp4(buffer); },
+    // r146：宿主 applyI18n() 切语言后调用；E2E 也可直接切语种验证七语覆盖。
+    rerenderI18n: function (lang) {
+      if (lang && VIDEO_I18N[lang]) currentLang = lang;
+      renderI18n();
+      return currentLang;
+    },
+    lang: function () { return currentLang; },
+    openDetail: function () { openDetail(); },
+    closeDetail: function () { closeDetail(); }
   };
   try { window[API_KEY] = api; } catch (e) {}
 
