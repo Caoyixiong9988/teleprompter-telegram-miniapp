@@ -1019,4 +1019,50 @@ test.describe('r133 视频导出', () => {
     expect(out.stcoTracks, 'stco 必须覆盖双轨').toBe(2);
   });
 
+  test('V-E2E-23 十三测：扁平化跨轨偏移必须累加，视频样本落在 H.264 NAL 上（防全黑有声回归）', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+    const fixture = 'C:/Users/maste/Downloads/scriptdeck-1797399831023.mp4';
+    test.skip(!fs.existsSync(fixture), '真机 fMP4 夹具不存在则跳过');
+    const base64 = fs.readFileSync(fixture).toString('base64');
+    const out = await page.evaluate((b64) => {
+      const bin = atob(b64);
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const r = window.__SD_VIDEO_EXPORT_API__.flatten(u8.buffer);
+      const dv = new DataView(r.buffer);
+      const CONTAINERS = { moov:1, trak:1, mdia:1, minf:1, stbl:1, dinf:1 };
+      function boxes(s, e) { const l = []; let q = s; while (q + 8 <= e) { const z = dv.getUint32(q, false); if (z < 8 || q + z > e) break; const t = String.fromCharCode(dv.getUint8(q+4),dv.getUint8(q+5),dv.getUint8(q+6),dv.getUint8(q+7)); l.push({ t, p:q, h:q+8, e:q+z }); q += z; } return l; }
+      function walk(bx, d) { d = d || 0; let o = []; if (d > 8) return o; for (const k of boxes(bx.h, bx.e)) { o.push(k); if (CONTAINERS[k.t]) o = o.concat(walk(k, d+1)); } return o; }
+      const top = boxes(0, r.buffer.byteLength);
+      const moov = top.find(b => b.t === 'moov');
+      const mdat = top.find(b => b.t === 'mdat');
+      const traks = moov ? walk(moov, 0).filter(b => b.t === 'trak') : [];
+      const perTrack = traks.map(tr => {
+        const k = walk(tr, 0);
+        const hdlr = k.find(b => b.t === 'hdlr');
+        const handler = hdlr ? String.fromCharCode(dv.getUint8(hdlr.h+8),dv.getUint8(hdlr.h+9),dv.getUint8(hdlr.h+10),dv.getUint8(hdlr.h+11)) : '';
+        const stco = k.find(b => b.t === 'stco');
+        const stsz = k.find(b => b.t === 'stsz');
+        const n = stco ? dv.getUint32(stco.h + 4, false) : 0;
+        const first = n ? dv.getUint32(stco.h + 8, false) : -1;
+        const last = n ? dv.getUint32(stco.h + 8 + (n-1)*4, false) : -1;
+        const sz0 = stsz ? dv.getUint32(stsz.h + 12, false) : 0;
+        const nal = first >= 0 ? dv.getUint32(first, false) : -1;
+        return { handler, samples:n, first, last, sz0, nal, nalMajor: first >= 0 ? [dv.getUint8(first),dv.getUint8(first+1),dv.getUint8(first+2)] : [] };
+      });
+      return { mdatStart: mdat ? mdat.p + 8 : -1, perTrack };
+    }, base64);
+
+    const audio = out.perTrack.find(t => t.handler === 'soun');
+    const video = out.perTrack.find(t => t.handler === 'vide');
+    expect(audio, '必须有音频轨').toBeTruthy();
+    expect(video, '必须有视频轨').toBeTruthy();
+    expect(audio.first, '音频首样本应紧接 mdat 头').toBe(out.mdatStart);
+    expect(video.first, '视频首样本必须跨过音频数据区，不能落回 mdat 开头').toBeGreaterThan(audio.last);
+    expect(video.nalMajor.slice(0, 2), '视频首样本必须带 H.264 NAL 长度前缀 00 00 xx xx').toEqual([0, 0]);
+    // 长度前缀 = 样本大小 - 4（NAL length 字段本身 4 字节），是真实 avcC 样本的铁证
+    expect(video.nal, 'NAL 长度前缀应等于样本大小减 4').toBeGreaterThan(0);
+    expect(Math.abs(video.nal - (video.sz0 - 4))).toBeLessThanOrEqual(4);
+  });
+
 });

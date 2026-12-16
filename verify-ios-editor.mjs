@@ -1911,6 +1911,14 @@ check('r143 十二测：fMP4 扁平化为普通 MP4，根治 iOS 相册时长双
   veClient.includes("D.durationFix.flat = flat.info;") &&
   veClient.includes('已扁平化(普通MP4·相册不双计') &&
   veClient.includes('flatten: function (buffer) { return flattenFmp4(buffer); }'));
+check('r144 十三测：扁平化 stco 跨轨累加（防视频样本落回音频区致全黑有声）',
+  veClient.includes('var runningOff = mdatDataStart;') &&
+  veClient.includes('offArr.push(runningOff + dataPos);') &&
+  veClient.includes('runningOff += dataPos;'));
+check('r144 十三测：服务端档位=min(用户偏好,授权)，白名单选 SD 不冒充 1080p',
+  veWorker.includes('const tier = claim;') &&
+  veWorker.includes('授权是「上限」') &&
+  veWorker.includes('claim=sd 是用户主动降档'));
 check('r133 服务端二次验权 + sendVideo + 下载响应头',
   veWorker.includes('tier_denied') &&
   veWorker.includes('sendVideo') &&

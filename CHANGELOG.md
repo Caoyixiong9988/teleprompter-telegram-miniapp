@@ -6,6 +6,15 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-16（r133 真机十三测反馈）fix — 720p 录制成片标注 1080p、成片全黑只有声音、时长只显示 0:02
+- **类型**：fix（三处，根因一条主线 + 一条档位覆盖）
+- **改了什么**：
+  1. **成片全黑有声音 / 时长 0:02**：r143 扁平化的 `stco`（块偏移）在写第二条轨（视频）时**没有跨轨累加音频数据长度**，从 mdat 开头重新起算，视频样本偏移落回音频数据区，H.264 解码失败 → 画面全黑、水印看不到；播放器/Telegram 因视频轨解码失败只从可解码部分算出 0:02。改为全轨共用 `runningOff` 累加每张量偏移，实测抽帧恢复正常（与原始 fMP4 逐帧一致），时长回到真实秒数。
+  2. **720p 录制却回传标注 1080p 无水印**：Worker `/video/send` 用 `authoritative.tier`（白名单 uid 是 hd）无条件覆盖了客户端上传的 `tier=sd`，违背「授权是上限、最终档位=min(用户偏好,授权)」。改为验权通过后用 `claim` 落账：白名单/Pro 用户主动选 720p 就按 720p 回传与入库，申请 hd 仍须服务端授权（越权照旧 403）。
+- **为什么**：十三条真机反馈三个现象，前两个是同一根因——扁平化样本偏移错位；第三个是服务端档位覆盖。上一轮 V-E2E-22 只验了扁平化结构与时长、没验**像素**，漏掉了全黑回归，本轮补上字节级 NAL 断言。
+- **怎么验证**：Node 223/223、Worker 单测 10/10（新增 V9/V10）、iOS 守卫 472/472、i18n 全过、Chromium 207/207（视频专项 23/23，新增 V-E2E-23 断言视频首样本落在 H.264 NAL 长度前缀上）。
+- **涉及文件**：`modules/video-export/video-export.js`（runningOff 跨轨累加）、`video-export/video-worker.js`（tier=claim）、`video-export/test-video.mjs`、`e2e/video-export.spec.mjs`、`verify-ios-editor.mjs`。
+
 
 ## 2026-12-16（r143 真机十二测反馈）fix — 相册显示 17 秒但成片只有 8 秒多：fMP4 被 iOS 相册时长双计，扁平化根治
 - **改了什么**：`modules/video-export/video-export.js` 新增 `flattenFmp4()`——把 MediaRecorder 产出的 fMP4（moof+mdat 交错）在时长修复后扁平化为普通 MP4（单一 moov 样本表 + 单一 mdat，遍历 moof/trun 收集每样本 offset/size/duration/flags，重建 stts/stss/stsc/stsz/stco，保留 stsd/tkhd/mdhd，去 moof/mvex）。`finalize()` 在 `fixMp4Duration()` 之后调用，失败则保留修正后的 fMP4 不影响既有交付；状态行追加「已扁平化(普通MP4·相册不双计N帧)」自证，API 暴露 `flatten()` 供测试。双遍构建确保 stco 占位等长（否则偏移错位）。新增 V-E2E-22（真机 8.38s fMP4 夹具，断言扁平化后无 moof、单一 mdat、mvhd 8.383s、stco 偏移有效）与 iOS 守卫十二测判据。

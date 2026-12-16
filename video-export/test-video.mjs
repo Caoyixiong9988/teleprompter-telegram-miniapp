@@ -166,6 +166,48 @@ test('V5 send 成功：有效成片 sendVideo 回聊天、只落元数据不落�
   } finally { globalThis.fetch = orig; }
 });
 
+test('V9 r144 白名单 HD 用户主动选 SD：caption/落账/响应一律按 SD，不冒充 1080p', async () => {
+  // 复现真机 bug：uid 42 在 INTERNAL_VIDEO_HD_USERS 里（权威档位 hd），
+  // 但用户按「标清 720p」录制上传 tier=sd，服务端不得用权威档位覆盖成 hd。
+  const db = makeDB();
+  ENV_HOLDER.env = envWith(db, { INTERNAL_VIDEO_HD_USERS: '42' });
+  const log = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = fakeFetch(log);
+  try {
+    const r = await req('/video/send', {
+      method: 'POST', body: videoForm({ initData: await makeInitData('42'), tier: 'sd' }),
+    });
+    assert.equal(r.status, 200);
+    const body = await r.json();
+    assert.equal(body.tier, 'sd');
+    const send = log.find((x) => x.url.includes('/sendVideo'));
+    const caption = String(send.init.body.get('caption'));
+    assert.match(caption, /720p/, 'caption 必须是 720p，不能冒充 1080p');
+    assert.doesNotMatch(caption, /1080p/);
+    assert.ok(caption.includes('水印') || caption.includes('标清'));
+    assert.equal(db.deliveries.length, 1);
+    assert.equal(db.deliveries[0].tier, 'sd');
+  } finally { globalThis.fetch = orig; }
+});
+
+test('V10 r144 白名单 HD 用户申请 HD：仍按 HD 回传（升档合法）', async () => {
+  const db = makeDB();
+  ENV_HOLDER.env = envWith(db, { INTERNAL_VIDEO_HD_USERS: '42' });
+  const log = [];
+  const orig = globalThis.fetch;
+  globalThis.fetch = fakeFetch(log);
+  try {
+    const r = await req('/video/send', {
+      method: 'POST', body: videoForm({ initData: await makeInitData('42'), tier: 'hd' }),
+    });
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).tier, 'hd');
+    const send = log.find((x) => x.url.includes('/sendVideo'));
+    assert.match(String(send.init.body.get('caption')), /1080p 无水印/);
+  } finally { globalThis.fetch = orig; }
+});
+
 test('V6 send 白名单与大小闸门：MIME 非法 415 / 空片 400 / 超限 413', async () => {
   ENV_HOLDER.env = envWith(makeDB());
   const initData = await makeInitData('42');

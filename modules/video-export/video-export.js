@@ -1215,14 +1215,19 @@
       var moov0 = buildMoov({});
       var mdatDataStart = ftyp.length + moov0.length + 8;
       var offsetMap = {}, sampleCount = 0, allLen = 0;
+      // ★ stco 是相对整个 mdat 的绝对偏移：必须跨轨累加。
+      // 之前每条轨都从 dataPos=0 起算，第二条轨(视频)的偏移落回音频数据上，
+      // H.264 解码失败 → 成片全黑只有声音，玩家也只能算出 0:02。
+      var runningOff = mdatDataStart;
       for (var oi2 = 0; oi2 < active.length; oi2++) {
         var tr3 = active[oi2], dataPos = 0, offArr = [];
         for (var sj = 0; sj < tr3.samples.length; sj++) {
-          offArr.push(mdatDataStart + dataPos);
+          offArr.push(runningOff + dataPos);
           dataPos += tr3.samples[sj].size;
         }
         offsetMap[tr3.id] = offArr;
         allLen += dataPos;
+        runningOff += dataPos;
         sampleCount += tr3.samples.length;
       }
       var moov = buildMoov(offsetMap);

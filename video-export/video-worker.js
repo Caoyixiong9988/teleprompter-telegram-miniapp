@@ -153,7 +153,10 @@ async function handleSend(request, env) {
   if (claim === 'hd' && authoritative.tier !== 'hd') {
     return json({ error: 'tier_denied', allowedTier: authoritative.tier }, 403);
   }
-  const tier = authoritative.tier; // 一律以服务端档位落账
+  // r144：授权是「上限」，最终档位 = min(用户偏好, 服务端授权)。
+  // claim=hd 时上面已确认 authoritative.tier==='hd'；claim=sd 是用户主动降档（合法权利）。
+  // 不能无条件用 authoritative.tier 覆盖：白名单/Pro 用户选 720p 时被错标成 1080p。
+  const tier = claim;
 
   const video = form.get('video');
   if (!video || typeof video.arrayBuffer !== 'function') return json({ error: 'missing_video' }, 400);
