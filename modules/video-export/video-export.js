@@ -157,6 +157,7 @@
   var fitBtn = null;
   var noticeEl = null;
   var sizeHintEl = null;
+  var controlsEl = null;
   var root = null;
   var startBtn = null;
   var stopBtn = null;
@@ -263,8 +264,13 @@
     root = document.createElement('div');
     root.id = 'sd-video-export-root';
     root.setAttribute('data-sd-video-export', '1');
+    // r139 八测：面板整体必须能塞进 Telegram Mini App 可视区。画布按视口限高后
+    // 仍可能因状态行/提示换行变高；max-height + overflow 让顶部控制区始终可达，
+    // 不再出现「录制区域全屏但按钮被挤出屏幕、无法停止回传」。
+    // 用 dvh 而不是 vh：WKWebView 的 vh 可能大于可视区，导致面板底部被裁。
     root.style.cssText = 'position:fixed;left:10px;bottom:76px;z-index:2147483200;' +
-      'max-width:min(420px,96vw);padding:8px 10px;border-radius:10px;' +
+      'max-width:min(420px,96vw);max-height:calc(100dvh - 86px);overflow-y:auto;' +
+      'overscroll-behavior:contain;padding:8px 10px;border-radius:10px;' +
       'background:rgba(16,18,24,.94);color:#fff;font:12px/1.5 system-ui,sans-serif;' +
       'box-shadow:0 4px 18px rgba(0,0,0,.4)';
 
@@ -355,13 +361,22 @@
     stopBtn.style.opacity = '0.55';
     cancelBtn.disabled = true;
 
+    // r139 八测：控制区置顶并做成一行紧凑胶囊，确保录制开始后「停止并回传聊天」
+    // 与「放弃本次导出」永远在面板最上方，一眼可见、可直接点，不会被画布挤出。
+    controlsEl = document.createElement('div');
+    controlsEl.id = 'sd-video-export-controls';
+    controlsEl.style.cssText = 'position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;' +
+      'gap:5px;margin:-4px -2px 6px;padding:4px 2px 5px;' +
+      'background:rgba(16,18,24,.97);border-bottom:1px solid rgba(91,141,239,.35)';
+
     // 录制中实时取景：采集 canvas 直接显示（captureStream 与是否在 DOM 无关）。
     // 不显示时用户以为「没在录」，spike 与本次真机都踩过这个坑。
     liveWrap = document.createElement('div');
     liveWrap.id = 'sd-video-export-live';
-    // 七测：300px 取景框在真机上仍显小、周围一大圈黑板。改为占满面板内容宽度，
-    // 面板本身也放到 min(420px,96vw)。仍然禁止 max-height 压扁 canvas——
-    // 否则人脸横向拉伸、提词层被裁到框外。
+    // 七测：300px 取景框在真机上仍显小、周围一大圈黑板。改为占满面板内容宽度。
+    // 八测：宽度拉满后 720x1280 画布按 100% 宽算高 ≈747px，会把整个固定面板
+    // 顶出屏幕、按钮不可见。这里让 canvas 用 aspect-ratio:9/16 + max-height
+    // 等比缩小（宽度随高度自动收窄），元素始终是 9:16，不再靠 object-fit 留边。
     liveWrap.style.cssText = 'position:relative;display:none;margin-top:8px;width:100%;' +
       'border-radius:6px;overflow:hidden;background:#000';
 
@@ -382,15 +397,22 @@
     previewEl.style.cssText = 'display:none;width:100%;height:auto;aspect-ratio:9/16;' +
       'object-fit:contain;margin-top:8px;border-radius:6px;background:#000';
 
+    // r139 八测：控制区移到最前面且 sticky，录制中也不会被画布/提示挤出。
+    controlsEl.appendChild(startBtn);
+    controlsEl.appendChild(stopBtn);
+    controlsEl.appendChild(cancelBtn);
+    [startBtn, stopBtn, cancelBtn].forEach(function (b) {
+      b.style.margin = '0';
+      b.style.flex = '1 1 auto';
+      b.style.whiteSpace = 'nowrap';
+    });
+    root.appendChild(controlsEl);
     root.appendChild(title);
     root.appendChild(statusEl);
     root.appendChild(sizeHintEl);
     root.appendChild(tierRow);
     root.appendChild(fitRow);
     root.appendChild(noticeEl);
-    root.appendChild(startBtn);
-    root.appendChild(stopBtn);
-    root.appendChild(cancelBtn);
     root.appendChild(liveWrap);
     liveWrap.appendChild(overlayEl);
     root.appendChild(previewEl);
@@ -1015,7 +1037,13 @@
     canvas.id = 'sd-video-export-capture';
     canvas.width = q.width;
     canvas.height = q.height;
-    canvas.style.cssText = 'display:block;width:100%;height:auto;max-height:none';
+    // r139 八测：max-height 只限制显示尺寸，aspect-ratio 让 width 随高度等比收窄，
+    // 元素盒子始终是 9:16（不留黑边、不拉伸）；画布像素分辨率与 captureStream 不变。
+    // 关键：canvas 有真实 width/height 属性时，只设 max-height 会在浏览器里
+    // 压缩高度但不收窄 width（元素内部比例被拉伸）；必须显式给 height:auto 之外
+    // 的 width:min(100%,calc(maxH*9/16))，两者同时受同一上限约束才真正等比。
+    canvas.style.cssText = 'display:block;width:min(100%,calc((100dvh - 400px) * 9 / 16));' +
+      'height:auto;aspect-ratio:9/16;max-height:calc(100dvh - 400px)';
     ctx = canvas.getContext('2d');
     D.quality = q;
     if (liveWrap) {
@@ -1059,12 +1087,16 @@
     // 乘猜测比例；否则 top 会落到被裁掉的容器外，用户「看不到提词」。
     var cvRect = canvas.getBoundingClientRect();
     var wrapRect = liveWrap ? liveWrap.getBoundingClientRect() : { top: 0, left: 0 };
-    overlayScale = (cvRect.width || (liveWrap && liveWrap.clientWidth) || q.width) / q.width;
+    // r139：canvas 元素本身保持 9:16（aspect-ratio + max-height），取景框宽度
+    // 自适应收紧，因此 cvRect 就是真实画面矩形；overlay 坐标仍从实测矩形反推。
+    var dispW = cvRect.width || (liveWrap && liveWrap.clientWidth) || q.width;
+    var dispH = cvRect.height || dispW * q.height / q.width;
+    overlayScale = dispW / q.width;
     var canvasTop = Math.max(0, (cvRect.top || 0) - (wrapRect.top || 0));
     var overlayTop = canvasTop + readHeadY * overlayScale;
     D.overlayRect = {
       scale: overlayScale, canvasTop: canvasTop,
-      canvasHeight: cvRect.height || 0, textTop: overlayTop
+      canvasHeight: dispH, drawX: 0, drawY: 0, textTop: overlayTop
     };
     if (overlayEl) {
       try {

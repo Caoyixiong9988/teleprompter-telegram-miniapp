@@ -1834,7 +1834,7 @@ check('r133 四测：档位偏好生效、取景不变形、样本时长为准�
   veClient.includes('var wantHd = prefer ===') &&
   veClient.includes("applyEntitlement(ent, requestTier)") &&
   veClient.includes('getBoundingClientRect()') &&
-  veClient.includes("canvas.style.cssText = 'display:block;width:100%;height:auto;max-height:none'") &&
+  veClient.includes("canvas.style.cssText = 'display:block;width:min(100%,calc((100dvh - 400px) * 9 / 16));'") &&
   veClient.includes("info.source = (mediaMs > 0 && targetMs === mediaMs) ? 'samples' : 'wallclock'") &&
   veClient.includes('info.mismatch = mediaMs > 0') &&
   veClient.includes('录制数据已中断') &&
@@ -1861,6 +1861,16 @@ check('r133 七测：短稿预览层必须跑马灯循环，成片判据与预�
   veClient.includes("translateY(-' + (previewOffset * overlayScale)") &&
   veClient.includes('讲稿读完·预览循环') &&
   veClient.includes('max-width:min(420px,96vw)'));
+check('r133 八测：控制按钮置顶常驻可点，录制画布按视口限高不挤出按钮',
+  veClient.includes("controlsEl.id = 'sd-video-export-controls'") &&
+  veClient.includes('position:sticky;top:0;z-index:5;display:flex') &&
+  veClient.includes("root.appendChild(controlsEl)") &&
+  veClient.indexOf('root.appendChild(controlsEl)') < veClient.indexOf('root.appendChild(liveWrap)') &&
+  veClient.includes('max-height:calc(100dvh - 86px);overflow-y:auto') &&
+  veClient.includes('aspect-ratio:9/16;') &&
+  veClient.includes('max-height:calc(100dvh - 400px)') &&
+  veClient.includes('overlayScale = dispW / q.width') &&
+  veClient.includes('drawX: 0, drawY: 0'));
 check('r133 服务端二次验权 + sendVideo + 下载响应头',
   veWorker.includes('tier_denied') &&
   veWorker.includes('sendVideo') &&

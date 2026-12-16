@@ -448,6 +448,7 @@ test.describe('r133 视频导出', () => {
         overlayTop: parseFloat(ov.style.top),
         overlayDisplay: getComputedStyle(ov).display,
         canvasMaxHeight: cv.style.maxHeight,
+        canvasCss: cv.getAttribute('style'),
         canvasRatio: cvb.width / cvb.height,
         wrapWidth: wb.width, wrapHeight: wb.height,
         overlayText: ov.textContent,
@@ -455,7 +456,10 @@ test.describe('r133 视频导出', () => {
     });
     expect(r.overlayDisplay).toBe('block');
     expect(r.overlayText).toContain('第1行提词内容');
-    expect(r.canvasMaxHeight, 'canvas 不能被 max-height 压扁造成人脸横向拉伸').toBe('none');
+    // 八测：允许按视口限高，但元素比例必须仍是 9:16（width 同步收窄），
+    // 不能被 max-height 单独压扁造成人脸横向拉伸。
+    expect(r.canvasMaxHeight).toMatch(/dvh/);
+    expect(r.canvasCss.replace(/\s+/g, '')).toMatch(/width:min\(100%,[^;]*dvh[^;]*\)/);
     expect(r.canvasRatio).toBeCloseTo(720 / 1280, 2);
     expect(r.wrapWidth, '七测：取景框必须≥300px并占满面板，不能小到用户看不清自己').toBeGreaterThanOrEqual(300);
     expect(r.overlayTop).toBeGreaterThanOrEqual(0);
@@ -688,5 +692,66 @@ test.describe('r133 视频导出', () => {
 
     await page.click('#sd-video-export-cancel');
     expect((await diag(page)).state).toBe('idle');
+  });
+
+  test('V-E2E-17 八测：小视口录制时三个控制按钮常驻可见可点，画布按视口限高且保持 9:16', async ({ page }) => {
+    // 真机 09:25 截图：720x1280 画布按 100% 宽渲染 ≈747px 高，整个固定面板
+    // 底部对齐后被顶出屏幕，用户只看到速度条，「录制并导出/停止并回传/放弃」全没了。
+    await page.setViewportSize({ width: 390, height: 690 });
+    await bootVideo(page, { tier: 'sd' });
+    const idle = await page.evaluate(() => {
+      const root = document.getElementById('sd-video-export-root');
+      const controls = document.getElementById('sd-video-export-controls');
+      return {
+        maxHeight: getComputedStyle(root).maxHeight,
+        overflow: getComputedStyle(root).overflowY,
+        controlsFirst: root.firstElementChild === controls,
+      };
+    });
+    expect(idle.controlsFirst, '控制区必须是面板第一个子元素，确保常驻顶部').toBe(true);
+    expect(idle.overflow).toBe('auto');
+    expect(idle.maxHeight).not.toBe('none');
+
+    await startAndWait(page);
+    const layout = await page.evaluate(() => {
+      const vw = window.innerWidth, vh = window.innerHeight;
+      const ids = ['sd-video-export-start', 'sd-video-export-stop', 'sd-video-export-cancel'];
+      const btns = ids.map((id) => {
+        const el = document.getElementById(id);
+        const r = el.getBoundingClientRect();
+        return {
+          id, top: r.top, bottom: r.bottom,
+          inViewport: r.top >= 0 && r.bottom <= vh,
+          hit: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === el,
+        };
+      });
+      const cv = document.getElementById('sd-video-export-capture');
+      const cr = cv.getBoundingClientRect();
+      const wrap = document.getElementById('sd-video-export-live').getBoundingClientRect();
+      const root = document.getElementById('sd-video-export-root').getBoundingClientRect();
+      return {
+        vh, btns,
+        canvasCss: cv.getAttribute('style'),
+        canvasMaxHeight: cv.style.maxHeight,
+        canvasObjectFit: getComputedStyle(cv).objectFit,
+        canvasRatio: cr.width / cr.height,
+        canvasBottom: cr.bottom, wrapBottom: wrap.bottom,
+        rootTop: root.top, rootBottom: root.bottom,
+      };
+    });
+    for (const b of layout.btns) {
+      expect(b.inViewport, `${b.id} 必须在可视区内（不能再被画布挤出屏幕）`).toBe(true);
+      expect(b.hit, `${b.id} 必须真实可点，不能被 sticky 层/画布遮挡`).toBe(true);
+    }
+    expect(layout.canvasCss.replace(/\s+/g, '')).toContain('aspect-ratio:9/16');
+    expect(layout.canvasMaxHeight, '画布必须按视口限高').toMatch(/dvh/);
+    expect(layout.canvasRatio).toBeCloseTo(720 / 1280, 2);
+    expect(layout.canvasBottom, '限高后画布不得溢出取景框').toBeLessThanOrEqual(layout.wrapBottom + 1);
+    expect(layout.rootBottom, '面板底部不得溢出可视区').toBeLessThanOrEqual(layout.vh);
+
+    // 按钮在录制中真实可点：点停止必须触发回传流程，而不是被画布盖住无响应。
+    await page.click('#sd-video-export-stop');
+    await page.waitForFunction(() => ['saving', 'saved', 'idle'].includes(window.__SD_VIDEO_EXPORT__.state), null, { timeout: 12000 });
+    expect(['saving', 'saved', 'idle']).toContain((await diag(page)).state);
   });
 });
