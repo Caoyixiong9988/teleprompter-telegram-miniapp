@@ -90,6 +90,7 @@
       uploadOversize: '成片 {mb} MB 超过 49 MB 上限，无法回传；请重录并缩短到 15 秒以内',
       speedLabel: '提词速度',
       speedLocked: '语音跟随/目标时长模式：速度由该模式决定，暂不可手动调节',
+      speedNormalMark: '1× = 正常语速',
       hlOn: '高亮：开', hlOff: '高亮：关'
     },
     en: {
@@ -130,6 +131,7 @@
       uploadOversize: 'Video {mb} MB exceeds the 49 MB limit; re-record a clip under 15 s',
       speedLabel: 'Prompt speed',
       speedLocked: 'Voice-follow / timed mode: speed is controlled by that mode',
+      speedNormalMark: '1× = normal speed',
       hlOn: 'Highlight: on', hlOff: 'Highlight: off'
     },
     de: {
@@ -170,6 +172,7 @@
       uploadOversize: 'Video {mb} MB überschreitet 49 MB; kürzer als 15 s neu aufnehmen',
       speedLabel: 'Textgeschwindigkeit',
       speedLocked: 'Sprachfolge-/Zeitmodus: Geschwindigkeit wird von diesem Modus bestimmt',
+      speedNormalMark: '1× = Normaltempo',
       hlOn: 'Hervorhebung: an', hlOff: 'Hervorhebung: aus'
     },
     fr: {
@@ -210,6 +213,7 @@
       uploadOversize: 'Vidéo de {mb} Mo dépasse 49 Mo ; réenregistrez moins de 15 s',
       speedLabel: 'Vitesse du texte',
       speedLocked: 'Mode suivi vocal / durée cible : vitesse définie par ce mode',
+      speedNormalMark: '1× = vitesse normale',
       hlOn: 'Surlignage : activé', hlOff: 'Surlignage : désactivé'
     },
     ja: {
@@ -250,6 +254,7 @@
       uploadOversize: '動画 {mb} MB が 49 MB 上限を超過しています。15 秒以内で再録画してください',
       speedLabel: '提詞速度',
       speedLocked: '音声追従／目標時間モード：速度はそのモードで決まります',
+      speedNormalMark: '1× = 通常速度',
       hlOn: 'ハイライト：オン', hlOff: 'ハイライト：オフ'
     },
     ko: {
@@ -290,6 +295,7 @@
       uploadOversize: '동영상 {mb} MB가 49 MB 한도를 넘었습니다. 15초 이내로 다시 녹화하세요',
       speedLabel: '대본 속도',
       speedLocked: '음성 추적/목표 시간 모드: 속도는 해당 모드에서 결정됩니다',
+      speedNormalMark: '1× = 보통 속도',
       hlOn: '강조: 켜짐', hlOff: '강조: 꺼짐'
     },
     ru: {
@@ -330,6 +336,7 @@
       uploadOversize: 'Видео {mb} МБ превышает лимит 49 МБ; запишите ролик короче 15 с',
       speedLabel: 'Скорость текста',
       speedLocked: 'Режим голосового слежения / целевого времени: скорость задаётся этим режимом',
+      speedNormalMark: '1× = нормальная скорость',
       hlOn: 'Подсветка: вкл.', hlOff: 'Подсветка: выкл.'
     }
   };
@@ -379,6 +386,11 @@
       speedRatio: 1,
       speedLocked: false,
       normalSpeedPx: 0,
+      // r152：录制层自己的 1× 基准（录制排版全文高/朗读秒数）+ 实际驱动 px/s。
+      // 光标逐字节奏由它决定，必须与普通播放同源；诊断对象自证，不再照搬主界面绝对 px/s。
+      readSeconds: 0,
+      recBaseSpeedPx: 0,
+      actualSpeedPx: 0,
       highlightEnabled: true,
       highlightVisible: false,
       // r151：逐字高亮——按滚动相位当前落在阅读线的字符信息（诊断+E2E 自证）。
@@ -493,6 +505,7 @@
   var speedRange = null;
   var speedLabelEl = null;
   var speedValueEl = null;
+  var speedNormalMarkEl = null;
   var hlBtn = null;
   var highlightEl = null;
   var lastFrameMs = 0;
@@ -588,6 +601,7 @@
     if (cancelBtn) cancelBtn.textContent = L('btnCancel');
     if (closeBtn) closeBtn.textContent = L('btnClose');
     if (speedRange) speedRange.setAttribute('aria-label', L('speedLabel'));
+    if (speedNormalMarkEl) speedNormalMarkEl.textContent = L('speedNormalMark');
     if (hlBtn) hlBtn.textContent = D.highlightEnabled ? L('hlOn') : L('hlOff');
     // 通知/授权提示是动态生成的：只重绘仍可见的那一条，避免把成功提示刷成授权提示。
     if (noticeEl && noticeEl.style.display !== 'none' && noticeEl.dataset.i18nKey) {
@@ -852,17 +866,28 @@
       'margin-top:2px;font-size:11px;color:#cfe0ff';
     speedLabelEl = document.createElement('span');
     speedLabelEl.id = 'sd-video-export-speed-label';
+    // r152：速度条外包一层 relative 容器，在正常语速 1× 刻度处（min0.25~max4 的 20%）
+    // 画一条醒目标记 + 文案，让"当前是不是正常语速"一眼可见，不必猜倍率含义。
+    var speedTrack = document.createElement('div');
+    speedTrack.id = 'sd-video-export-speed-track';
+    speedTrack.style.cssText = 'position:relative;flex:1 1 auto;min-width:80px;padding-top:12px';
     speedRange = document.createElement('input');
     speedRange.type = 'range';
     speedRange.id = 'sd-video-export-speed';
     speedRange.min = '0.25'; speedRange.max = '4'; speedRange.step = '0.05'; speedRange.value = '1';
-    speedRange.style.cssText = 'flex:1 1 auto;min-width:60px;accent-color:#5b8def';
+    speedRange.style.cssText = 'width:100%;min-width:60px;accent-color:#5b8def;margin:0';
     speedRange.setAttribute('aria-label', 'prompt speed');
+    speedTrack.appendChild(speedRange);
+    speedNormalMarkEl = document.createElement('span');
+    speedNormalMarkEl.id = 'sd-video-export-speed-normal-mark';
+    speedNormalMarkEl.style.cssText = 'position:absolute;left:20%;top:0;transform:translateX(-50%);' +
+      'white-space:nowrap;font-size:10px;line-height:1;color:#ffd54f;pointer-events:none';
+    speedTrack.appendChild(speedNormalMarkEl);
     speedValueEl = document.createElement('span');
     speedValueEl.id = 'sd-video-export-speed-value';
     speedValueEl.style.cssText = 'min-width:38px;text-align:right;font-variant-numeric:tabular-nums;color:#fff';
     speedRow.appendChild(speedLabelEl);
-    speedRow.appendChild(speedRange);
+    speedRow.appendChild(speedTrack);
     speedRow.appendChild(speedValueEl);
     controlsEl.appendChild(speedRow);
 
@@ -1922,6 +1947,17 @@
       }
       return row;
     });
+    // r152：录制层高亮逐字节奏必须用「录制排版自己的 1× 基准」。
+    // 根因：旧版直接照搬 gate.speedPxPerSec()（主界面排版算出的绝对 px/s），
+    // 但录制画布字号/行宽/每行字数与主界面完全不同（720p 每行约 22 字），
+    // 于是同一 px/s 下每个字停留时间只有正常的 1/4~1/5，光标快很多。
+    // 修法：1× 基准 = 录制排版全文高 ÷ 同源朗读秒数（PACE 250/600，与主界面一致）；
+    // 实际速度 = 基准 × 宿主真实倍率。这样 1× 时一个字占 60/250=0.24s，与普通播放一致。
+    var readSec = 0;
+    try { readSec = Number(gate.readSeconds && gate.readSeconds()) || 0; } catch (e) {}
+    var recFullH = Math.max(1, lines.length) * lineHeight;
+    D.readSeconds = Math.round(readSec * 100) / 100;
+    D.recBaseSpeedPx = readSec > 0 ? recFullH / readSec : 0;
     lastHlKey = '';
     D.highlightChar = null;
     // ★ §8.114：完成判据与阅读头同源 = 最后一行抵达阅读头。
@@ -1995,12 +2031,22 @@
         var now = Number(ts) || performance.now();
         var dt = lastFrameMs ? Math.min(0.5, Math.max(0, (now - lastFrameMs) / 1000)) : 0;
         lastFrameMs = now;
-        // 速度来自生产同源函数，不另起时间轴。成片判据(offset/finished)与
-        // 预览滚动(previewOffset)共用同一个 speed，只有「是否 clamp」不同。
-        var speed = 0;
-        try { speed = Math.max(0, Number(gate.speedPxPerSec()) || 0); } catch (e) { speed = 0; }
+        // r152：拆成两个速度，各司其职——
+        //  ① finishSpeed：成片判据(offset/finished)，保持生产语义照搬 gate.speedPxPerSec()，
+        //     决定"视频录到哪算读完"，绝不能被归一化改动影响（短稿仍按原时长读完）。
+        //  ② previewSpeed：预览滚动 + 逐字高亮节奏，用录制排版自己的全文高/同源朗读秒数
+        //     作 1× 基准再乘宿主倍率；旧版照搬主界面绝对 px/s 导致光标比正常语速快数倍。
+        // 倍率/语音跟随/目标时长仍全部来自宿主 gate，不另起时间轴。
+        var finishSpeed = 0;
+        try { finishSpeed = Math.max(0, Number(gate.speedPxPerSec()) || 0); } catch (e) { finishSpeed = 0; }
+        var previewSpeed = finishSpeed;
+        try {
+          var ratio = Number(gate.speedRatio && gate.speedRatio()) || 1;
+          if (D.recBaseSpeedPx > 0) previewSpeed = D.recBaseSpeedPx * ratio;
+        } catch (e) {}
+        D.actualSpeedPx = Math.round(previewSpeed * 10000) / 10000;
         if (!D.finished) {
-          offset += speed * dt;
+          offset += finishSpeed * dt;
           if (D.scrollEndPx > 0 && offset >= D.scrollEndPx) {
             offset = D.scrollEndPx;
             D.finished = true;
@@ -2012,10 +2058,10 @@
         // 到点即钉死，录制后半段台词完全静止=用户说的「未见台词滚动」。
         // 预览相位不 clamp：累加到「终点 + 一屏缓冲」后回 0 循环，录制全程
         // 台词持续可见地滚动；成片不带文字，故不影响交付物，只改用户所见的预览。
-        if (speed > 0 && D.overlayTextRendered) {
+        if (previewSpeed > 0 && D.overlayTextRendered) {
           var loopSpan = D.scrollEndPx + (D.lineHeightPx || lineHeight) * 3;
           if (loopSpan <= 0) loopSpan = Math.max(1, lineHeight || 41) * 3;
-          previewOffset += speed * dt;
+          previewOffset += previewSpeed * dt;
           if (previewOffset >= loopSpan) {
             // 可能一帧跨多个周期（大 dt），用取模保持稳定。
             previewLoops += Math.floor(previewOffset / loopSpan);

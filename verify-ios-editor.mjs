@@ -1857,7 +1857,7 @@ check('r133 六测：横屏源默认充满竖屏、取景框放大预览保持 9
   veClient.includes('已录 '));
 check('r133 七测：短稿预览层必须跑马灯循环，成片判据与预览相位解耦（诊断只留状态对象）',
   veClient.includes('previewOffsetPx: 0') &&
-  veClient.includes('previewOffset += speed * dt') &&
+  veClient.includes('previewOffset += previewSpeed * dt') &&
   veClient.includes('previewOffset = previewOffset % loopSpan') &&
   veClient.includes("translateY(-' + (previewOffset * overlayScale)") &&
   veClient.includes('max-width:min(420px,96vw)') &&
@@ -1995,19 +1995,33 @@ check('r151 逐字高亮（普通播放同款）：单字宽黄块随相位推�
   !veClient.includes('(r.boxW + 8)') &&
   specClient.includes('V-E2E-28 r151') &&
   specClient.includes('黄块宽度=单字宽，不得整行横条'));
-check('r148 七语字典 46 键 × 7 语一致（新增 speedLabel/speedLocked/hlOn/hlOff）',
+check('r148/r152 七语字典 47 键 × 7 语一致（speedLabel/speedLocked/hlOn/hlOff/speedNormalMark）',
   (function(){
     var m = veClient.match(/var VIDEO_I18N = (\{[\s\S]*?\n  \});/);
     if (!m) return false;
     var o = eval('(' + m[1] + ')');
     var langs = ['zh','en','de','fr','ja','ko','ru'];
     var base = Object.keys(o.zh).sort().join(',');
-    return Object.keys(o.zh).length === 46 &&
+    return Object.keys(o.zh).length === 47 &&
       langs.every(function(l){ return Object.keys(o[l]).sort().join(',') === base; }) &&
-      langs.every(function(l){ return ['speedLabel','speedLocked','hlOn','hlOff'].every(function(k){
+      langs.every(function(l){ return ['speedLabel','speedLocked','hlOn','hlOff','speedNormalMark'].every(function(k){
         return typeof o[l][k] === 'string' && o[l][k].length > 0;
       }); });
   })());
+
+check('r152 录制高亮 1× = 正常语速：录制排版自己的全文高/同源朗读秒数作基准，不照搬主界面 px/s',
+  veClient.includes('D.recBaseSpeedPx = readSec > 0 ? recFullH / readSec : 0') &&
+  veClient.includes('if (D.recBaseSpeedPx > 0) previewSpeed = D.recBaseSpeedPx * ratio') &&
+  veClient.includes('offset += finishSpeed * dt') && // 成片判据仍照搬宿主，生产语义不变
+  veClient.includes('var previewSpeed = finishSpeed') &&
+  html.includes('readSeconds: function()') &&
+  html.includes('readDurationMinutes(getActiveContent()) * 60') && // index 注入同源
+  veClient.includes('D.actualSpeedPx = Math.round(previewSpeed * 10000) / 10000'));
+
+check('r152 速度条正常语速刻度：轨道 20% 标记 + 七语文案 + 动态重绘',
+  veClient.includes('sd-video-export-speed-normal-mark') &&
+  veClient.includes("left:20%") &&
+  veClient.includes("if (speedNormalMarkEl) speedNormalMarkEl.textContent = L('speedNormalMark')"));
 
 check('r147 长稿提词不被自身 overflow 裁掉：overlay 由内容撑高 + visible，父容器裁剪视口',
   veClient.includes('width:100%;height:auto;') &&

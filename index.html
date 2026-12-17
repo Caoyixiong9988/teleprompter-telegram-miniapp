@@ -12680,6 +12680,11 @@ init();
       // r148：录制中调速条复用主界面同源速度模型，不另起一套。
       // 1× 基准 = normalPxPerSec()；倍率显示口径与 renderSpeedUI 一致（不含遥控倍率）。
       normalSpeedPx: function(){ return normalPxPerSec(); },
+      // r152：录制层高亮逐字节奏必须与普通播放同源——朗读秒数直接复用主界面
+      // readDurationMinutes（PACE 250/600 单一来源），不另起一套字数/语速常量。
+      readSeconds: function(){
+        try { return readDurationMinutes(getActiveContent()) * 60; } catch (e) { return 0; }
+      },
       speedRatio: function(){
         var n = normalPxPerSec();
         var px = (state.speedUnit === 'px') ? state.speedPx

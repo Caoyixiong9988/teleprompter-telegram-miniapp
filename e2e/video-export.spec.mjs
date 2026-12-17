@@ -1374,4 +1374,79 @@ test.describe('r133 视频导出', () => {
     await page.click('#sd-video-export-cancel');
   });
 
+  test('V-E2E-29 r152：1×=正常语速（录制排版自己的基准）+ 速度条正常语速刻度', async ({ page }) => {
+    await bootVideo(page);
+    await startAndWait(page);
+
+    // 1) 诊断对象：录制层 1× 基准由「录制排版全文高 ÷ 同源朗读秒数」算出，
+    //    不再照搬主界面绝对 px/s；实际速度 = 基准 × 宿主真实倍率。
+    const d = await page.evaluate(() => {
+      const s = window.__SD_VIDEO_EXPORT__;
+      const g = window.__SD_VIDEO_EXPORT_GATE__;
+      const c = countReadUnits(g.content());
+      return {
+        readSeconds: s.readSeconds, recBaseSpeedPx: s.recBaseSpeedPx,
+        actualSpeedPx: s.actualSpeedPx, ratio: s.speedRatio,
+        lines: s.lines, lineH: s.lineHeightPx,
+        gateReadSec: g.readSeconds(),
+        humanSec: 60 * (c.cjk / 250 + c.latin / 600),
+        totalChars: c.total
+      };
+    });
+    expect(d.readSeconds, '录制层记录同源朗读秒数').toBeGreaterThan(0);
+    expect(d.gateReadSec, 'gate 暴露同源朗读秒数').toBeCloseTo(d.humanSec, 0);
+    expect(d.readSeconds).toBeCloseTo(d.humanSec, 0);
+    expect(d.recBaseSpeedPx, '基准 = 录制全文高/朗读秒数').toBeGreaterThan(0);
+    expect(d.recBaseSpeedPx)
+      .toBeCloseTo((d.lines * d.lineH) / d.readSeconds, 0);
+    expect(d.actualSpeedPx, '实际速度 = 基准 × 倍率')
+      .toBeCloseTo(d.recBaseSpeedPx * d.ratio, 1);
+
+    // 2) 关键行为：1× 时光标推进速率 ≈ 250 中文字/分钟（4.17 字/秒），
+    //    即与普通播放逐字节奏一致；旧版照搬主界面 px/s 会快数倍，这里必挂。
+    const ratioNow = d.ratio;
+    if (Math.abs(ratioNow - 1) < 0.05 && d.totalChars > 0) {
+      const N = 7;
+      let prev = null, adv = 0;
+      for (let i = 0; i < N; i++) {
+        await page.waitForTimeout(500);
+        const cell = await page.evaluate(() => {
+          const c = window.__SD_VIDEO_EXPORT__.highlightChar;
+          return c ? { line: c.line, ch: c.ch } : null;
+        });
+        if (cell) {
+          const flat = cell.line * 1e6 + cell.ch;
+          if (prev != null && flat >= prev) adv += flat - prev;
+          prev = flat;
+        }
+      }
+      const measured = adv / ((N - 1) * 0.5);
+      const expected = d.totalChars / d.readSeconds;
+      expect(measured, '1× 光标速率应≈正常语速（250 字/分）')
+        .toBeGreaterThan(expected * 0.5);
+      expect(measured, '1× 光标不得比正常语速快数倍')
+        .toBeLessThan(expected * 2);
+    }
+
+    // 3) 速度条正常语速刻度标记存在、位置在 20%（1× in [0.25,4]）、文案七语可重绘。
+    const mark = await page.evaluate(() => {
+      const m = document.getElementById('sd-video-export-speed-normal-mark');
+      const range = document.getElementById('sd-video-export-speed');
+      return m ? { text: m.textContent, left: m.style.left,
+        inRow: !!document.getElementById('sd-video-export-speed-row').contains(m),
+        min: range.min, max: range.max } : null;
+    });
+    expect(mark, '正常语速刻度标记必须存在').not.toBeNull();
+    expect(mark.left).toBe('20%');
+    expect(mark.inRow).toBe(true);
+    expect(mark.text).toContain('正常语速');
+    const enMark = await page.evaluate(() => {
+      window.__SD_VIDEO_EXPORT_API__.rerenderI18n('en');
+      return document.getElementById('sd-video-export-speed-normal-mark').textContent;
+    });
+    expect(enMark).toContain('normal speed');
+
+    await page.click('#sd-video-export-cancel');
+  });
+
 });
