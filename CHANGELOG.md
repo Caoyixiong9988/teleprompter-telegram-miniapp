@@ -6,6 +6,16 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-17（r148 录制中三功能）feat — 速度条倍率 / 实时秒数 / 提词高亮
+
+- **速度条**：详情层 sticky 控制区加 0.25×–4× 滑块，显示「当前是正常语速的多少倍」；宿主 gate 暴露 `normalSpeedPx/speedRatio/setSpeedPx/speedLocked`，复用主界面同源 `setSpeedVal()`，录制中即时生效；语音跟随/目标时长模式禁用并七语提示。
+- **实时秒数**：状态行在体积旁显示已录秒数，取自 `recordStartedAt` 墙钟，与成片时长同源。
+- **提词高亮**：预览层加固定阅读线高亮带（可开关），不拆文本节点、成片不含文字；显隐与定位统一由 `renderHighlight()` 从 `D.overlayRect` 读取。
+- **i18n**：视频字典 42→46 键（+speedLabel/speedLocked/hlOn/hlOff），七语一致；动态文案随 `rerenderI18n` 重绘。
+- **踩坑修复**：高亮按钮与高亮带撞 id（同 `sd-video-export-highlight`）导致定位不生效——按钮改 `-btn` 后缀，renderHighlight 遍历全部同名节点兜底。
+- **门禁**：Node 223 / iOS 守卫 480 / i18n 全过 / 视频专项 26（新增 V-E2E-26）/ Chromium 全量 210/210。
+- **交付**：跨项目文档 §8.132 + §9.11 已回填；Pages 部署 + Gitee/GitHub 推送见下方回填。红线未动（未改价/未接收银台/未改 Play 仓），Worker 未改不重部署。
+
 ## 2026-12-17（r147 长稿提词裁剪修复 + 速度用法说明）
 
 - 类型：`fix` + `copy` + `docs`

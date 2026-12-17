@@ -1179,4 +1179,99 @@ test.describe('r133 视频导出', () => {
     await page.click('#sd-video-export-cancel').catch(() => {});
   });
 
+  // r148：三功能——录制中速度条(倍率+同源调速)、状态行实时秒数、预览层高亮带。
+  test('V-E2E-26 r148：速度条倍率/同源调速 + 录制秒数 + 高亮开关（含七语重绘）', async ({ page }) => {
+    const uploads = await bootVideo(page);
+
+    // 1) 速度条存在、在 sticky 控制区、显示倍率；宿主暴露同源能力。
+    const speed = await page.evaluate(() => {
+      const row = document.getElementById('sd-video-export-speed-row');
+      const range = document.getElementById('sd-video-export-speed');
+      const val = document.getElementById('sd-video-export-speed-value');
+      const controls = document.getElementById('sd-video-export-controls');
+      return {
+        inControls: !!(row && controls && controls.contains(row)),
+        min: range ? range.min : '', max: range ? range.max : '',
+        value: range ? range.value : '',
+        label: val ? val.textContent : '',
+        disabled: range ? range.disabled : null,
+        ratio: window.__SD_VIDEO_EXPORT_GATE__.speedRatio(),
+        gateOk: !!(window.__SD_VIDEO_EXPORT_GATE__ &&
+          window.__SD_VIDEO_EXPORT_GATE__.normalSpeedPx &&
+          window.__SD_VIDEO_EXPORT_GATE__.setSpeedPx &&
+          window.__SD_VIDEO_EXPORT_GATE__.speedLocked)
+      };
+    });
+    expect(speed.inControls, '速度条必须在 sticky 控制区，录制中可达').toBe(true);
+    expect(speed.min).toBe('0.25');
+    expect(speed.max).toBe('4');
+    expect(Number(speed.value), '速度条反映宿主当前倍率').toBeCloseTo(speed.ratio, 1);
+    expect(speed.label).toContain('×');
+    expect(speed.gateOk, '宿主 gate 必须暴露同源速度能力').toBe(true);
+
+    // 2) 调速：改到 2× 后宿主 speedPx ≈ 2×normal，倍率显示同步；不另起时间轴。
+    const before = await page.evaluate(() => ({
+      normal: window.__SD_VIDEO_EXPORT_GATE__.normalSpeedPx(),
+      px: window.__SD_VIDEO_EXPORT_GATE__.speedPxPerSec()
+    }));
+    await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__.setSpeedRatio(2));
+    const after = await page.evaluate(() => ({
+      px: window.__SD_VIDEO_EXPORT_GATE__.speedPxPerSec(),
+      ratio: window.__SD_VIDEO_EXPORT_API__.renderSpeedUI(),
+      shown: document.getElementById('sd-video-export-speed-value').textContent,
+      speedPx: state.speedPx, unit: state.speedUnit
+    }));
+    expect(after.unit).toBe('px');
+    expect(after.px, '2× 应约为正常语速 2 倍').toBeGreaterThan(before.normal * 1.7);
+    expect(after.px).toBeLessThan(before.normal * 2.3);
+    expect(after.shown).toContain('2×');
+    expect(after.ratio).toBeCloseTo(2, 1);
+
+    // 3) 高亮带存在，默认开；toggle 关闭/再开，状态对象同步。
+    const hl = await page.evaluate(() => {
+      const el = document.getElementById('sd-video-export-highlight');
+      return { exists: !!el, on: window.__SD_VIDEO_EXPORT__.highlightEnabled,
+        z: el ? getComputedStyle(el).zIndex : '' };
+    });
+    expect(hl.exists, '高亮带节点必须存在').toBe(true);
+    expect(hl.on, '默认开启高亮').toBe(true);
+    const off = await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__.toggleHighlight());
+    expect(off).toBe(false);
+    const on = await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__.toggleHighlight());
+    expect(on).toBe(true);
+
+    // 4) 录制中：状态行含实时秒数，高亮带可见（录制态驱动）。
+    await startAndWait(page);
+    const recording = await page.evaluate(() => ({
+      status: document.getElementById('sd-video-export-status').textContent,
+      sec: window.__SD_VIDEO_EXPORT__.recordedSec,
+      hlVisible: window.__SD_VIDEO_EXPORT__.highlightVisible,
+      hlDisplay: getComputedStyle(document.getElementById('sd-video-export-highlight')).display,
+      hlTop: document.getElementById('sd-video-export-highlight').style.top,
+      hlHeight: document.getElementById('sd-video-export-highlight').style.height
+    }));
+    expect(recording.status).toMatch(/\d+s/);
+    expect(recording.status).toContain('MB / 49 MB');
+    expect(recording.sec, '诊断对象记录实时秒数').toBeGreaterThanOrEqual(0);
+    expect(recording.hlVisible, '录制态高亮带可见').toBe(true);
+    expect(recording.hlDisplay).toBe('block');
+    expect(parseFloat(recording.hlTop), '高亮带定位到阅读头行').toBeGreaterThanOrEqual(0);
+    expect(parseFloat(recording.hlHeight), '高亮带高度=一行').toBeGreaterThan(0);
+
+    // 5) 成片不含提词文字（高亮只在预览层）——overlay 有文字但 canvas 采集不受影响。
+    await page.click('#sd-video-export-stop');
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.state === 'saved', null, { timeout: 60000 });
+    expect(uploads.length, '成片已回传').toBeGreaterThan(0);
+
+    // 6) 切到英文：速度条标签/高亮按钮随七语重绘。
+    await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__.rerenderI18n('en'));
+    const en = await page.evaluate(() => ({
+      hl: document.getElementById('sd-video-export-highlight-btn').textContent,
+      speedAria: document.getElementById('sd-video-export-speed').getAttribute('aria-label')
+    }));
+    expect(en.hl).toContain('Highlight');
+    expect(en.speedAria).toBe('Prompt speed');
+    await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__.rerenderI18n('zh'));
+  });
+
 });

@@ -12677,6 +12677,28 @@ init();
     window.__SD_VIDEO_EXPORT_GATE__ = {
       quality: function(){ return recordingQualityOptions(); },
       speedPxPerSec: function(){ return pxPerSec(); },
+      // r148：录制中调速条复用主界面同源速度模型，不另起一套。
+      // 1× 基准 = normalPxPerSec()；倍率显示口径与 renderSpeedUI 一致（不含遥控倍率）。
+      normalSpeedPx: function(){ return normalPxPerSec(); },
+      speedRatio: function(){
+        var n = normalPxPerSec();
+        var px = (state.speedUnit === 'px') ? state.speedPx
+          : (state.speedCpm / 60) * measureCharWidth(state.fontSize);
+        return n > 0 ? Math.round((px / n) * 100) / 100 : 1;
+      },
+      // 视频条始终按 px 语义调速，避免 cpm/px 单位混淆；设置后立即生效（drawFrame 每帧读）。
+      setSpeedPx: function(px){
+        state.speedUnit = 'px';
+        state.speedPx = Math.max(1, Number(px) || 90);
+        state.speedAutoNormal = false;
+        renderSpeedUI();
+        if (typeof saveState === 'function') saveState();
+        return pxPerSec();
+      },
+      // 语音跟随 / 目标时长模式下 pxPerSec 由那两套逻辑接管，手动调速不生效。
+      speedLocked: function(){
+        return !!(voiceFollowing || (state.timedPace && state.timedPace.enabled));
+      },
       content: function(){ return getActiveContent(); },
       initData: function(){
         try { return (window.Telegram && Telegram.WebApp && Telegram.WebApp.initData) || ''; }

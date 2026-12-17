@@ -268,3 +268,15 @@ E2E 一直 abort 真 SDK，所以从没覆盖过「SDK 脚本加载失败/阻塞
 - **长稿裁剪 bug（用户真机重大反馈）**：长稿录制时台词只显开头几段、后面 99% 不滚。浏览器实测根因是 overlay 元素 `height:100%`+`overflow:hidden` 把超出一屏的行裁出渲染树（`clientHeight=651` vs `scrollHeight=10839`），`translateY` 移动整个被裁盒子故末尾行永不可达。修为 overlay `height:auto`+`overflow:visible`、视口裁剪交给父容器 `liveWrap`；复验末尾行可被推入视口。详见手册 §8.131。
 - **验证**：Node 223/223、iOS 守卫 477/477、i18n 全过、Chromium 全量 209/209（视频专项 25/25，新增 V-E2E-25 长稿）。
 - **红线不变**：未改价格、未接收银台、未改 Play 仓；内测入口保留。本轮纯前端改动，Worker 不重新部署。
+
+### 9.11 r148 录制中三功能：速度条倍率 / 实时秒数 / 提词高亮
+
+- **触发**：用户长视频（1.5 分钟 / 42MB）验收正常，提出三项体验增强——录制时随时调速并显示「正常语速的几倍」、视频大小旁显示秒数、加提词高亮。
+- **实现**：
+  - **速度条**：详情层 sticky 控制区加滑块（0.25×–4×），宿主 gate 暴露 `normalSpeedPx()/speedRatio()/setSpeedPx()/speedLocked()`，滑块值 = 倍率 × 正常语速基准，复用主界面 `setSpeedVal()` 同源调速，录制中即时生效；语音跟随/目标时长模式 `speedLocked()` 为真时禁用滑块 + 七语提示。倍率标签与宿主 `renderSpeedUI` 同一口径（不含遥控倍率）。
+  - **实时秒数**：状态行 `statusRecording` 加 `{sec}` = 墙钟 `(Date.now()-recordStartedAt)/1000`，与成片时长同源，不新增计时器。
+  - **提词高亮**：预览层加固定阅读线高亮带（半透明 gradient），不拆 overlay 文本节点、成片不含文字；可用开关按钮切换，状态驱动显隐与定位。
+- **i18n**：视频字典 42→46 键（+speedLabel/speedLocked/hlOn/hlOff），七语键集一致、无串语言；切语言经 `rerenderI18n` 动态重绘速度条标签与高亮按钮。
+- **踩坑与判据**：高亮按钮与高亮带撞用同一 id 造成「定位代码执行了但节点没变」，改为 `-btn` 后缀；显隐与定位收敛到 `renderHighlight()` 单一入口、几何参数存 `D.overlayRect`。详见手册 §8.132。
+- **验证**：Node 223、iOS 守卫 480、i18n 全过、视频专项 26（新增 V-E2E-26）、Chromium 全量 210。
+- **红线不变**：未改价格、未接收银台、未改 Play 仓；内测入口保留。纯前端改动，Worker 不重新部署。

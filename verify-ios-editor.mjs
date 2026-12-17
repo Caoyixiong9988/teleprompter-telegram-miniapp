@@ -1931,9 +1931,10 @@ check('r146 单入口详情层：主界面只有录制视频入口，详情层�
   !veClient.includes("' · 位移 '"));
 check('r146 交付路径唯一：先回传聊天，再在聊天中长按保存；不得出现存相册后自行发送',
   veClient.includes('statusSaved: \'已发回聊天 → 回聊天长按视频存照片\'') &&
-  veClient.includes('detailHint: \'成片会先发回聊天；请在聊天中长按视频保存到相册。录制速度沿用主界面设定；如需调整，请先在主界面设好速度再开始录制。\'') &&
+  veClient.includes('请在聊天中长按视频保存到相册') &&
   !veClient.includes("'成片已发回聊天，回聊天长按视频可存照片'") &&
-  !veClient.includes('上传失败，无法回传；请存相册后自行发送'));
+  !veClient.includes('上传失败，无法回传；请存相册后自行发送') &&
+  veClient.includes('绝不引导「存相册后自行发送」'));
 check('r146 视频七语字典与动态重绘：42 键 × 7 语言齐全，切语言可重绘动态 DOM',
   html.includes('rerenderI18n(curLang)') &&
   html.includes('lang: function(){ return curLang; }') &&
@@ -1946,16 +1947,40 @@ check('r146 视频七语字典与动态重绘：42 键 × 7 语言齐全，切�
   veClient.includes("entry: '動画を録画'") &&
   veClient.includes("entry: '동영상 녹화'") &&
   veClient.includes("entry: 'Записать видео'"));
-check('r147 录制速度用法说明：七语均含「录制前先在主界面设速度」，未新增调速控件',
-  veClient.includes('请先在主界面设好速度再开始录制') &&
-  veClient.includes('set the speed on the main screen before recording') &&
-  veClient.includes('stelle sie vor der Aufnahme dort ein') &&
-  veClient.includes('réglez-la avant l’enregistrement') &&
-  veClient.includes('録画前にメイン画面で速度を設定') &&
-  veClient.includes('녹화 전에 메인 화면에서 속도를 설정') &&
-  veClient.includes('задайте скорость до начала записи') &&
-  !veClient.includes('sd-video-export-speed') &&
-  !veClient.includes('setSpeedPx'));
+check('r148 录制中速度条：倍率展示 + 宿主同源调速 + 语音/目标时长锁定',
+  html.includes('normalSpeedPx: function(){ return normalPxPerSec(); }') &&
+  html.includes('setSpeedPx: function(px)') &&
+  html.includes('speedLocked: function(){') &&
+  veClient.includes("id = 'sd-video-export-speed'") &&
+  veClient.includes("speedRange.addEventListener('input', applySpeedFromRange)") &&
+  veClient.includes('speedRange.disabled = !!locked') &&
+  veClient.includes("(Math.round(ratio * 100) / 100) + '×'") &&
+  veClient.includes("speedLabel: '提词速度'"));
+check('r148 状态行实时展示录制秒数（与成片时长同源墙钟）',
+  veClient.includes('录制中 · {sec}s · 已录 {mb} MB / 49 MB') &&
+  veClient.includes('Math.floor((Date.now() - recordStartedAt) / 1000)') &&
+  veClient.includes('D.recordedSec = recSec'));
+check('r148 提词高亮带：预览层阅读线，不拆文本节点、成片不含文字',
+  veClient.includes("highlightEl.id = 'sd-video-export-highlight'") &&
+  veClient.includes('background:linear-gradient(90deg,rgba(255,214,92') &&
+  veClient.includes('function renderHighlight()') &&
+  veClient.includes('function toggleHighlight()') &&
+  veClient.includes("D.state === 'recording' && D.overlayTextRendered") &&
+  veClient.includes('c !== overlayEl && c !== highlightEl') &&
+  veClient.includes("hlOn: '高亮：开'"));
+check('r148 七语字典 46 键 × 7 语一致（新增 speedLabel/speedLocked/hlOn/hlOff）',
+  (function(){
+    var m = veClient.match(/var VIDEO_I18N = (\{[\s\S]*?\n  \});/);
+    if (!m) return false;
+    var o = eval('(' + m[1] + ')');
+    var langs = ['zh','en','de','fr','ja','ko','ru'];
+    var base = Object.keys(o.zh).sort().join(',');
+    return Object.keys(o.zh).length === 46 &&
+      langs.every(function(l){ return Object.keys(o[l]).sort().join(',') === base; }) &&
+      langs.every(function(l){ return ['speedLabel','speedLocked','hlOn','hlOff'].every(function(k){
+        return typeof o[l][k] === 'string' && o[l][k].length > 0;
+      }); });
+  })());
 
 check('r147 长稿提词不被自身 overflow 裁掉：overlay 由内容撑高 + visible，父容器裁剪视口',
   veClient.includes('width:100%;height:auto;') &&

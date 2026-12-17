@@ -54,7 +54,7 @@
   var VIDEO_I18N = {
     zh: {
       entry: '录制视频', detailTitle: '录制视频',
-      detailHint: '成片会先发回聊天；请在聊天中长按视频保存到相册。录制速度沿用主界面设定；如需调整，请先在主界面设好速度再开始录制。',
+      detailHint: '成片会先发回聊天；请在聊天中长按视频保存到相册。录制中可随时拖动速度条调整提词速度。',
       tierLabel: '画质', tierSd: '标清 720p · 水印', tierHd: '高清 1080p · 无水印',
       fitCover: '满屏（裁切）', fitContain: '完整（留边）',
       sizeHint: '上限 49 MB · 建议单次 ≤15 秒',
@@ -63,7 +63,7 @@
       statusSaving: '上传中 {s}s，请勿关闭',
       statusSaved: '已发回聊天 → 回聊天长按视频存照片',
       statusReady: '成片已生成',
-      statusRecording: '录制中 · 已录 {mb} MB / 49 MB',
+      statusRecording: '录制中 · {sec}s · 已录 {mb} MB / 49 MB',
       statusSizeWarn: ' · ⚠ 接近上限，请尽快停止',
       statusSilent: ' · ⚠ 录制数据已停顿 {s}s，请停止后重录',
       statusError: '失败 @ {stage}：{msg}',
@@ -87,11 +87,14 @@
       silentNotice: '录制数据已中断：请停止后重录，单次建议 ≤15 秒',
       sizeWarnNotice: '已超过 40 MB，接近 49 MB 上限：请尽快停止',
       sizeLimitNotice: '已达 49 MB 上限，正在自动停止；请重录并缩短时长',
-      uploadOversize: '成片 {mb} MB 超过 49 MB 上限，无法回传；请重录并缩短到 15 秒以内'
+      uploadOversize: '成片 {mb} MB 超过 49 MB 上限，无法回传；请重录并缩短到 15 秒以内',
+      speedLabel: '提词速度',
+      speedLocked: '语音跟随/目标时长模式：速度由该模式决定，暂不可手动调节',
+      hlOn: '高亮：开', hlOff: '高亮：关'
     },
     en: {
       entry: 'Record video', detailTitle: 'Record video',
-      detailHint: 'The finished video is sent back to the chat first; long-press it there to save to Photos. Recording speed follows the main screen setting; to change it, set the speed on the main screen before recording.',
+      detailHint: 'The finished video is sent back to the chat first; long-press it there to save to Photos. Drag the speed slider any time during recording to adjust the prompt speed.',
       tierLabel: 'Quality', tierSd: 'SD 720p · watermark', tierHd: 'HD 1080p · no watermark',
       fitCover: 'Fill (crop)', fitContain: 'Full frame (letterbox)',
       sizeHint: '49 MB limit · keep each clip ≤15 s',
@@ -100,7 +103,7 @@
       statusSaving: 'Uploading {s}s — keep the app open',
       statusSaved: 'Sent to chat → long-press the video there to save',
       statusReady: 'Video ready',
-      statusRecording: 'Recording · {mb} MB / 49 MB',
+      statusRecording: 'Recording · {sec}s · {mb} MB / 49 MB',
       statusSizeWarn: ' · ⚠ near the limit, stop soon',
       statusSilent: ' · ⚠ data paused for {s}s — stop and re-record',
       statusError: 'Failed @ {stage}: {msg}',
@@ -124,11 +127,14 @@
       silentNotice: 'Recording data stopped: please stop and re-record, keep clips ≤15 s',
       sizeWarnNotice: 'Over 40 MB, near the 49 MB limit: stop soon',
       sizeLimitNotice: 'Reached the 49 MB limit and stopping automatically; record a shorter clip',
-      uploadOversize: 'Video {mb} MB exceeds the 49 MB limit; re-record a clip under 15 s'
+      uploadOversize: 'Video {mb} MB exceeds the 49 MB limit; re-record a clip under 15 s',
+      speedLabel: 'Prompt speed',
+      speedLocked: 'Voice-follow / timed mode: speed is controlled by that mode',
+      hlOn: 'Highlight: on', hlOff: 'Highlight: off'
     },
     de: {
       entry: 'Video aufnehmen', detailTitle: 'Video aufnehmen',
-      detailHint: 'Das fertige Video wird zuerst in den Chat gesendet; dort lange antippen, um es in Fotos zu speichern. Die Geschwindigkeit entspricht der Einstellung auf dem Hauptbildschirm; um sie zu ändern, stelle sie vor der Aufnahme dort ein.',
+      detailHint: 'Das fertige Video wird zuerst in den Chat gesendet; dort lange antippen, um es in Fotos zu speichern. Ziehen Sie während der Aufnahme jederzeit am Geschwindigkeitsregler, um die Textgeschwindigkeit anzupassen.',
       tierLabel: 'Qualität', tierSd: 'SD 720p · Wasserzeichen', tierHd: 'HD 1080p · kein Wasserzeichen',
       fitCover: 'Füllen (zuschneiden)', fitContain: 'Ganzes Bild (mit Rändern)',
       sizeHint: 'Limit 49 MB · Clip maximal ≤15 s',
@@ -137,7 +143,7 @@
       statusSaving: 'Upload {s}s — App nicht schließen',
       statusSaved: 'In den Chat gesendet → dort lange antippen zum Speichern',
       statusReady: 'Video fertig',
-      statusRecording: 'Aufnahme läuft · {mb} MB / 49 MB',
+      statusRecording: 'Aufnahme läuft · {sec}s · {mb} MB / 49 MB',
       statusSizeWarn: ' · ⚠ Grenze erreicht, bitte bald stoppen',
       statusSilent: ' · ⚠ Daten für {s}s unterbrochen — stoppen und neu aufnehmen',
       statusError: 'Fehler @ {stage}: {msg}',
@@ -161,11 +167,14 @@
       silentNotice: 'Aufnahmedaten unterbrochen: bitte stoppen und neu aufnehmen, maximal 15 s',
       sizeWarnNotice: 'Über 40 MB, nahe am 49 MB-Limit: bitte bald stoppen',
       sizeLimitNotice: '49 MB-Limit erreicht, automatischer Stopp; kürzer aufnehmen',
-      uploadOversize: 'Video {mb} MB überschreitet 49 MB; kürzer als 15 s neu aufnehmen'
+      uploadOversize: 'Video {mb} MB überschreitet 49 MB; kürzer als 15 s neu aufnehmen',
+      speedLabel: 'Textgeschwindigkeit',
+      speedLocked: 'Sprachfolge-/Zeitmodus: Geschwindigkeit wird von diesem Modus bestimmt',
+      hlOn: 'Hervorhebung: an', hlOff: 'Hervorhebung: aus'
     },
     fr: {
       entry: 'Enregistrer la vidéo', detailTitle: 'Enregistrer la vidéo',
-      detailHint: 'La vidéo finale est d’abord renvoyée dans le chat ; appuyez longuement dessus pour l’enregistrer dans Photos. La vitesse suit le réglage de l’écran principal ; pour la modifier, réglez-la avant l’enregistrement.',
+      detailHint: 'La vidéo finale est d’abord renvoyée dans le chat ; appuyez longuement dessus pour l’enregistrer dans Photos. Faites glisser le curseur de vitesse à tout moment pendant l’enregistrement pour ajuster la vitesse du texte.',
       tierLabel: 'Qualité', tierSd: 'SD 720p · filigrane', tierHd: 'HD 1080p · sans filigrane',
       fitCover: 'Plein écran (recadrage)', fitContain: 'Image entière (bordures)',
       sizeHint: 'Limite 49 Mo · vidéo ≤15 s recommandée',
@@ -174,7 +183,7 @@
       statusSaving: 'Envoi {s}s — ne fermez pas l’application',
       statusSaved: 'Envoyé dans le chat → appui long sur la vidéo pour l’enregistrer',
       statusReady: 'Vidéo prête',
-      statusRecording: 'Enregistrement · {mb} Mo / 49 Mo',
+      statusRecording: 'Enregistrement · {sec}s · {mb} Mo / 49 Mo',
       statusSizeWarn: ' · ⚠ proche de la limite, arrêtez bientôt',
       statusSilent: ' · ⚠ données en pause depuis {s}s — arrêtez et recommencez',
       statusError: 'Échec @ {stage} : {msg}',
@@ -198,11 +207,14 @@
       silentNotice: 'Données interrompues : arrêtez et recommencez, vidéo ≤15 s',
       sizeWarnNotice: 'Plus de 40 Mo, proche de la limite 49 Mo : arrêtez bientôt',
       sizeLimitNotice: 'Limite 49 Mo atteinte, arrêt automatique ; enregistrez plus court',
-      uploadOversize: 'Vidéo de {mb} Mo dépasse 49 Mo ; réenregistrez moins de 15 s'
+      uploadOversize: 'Vidéo de {mb} Mo dépasse 49 Mo ; réenregistrez moins de 15 s',
+      speedLabel: 'Vitesse du texte',
+      speedLocked: 'Mode suivi vocal / durée cible : vitesse définie par ce mode',
+      hlOn: 'Surlignage : activé', hlOff: 'Surlignage : désactivé'
     },
     ja: {
       entry: '動画を録画', detailTitle: '動画を録画',
-      detailHint: '完成した動画はまずチャットに送信されます。チャットで動画を長押しして写真に保存してください。録画速度はメイン画面の設定に従います。変更する場合は、録画前にメイン画面で速度を設定してください。',
+      detailHint: '完成した動画はまずチャットに送信されます。チャットで動画を長押しして写真に保存してください。録画中は速度スライダーをいつでも動かして提詞の速度を調整できます。',
       tierLabel: '画質', tierSd: '標準 720p · 透かし', tierHd: '高画質 1080p · 透かしなし',
       fitCover: '全体表示（トリミング）', fitContain: '全体（余白あり）',
       sizeHint: '上限 49 MB · 1 回 ≤15 秒を推奨',
@@ -211,7 +223,7 @@
       statusSaving: 'アップロード中 {s}s — アプリを閉じないでください',
       statusSaved: 'チャットに送信しました → 動画を長押しして保存',
       statusReady: '動画が完成しました',
-      statusRecording: '録画中 · {mb} MB / 49 MB',
+      statusRecording: '録画中 · {sec}s · {mb} MB / 49 MB',
       statusSizeWarn: ' · ⚠ 上限に近づいています。早めに停止してください',
       statusSilent: ' · ⚠ データが {s}s 止まっています。停止して再録画してください',
       statusError: '失敗 @ {stage}：{msg}',
@@ -235,11 +247,14 @@
       silentNotice: '録画データが途切れました。停止して再録画してください（≤15 秒）',
       sizeWarnNotice: '40 MB を超え、49 MB 上限に近づいています。早めに停止してください',
       sizeLimitNotice: '49 MB 上限に達したため自動停止します。短く録画し直してください',
-      uploadOversize: '動画 {mb} MB が 49 MB 上限を超過しています。15 秒以内で再録画してください'
+      uploadOversize: '動画 {mb} MB が 49 MB 上限を超過しています。15 秒以内で再録画してください',
+      speedLabel: '提詞速度',
+      speedLocked: '音声追従／目標時間モード：速度はそのモードで決まります',
+      hlOn: 'ハイライト：オン', hlOff: 'ハイライト：オフ'
     },
     ko: {
       entry: '동영상 녹화', detailTitle: '동영상 녹화',
-      detailHint: '완성된 영상은 먼저 채팅으로 전송됩니다. 채팅에서 동영상을 길게 눌러 사진에 저장하세요. 녹화 속도는 메인 화면 설정을 따립니다. 변경하려면 녹화 전에 메인 화면에서 속도를 설정하세요.',
+      detailHint: '완성된 영상은 먼저 채팅으로 전송됩니다. 채팅에서 동영상을 길게 눌러 사진에 저장하세요. 녹화 중 속도 슬라이더를 언제든 움직여 대본 속도를 조절할 수 있습니다.',
       tierLabel: '화질', tierSd: '표준 720p · 워터마크', tierHd: '고화질 1080p · 워터마크 없음',
       fitCover: '화면 채우기(자르기)', fitContain: '전체 화면(여백 있음)',
       sizeHint: '상한 49 MB · 1회 ≤15초 권장',
@@ -248,7 +263,7 @@
       statusSaving: '업로드 중 {s}s — 앱을 닫지 마세요',
       statusSaved: '채팅으로 보냈습니다 → 채팅에서 동영상을 길게 눌러 저장',
       statusReady: '동영상 준비 완료',
-      statusRecording: '녹화 중 · {mb} MB / 49 MB',
+      statusRecording: '녹화 중 · {sec}s · {mb} MB / 49 MB',
       statusSizeWarn: ' · ⚠ 한도에 가깝습니다.빨리 중지하세요',
       statusSilent: ' · ⚠ 데이터가 {s}s 멈췄습니다 — 중지 후 다시 녹화하세요',
       statusError: '실패 @ {stage}: {msg}',
@@ -272,11 +287,14 @@
       silentNotice: '녹화 데이터가 끊겼습니다. 중지 후 다시 녹화하세요(≤15초)',
       sizeWarnNotice: '40 MB를 넘어 49 MB 한도에 가깝습니다. 빨리 중지하세요',
       sizeLimitNotice: '49 MB 한도에 도달해 자동 중지합니다. 더 짧게 녹화하세요',
-      uploadOversize: '동영상 {mb} MB가 49 MB 한도를 넘었습니다. 15초 이내로 다시 녹화하세요'
+      uploadOversize: '동영상 {mb} MB가 49 MB 한도를 넘었습니다. 15초 이내로 다시 녹화하세요',
+      speedLabel: '대본 속도',
+      speedLocked: '음성 추적/목표 시간 모드: 속도는 해당 모드에서 결정됩니다',
+      hlOn: '강조: 켜짐', hlOff: '강조: 꺼짐'
     },
     ru: {
       entry: 'Записать видео', detailTitle: 'Записать видео',
-      detailHint: 'Готовое видео сначала отправляется в чат; нажмите на него долго в чате, чтобы сохранить в «Фото». Скорость съёмки соответствует настройке на главном экране; чтобы изменить её, задайте скорость до начала записи.',
+      detailHint: 'Готовое видео сначала отправляется в чат; нажмите на него долго в чате, чтобы сохранить в «Фото». Во время записи можно в любое время двигать ползунок скорости, чтобы настроить скорость текста.',
       tierLabel: 'Качество', tierSd: 'SD 720p · водяной знак', tierHd: 'HD 1080p · без водяного знака',
       fitCover: 'Заполнить (обрезать)', fitContain: 'Целый кадр (поля)',
       sizeHint: 'Лимит 49 МБ · ролик до 15 с',
@@ -285,7 +303,7 @@
       statusSaving: 'Загрузка {s}s — не закрывайте приложение',
       statusSaved: 'Отправлено в чат → долго нажмите на видео, чтобы сохранить',
       statusReady: 'Видео готово',
-      statusRecording: 'Запись · {mb} МБ / 49 МБ',
+      statusRecording: 'Запись · {sec}s · {mb} МБ / 49 МБ',
       statusSizeWarn: ' · ⚠приближаемся к лимиту, остановитесь',
       statusSilent: ' · ⚠ данные отсутствуют {s}s — остановите и запишите заново',
       statusError: 'Ошибка @ {stage}: {msg}',
@@ -309,7 +327,10 @@
       silentNotice: 'Запись прервалась: остановитесь и запишите заново (до 15 с)',
       sizeWarnNotice: 'Более 40 МБ, близко к лимиту 49 МБ: остановитесь',
       sizeLimitNotice: 'Достигнут лимит 49 МБ, автоматическая остановка; запишите короче',
-      uploadOversize: 'Видео {mb} МБ превышает лимит 49 МБ; запишите ролик короче 15 с'
+      uploadOversize: 'Видео {mb} МБ превышает лимит 49 МБ; запишите ролик короче 15 с',
+      speedLabel: 'Скорость текста',
+      speedLocked: 'Режим голосового слежения / целевого времени: скорость задаётся этим режимом',
+      hlOn: 'Подсветка: вкл.', hlOff: 'Подсветка: выкл.'
     }
   };
   function L(key, vars) {
@@ -354,6 +375,12 @@
       overlayRect: null,
       inputVideoSize: '',
       recordedBytes: 0,
+      recordedSec: 0,
+      speedRatio: 1,
+      speedLocked: false,
+      normalSpeedPx: 0,
+      highlightEnabled: true,
+      highlightVisible: false,
       sizeWarned: false,
       maxUploadBytes: MAX_UPLOAD_BYTES,
       chunkCount: 0,
@@ -459,6 +486,13 @@
   var startBtn = null;
   var stopBtn = null;
   var cancelBtn = null;
+  // r148：录制中速度条 / 高亮开关 / 高亮带
+  var speedRow = null;
+  var speedRange = null;
+  var speedLabelEl = null;
+  var speedValueEl = null;
+  var hlBtn = null;
+  var highlightEl = null;
   var lastFrameMs = 0;
   var lastStatusMs = 0;
   var offset = 0;
@@ -514,7 +548,10 @@
     }
     if (D.state === 'checking' || D.state === 'requesting') return L('statusChecking');
     if (D.state === 'recording') {
-      return L('statusRecording', { mb: (D.recordedBytes / 1048576).toFixed(1) }) +
+      // r148：体积旁展示实时录制秒数，与成片时长同源（墙钟 recordStartedAt）。
+      var recSec = recordStartedAt ? Math.max(0, Math.floor((Date.now() - recordStartedAt) / 1000)) : 0;
+      D.recordedSec = recSec;
+      return L('statusRecording', { sec: recSec, mb: (D.recordedBytes / 1048576).toFixed(1) }) +
         (D.sizeWarned ? L('statusSizeWarn') : '') +
         (D.recorderSilentMs > 4000
           ? L('statusSilent', { s: Math.round(D.recorderSilentMs / 1000) }) : '');
@@ -525,6 +562,8 @@
 
   function renderStatus() {
     if (statusEl) statusEl.textContent = stateText();
+    // r148：高亮显隐+定位统一由 renderHighlight 处理，stop/abort 不必各自处理。
+    renderHighlight();
   }
 
   function renderI18n() {
@@ -540,6 +579,8 @@
     if (stopBtn) stopBtn.textContent = L('btnStop');
     if (cancelBtn) cancelBtn.textContent = L('btnCancel');
     if (closeBtn) closeBtn.textContent = L('btnClose');
+    if (speedRange) speedRange.setAttribute('aria-label', L('speedLabel'));
+    if (hlBtn) hlBtn.textContent = D.highlightEnabled ? L('hlOn') : L('hlOff');
     // 通知/授权提示是动态生成的：只重绘仍可见的那一条，避免把成功提示刷成授权提示。
     if (noticeEl && noticeEl.style.display !== 'none' && noticeEl.dataset.i18nKey) {
       var vars = {};
@@ -547,8 +588,76 @@
       noticeEl.textContent = L(noticeEl.dataset.i18nKey, vars);
     }
     renderFitChoice();
+    renderSpeedUI();
     renderStatus();
     void c;
+  }
+
+  // r148：速度条读当前宿主倍率（与 renderSpeedUI 同源），语音跟随/目标时长模式禁用。
+  function renderSpeedUI() {
+    if (!speedRange) return;
+    var ratio = 1, locked = false, normal = 0;
+    try { if (gate.speedRatio) ratio = Number(gate.speedRatio()) || 1; } catch (e) {}
+    try { if (gate.speedLocked) locked = !!gate.speedLocked(); } catch (e) {}
+    try { if (gate.normalSpeedPx) normal = Number(gate.normalSpeedPx()) || 0; } catch (e) {}
+    D.speedRatio = ratio;
+    D.speedLocked = locked;
+    D.normalSpeedPx = normal;
+    speedRange.disabled = !!locked;
+    speedRange.style.opacity = locked ? '0.5' : '1';
+    var v = Math.max(0.25, Math.min(4, ratio));
+    if (document.activeElement !== speedRange) speedRange.value = String(v);
+    if (speedValueEl) {
+      speedValueEl.textContent = (Math.round(ratio * 100) / 100) + '×' +
+        (locked ? ' 🔒' : '');
+    }
+    if (speedLabelEl) speedLabelEl.textContent = locked ? L('speedLocked') : L('speedLabel');
+    D.highlightEnabled = !!D.highlightEnabled;
+  }
+
+  function applySpeedFromRange() {
+    if (!speedRange || speedRange.disabled) return;
+    var ratio = Number(speedRange.value) || 1;
+    try {
+      if (gate.setSpeedPx && gate.normalSpeedPx) {
+        var normal = Number(gate.normalSpeedPx()) || 90;
+        gate.setSpeedPx(ratio * normal);
+      }
+    } catch (e) {}
+    D.speedRatio = ratio;
+    if (speedValueEl) speedValueEl.textContent = (Math.round(ratio * 100) / 100) + '×';
+    renderStatus();
+  }
+
+  function toggleHighlight() {
+    D.highlightEnabled = !D.highlightEnabled;
+    renderHighlight();
+    if (hlBtn) hlBtn.textContent = D.highlightEnabled ? L('hlOn') : L('hlOff');
+  }
+
+  // 高亮带是预览层的固定阅读线：文字从它下方滚入、上方滚出，当前行被照亮。
+  // 只在预览层绘制，成片（canvas 采集）始终不含提词文字，不影响交付物。
+  function renderHighlight() {
+    // 用 querySelectorAll 覆盖全部同名节点：避免页面里残留旧实例时，
+    // 闭包 highlightEl 与 DOM 中 getElementById 命中的节点不一致（实测踩坑：双节点）。
+    var els = document.querySelectorAll('#sd-video-export-highlight');
+    if (!els || !els.length) return;
+    var on = !!D.highlightEnabled && D.state === 'recording' && D.overlayTextRendered;
+    var r = D.overlayRect || {};
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (on && Number.isFinite(r.textTop) && Number.isFinite(r.lineH)) {
+        // 定位从诊断对象读取，不依赖 startRecording 局部变量（避免时序/作用域导致空值）。
+        try {
+          el.style.left = (r.padScaled - 4) + 'px';
+          el.style.width = (r.boxW + 8) + 'px';
+          el.style.top = (r.textTop - r.lineH * 0.18) + 'px';
+          el.style.height = (r.lineH * 1.18) + 'px';
+        } catch (e) {}
+      }
+      el.style.display = on ? 'block' : 'none';
+    }
+    D.highlightVisible = on;
   }
 
   function openDetail() {
@@ -643,6 +752,36 @@
     controlsEl.appendChild(startBtn);
     controlsEl.appendChild(stopBtn);
     controlsEl.appendChild(cancelBtn);
+
+    // r148：速度条 + 高亮开关放进 sticky 控制区，录制中始终可达。
+    speedRow = document.createElement('div');
+    speedRow.id = 'sd-video-export-speed-row';
+    speedRow.style.cssText = 'flex:1 1 100%;display:flex;align-items:center;gap:6px;' +
+      'margin-top:2px;font-size:11px;color:#cfe0ff';
+    speedLabelEl = document.createElement('span');
+    speedLabelEl.id = 'sd-video-export-speed-label';
+    speedRange = document.createElement('input');
+    speedRange.type = 'range';
+    speedRange.id = 'sd-video-export-speed';
+    speedRange.min = '0.25'; speedRange.max = '4'; speedRange.step = '0.05'; speedRange.value = '1';
+    speedRange.style.cssText = 'flex:1 1 auto;min-width:60px;accent-color:#5b8def';
+    speedRange.setAttribute('aria-label', 'prompt speed');
+    speedValueEl = document.createElement('span');
+    speedValueEl.id = 'sd-video-export-speed-value';
+    speedValueEl.style.cssText = 'min-width:38px;text-align:right;font-variant-numeric:tabular-nums;color:#fff';
+    speedRow.appendChild(speedLabelEl);
+    speedRow.appendChild(speedRange);
+    speedRow.appendChild(speedValueEl);
+    controlsEl.appendChild(speedRow);
+
+    hlBtn = document.createElement('button');
+    hlBtn.type = 'button';
+    hlBtn.id = 'sd-video-export-highlight-btn';
+    hlBtn.style.cssText = 'flex:1 1 auto;margin:0;padding:6px 8px;white-space:nowrap;' +
+      'border:1px solid #5b8def;border-radius:6px;background:#12213a;color:#9fb8dd;cursor:pointer';
+    hlBtn.addEventListener('click', toggleHighlight);
+    controlsEl.appendChild(hlBtn);
+
     card.appendChild(controlsEl);
 
     statusEl = document.createElement('div');
@@ -709,6 +848,16 @@
       'display:none;pointer-events:none;overflow:visible;color:#fff;font-family:system-ui,sans-serif;' +
       'font-weight:600;white-space:pre;text-shadow:0 1px 3px #000,0 0 6px #000;will-change:transform;z-index:2';
     liveWrap.appendChild(overlayEl);
+
+    // r148：高亮带在 overlay 之下、canvas 之上（canvas auto, 高亮 z-index 1, overlay z-index 2），
+    // 固定落在阅读头行，文字滚过时被照亮；不拆文本节点，长稿用例结构不变。
+    highlightEl = document.createElement('div');
+    highlightEl.id = 'sd-video-export-highlight';
+    highlightEl.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:0;' +
+      'display:none;pointer-events:none;border-radius:4px;z-index:1;' +
+      'background:linear-gradient(90deg,rgba(255,214,92,.10),rgba(255,214,92,.42),rgba(255,214,92,.10));' +
+      'box-shadow:0 0 0 1px rgba(255,214,92,.25) inset';
+    liveWrap.appendChild(highlightEl);
     card.appendChild(liveWrap);
 
     previewEl = document.createElement('video');
@@ -739,6 +888,9 @@
       renderFitChoice();
       showNotice('ok', D.fitMode === 'contain' ? 'noticeFitContain' : 'noticeFitCover');
     });
+    // r148：拖动速度条 = 设宿主同源速度（倍率 × 正常语速基准），录制中即时生效。
+    speedRange.addEventListener('input', applySpeedFromRange);
+    speedRange.addEventListener('change', applySpeedFromRange);
 
     renderI18n();
     renderTierChoice();
@@ -947,13 +1099,17 @@
       // 只清采集 canvas，保留 overlayEl 节点供下一次录制复用，避免重复创建。
       try {
         Array.prototype.slice.call(liveWrap.children).forEach(function (c) {
-          if (c !== overlayEl && c.parentNode === liveWrap) liveWrap.removeChild(c);
+          if (c !== overlayEl && c !== highlightEl && c.parentNode === liveWrap) liveWrap.removeChild(c);
         });
       } catch (e) {}
     }
     if (overlayEl) {
       try { overlayEl.style.display = 'none'; overlayEl.textContent = ''; overlayEl.style.transform = ''; } catch (e) {}
     }
+    // r148：停止/放弃后收起高亮带，清掉录制秒数。
+    if (highlightEl) { try { highlightEl.style.display = 'none'; } catch (e) {} }
+    D.highlightVisible = false;
+    D.recordedSec = 0;
     if (uploadTimer) { clearInterval(uploadTimer); uploadTimer = 0; }
     uploadWaitSec = 0;
     if (startBtn) startBtn.disabled = false;
@@ -1647,7 +1803,7 @@
     if (liveWrap) {
       try {
         Array.prototype.slice.call(liveWrap.children).forEach(function (c) {
-          if (c !== overlayEl && c.parentNode === liveWrap) liveWrap.removeChild(c);
+          if (c !== overlayEl && c !== highlightEl && c.parentNode === liveWrap) liveWrap.removeChild(c);
         });
         liveWrap.appendChild(canvas);
         if (overlayEl && overlayEl.parentNode !== liveWrap) liveWrap.appendChild(overlayEl);
@@ -1694,7 +1850,10 @@
     var overlayTop = canvasTop + readHeadY * overlayScale;
     D.overlayRect = {
       scale: overlayScale, canvasTop: canvasTop,
-      canvasHeight: dispH, textTop: overlayTop
+      canvasHeight: dispH, textTop: overlayTop,
+      // r148：高亮带定位参数（存进诊断对象，renderHighlight 自算，不依赖 start 局部变量）
+      padScaled: pad * overlayScale, lineH: Math.max(14, lineHeight * overlayScale),
+      boxW: (q.width - pad * 2) * overlayScale
     };
     if (overlayEl) {
       try {
@@ -1710,6 +1869,7 @@
         D.promptTextDrawn = true;
       } catch (e) {}
     }
+    // r148：高亮带定位由 renderHighlight() 统一从 D.overlayRect 读取（见下）。
 
     videoEl = document.createElement('video');
     videoEl.muted = true;
@@ -1837,11 +1997,14 @@
     D.recorderSilentMs = 0;
     D.recordedBytes = 0;
     D.sizeWarned = false;
+    D.recordedSec = 0;
     D.durationFix = null;
     D.state = 'recording';
     if (startBtn) startBtn.disabled = true;
     if (stopBtn) { stopBtn.disabled = false; stopBtn.style.opacity = '1'; }
     if (cancelBtn) cancelBtn.disabled = false;
+    renderHighlight();
+    renderSpeedUI();
     renderStatus();
   }
 
@@ -1925,7 +2088,7 @@
       try { liveWrap.style.display = 'none'; } catch (e) {}
       try {
         Array.prototype.slice.call(liveWrap.children).forEach(function (c) {
-          if (c !== overlayEl && c.parentNode === liveWrap) liveWrap.removeChild(c);
+          if (c !== overlayEl && c !== highlightEl && c.parentNode === liveWrap) liveWrap.removeChild(c);
         });
       } catch (e) {}
     }
@@ -2071,7 +2234,16 @@
     },
     lang: function () { return currentLang; },
     openDetail: function () { openDetail(); },
-    closeDetail: function () { closeDetail(); }
+    closeDetail: function () { closeDetail(); },
+    // r148：供 E2E/真机自证三功能状态。
+    setSpeedRatio: function (r) {
+      if (!speedRange) return null;
+      speedRange.value = String(r);
+      applySpeedFromRange();
+      return D.speedRatio;
+    },
+    toggleHighlight: function () { toggleHighlight(); return D.highlightEnabled; },
+    renderSpeedUI: function () { renderSpeedUI(); return D.speedRatio; }
   };
   try { window[API_KEY] = api; } catch (e) {}
 
