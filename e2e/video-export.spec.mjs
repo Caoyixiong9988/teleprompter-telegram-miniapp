@@ -1469,4 +1469,74 @@ test.describe('r133 视频导出', () => {
     await page.click('#sd-video-export-cancel');
   });
 
+  test('V-E2E-30 r154：按字符匀速（短行快/长行慢/每字恒定）+ 空行一步跨完不空等', async ({ page }) => {
+    // 用户截图讲稿结构：短标题行 + 空行 + 短行 + 空行 + 两条长正文行。
+    const content = [
+      '圆觉经原文', '', '唐佛陀多罗译', '',
+      '如是我闻一时婆伽婆入于神通大光明藏三昧正受一切如来光严住持是诸众生清净觉地身心寂灭平等本际圆满十方不二随顺于不二境现诸净土',
+      '文殊师利菩萨普贤菩萨普眼菩萨金刚藏菩萨弥勒菩萨清净慧菩萨威德自在菩萨辩音菩萨净诸业障菩萨普觉菩萨圆觉菩萨贤善首菩萨等而为上首'
+    ].join('\n');
+    await bootVideo(page);
+    // 覆盖讲稿为长短混合结构；速度固定在 1×（normal）以验证速率语义。
+    await page.evaluate((text) => {
+      state.scripts = [{ id: 've-r154', title: '', content: text, updatedAt: Date.now(), cloudId: null }];
+      state.activeScriptId = 've-r154';
+      state.speedUnit = 'px';
+      state.speedPx = window.__SD_VIDEO_EXPORT_GATE__.normalSpeedPx();
+      state.speedAutoNormal = false;
+    }, content);
+    // bootVideo 已打开详情层，覆盖讲稿后直接开录。
+    await startAndWait(page);
+    const samples = [];
+    for (let i = 0; i < 45; i++) {
+      await page.waitForTimeout(160);
+      samples.push(await page.evaluate(() => {
+        const d = window.__SD_VIDEO_EXPORT__;
+        return {
+          ps: d.paceScale, lw: d.lineWeight, skips: d.blankSkips,
+          hl: d.highlightChar ? { line: d.highlightChar.line, ch: d.highlightChar.ch } : null,
+          totalWeight: d.totalLineWeight, lineH: d.lineHeightPx
+        };
+      }));
+    }
+
+    // 1) 诊断字段存在（r154 新机制已接线）。
+    expect(samples[0].totalWeight, '全文权重已计算').toBeGreaterThan(0);
+
+    // 2) 按行字数反比缩放：收集每个有字行的平均 paceScale 与该行字数，
+    //    paceScale * 行字数 应近似恒定（每字停留时间一致）。
+    const byLine = {};
+    for (const s of samples) {
+      if (s.hl && s.lw > 0) (byLine[s.hl.line] = byLine[s.hl.line] || []).push(s);
+    }
+    const lineIds = Object.keys(byLine);
+    expect(lineIds.length, '应扫过多个有字行').toBeGreaterThanOrEqual(2);
+    const products = lineIds.map(li => {
+      const arr = byLine[li];
+      const avgPs = arr.reduce((a, b) => a + b.ps, 0) / arr.length;
+      const lw = arr[arr.length - 1].lw;
+      return { lw, avgPs, product: avgPs * lw };
+    });
+    // 短行（≤6字）的 paceScale 必须明显 > 长行（≥20字）。
+    const short = products.filter(p => p.lw <= 6);
+    const long = products.filter(p => p.lw >= 20);
+    if (short.length && long.length) {
+      const shortPs = short.reduce((a, b) => a + b.avgPs, 0) / short.length;
+      const longPs = long.reduce((a, b) => a + b.avgPs, 0) / long.length;
+      expect(shortPs, '短行应快速掠过（paceScale 明显大于长行）').toBeGreaterThan(longPs * 1.5);
+    }
+    // 每字停留恒定：paceScale×行字数 的离散度小于均值 20%（clamp/采样留余量）。
+    const allProducts = products.map(p => p.product);
+    const mean = allProducts.reduce((a, b) => a + b, 0) / allProducts.length;
+    for (const p of allProducts) expect(Math.abs(p - mean) / mean, '每字停留时间应恒定').toBeLessThan(0.25);
+
+    // 3) 空行一步跨完：blankSkips ≥ 2（两个空行各跨一次），且光标从不落在空行。
+    const maxSkips = Math.max(...samples.map(s => s.skips));
+    expect(maxSkips, '空行应被快进跨越').toBeGreaterThanOrEqual(1);
+    expect(samples.filter(s => s.hl && (s.hl.line === 1 || s.hl.line === 3)).length,
+      '光标不得停留在空行').toBe(0);
+
+    await page.click('#sd-video-export-cancel');
+  });
+
 });

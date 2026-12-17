@@ -391,6 +391,12 @@
       readSeconds: 0,
       recBaseSpeedPx: 0,
       actualSpeedPx: 0,
+      // r154：按字符匀速——当前行权重缩放因子 / 空行快进次数 / 当前行字数 / 总字数。
+      // 自证「短行不慢、长行不快、空行不占时间」，不再匀速扫 lineHeight。
+      paceScale: 1,
+      blankSkips: 0,
+      lineWeight: 0,
+      totalLineWeight: 0,
       highlightEnabled: true,
       highlightVisible: false,
       // r151：逐字高亮——按滚动相位当前落在阅读线的字符信息（诊断+E2E 自证）。
@@ -520,6 +526,11 @@
   // 用 canvas measureText 算宽度，不依赖 DOM Range：WKWebView 整词 Range 少算首字母的
   // 老坑（主界面 preciseWordSpanRect 就是为了绕它）在这里从源头规避。
   var lineChars = [];
+  // r154：按字符匀速推进（对齐普通播放 paceScaleForHead / blankGapAhead）。
+  // 每行字数权重 + 全文总权重：短行权重大→快速掠过、长行权重小→放慢，
+  // 让每个字停留时间恒定（不受每行字数影响）；空行走廊一步跨完不空等。
+  var lineWeights = [];
+  var totalLineWeight = 0;
   var lastHlKey = '';
   var requestedTier = 'auto';
   var pendingDeliver = false;
@@ -696,6 +707,53 @@
       setError('ensureReadHeadVisible', e);
       return false;
     }
+  }
+
+  /* r154：按字符匀速的步速缩放因子——移植主界面 paceScaleForHead()。
+   * 旧版 previewOffset 匀速扫 lineHeight，行耗时 ∝ 行字数，于是短行每字慢、
+   * 长行每字快（用户实测：短标题慢、佛经长行快）。这里让行耗时 ∝ 该行字数：
+   * perWeightPx = 行高/本行字数；avgPerWeight = 全行程/全文总字数；
+   * norm = perWeightPx/avgPerWeight —— 短行字数少→norm>1（快过），长行→norm<1（放慢），
+   * 每字停留时间恒定。全文总时长与匀速模型相同（归一化不改变整体手感，只重分行内节奏）。 */
+  function recPaceScale(head) {
+    if (!lineChars.length || !(totalLineWeight > 0)) return 1;
+    var span = D.scrollEndPx || 0;
+    if (!(span > 0)) return 1;
+    var li = 0;
+    while (li < lineChars.length - 1 && head > li * lineHeight + lineHeight) li++;
+    var row = lineChars[li];
+    // 空行不参与匀速计算（由 recBlankGapAhead 一步跨完）；若 head 恰落空行边界，
+    // 回退到最近的有字行权重，避免 w=1 让 norm 冲到 clamp 上限的瞬时尖峰。
+    if (!row || !row.length) {
+      var k = li - 1;
+      while (k > 0 && (!lineChars[k] || !lineChars[k].length)) k--;
+      row = lineChars[k];
+    }
+    var w = row && row.length ? row.length : 1;
+    var perWeightPx = Math.max(1, lineHeight) / Math.max(1, w);
+    var avgPerWeight = span / totalLineWeight;
+    var norm = perWeightPx / avgPerWeight;
+    return Math.max(0.15, Math.min(8, norm));
+  }
+
+  /* r154：空行快进——移植主界面 blankGapAhead()。
+   * 讲稿里标题与正文之间夹空行时，旧版光标匀速扫过空行的整段 lineHeight，
+   * 用户感觉「光标在空行上也移动下来」。这里检测当前行到下一有字行之间的空白带，
+   * 一步跨完（无文字区快速掠过、用户无感），逐字节奏因此连续。 */
+  function recBlankGapAhead(head) {
+    if (lineChars.length < 2) return null;
+    for (var i = 0; i < lineChars.length - 1; i++) {
+      if (lineChars[i] && lineChars[i].length) continue; // 只处理空行
+      var bandEnd = (i + 1) * lineHeight;                // 空行区间 [i*lineHeight, bandEnd)
+      var j = i + 1;
+      while (j < lineChars.length && (!lineChars[j] || !lineChars[j].length)) j++;
+      if (j >= lineChars.length) continue;               // 尾部全空：交给循环逻辑
+      var nextTop = j * lineHeight;
+      if (head >= i * lineHeight - 0.5 && head < bandEnd) {
+        return { skipTo: nextTop, fromLine: i, toLine: j };
+      }
+    }
+    return null;
   }
 
   /**
@@ -1948,6 +2006,11 @@
       }
       return row;
     });
+    // r154：每行字数权重（空行=0）——供 recPaceScale 按字符匀速缩放。
+    lineWeights = lineChars.map(function (row) { return row.length; });
+    totalLineWeight = lineWeights.reduce(function (a, b) { return a + b; }, 0);
+    D.totalLineWeight = totalLineWeight;
+    D.blankSkips = 0;
     // r152：录制层高亮逐字节奏必须用「录制排版自己的 1× 基准」。
     // 根因：旧版直接照搬 gate.speedPxPerSec()（主界面排版算出的绝对 px/s），
     // 但录制画布字号/行宽/每行字数与主界面完全不同（720p 每行约 22 字），
@@ -2062,7 +2125,18 @@
         if (previewSpeed > 0 && D.overlayTextRendered) {
           var loopSpan = D.scrollEndPx + (D.lineHeightPx || lineHeight) * 3;
           if (loopSpan <= 0) loopSpan = Math.max(1, lineHeight || 41) * 3;
-          previewOffset += previewSpeed * dt;
+          // r154：按字符匀速——短行快过、长行放慢，每字停留时间恒定。
+          // 与普通播放 paceScaleForHead 同源；空行走廊一步跨完不空等。
+          var ps = recPaceScale(previewOffset);
+          D.paceScale = Math.round(ps * 1000) / 1000;
+          D.lineWeight = (lineChars[Math.min(lineChars.length - 1,
+            Math.floor(previewOffset / Math.max(1, lineHeight)))] || []).length;
+          previewOffset += previewSpeed * ps * dt;
+          var gap = recBlankGapAhead(previewOffset);
+          if (gap) {
+            previewOffset = gap.skipTo;
+            D.blankSkips++;
+          }
           if (previewOffset >= loopSpan) {
             // 可能一帧跨多个周期（大 dt），用取模保持稳定。
             previewLoops += Math.floor(previewOffset / loopSpan);

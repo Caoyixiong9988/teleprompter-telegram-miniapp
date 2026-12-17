@@ -1857,7 +1857,8 @@ check('r133 六测：横屏源默认充满竖屏、取景框放大预览保持 9
   veClient.includes('已录 '));
 check('r133 七测：短稿预览层必须跑马灯循环，成片判据与预览相位解耦（诊断只留状态对象）',
   veClient.includes('previewOffsetPx: 0') &&
-  veClient.includes('previewOffset += previewSpeed * dt') &&
+  // r154：推进改为 previewSpeed*ps*dt（按字符匀速），旧断言 previewSpeed*dt 已失效。
+  veClient.includes('previewOffset += previewSpeed * ps * dt') &&
   veClient.includes('previewOffset = previewOffset % loopSpan') &&
   veClient.includes("translateY(-' + (previewOffset * overlayScale)") &&
   veClient.includes('max-width:min(420px,96vw)') &&
@@ -2027,6 +2028,32 @@ check('r153 正常语速校准 0.6：普通播放与录制层同源缩放，字�
   html.includes('const PACE_CJK_PER_MIN = 250;') && // 字数估算模型不变（A41/目标时长不回归）
   specClient.includes('paceFactor') &&
   specClient.includes('用户实测语速'));
+
+check('r154 方案R图标：遥控=两台设备箭头、语音=麦克风+声波+高亮词块，替换 emoji 📡/🎤',
+  html.includes('<symbol id="icoRemote"') &&
+  html.includes('<symbol id="icoVoice"') &&
+  html.includes('id="btnRemote" data-i18n-title="remoteTitle"><svg') &&
+  html.includes('<use href="#icoRemote"/>') &&
+  html.includes('id="btnVoice" data-i18n-title="voiceTitle"><svg') &&
+  html.includes('<use href="#icoVoice"/>') &&
+  html.includes('#controlBar > .btn.icon svg{display:block;') &&
+  !html.includes('data-i18n-title="remoteTitle">📡') &&
+  !html.includes('data-i18n-title="voiceTitle">🎤'));
+
+check('r154 按字符匀速 + 空行快进：移植普通播放 paceScaleForHead/blankGapAhead，短行快长行慢每字恒定、空行一步跨完',
+  veClient.includes('function recPaceScale(head)') &&
+  veClient.includes('var perWeightPx = Math.max(1, lineHeight) / Math.max(1, w)') &&
+  veClient.includes('var avgPerWeight = span / totalLineWeight') &&
+  veClient.includes('function recBlankGapAhead(head)') &&
+  veClient.includes('return { skipTo: nextTop, fromLine: i, toLine: j }') &&
+  veClient.includes('var ps = recPaceScale(previewOffset)') &&
+  veClient.includes('previewOffset += previewSpeed * ps * dt') &&
+  veClient.includes('previewOffset = gap.skipTo;') &&
+  veClient.includes('D.blankSkips = 0;') &&
+  veClient.includes('lineWeights = lineChars.map(function (row) { return row.length; });') &&
+  specClient.includes('V-E2E-30 r154') &&
+  specClient.includes('每字停留时间应恒定') &&
+  specClient.includes('光标不得停留在空行'));
 
 check('r152 速度条正常语速刻度：轨道 20% 标记 + 七语文案 + 动态重绘',
   veClient.includes('sd-video-export-speed-normal-mark') &&

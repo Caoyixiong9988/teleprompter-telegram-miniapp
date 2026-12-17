@@ -336,6 +336,8 @@
   }
   #controlBar > .btn{width:100%; min-width:0; padding:10px 4px;}
   #controlBar > .btn.icon{font-size:20px;}
+  /* r154 方案R：遥控/语音跟随用 SVG 物品图标替换 emoji，stroke=currentColor 跟随按钮态。 */
+  #controlBar > .btn.icon svg{display:block; flex:0 0 auto;}
   /* 2026-11-25 BUG3：.btn 的 display:flex 会覆盖 UA 的 [hidden]{display:none}，
      导致本应隐藏的「本地预览 Pro」按钮在真机可见却点了没反应。全局兜底必须放在这里。 */
   [hidden]{display:none !important;}
@@ -634,6 +636,23 @@
 </style>
 </head>
 <body>
+<!-- r154 方案R：遥控/语音跟随物品化图标（竞品共识：两台设备 / 麦克风+声波+高亮词块）。
+     stroke=currentColor 跟随按钮文字色，active 态自动变白；定义一次两处 <use> 引用。 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="icoRemote" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="2" y="8" width="6.5" height="10" rx="1.8"/>
+    <path d="M4.2 11h2.1M4.2 13.5h1.4"/>
+    <path d="M9.5 13h4M11.5 11l2 2-2 2"/>
+    <rect x="15" y="3.5" width="7" height="17" rx="2"/>
+    <path d="M16.8 7h3.4M16.8 10h3.4"/>
+  </symbol>
+  <symbol id="icoVoice" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="8.5" y="2.5" width="6" height="10" rx="3"/>
+    <path d="M5 9.5a7 7 0 0 0 14 0M12 16.5v2"/>
+    <path d="M4 5.5a10 10 0 0 1 2-2M20 5.5a10 10 0 0 0-2-2"/>
+    <rect x="7.5" y="19" width="9" height="2.6" rx="1" fill="currentColor" stroke="none" opacity=".85"/>
+  </symbol>
+</svg>
 <!-- 文件选择入口：必须放在主脚本之前（init() 里要绑定它），且挂在 body 级、不藏进
      display:none 的设置面板——否则部分浏览器（iOS WebView / Safari）点按钮弹不出选择器。
      导入（写入当前稿）与打开（另存为新稿并载入）各用一个 input，避免 change 事件互相串。 -->
@@ -795,8 +814,8 @@
     <button class="btn icon" id="btnReset" data-i18n-title="reset">↺</button>
     <button class="btn icon" id="btnSettings" data-i18n-title="settings">⚙</button>
     <button class="btn icon" id="btnCard" data-i18n-title="genCard">🎴</button>
-    <button class="btn icon" id="btnRemote" data-i18n-title="remoteTitle">📡</button>
-    <button class="btn icon" id="btnVoice" data-i18n-title="voiceTitle">🎤</button>
+    <button class="btn icon" id="btnRemote" data-i18n-title="remoteTitle"><svg width="22" height="22" aria-hidden="true"><use href="#icoRemote"/></svg></button>
+    <button class="btn icon" id="btnVoice" data-i18n-title="voiceTitle"><svg width="22" height="22" aria-hidden="true"><use href="#icoVoice"/></svg></button>
     <!-- 速度区放在最后：网格里独占第二整行，滑块与像素数值不会被按钮挤压 -->
     <div id="speedWrap">
       <label for="speedBar" data-i18n="speed">速度</label>
