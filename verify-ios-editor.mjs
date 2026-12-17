@@ -1931,7 +1931,7 @@ check('r146 单入口详情层：主界面只有录制视频入口，详情层�
   !veClient.includes("' · 位移 '"));
 check('r146 交付路径唯一：先回传聊天，再在聊天中长按保存；不得出现存相册后自行发送',
   veClient.includes('statusSaved: \'已发回聊天 → 回聊天长按视频存照片\'') &&
-  veClient.includes('detailHint: \'成片会先发回聊天；请在聊天中长按视频保存到相册。\'') &&
+  veClient.includes('detailHint: \'成片会先发回聊天；请在聊天中长按视频保存到相册。录制速度沿用主界面设定；如需调整，请先在主界面设好速度再开始录制。\'') &&
   !veClient.includes("'成片已发回聊天，回聊天长按视频可存照片'") &&
   !veClient.includes('上传失败，无法回传；请存相册后自行发送'));
 check('r146 视频七语字典与动态重绘：42 键 × 7 语言齐全，切语言可重绘动态 DOM',
@@ -1946,6 +1946,23 @@ check('r146 视频七语字典与动态重绘：42 键 × 7 语言齐全，切�
   veClient.includes("entry: '動画を録画'") &&
   veClient.includes("entry: '동영상 녹화'") &&
   veClient.includes("entry: 'Записать видео'"));
+check('r147 录制速度用法说明：七语均含「录制前先在主界面设速度」，未新增调速控件',
+  veClient.includes('请先在主界面设好速度再开始录制') &&
+  veClient.includes('set the speed on the main screen before recording') &&
+  veClient.includes('stelle sie vor der Aufnahme dort ein') &&
+  veClient.includes('réglez-la avant l’enregistrement') &&
+  veClient.includes('録画前にメイン画面で速度を設定') &&
+  veClient.includes('녹화 전에 메인 화면에서 속도를 설정') &&
+  veClient.includes('задайте скорость до начала записи') &&
+  !veClient.includes('sd-video-export-speed') &&
+  !veClient.includes('setSpeedPx'));
+
+check('r147 长稿提词不被自身 overflow 裁掉：overlay 由内容撑高 + visible，父容器裁剪视口',
+  veClient.includes('width:100%;height:auto;') &&
+  veClient.includes('pointer-events:none;overflow:visible;') &&
+  veClient.includes('overflow:hidden;background:#000') &&
+  !veClient.includes('width:100%;height:100%;') &&
+  !veClient.includes('pointer-events:none;overflow:hidden'));
 
 check('r133 服务端二次验权 + sendVideo + 下载响应头',
   veWorker.includes('tier_denied') &&

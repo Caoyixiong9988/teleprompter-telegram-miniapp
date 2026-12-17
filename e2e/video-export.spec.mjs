@@ -1122,4 +1122,61 @@ test.describe('r133 视频导出', () => {
     await expect(page.locator('#sd-video-export-detail')).toBeHidden();
   });
 
+  // r147 V-E2E-25：长稿提词不得被 overlay 自身 overflow 裁掉（520 行只显前 31 行）。
+  test('V-E2E-25 长稿录制全部台词进入渲染树，末尾行可被推入视口', async ({ page }) => {
+    const LONG = Array.from({ length: 260 }, (_, i) =>
+      '第' + (i + 1) + '行长稿提词内容用于验证不被裁切'
+    ).join('\n');
+    const uploads = await bootVideo(page);
+    // 覆盖 bootVideo 注入的短稿为长稿（260 行原文 + 折行 > 500）
+    await page.evaluate((text) => {
+      state.scripts = [{ id: 've-long', title: '', content: text, updatedAt: Date.now(), cloudId: null }];
+      state.activeScriptId = 've-long';
+      state.speedUnit = 'px';
+      state.speedPx = 120;
+      state.speedAutoNormal = false;
+    }, LONG);
+    // 结束 bootVideo 已打开的详情层再重开，确保 startFlow 用新讲稿
+    await page.click('#sd-video-export-close');
+    await page.click('#sd-video-export-entry');
+    await startAndWait(page);
+
+    const snap = await page.evaluate(() => {
+      const ov = document.getElementById('sd-video-export-overlay');
+      const wrap = document.getElementById('sd-video-export-live');
+      const cs = getComputedStyle(ov);
+      const d = window.__SD_VIDEO_EXPORT__;
+      const node = ov.firstChild;
+      const totalLen = node ? (node.textContent || '').length : 0;
+      const rr = document.createRange();
+      rr.setStart(node, Math.max(0, totalLen - 30));
+      rr.setEnd(node, totalLen);
+      const last = rr.getBoundingClientRect();
+      const wrapRect = wrap.getBoundingClientRect();
+      const curTy = parseFloat((cs.transform.match(/,\s*(-?[\d.]+)\)$/) || [])[1] || 0);
+      // 模拟相位推进到底：把末尾行推到视口上 1/3 处
+      const needTop = wrapRect.top + wrapRect.height * 0.3;
+      ov.style.transform = 'translateY(' + (curTy - (last.top - needTop)) + 'px)';
+      const last2 = rr.getBoundingClientRect();
+      return {
+        lines: d.lines,
+        overflow: cs.overflow,
+        clientHeight: ov.clientHeight,
+        scrollHeight: ov.scrollHeight,
+        wrapOverflow: getComputedStyle(wrap).overflow,
+        lastLineVisibleAfterPush: last2.bottom > wrapRect.top && last2.top < wrapRect.bottom,
+        lastText: (node.textContent || '').slice(-30),
+      };
+    });
+
+    expect(snap.lines, '长稿必须折成数百行').toBeGreaterThan(200);
+    expect(snap.overflow, 'overlay 自身不得裁剪，否则长稿被永久裁出渲染树').toBe('visible');
+    expect(snap.scrollHeight, '全部行撑开 overlay 高度，不被压成一屏').toBeGreaterThanOrEqual(snap.clientHeight);
+    expect(snap.clientHeight, '所有行须在渲染树里（clientHeight 应等于全文高，不是一屏）').toBeGreaterThan(5000);
+    expect(snap.wrapOverflow, '视口裁剪交给父容器').toBe('hidden');
+    expect(snap.lastLineVisibleAfterPush, '末尾行必须能被推入视口').toBe(true);
+    expect(snap.lastText).toContain('260');
+    await page.click('#sd-video-export-cancel').catch(() => {});
+  });
+
 });

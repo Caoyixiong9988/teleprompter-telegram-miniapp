@@ -54,7 +54,7 @@
   var VIDEO_I18N = {
     zh: {
       entry: '录制视频', detailTitle: '录制视频',
-      detailHint: '成片会先发回聊天；请在聊天中长按视频保存到相册。',
+      detailHint: '成片会先发回聊天；请在聊天中长按视频保存到相册。录制速度沿用主界面设定；如需调整，请先在主界面设好速度再开始录制。',
       tierLabel: '画质', tierSd: '标清 720p · 水印', tierHd: '高清 1080p · 无水印',
       fitCover: '满屏（裁切）', fitContain: '完整（留边）',
       sizeHint: '上限 49 MB · 建议单次 ≤15 秒',
@@ -91,7 +91,7 @@
     },
     en: {
       entry: 'Record video', detailTitle: 'Record video',
-      detailHint: 'The finished video is sent back to the chat first; long-press it there to save to Photos.',
+      detailHint: 'The finished video is sent back to the chat first; long-press it there to save to Photos. Recording speed follows the main screen setting; to change it, set the speed on the main screen before recording.',
       tierLabel: 'Quality', tierSd: 'SD 720p · watermark', tierHd: 'HD 1080p · no watermark',
       fitCover: 'Fill (crop)', fitContain: 'Full frame (letterbox)',
       sizeHint: '49 MB limit · keep each clip ≤15 s',
@@ -128,7 +128,7 @@
     },
     de: {
       entry: 'Video aufnehmen', detailTitle: 'Video aufnehmen',
-      detailHint: 'Das fertige Video wird zuerst in den Chat gesendet; dort lange antippen, um es in Fotos zu speichern.',
+      detailHint: 'Das fertige Video wird zuerst in den Chat gesendet; dort lange antippen, um es in Fotos zu speichern. Die Geschwindigkeit entspricht der Einstellung auf dem Hauptbildschirm; um sie zu ändern, stelle sie vor der Aufnahme dort ein.',
       tierLabel: 'Qualität', tierSd: 'SD 720p · Wasserzeichen', tierHd: 'HD 1080p · kein Wasserzeichen',
       fitCover: 'Füllen (zuschneiden)', fitContain: 'Ganzes Bild (mit Rändern)',
       sizeHint: 'Limit 49 MB · Clip maximal ≤15 s',
@@ -165,7 +165,7 @@
     },
     fr: {
       entry: 'Enregistrer la vidéo', detailTitle: 'Enregistrer la vidéo',
-      detailHint: 'La vidéo finale est d’abord renvoyée dans le chat ; appuyez longuement dessus pour l’enregistrer dans Photos.',
+      detailHint: 'La vidéo finale est d’abord renvoyée dans le chat ; appuyez longuement dessus pour l’enregistrer dans Photos. La vitesse suit le réglage de l’écran principal ; pour la modifier, réglez-la avant l’enregistrement.',
       tierLabel: 'Qualité', tierSd: 'SD 720p · filigrane', tierHd: 'HD 1080p · sans filigrane',
       fitCover: 'Plein écran (recadrage)', fitContain: 'Image entière (bordures)',
       sizeHint: 'Limite 49 Mo · vidéo ≤15 s recommandée',
@@ -202,7 +202,7 @@
     },
     ja: {
       entry: '動画を録画', detailTitle: '動画を録画',
-      detailHint: '完成した動画はまずチャットに送信されます。チャットで動画を長押しして写真に保存してください。',
+      detailHint: '完成した動画はまずチャットに送信されます。チャットで動画を長押しして写真に保存してください。録画速度はメイン画面の設定に従います。変更する場合は、録画前にメイン画面で速度を設定してください。',
       tierLabel: '画質', tierSd: '標準 720p · 透かし', tierHd: '高画質 1080p · 透かしなし',
       fitCover: '全体表示（トリミング）', fitContain: '全体（余白あり）',
       sizeHint: '上限 49 MB · 1 回 ≤15 秒を推奨',
@@ -239,7 +239,7 @@
     },
     ko: {
       entry: '동영상 녹화', detailTitle: '동영상 녹화',
-      detailHint: '완성된 영상은 먼저 채팅으로 전송됩니다. 채팅에서 동영상을 길게 눌러 사진에 저장하세요.',
+      detailHint: '완성된 영상은 먼저 채팅으로 전송됩니다. 채팅에서 동영상을 길게 눌러 사진에 저장하세요. 녹화 속도는 메인 화면 설정을 따립니다. 변경하려면 녹화 전에 메인 화면에서 속도를 설정하세요.',
       tierLabel: '화질', tierSd: '표준 720p · 워터마크', tierHd: '고화질 1080p · 워터마크 없음',
       fitCover: '화면 채우기(자르기)', fitContain: '전체 화면(여백 있음)',
       sizeHint: '상한 49 MB · 1회 ≤15초 권장',
@@ -276,7 +276,7 @@
     },
     ru: {
       entry: 'Записать видео', detailTitle: 'Записать видео',
-      detailHint: 'Готовое видео сначала отправляется в чат; нажмите на него долго в чате, чтобы сохранить в «Фото».',
+      detailHint: 'Готовое видео сначала отправляется в чат; нажмите на него долго в чате, чтобы сохранить в «Фото». Скорость съёмки соответствует настройке на главном экране; чтобы изменить её, задайте скорость до начала записи.',
       tierLabel: 'Качество', tierSd: 'SD 720p · водяной знак', tierHd: 'HD 1080p · без водяного знака',
       fitCover: 'Заполнить (обрезать)', fitContain: 'Целый кадр (поля)',
       sizeHint: 'Лимит 49 МБ · ролик до 15 с',
@@ -702,8 +702,11 @@
       'border-radius:6px;overflow:hidden;background:#000';
     overlayEl = document.createElement('div');
     overlayEl.id = 'sd-video-export-overlay';
-    overlayEl.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;' +
-      'display:none;pointer-events:none;overflow:hidden;color:#fff;font-family:system-ui,sans-serif;' +
+    // r147 长稿修复：overlay 自身绝不能 height:100%+overflow:hidden——那会把超出一屏的
+    // 文字（长稿 99%）裁出渲染树，translateY 推不动被裁掉的行。视口裁剪交给父容器
+    // liveWrap（它已 overflow:hidden），overlay 高度由内容撑开，所有行始终在渲染树里。
+    overlayEl.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:auto;' +
+      'display:none;pointer-events:none;overflow:visible;color:#fff;font-family:system-ui,sans-serif;' +
       'font-weight:600;white-space:pre;text-shadow:0 1px 3px #000,0 0 6px #000;will-change:transform;z-index:2';
     liveWrap.appendChild(overlayEl);
     card.appendChild(liveWrap);

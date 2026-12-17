@@ -6,6 +6,18 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-17（r147 长稿提词裁剪修复 + 速度用法说明）
+
+- 类型：`fix` + `copy` + `docs`
+- 改了什么：
+  - **修复长稿提词只显开头几段的重大 bug**：视频录制预览层 overlay 原为 `height:100%` + `overflow:hidden`，把超出一屏的台词裁出渲染树（实测 520 行只前 ~31 行可达，`clientHeight=651` vs `scrollHeight=10839`），`translateY` 推不动被裁的行。改为 overlay `height:auto` + `overflow:visible`，由父容器 `liveWrap` 做视口裁剪，全部行始终在渲染树里，末尾行可被推入视口。
+  - **补速度用法说明（不加功能）**：详情层说明行七语末尾各追加一句「录制速度沿用主界面设定；如需调整，请先在主界面设好速度再开始录制」；不加调速控件、不动 gate。
+  - 新增 V-E2E-25（长稿全文在渲染树 + 末尾行可达）+ iOS 守卫 2 条（overlay CSS 防回退、速度说明七语齐全）。
+- 为什么：用户真机长稿录制台词只显开头几段、后面 99% 不滚；另有「录制时能否调速」咨询，用户选只补说明。
+- 怎么验证：Node 223/223 · iOS 守卫 477/477 · i18n 全过 · Chromium 全量 209/209 · 视频专项 25/25；复现脚本实测修复前后 `clientHeight` 651→10839、末尾行可达。
+- 涉及文件：`modules/video-export/video-export.js`、`e2e/video-export.spec.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md`（§8.131）、`docs/Telegram_MiniApp_spike与跨项目复用.md`（§9.10）、`.workbuddy/memory/`。
+- 红线：未改价格、未接收银台、未改 Play 仓；Worker 未改无需重部署。
+
 ## 2026-12-16（r146 视频模块 UI/i18n）refactor/copy — 单入口详情层 + 交付口径唯一化 + 七语补齐
 - **类型**：refactor + copy（产品代码、测试、文档；内测入口保留，红线未动）
 - **改了什么**：
