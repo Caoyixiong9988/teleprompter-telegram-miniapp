@@ -1257,6 +1257,15 @@ test.describe('r133 视频导出', () => {
     expect(recording.hlDisplay).toBe('block');
     expect(parseFloat(recording.hlTop), '高亮带定位到阅读头行').toBeGreaterThanOrEqual(0);
     expect(parseFloat(recording.hlHeight), '高亮带高度=一行').toBeGreaterThan(0);
+    // r149：只断言 display=block 会漏掉「渲染了但浅背景上完全看不见」——真机就是这么翻车的。
+    // 锁死深色底 + 亮黄上下边 + 左竖条三个视觉参数，防止退回淡黄细带。
+    const hlContrast = await page.evaluate(() => {
+      const cs = getComputedStyle(document.getElementById('sd-video-export-highlight'));
+      return { bg: cs.backgroundImage, shadow: cs.boxShadow };
+    });
+    expect(hlContrast.bg, '高亮带必须深色底托住白字').toMatch(/rgba\(10, 12, 18, 0\.72\)/);
+    expect(hlContrast.shadow, '高亮带必须亮黄上下边 + 左竖条')
+      .toMatch(/rgb\(255, 213, 79\)[\s\S]*rgb\(255, 179, 0\)/);
 
     // 5) 成片不含提词文字（高亮只在预览层）——overlay 有文字但 canvas 采集不受影响。
     await page.click('#sd-video-export-stop');

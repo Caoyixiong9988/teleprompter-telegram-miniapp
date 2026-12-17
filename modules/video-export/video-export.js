@@ -854,9 +854,11 @@
     highlightEl = document.createElement('div');
     highlightEl.id = 'sd-video-export-highlight';
     highlightEl.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:0;' +
-      'display:none;pointer-events:none;border-radius:4px;z-index:1;' +
-      'background:linear-gradient(90deg,rgba(255,214,92,.10),rgba(255,214,92,.42),rgba(255,214,92,.10));' +
-      'box-shadow:0 0 0 1px rgba(255,214,92,.25) inset';
+      'display:none;pointer-events:none;border-radius:5px;z-index:1;' +
+      // r149 真机反馈「高亮不工作」：旧版是极淡黄带，用户对着浅色背景拍摄时与白字一起淹没。
+      // 改成深色半透明底（托住白字）+ 亮黄上下边框 + 左侧竖条（深浅背景都能一眼定位阅读线）。
+      'background:linear-gradient(90deg,rgba(10,12,18,.34),rgba(10,12,18,.72),rgba(10,12,18,.34));' +
+      'box-shadow:inset 0 2px 0 #ffd54f,inset 0 -2px 0 #ffd54f,inset 5px 0 0 #ffb300,0 1px 10px rgba(0,0,0,.35)';
     liveWrap.appendChild(highlightEl);
     card.appendChild(liveWrap);
 

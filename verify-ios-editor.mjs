@@ -1962,12 +1962,17 @@ check('r148 状态行实时展示录制秒数（与成片时长同源墙钟）',
   veClient.includes('D.recordedSec = recSec'));
 check('r148 提词高亮带：预览层阅读线，不拆文本节点、成片不含文字',
   veClient.includes("highlightEl.id = 'sd-video-export-highlight'") &&
-  veClient.includes('background:linear-gradient(90deg,rgba(255,214,92') &&
   veClient.includes('function renderHighlight()') &&
   veClient.includes('function toggleHighlight()') &&
   veClient.includes("D.state === 'recording' && D.overlayTextRendered") &&
   veClient.includes('c !== overlayEl && c !== highlightEl') &&
   veClient.includes("hlOn: '高亮：开'"));
+check('r149 高亮带深浅背景都醒目（深色底 + 亮黄上下边 + 左竖条，禁止淡黄细带回退）',
+  veClient.includes('background:linear-gradient(90deg,rgba(10,12,18,.34),rgba(10,12,18,.72)') &&
+  veClient.includes('inset 0 2px 0 #ffd54f') &&
+  veClient.includes('inset 0 -2px 0 #ffd54f') &&
+  veClient.includes('inset 5px 0 0 #ffb300') &&
+  !veClient.includes('rgba(255,214,92,.42)'));
 check('r148 七语字典 46 键 × 7 语一致（新增 speedLabel/speedLocked/hlOn/hlOff）',
   (function(){
     var m = veClient.match(/var VIDEO_I18N = (\{[\s\S]*?\n  \});/);
