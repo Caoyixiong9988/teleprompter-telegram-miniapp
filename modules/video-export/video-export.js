@@ -637,6 +637,45 @@
 
   // 高亮带是预览层的固定阅读线：文字从它下方滚入、上方滚出，当前行被照亮。
   // 只在预览层绘制，成片（canvas 采集）始终不含提词文字，不影响交付物。
+  // r150：高亮带位置本身没错，错的是它落在可视区之外（真机 Telegram 头部占位 +
+  // 9:16 满宽画布高度 > 一屏）。结构/样式断言全绿也测不出来，必须把「阅读线在视口内」
+  // 当成一等公民：开录后主动滚动详情面板，把 62% 阅读线送到控制区下方。
+  function ensureReadHeadVisible() {
+    try {
+      var card = detailEl ? detailEl.querySelector('#sd-video-export-detail-card') : null;
+      if (!card || !liveWrap || !D.overlayRect) return false;
+      var wr = liveWrap.getBoundingClientRect();
+      var cr = card.getBoundingClientRect();
+      if (!wr.height || !cr.height) return false;
+      var ctrl = document.getElementById('sd-video-export-controls');
+      var ctr = ctrl ? ctrl.getBoundingClientRect() : null;
+      var safeTop = cr.top + (ctr && ctr.height ? ctr.height + 16 : 40);
+      var headY = wr.top + (Number(D.overlayRect.textTop) || 0);
+      var wantY = Math.max(safeTop + 40, cr.top + cr.height * 0.55);
+      var delta = headY - wantY;
+      var before = card.scrollTop;
+      // 二次校验可能因滚动已到上限而「算得出 delta 却滚不动」，不能把首帧
+      // 已完成的位移覆盖成 false；记录累计是否曾移动过。
+      var previouslyMoved = !!(D.readHeadScroll && D.readHeadScroll.moved);
+      if (Math.abs(delta) < 2) {
+        // 首帧后的二次校验不能把「已经滚过一次」的事实覆盖成 moved:false。
+        if (!D.readHeadScroll) D.readHeadScroll = { moved: false, delta: delta, before: before, after: before };
+        else D.readHeadScroll.delta = delta;
+        return false;
+      }
+      card.scrollTop = Math.max(0, before + delta);
+      D.readHeadScroll = {
+        moved: previouslyMoved || Math.abs(card.scrollTop - before) > 1,
+        delta: delta, before: before, after: card.scrollTop,
+        headY: headY, wantY: wantY,
+      };
+      return !!D.readHeadScroll.moved;
+    } catch (e) {
+      setError('ensureReadHeadVisible', e);
+      return false;
+    }
+  }
+
   function renderHighlight() {
     // 用 querySelectorAll 覆盖全部同名节点：避免页面里残留旧实例时，
     // 闭包 highlightEl 与 DOM 中 getElementById 命中的节点不一致（实测踩坑：双节点）。
@@ -1872,6 +1911,10 @@
       } catch (e) {}
     }
     // r148：高亮带定位由 renderHighlight() 统一从 D.overlayRect 读取（见下）。
+    // r150：阅读线固定在画布 62% 处；真机 Telegram 头部把面板整体下推，
+    // 该点会落到可视区之外——DOM 在位、样式醒目、诊断 highlightVisible=true，
+    // 用户却完全看不到。开录时把面板滚到阅读线，让它稳定落在控制区下方。
+    ensureReadHeadVisible();
 
     videoEl = document.createElement('video');
     videoEl.muted = true;
@@ -1952,6 +1995,12 @@
     lastFrameMs = 0;
     lastStatusMs = 0;
     drawFrame(performance.now());
+    // Telegram 头部/面板可能在首帧后才完成布局，再校验一次阅读线是否仍在视口内。
+    try {
+      requestAnimationFrame(function () {
+        if (D.state === 'recording') ensureReadHeadVisible();
+      });
+    } catch (e) {}
 
     var mime = pickMimeType();
     var cs = canvas.captureStream(q.fps || 30);
@@ -2245,7 +2294,8 @@
       return D.speedRatio;
     },
     toggleHighlight: function () { toggleHighlight(); return D.highlightEnabled; },
-    renderSpeedUI: function () { renderSpeedUI(); return D.speedRatio; }
+    renderSpeedUI: function () { renderSpeedUI(); return D.speedRatio; },
+    ensureReadHeadVisible: function () { return ensureReadHeadVisible(); }
   };
   try { window[API_KEY] = api; } catch (e) {}
 

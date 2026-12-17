@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 
 const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const veClient = readFileSync(new URL('./modules/video-export/video-export.js', import.meta.url), 'utf8');
+const specClient = readFileSync(new URL('./e2e/video-export.spec.mjs', import.meta.url), 'utf8');
 const veWorker = readFileSync(new URL('./video-export/video-worker.js', import.meta.url), 'utf8');
 const errors = [];
 const vc = new VirtualConsole();
@@ -1973,6 +1974,14 @@ check('r149 高亮带深浅背景都醒目（深色底 + 亮黄上下边 + 左�
   veClient.includes('inset 0 -2px 0 #ffd54f') &&
   veClient.includes('inset 5px 0 0 #ffb300') &&
   !veClient.includes('rgba(255,214,92,.42)'));
+check('r150 开录后自动滚入阅读线：结构可见≠视口可见（真机 Telegram 头部占位回归）',
+  veClient.includes('function ensureReadHeadVisible()') &&
+  veClient.includes("detailEl.querySelector('#sd-video-export-detail-card')") &&
+  veClient.includes('var headY = wr.top + (Number(D.overlayRect.textTop) || 0)') &&
+  veClient.includes('card.scrollTop = Math.max(0, before + delta)') &&
+  veClient.includes("D.state === 'recording') ensureReadHeadVisible()") &&
+  specClient.includes('V-E2E-27 r150') &&
+  specClient.includes('阅读线不能被 sticky 控制区遮住'));
 check('r148 七语字典 46 键 × 7 语一致（新增 speedLabel/speedLocked/hlOn/hlOff）',
   (function(){
     var m = veClient.match(/var VIDEO_I18N = (\{[\s\S]*?\n  \});/);

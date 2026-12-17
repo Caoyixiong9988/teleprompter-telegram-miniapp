@@ -286,9 +286,16 @@ test.describe('r133 视频导出', () => {
     const d = await diag(page);
     expect(d.entitlementTier).toBe('sd');
     await startAndWait(page);
+    // CI 上 start() 后首块 MediaRecorder 数据可能还没到，立刻 stop 会走「没有视频」
+    // 错误分支、根本不触发 /video/send，导致 uploads[0] undefined。等真实样本再停。
+    await page.waitForFunction(
+      () => (window.__SD_VIDEO_EXPORT__.chunkCount || 0) > 0 ||
+            (window.__SD_VIDEO_EXPORT__.recordedBytes || 0) > 0,
+      null, { timeout: 10000 });
     await page.click('#sd-video-export-stop');
     await page.waitForFunction(() => ['saved', 'error'].includes(window.__SD_VIDEO_EXPORT__.state), null, { timeout: 20000 });
     expect((await diag(page)).tier).toBe('sd');
+    await expect.poll(() => uploads.length, { timeout: 15000 }).toBeGreaterThan(0);
     expect(uploads[0].text).toMatch(/name="tier"\r\n\r\nsd/);
   });
 
@@ -1281,6 +1288,35 @@ test.describe('r133 视频导出', () => {
     expect(en.hl).toContain('Highlight');
     expect(en.speedAria).toBe('Prompt speed');
     await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__.rerenderI18n('zh'));
+  });
+
+  test('V-E2E-27 r150：矮视口开录后阅读线自动滚入可视区（真机 Telegram 头部占位回归）', async ({ page }) => {
+    // r149 桌面探针视口够高，看不到真机「高亮节点在位、诊断 visible=true，
+    // 但 62% 阅读线落在屏幕下方」的假阳性。用 390×690 锁死可视区判据。
+    await page.setViewportSize({ width: 390, height: 690 });
+    await bootVideo(page);
+    await startAndWait(page);
+    await page.waitForFunction(() => !!window.__SD_VIDEO_EXPORT__.readHeadScroll, null, { timeout: 5000 });
+    const view = await page.evaluate(() => {
+      const hl = document.getElementById('sd-video-export-highlight');
+      const ctrl = document.getElementById('sd-video-export-controls');
+      const hr = hl.getBoundingClientRect();
+      const cr = ctrl.getBoundingClientRect();
+      return {
+        display: getComputedStyle(hl).display,
+        top: hr.top, bottom: hr.bottom, vh: innerHeight,
+        ctrlBottom: cr.bottom,
+        scroll: window.__SD_VIDEO_EXPORT__.readHeadScroll,
+        diagVisible: window.__SD_VIDEO_EXPORT__.highlightVisible,
+      };
+    });
+    expect(view.display, '录制态高亮带必须渲染').toBe('block');
+    expect(view.diagVisible).toBe(true);
+    expect(view.top, '阅读线上边缘必须在视口内').toBeGreaterThanOrEqual(0);
+    expect(view.bottom, '阅读线下边缘必须在视口内').toBeLessThanOrEqual(view.vh);
+    expect(view.top, '阅读线不能被 sticky 控制区遮住').toBeGreaterThanOrEqual(view.ctrlBottom - 1);
+    expect(view.scroll.moved, '开录时面板必须自动滚动把阅读线送入可视区').toBe(true);
+    await page.click('#sd-video-export-cancel');
   });
 
 });
