@@ -6,6 +6,14 @@
 >
 > 类型：`feat` 新功能 · `fix` 修缺陷 · `copy` 文案/合规口径 · `docs` 文档 · `refactor` 重构 · `chore` 杂项
 
+## 2026-12-17（r152 CI 收尾）fix — 上传失败用例等真实首块，消除 finalize/no-chunks 假失败
+
+- **类型**：fix（E2E 时序 + 静态守卫，产品代码未改）
+- **改了什么**：抽出 `waitForRecordedSample(page)`，V-E2E-6 与 V-E2E-8 停止录制前统一等 `chunkCount/recordedBytes` 真实首块；静态守卫 485→486。
+- **为什么**：GitHub Actions run `50009716426` 中 V-E2E-6 期望 `upload` 却收到 `finalize`。慢机首块未到就停止，模块先走 `no chunks` 分支，根本没触发 `/video/send`，属于测试竞态而非 r152 产品缺陷。
+- **怎么验证**：目标用例 V-E2E-6/V-E2E-8 复跑 2/2 通过；逐项独立进程完整复跑 29/29；Node 223、守卫 486 全绿；跨项目经验见手册 §8.137 与 spike §9.16。
+- **涉及文件**：`e2e/video-export.spec.mjs`、`verify-ios-editor.mjs`、`docs/Playwright测试矩阵与执行手册.md`、`docs/Telegram_MiniApp_spike与跨项目复用.md`、本文档；Worker 与前端产物未改。
+
 ## 2026-12-17（r152 正常语速归一化）fix — 1× 光标速度对齐普通播放 + 速度条标正常语速
 
 - **类型**：fix（预览层速度标定 + UI 标注）

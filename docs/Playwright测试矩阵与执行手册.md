@@ -3160,3 +3160,13 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 - **验证**：探针实测 1× 光标 4.33 字/秒 vs 期望 4.17 字/秒（250 字/分），误差 4%；V-E2E-16 短稿成片判据仍 `finished=true`、offset 钉 82px（解耦生效）；新增 V-E2E-29 断言 `recBaseSpeedPx = 录制全文高/朗读秒数`、`actualSpeedPx=基准×倍率`、光标速率在期望值 0.5~2 倍内、速度条正常语速刻度存在。速度条 20% 处黄色「1× = 正常语速」标记，真实页面探针几何中心 19.997%、截图肉眼可见。守卫 485（+2）、Node 223、i18n 全过、视频专项 29/29。
 - **判据沉淀**：① **同一倍率在不同排版下不是同一绝对速度**：「1× = 正常语速」的定义是「读完全文耗时=正常朗读秒数」，它不是某个固定 px/s，而是「当前排版全文高÷朗读秒数」；跨排版复用绝对 px/s 必然失配。② **归一化要复用单一来源的字数/语速常量**（这里 gate.readSeconds 调主界面 readDurationMinutes），禁止在子模块复制 PACE 常量，否则字号/语言/讲稿变化后再次漂移。③ **拆分时间轴时按职责隔离**：成片判据（交付物时长、finished）与预览呈现（滚动、高亮节奏）即使历史上共用 speed，一旦要改其中一方的语义就要拆成两个变量，只改需要改的那条，避免波及已验收的成片行为（本例 V-E2E-16 短稿判据就是回归网）。④ **「接近正常」的探针可能是环境假象**：jsdom/小视口下排版高度小，绝对速度基准被压缩，掩盖跨排版失配；真机复现要用与生产排版比例接近的字号/行宽，或直接断言「字数÷秒数」这种排版无关的指标。⑤ **速度条要给倍率一个语义锚点**：纯「1×/2×」数字用户无法判断是否等于正常语速，在轨道对应刻度标注「1×=正常语速」把倍率锚定到用户可感的概念。
 - **Play / iOS 复用点**：任何「按倍率调速」的跟读/字幕/自动滚动，倍率必须作用于「本排版归一化后的基准速度」而非照搬另一排版算出的绝对速度；朗读秒数等语义常量只在一处定义、通过只读 gate 暴露给子模块。E2E 要断言排版无关指标（字/秒、读完耗时），不要断言绝对 px/s。
+
+
+### 8.137 r152 CI V-E2E-6：`finalize/no-chunks` 假失败与首块采样等待（2026-12-17）
+
+- **现象**：r152 本地 Node 223、静态守卫、视频专项、pre-push 全绿并已推送，但 GitHub Actions run `50009716426` 失败。公开 job 页可直接读到注解：`V-E2E-6 上传失败` 期望 `d.lastError.stage === 'upload'`，实际收到 `'finalize'`；状态已是 `error`。
+- **根因**：不是 r152 速度归一化引入。V-E2E-6 在 `startAndWait()` 只确认进入 `recording` 后立即 `stop`；CI 慢机上 MediaRecorder 首块尚未到，`finalize()` 先命中 `if (!chunks.length) setError('finalize','no chunks')`，`/video/send` 根本没被调用，测试自然读不到 `upload/tier_denied`。这与 r150 已修的 V-E2E-8 是同一类竞态，但当时只补了 V-E2E-8，V-E2E-6 漏掉。
+- **修法**：抽出 `waitForRecordedSample(page)`，统一等 `chunkCount>0 || recordedBytes>0`（10s 上限）；V-E2E-6、V-E2E-8 都改为停止前调用。产品代码、Worker、Pages 产物、价格/收银台/Play 仓全部未动，只修测试时序；静态守卫 +1 锁住 helper 与 V-E2E-6 的调用，防止只修一处再次漏掉。
+- **验证**：V-E2E-6/V-E2E-8 目标复跑 `2 passed`；逐项独立进程完整复跑 `29/29`（`FINAL_FAIL=0`）；Node `223 pass / 0 fail`；守卫 `486 通过 / 0 失败`。本机批量跑 Playwright 时，WorkBuddy safe-delete 回收站组件偶发 `ETIMEDOUT`，`.last-run.json` 显示 `failedTests: []` 但进程状态 `failed`，逐项独立进程复跑可绕开该环境故障；这类退出码要先看 `failedTests`，不能误判为用例失败。
+- **判据沉淀**：① **“等状态进入 recording” ≠ “等真实媒体样本存在”**：凡停止后要验证上传、成片、体积、错误码的用例，都必须等 `chunkCount/recordedBytes`，否则机器速度决定分支。② **同类竞态要全量搜一遍**：修 V-E2E-8 时没扫 V-E2E-6，导致同一根因隔轮复发；补丁要先 `grep` 所有 `startAndWait→stop` 路径。③ **CI 失败先拿公开注解**：无 `gh`、日志 API 403 时，公开 job/run 页面内嵌注解足以给出期望值/实际值和断言行，不必猜。④ **本地清理器报错要看 `.last-run.json`**：`failedTests: [] + status: failed` 是环境/清理故障，不是断言失败；用逐项独立进程验证并如实区分。
+- **Play / iOS 复用点**：任何基于 `MediaRecorder` 的 E2E 都要把“拿到源、进入录制、首块到达、可安全停止”拆成四个显式屏障；跨项目复用测试模板时尤其要检查慢机路径。`verify-ios-editor.mjs` 这类静态守卫不只看产品代码，也应锁住关键测试辅助函数，防止后续只修一半。

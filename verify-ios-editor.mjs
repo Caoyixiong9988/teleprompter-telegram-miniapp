@@ -2023,6 +2023,15 @@ check('r152 速度条正常语速刻度：轨道 20% 标记 + 七语文案 + 动
   veClient.includes("left:20%") &&
   veClient.includes("if (speedNormalMarkEl) speedNormalMarkEl.textContent = L('speedNormalMark')"));
 
+check('r152 CI V-E2E-6 上传失败：停止前必须等真实首块，避免 finalize/no-chunks 假失败',
+  specClient.includes('async function waitForRecordedSample(page)') &&
+  specClient.includes("(window.__SD_VIDEO_EXPORT__.chunkCount || 0) > 0 ||") &&
+  specClient.includes("(window.__SD_VIDEO_EXPORT__.recordedBytes || 0) > 0") &&
+  (function(){
+    var i = specClient.indexOf('V-E2E-6 上传失败');
+    return i >= 0 && specClient.slice(i, i + 1400).includes('await waitForRecordedSample(page)');
+  })());
+
 check('r147 长稿提词不被自身 overflow 裁掉：overlay 由内容撑高 + visible，父容器裁剪视口',
   veClient.includes('width:100%;height:auto;') &&
   veClient.includes('pointer-events:none;overflow:visible;') &&

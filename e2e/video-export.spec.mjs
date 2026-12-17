@@ -122,6 +122,16 @@ async function startAndWait(page) {
   }
 }
 
+async function waitForRecordedSample(page) {
+  // CI 上 start() 刚返回时 MediaRecorder 首块可能还没到，立刻 stop 会在
+  // finalize() 的 `no chunks` 分支结束，根本不触发 /video/send。
+  // 所有「停止后要验证上传/成片」的用例都必须等真实采样，避免机器速度决定断言。
+  await page.waitForFunction(
+    () => (window.__SD_VIDEO_EXPORT__.chunkCount || 0) > 0 ||
+          (window.__SD_VIDEO_EXPORT__.recordedBytes || 0) > 0,
+    null, { timeout: 10000 });
+}
+
 test.describe('r133 视频导出', () => {
   test('V-E2E-1 免费档：720p 可见水印，假摄像头 full loop 成片有声、提词只在预览层滚动', async ({ page }) => {
     const uploads = await bootVideo(page, { tier: 'sd' });
@@ -199,6 +209,9 @@ test.describe('r133 视频导出', () => {
       body: JSON.stringify({ ok: false, error: 'tier_denied' }),
     }));
     await startAndWait(page);
+    // r152 CI：等待真实首块后再停，否则慢机可能先落到 finalize/no chunks，
+    // 测不到这里要验证的 upload/tier_denied 状态行。
+    await waitForRecordedSample(page);
     await page.click('#sd-video-export-stop');
     await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.state === 'error', null, { timeout: 20000 });
     const d = await diag(page);
@@ -286,12 +299,9 @@ test.describe('r133 视频导出', () => {
     const d = await diag(page);
     expect(d.entitlementTier).toBe('sd');
     await startAndWait(page);
-    // CI 上 start() 后首块 MediaRecorder 数据可能还没到，立刻 stop 会走「没有视频」
-    // 错误分支、根本不触发 /video/send，导致 uploads[0] undefined。等真实样本再停。
-    await page.waitForFunction(
-      () => (window.__SD_VIDEO_EXPORT__.chunkCount || 0) > 0 ||
-            (window.__SD_VIDEO_EXPORT__.recordedBytes || 0) > 0,
-      null, { timeout: 10000 });
+    // CI 上 start() 后首块 MediaRecorder 数据可能还没到，立刻 stop 会走 finalize/no chunks，
+    // 根本不触发 /video/send，导致 uploads[0] undefined。复用统一的真实采样等待。
+    await waitForRecordedSample(page);
     await page.click('#sd-video-export-stop');
     await page.waitForFunction(() => ['saved', 'error'].includes(window.__SD_VIDEO_EXPORT__.state), null, { timeout: 20000 });
     expect((await diag(page)).tier).toBe('sd');

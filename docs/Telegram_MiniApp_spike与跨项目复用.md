@@ -317,3 +317,12 @@ E2E 一直 abort 真 SDK，所以从没覆盖过「SDK 脚本加载失败/阻塞
 - **改动**：`index.html` gate 新增 `readSeconds()`（复用主界面 `readDurationMinutes`，PACE 250/600 单一来源）；`video-export.js` 开录算 `recBaseSpeedPx=录制全文高/朗读秒数`，`drawFrame` 拆 `finishSpeed`（成片判据照搬宿主，语义不变）与 `previewSpeed`（基准×倍率，驱动预览+高亮）；速度条 20% 处加「1× = 正常语速」黄色刻度标记 + 七语 `speedNormalMark`（字典 46→47 键）。
 - **验证**：1× 实测 4.33 字/秒 vs 4.17 期望（250 字/分）；V-E2E-16 成片判据不受影响；V-E2E-29 锁死基准公式、速率区间、刻度标记与七语重绘；守卫 485、Node 223、i18n 全过、视频专项 29/29。跨项目判据见手册 §8.136。
 - **红线不变**：未改价格、未接收银台、未改 Play 仓；内测入口保留；Worker 无改动不重部署。
+
+
+### 9.16 r152 CI 收尾：上传失败用例的首块采样竞态
+
+- **触发**：r152 推送后 GitHub Actions run `50009716426` 失败，注解显示 V-E2E-6 期望 `upload`、实际 `finalize`。
+- **定性**：测试竞态，不是产品缺陷；V-E2E-6 停止过早，慢机首块未到，`finalize/no-chunks` 抢在上传前结束流程。与 r150 修过的 V-E2E-8 同类，但当时漏扫。
+- **改动**：`e2e/video-export.spec.mjs` 抽出 `waitForRecordedSample(page)`，V-E2E-6 与 V-E2E-8 共用；`verify-ios-editor.mjs` 增守卫（485→486）。产品代码、Worker、档位/价格/收银台/Play 仓均未改，无需新增部署产物。
+- **验证**：V-E2E-6/V-E2E-8 目标复跑 2/2；逐项独立进程完整复跑 29/29；Node 223、守卫 486 全绿；跨项目判据见手册 §8.137。
+- **红线不变**：未改价格、未接收银台、未改 Play 仓；内测入口保留；Worker 未改不重部署。
