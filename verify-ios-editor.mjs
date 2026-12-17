@@ -1982,6 +1982,19 @@ check('r150 开录后自动滚入阅读线：结构可见≠视口可见（真�
   veClient.includes("D.state === 'recording') ensureReadHeadVisible()") &&
   specClient.includes('V-E2E-27 r150') &&
   specClient.includes('阅读线不能被 sticky 控制区遮住'));
+check('r151 逐字高亮（普通播放同款）：单字宽黄块随相位推进，禁止整行横条钉死',
+  veClient.includes('function computeHighlightChar()') &&
+  veClient.includes('var lineChars = []') &&
+  veClient.includes('ctx.measureText(ln[ci]).width') &&
+  veClient.includes('var targetX = frac * rowW') &&
+  veClient.includes('r.padScaled + cell.x0 * r.scale - 2') &&
+  veClient.includes('(cell.x1 - cell.x0) * r.scale + 4') &&
+  veClient.includes('r.textTop - cell.inLine * r.scale - r.lineH * 0.18') &&
+  veClient.includes('now - lastHlMs >= 45') &&
+  veClient.includes('head >= span) return null') &&
+  !veClient.includes('(r.boxW + 8)') &&
+  specClient.includes('V-E2E-28 r151') &&
+  specClient.includes('黄块宽度=单字宽，不得整行横条'));
 check('r148 七语字典 46 键 × 7 语一致（新增 speedLabel/speedLocked/hlOn/hlOff）',
   (function(){
     var m = veClient.match(/var VIDEO_I18N = (\{[\s\S]*?\n  \});/);

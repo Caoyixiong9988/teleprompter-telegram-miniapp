@@ -299,3 +299,12 @@ E2E 一直 abort 真 SDK，所以从没覆盖过「SDK 脚本加载失败/阻塞
 - **改动**：`modules/video-export/video-export.js` 新增 `ensureReadHeadVisible()`，开录后把详情面板滚到阅读线位于 sticky 控制区下方、面板约 55% 高处；首帧后再校验一次，`D.readHeadScroll` 记录滚动自证。高亮几何、颜色、开关、成片、i18n、Worker 全部未改。
 - **验证**：390×690 复现脚本由 `highlightVisibleInViewport=false`（y=764）变为 `true`（y=425）；新增 V-E2E-27 锁死视口可见性与控制区遮挡；守卫 482、Node 223、i18n 全过；V-E2E-8 补「等真实 MediaRecorder 样本再停止 + poll uploads」修 CI 竞态。
 - **红线不变**：未改价格、未接收银台、未改 Play 仓；内测入口保留；Worker 无改动不重部署。跨项目判据见手册 §8.134。
+
+
+### 9.14 r151 高亮改为普通播放同款（逐字推进）
+
+- **触发**：r150 修复可视区后，用户真机反馈「高亮是中间不动的黄框、台词从框里穿过向上移动」，要明确「和普通播放一样，一个字一个字按定好的速度移动」。
+- **定性**：不是没跑、不是看不见、不是不在视口，是**行为语义**与参考实现不一致——录制层用整行横条钉 62%，主界面用单字块随阅读头逐字推进。
+- **改动**：仅 `modules/video-export/video-export.js`——`measureText` 预计算每行字符 x 表；`computeHighlightChar()` 按滚动相位选当前字；黄块改为单字宽、left 随 x0、top 随当前行；`drawFrame` 45ms 节流重算；诊断新增 `highlightChar/highlightRect`；`renderHighlight()` 逐字定位。成片（本就不含提词文字）、档位/验权、速度条、秒数、i18n、Worker 全部未改。
+- **验证**：真实页面探针三帧命中不同字、黄块宽 19.25px（整行 329px）、截图可见单字小块；新增 V-E2E-28 锁死单字宽与逐字切换；守卫 483、Node 223、i18n 全过、视频专项 28/28。
+- **红线不变**：未改价格、未接收银台、未改 Play 仓；内测入口保留；Worker 无改动不重部署。跨项目判据见手册 §8.135。

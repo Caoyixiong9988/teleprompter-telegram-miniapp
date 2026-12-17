@@ -381,6 +381,8 @@
       normalSpeedPx: 0,
       highlightEnabled: true,
       highlightVisible: false,
+      // r151：逐字高亮——按滚动相位当前落在阅读线的字符信息（诊断+E2E 自证）。
+      highlightChar: null,
       sizeWarned: false,
       maxUploadBytes: MAX_UPLOAD_BYTES,
       chunkCount: 0,
@@ -495,11 +497,17 @@
   var highlightEl = null;
   var lastFrameMs = 0;
   var lastStatusMs = 0;
+  var lastHlMs = 0;
   var offset = 0;
   var previewOffset = 0;   // 预览层滚动相位：不 clamp、短稿循环，与成片判据解耦
   var previewLoops = 0;
   var lines = [];
   var lineHeight = 0;
+  // r151：逐字高亮——每行字符的 [x0,x1] 逻辑坐标表 + 上一次高亮字键（离散切换）。
+  // 用 canvas measureText 算宽度，不依赖 DOM Range：WKWebView 整词 Range 少算首字母的
+  // 老坑（主界面 preciseWordSpanRect 就是为了绕它）在这里从源头规避。
+  var lineChars = [];
+  var lastHlKey = '';
   var requestedTier = 'auto';
   var pendingDeliver = false;
   var currentQuality = null;
@@ -676,6 +684,39 @@
     }
   }
 
+  /**
+   * r151：逐字高亮——复刻主界面 readMark 的语义：黄块贴合「当前该读的那个字」，
+   * 按滚动相位逐字推进，而不是 100% 宽的横条钉死在阅读线让整行字穿过它。
+   *
+   * 关键几何（全部 canvas 逻辑坐标，最后乘 overlayScale 得屏幕 px）：
+   *  - 文字块顶在 textTop（画布 62% 阅读线），transform = translateY(-previewOffset*scale)
+   *  - 屏幕上的「当前阅读头内容 y」= previewOffset（因为块顶随滚动上移 previewOffset）
+   *  - 当前行 = floor(previewOffset / lineHeight)，行内按字符宽度找到落在头上的字
+   * 字符宽度表 lineChars 由 measureText 预计算，规避 WKWebView DOM Range 少算首字母。
+   */
+  function computeHighlightChar() {
+    if (!lineChars.length || !lineHeight) return null;
+    var head = Math.max(0, Number(D.previewOffsetPx) || 0);
+    var span = lineChars.length * lineHeight;
+    // 尾部缓冲（所有行已滚过阅读线）无字可读：隐藏黄块，不把相位回绕到首行造成错位。
+    if (span <= 0 || head >= span) return null;
+    var li = Math.min(lineChars.length - 1, Math.floor(head / lineHeight));
+    var row = lineChars[li];
+    if (!row || !row.length) return null;
+    var inLine = head - li * lineHeight;              // 行内垂直进度 0~lineHeight
+    var frac = Math.max(0, Math.min(1, inLine / Math.max(1, lineHeight)));
+    var rowW = row[row.length - 1].x1;                // 该行横向总宽
+    var targetX = frac * rowW;                        // 进度映射到行宽 → 逐字横向推进
+    var ci = 0;
+    for (var k = 0; k < row.length; k++) {
+      if (targetX >= row[k].x0 && targetX < row[k].x1) { ci = k; break; }
+      if (targetX >= row[k].x1) ci = k;
+    }
+    var cell = row[ci];
+    return { line: li, ch: ci, x0: cell.x0, x1: cell.x1,
+      text: cell.text, inLine: inLine, frac: frac };
+  }
+
   function renderHighlight() {
     // 用 querySelectorAll 覆盖全部同名节点：避免页面里残留旧实例时，
     // 闭包 highlightEl 与 DOM 中 getElementById 命中的节点不一致（实测踩坑：双节点）。
@@ -683,20 +724,32 @@
     if (!els || !els.length) return;
     var on = !!D.highlightEnabled && D.state === 'recording' && D.overlayTextRendered;
     var r = D.overlayRect || {};
+    var cell = on ? computeHighlightChar() : null;
+    D.highlightChar = cell;
+    var key = cell ? (cell.line + ':' + cell.ch) : '';
+    var pxTop = 0, pxLeft = 0, pxW = 0, pxH = 0;
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
-      if (on && Number.isFinite(r.textTop) && Number.isFinite(r.lineH)) {
-        // 定位从诊断对象读取，不依赖 startRecording 局部变量（避免时序/作用域导致空值）。
+      if (on && cell && Number.isFinite(r.textTop) && Number.isFinite(r.lineH)) {
         try {
-          el.style.left = (r.padScaled - 4) + 'px';
-          el.style.width = (r.boxW + 8) + 'px';
-          el.style.top = (r.textTop - r.lineH * 0.18) + 'px';
-          el.style.height = (r.lineH * 1.18) + 'px';
+          // 单字宽黄块：left 随当前字的 x0 逐字推进，宽度=单字 x1-x0。
+          // top 跟随当前行实际屏幕位置（行随相位上滚 inLine*scale）——否则文字滚走、
+          // 黄块钉死原地，正是用户说的「框不动、字穿过」。换行时 inLine 归 0 自然回到阅读线。
+          pxLeft = r.padScaled + cell.x0 * r.scale - 2;
+          pxW = Math.max(8, (cell.x1 - cell.x0) * r.scale + 4);
+          pxTop = r.textTop - cell.inLine * r.scale - r.lineH * 0.18;
+          pxH = r.lineH * 1.18;
+          el.style.left = pxLeft + 'px';
+          el.style.width = pxW + 'px';
+          el.style.top = pxTop + 'px';
+          el.style.height = pxH + 'px';
+          D.highlightRect = { left: pxLeft, top: pxTop, width: pxW, height: pxH };
         } catch (e) {}
       }
       el.style.display = on ? 'block' : 'none';
     }
-    D.highlightVisible = on;
+    lastHlKey = key;
+    D.highlightVisible = on && !!cell;
   }
 
   function openDetail() {
@@ -1856,6 +1909,21 @@
     lineHeight = Math.round(fontSize * 1.35);
     ctx.font = '600 ' + fontSize + 'px system-ui, sans-serif';
     lines = wrapLines(gate.content(), q.width - fontSize * 2);
+    // r151：预计算每行每个字符的 [x0,x1]（canvas 逻辑 px），供逐字高亮查表定位。
+    // 与 overlay DOM 同一字体栈/字重/字号（600 system-ui），保证字符 x 与渲染对齐。
+    lineChars = lines.map(function (ln) {
+      var row = [], x = 0;
+      for (var ci = 0; ci < ln.length; ci++) {
+        var cw = 0;
+        try { cw = ctx.measureText(ln[ci]).width; } catch (e) { cw = fontSize * 0.6; }
+        if (!(cw > 0)) cw = fontSize * 0.6;
+        row.push({ x0: x, x1: x + cw, text: ln[ci] });
+        x += cw;
+      }
+      return row;
+    });
+    lastHlKey = '';
+    D.highlightChar = null;
     // ★ §8.114：完成判据与阅读头同源 = 最后一行抵达阅读头。
     // 禁止 contentH - bandH*0.7；end<=0 时不允许 clamp。
     var end = lines.length > 1 ? (lines.length - 1) * lineHeight : 0;
@@ -1985,6 +2053,12 @@
         if (overlayEl && D.overlayTextRendered) {
           overlayEl.style.transform = 'translateY(-' + (previewOffset * overlayScale).toFixed(2) + 'px)';
         }
+        // r151：高亮是单字块、随滚动相位逐字推进，必须每帧重算（22fps 节流对齐主界面
+        // updateReadMark）。只在开录时调一次会让黄块钉死第一个字=用户说的「不工作」。
+        if (D.highlightEnabled && now - lastHlMs >= 45) {
+          lastHlMs = now;
+          renderHighlight();
+        }
         if (now - lastStatusMs >= 1000) { lastStatusMs = now; renderStatus(); }
       } catch (e) {
         setError('drawFrame', e);
@@ -1994,6 +2068,7 @@
     }
     lastFrameMs = 0;
     lastStatusMs = 0;
+    lastHlMs = 0;
     drawFrame(performance.now());
     // Telegram 头部/面板可能在首帧后才完成布局，再校验一次阅读线是否仍在视口内。
     try {
@@ -2294,6 +2369,8 @@
       return D.speedRatio;
     },
     toggleHighlight: function () { toggleHighlight(); return D.highlightEnabled; },
+    highlightChar: function () { return computeHighlightChar(); },
+    renderHighlight: function () { renderHighlight(); return D.highlightChar; },
     renderSpeedUI: function () { renderSpeedUI(); return D.speedRatio; },
     ensureReadHeadVisible: function () { return ensureReadHeadVisible(); }
   };

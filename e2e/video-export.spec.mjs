@@ -1319,4 +1319,59 @@ test.describe('r133 视频导出', () => {
     await page.click('#sd-video-export-cancel');
   });
 
+  // r151：逐字高亮（普通播放同款）——黄块贴合单字、随速度逐字推进，
+  // 不再是 100% 宽横条钉死让整行字穿过。真机反馈「中间不动的黄框，台词穿过」。
+  test('V-E2E-28 r151：高亮为单字宽黄块且随滚动相位逐字推进（普通播放同款）', async ({ page }) => {
+    await bootVideo(page);
+    await startAndWait(page);
+
+    // 采样多个时刻：黄块宽度必须≈单字（远小于整行 boxW），left/字符随相位推进变化。
+    const samples = [];
+    for (let i = 0; i < 6; i++) {
+      samples.push(await page.evaluate(() => {
+        const el = document.getElementById('sd-video-export-highlight');
+        const d = window.__SD_VIDEO_EXPORT__;
+        const boxW = (d.overlayRect && d.overlayRect.boxW) || 0;
+        return {
+          w: parseFloat(el.style.width) || 0,
+          left: parseFloat(el.style.left) || 0,
+          top: parseFloat(el.style.top) || 0,
+          boxW,
+          cell: d.highlightChar,
+          off: d.previewOffsetPx,
+          disp: getComputedStyle(el).display
+        };
+      }));
+      await page.waitForTimeout(180);
+    }
+
+    // 1) 全部采样都在录制态渲染，且高亮字诊断存在（行内进度已推进）。
+    const live = samples.filter(s => s.disp === 'block' && s.cell);
+    expect(live.length, '录制全程应有逐字高亮诊断').toBeGreaterThan(0);
+
+    // 2) 单字宽：黄块宽度必须显著小于整行宽（旧横条 ≈ boxW，必挂）。
+    for (const s of live) {
+      expect(s.cell.x1, '字符表有宽度').toBeGreaterThan(0);
+      expect(s.boxW, '整行宽已知').toBeGreaterThan(0);
+      expect(s.w, '黄块宽度=单字宽，不得整行横条')
+        .toBeLessThan(Math.max(40, s.boxW * 0.35));
+    }
+
+    // 3) 逐字推进：滚动相位前进时，高亮字的绝对位置（line*行宽+x0）必须变化；
+    //    且 left 随字 x0 走（left ≈ padScaled + x0*scale）。
+    const positions = live.map(s => s.cell.line * 1e6 + s.cell.x0);
+    const distinct = new Set(positions.map(p => Math.round(p)));
+    expect(distinct.size, '高亮字必须随速度逐字切换，不得钉死一个字').toBeGreaterThan(1);
+    const offs = live.map(s => s.off);
+    expect(Math.max(...offs) - Math.min(...offs), '滚动相位必须推进').toBeGreaterThan(0);
+
+    // 4) 一致性：left 与诊断字符 x0 同源（scale 换算），top 跟随行内进度。
+    const c = live[live.length - 1];
+    const r = await page.evaluate(() => window.__SD_VIDEO_EXPORT__.overlayRect);
+    expect(c.left).toBeCloseTo(r.padScaled + c.cell.x0 * r.scale - 2, 0);
+    expect(c.top).toBeCloseTo(r.textTop - c.cell.inLine * r.scale - r.lineH * 0.18, 0);
+
+    await page.click('#sd-video-export-cancel');
+  });
+
 });
