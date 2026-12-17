@@ -6575,6 +6575,14 @@ function measureCharWidth(fs){
 const PACE_CJK_PER_MIN = 250;
 const PACE_LATIN_PER_MIN = 600;
 const PACE_MIN_MUL = 0.5, PACE_MAX_MUL = 2;
+/* r153 真机校准：用户实测自己的正常朗读语速 ≈ 产品名义「正常语速」的 0.6 倍。
+   250 字/分是播音级快读，普通用户跟读 150 字/分才舒服；旧版 1× 刻度因此偏快，
+   用户只能把滑块手动拖到 0.6× 勉强跟上。
+   只缩放【速度基准】，不改 readDurationMinutes 的字数估算模型（1000 字≈4 分、A41
+   与目标时长展示都不受影响）：normalPxPerSec 的秒数 ÷ 系数 → 速度 × 系数；
+   gate.readSeconds 同除以系数 → 录制层 recBaseSpeedPx 同步变慢，保持 r152 的
+   「录制逐字节奏 = 普通播放逐字节奏」契约。1× 刻度从此名副其实=用户正常语速。 */
+const NORMAL_PACE_FACTOR = 0.6;
 
 function countReadUnits(text){
   const src = String(text == null ? '' : text);
@@ -6657,7 +6665,8 @@ function normalPxPerSec(){
   const units = c.total > 0 ? c.total : PACE_CJK_PER_MIN;
   const cjk = c.total > 0 ? c.cjk : PACE_CJK_PER_MIN;
   const latin = c.total > 0 ? c.latin : 0;
-  const seconds = 60 * (cjk / PACE_CJK_PER_MIN + latin / PACE_LATIN_PER_MIN);
+  // r153：1× = 用户正常语速 = 名义朗读秒数 ÷ 0.6（相同字数用更长时间 → 速度更慢）。
+  const seconds = 60 * (cjk / PACE_CJK_PER_MIN + latin / PACE_LATIN_PER_MIN) / NORMAL_PACE_FACTOR;
   /* jsdom / 未排版时 offsetHeight 为 0：退回旧的字宽估算，避免除零与 0 速度。 */
   const widths = paceGlyphWidths();
   const fallbackPx = (cjk * widths.cjk + latin * widths.latin);
@@ -12683,8 +12692,11 @@ init();
       // r152：录制层高亮逐字节奏必须与普通播放同源——朗读秒数直接复用主界面
       // readDurationMinutes（PACE 250/600 单一来源），不另起一套字数/语速常量。
       readSeconds: function(){
-        try { return readDurationMinutes(getActiveContent()) * 60; } catch (e) { return 0; }
+        // r153：与 normalPxPerSec 同步应用 0.6 校准——录制层 1× 也等于用户正常语速。
+        try { return readDurationMinutes(getActiveContent()) * 60 / NORMAL_PACE_FACTOR; } catch (e) { return 0; }
       },
+      // r153：诊断自证——1× 当前校准系数（用户实测 0.6）。
+      paceFactor: function(){ return NORMAL_PACE_FACTOR; },
       speedRatio: function(){
         var n = normalPxPerSec();
         var px = (state.speedUnit === 'px') ? state.speedPx

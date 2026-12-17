@@ -83,9 +83,12 @@ async function bootVideo(page, opts = {}) {
   await page.evaluate((text) => {
     state.scripts = [{ id: 've-test', title: '', content: text, updatedAt: Date.now(), cloudId: null }];
     state.activeScriptId = 've-test';
-    // 固定为慢速，1.3 秒采样时仍未读完；速度仍由生产 pxPerSec() 给出。
+    // r153：用【倍率】而非绝对 px 固定测试速度。正常语速基准被 0.6 校准后，
+    // 若仍硬编码 40px，ratio 会从 2.66 放大到 4.43 越过滑块上限被 clamp，
+    // 令所有用例时长行为漂移。按当前 normal 取 2.66×，跨基准稳定复现原节奏。
     state.speedUnit = 'px';
-    state.speedPx = 40;
+    var testNormal = window.__SD_VIDEO_EXPORT_GATE__.normalSpeedPx();
+    state.speedPx = testNormal * 2.66;
     state.speedAutoNormal = false;
   }, SCRIPT);
   // r146：主界面只有一个入口，所有录制控件在详情层；默认打开详情层以复用既有录制用例。
@@ -1274,15 +1277,17 @@ test.describe('r133 视频导出', () => {
     expect(recording.hlDisplay).toBe('block');
     expect(parseFloat(recording.hlTop), '高亮带定位到阅读头行').toBeGreaterThanOrEqual(0);
     expect(parseFloat(recording.hlHeight), '高亮带高度=一行').toBeGreaterThan(0);
-    // r149：只断言 display=block 会漏掉「渲染了但浅背景上完全看不见」——真机就是这么翻车的。
-    // 锁死深色底 + 亮黄上下边 + 左竖条三个视觉参数，防止退回淡黄细带。
+    // r153：用户真机反馈「还是黄色的框」→ 改为实心黄底，不再是空心描边框。
+    // 锁死实心黄背景 + 无 inset 黄线，防止退回 r149 的空心框或淡黄细带。
     const hlContrast = await page.evaluate(() => {
       const cs = getComputedStyle(document.getElementById('sd-video-export-highlight'));
-      return { bg: cs.backgroundImage, shadow: cs.boxShadow };
+      return { bg: cs.backgroundColor, bgImage: cs.backgroundImage, shadow: cs.boxShadow };
     });
-    expect(hlContrast.bg, '高亮带必须深色底托住白字').toMatch(/rgba\(10, 12, 18, 0\.72\)/);
-    expect(hlContrast.shadow, '高亮带必须亮黄上下边 + 左竖条')
-      .toMatch(/rgb\(255, 213, 79\)[\s\S]*rgb\(255, 179, 0\)/);
+    expect(hlContrast.bg, '高亮必须是实心黄底（整块填充，不是空心框）')
+      .toMatch(/rgba\(255, 205, 51, 0\.82\)/);
+    expect(hlContrast.bgImage, '高亮不得再用渐变深色底').toBe('none');
+    expect(hlContrast.shadow, '高亮不得再有 inset 黄描边（那会变回框）')
+      .not.toMatch(/inset/);
 
     // 5) 成片不含提词文字（高亮只在预览层）——overlay 有文字但 canvas 采集不受影响。
     await page.click('#sd-video-export-stop');
@@ -1399,21 +1404,26 @@ test.describe('r133 视频导出', () => {
         actualSpeedPx: s.actualSpeedPx, ratio: s.speedRatio,
         lines: s.lines, lineH: s.lineHeightPx,
         gateReadSec: g.readSeconds(),
+        paceFactor: g.paceFactor ? g.paceFactor() : 1,
         humanSec: 60 * (c.cjk / 250 + c.latin / 600),
         totalChars: c.total
       };
     });
+    expect(d.paceFactor, 'r153 正常语速校准系数=0.6（用户实测语速）').toBeCloseTo(0.6, 2);
     expect(d.readSeconds, '录制层记录同源朗读秒数').toBeGreaterThan(0);
-    expect(d.gateReadSec, 'gate 暴露同源朗读秒数').toBeCloseTo(d.humanSec, 0);
-    expect(d.readSeconds).toBeCloseTo(d.humanSec, 0);
+    // r153：校准后同源秒数 = 名义朗读秒数 / 0.6（用户 150 字/分）。
+    const calibratedSec = d.humanSec / 0.6;
+    expect(d.gateReadSec, 'gate 暴露校准后朗读秒数').toBeCloseTo(calibratedSec, 0);
+    expect(d.readSeconds).toBeCloseTo(calibratedSec, 0);
     expect(d.recBaseSpeedPx, '基准 = 录制全文高/朗读秒数').toBeGreaterThan(0);
     expect(d.recBaseSpeedPx)
       .toBeCloseTo((d.lines * d.lineH) / d.readSeconds, 0);
     expect(d.actualSpeedPx, '实际速度 = 基准 × 倍率')
       .toBeCloseTo(d.recBaseSpeedPx * d.ratio, 1);
 
-    // 2) 关键行为：1× 时光标推进速率 ≈ 250 中文字/分钟（4.17 字/秒），
-    //    即与普通播放逐字节奏一致；旧版照搬主界面 px/s 会快数倍，这里必挂。
+    // 2) 关键行为：r153 校准后 1× 光标推进速率 ≈ 150 中文字/分钟（2.5 字/秒）
+    //    = 用户实测正常语速；expected 用校准后的 readSeconds 算出，自动反映 0.6 倍。
+    //    既不能快数倍（旧版照搬主界面 px/s），也不能快于用户真实语速。
     const ratioNow = d.ratio;
     if (Math.abs(ratioNow - 1) < 0.05 && d.totalChars > 0) {
       const N = 7;
