@@ -1424,10 +1424,10 @@ test.describe('r133 视频导出', () => {
         totalChars: c.total
       };
     });
-    expect(d.paceFactor, 'r153 正常语速校准系数=0.6（用户实测语速）').toBeCloseTo(0.6, 2);
+    expect(d.paceFactor, 'r156 正常语速校准系数=0.63（用户真机视频再校准，比 0.6 快 5%）').toBeCloseTo(0.63, 2);
     expect(d.readSeconds, '录制层记录同源朗读秒数').toBeGreaterThan(0);
-    // r153：校准后同源秒数 = 名义朗读秒数 / 0.6（用户 150 字/分）。
-    const calibratedSec = d.humanSec / 0.6;
+    // r153/r156：校准后同源秒数 = 名义朗读秒数 / 系数（0.63 → 约 157.5 字/分）。
+    const calibratedSec = d.humanSec / 0.63;
     expect(d.gateReadSec, 'gate 暴露校准后朗读秒数').toBeCloseTo(calibratedSec, 0);
     expect(d.readSeconds).toBeCloseTo(calibratedSec, 0);
     // r155：基准 = 录制行程 / 普通播放同源读完秒（逐字耗时严格一致），
@@ -1447,8 +1447,8 @@ test.describe('r133 视频导出', () => {
     expect(d.actualSpeedPx, '实际速度 = 基准 × 倍率')
       .toBeCloseTo(d.recBaseSpeedPx * d.ratio, 1);
 
-    // 2) 关键行为：r153 校准后 1× 光标推进速率 ≈ 150 中文字/分钟（2.5 字/秒）
-    //    = 用户实测正常语速；expected 用校准后的 readSeconds 算出，自动反映 0.6 倍。
+    // 2) 关键行为：r156 校准后 1× 光标推进速率 ≈ 157.5 中文字/分钟（2.625 字/秒）
+    //    = 用户真机视频再校准的正常语速；expected 用校准后的 readSeconds 算出，自动反映系数。
     //    既不能快数倍（旧版照搬主界面 px/s），也不能快于用户真实语速。
     const ratioNow = d.ratio;
     if (Math.abs(ratioNow - 1) < 0.05 && d.totalChars > 0) {
@@ -1468,7 +1468,7 @@ test.describe('r133 视频导出', () => {
       }
       const measured = adv / ((N - 1) * 0.5);
       const expected = d.totalChars / d.readSeconds;
-      expect(measured, '1× 光标速率应≈正常语速（250 字/分）')
+      expect(measured, '1× 光标速率应≈正常语速（约 157.5 字/分）')
         .toBeGreaterThan(expected * 0.5);
       expect(measured, '1× 光标不得比正常语速快数倍')
         .toBeLessThan(expected * 2);

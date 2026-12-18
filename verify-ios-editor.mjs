@@ -2021,14 +2021,14 @@ check('r152 录制高亮 1× = 正常语速：录制排版自己的全文高/同
   html.includes('readDurationMinutes(getActiveContent()) * 60') && // index 注入同源
   veClient.includes('D.actualSpeedPx = Math.round(previewSpeed * 10000) / 10000'));
 
-check('r153 正常语速校准 0.6：普通播放与录制层同源缩放，字数估算模型不动',
-  html.includes('const NORMAL_PACE_FACTOR = 0.6;') &&
+check('r153/r156 正常语速校准（0.63，r153 为 0.6）：普通播放与录制层同源缩放，字数估算模型不动',
+  html.includes('const NORMAL_PACE_FACTOR = 0.63;') &&
   html.includes('/ NORMAL_PACE_FACTOR') && // normalPxPerSec 应用
   html.includes('readDurationMinutes(getActiveContent()) * 60 / NORMAL_PACE_FACTOR') && // gate 同源
   html.includes('paceFactor: function(){ return NORMAL_PACE_FACTOR; }') &&
   html.includes('const PACE_CJK_PER_MIN = 250;') && // 字数估算模型不变（A41/目标时长不回归）
   specClient.includes('paceFactor') &&
-  specClient.includes('用户实测语速'));
+  specClient.includes('真机视频再校准'));
 
 check('r154 方案R图标：遥控=两台设备箭头、语音=麦克风+声波+高亮词块，替换 emoji 📡/🎤',
   html.includes('<symbol id="icoRemote"') &&
@@ -2076,6 +2076,23 @@ check('r155 外观对齐：录制高亮黄块与普通播放 #readMark 同配色
   veClient.includes('pxH = r.lineH * SD_HL_STYLE.heightRatio;') &&
   !veClient.includes('box-shadow:0 0 0 1px rgba(150,100,0,.55),0 1px 8px rgba(0,0,0,.4)') &&
   html.includes('录制层 modules/video-export/video-export.js 的 SD_HL_STYLE 与本段严格同值'));
+
+check('r156 正常语速再校准 0.6→0.63（真机视频反馈仍慢约5%，名义约157.5字/分，落在成人150~200区间）',
+  html.includes('const NORMAL_PACE_FACTOR = 0.63;') &&
+  html.includes('250×0.63≈157.5 字/分') &&
+  html.includes('r156 再校准') &&
+  specClient.includes('真机视频再校准') &&
+  specClient.includes('toBeCloseTo(0.63, 2)'));
+
+check('r156 设置图标辨识修复：齿轮画成闭合齿廓（不再是放射短线=太阳），并带设置语义标签',
+  (()=>{ try {
+    const ui = readFileSync(new URL('./output/ScriptDeck-方案1-全套页面UI.html', import.meta.url),'utf8');
+    return ui.includes('<symbol id="gear"') &&
+      ui.includes('19.4 15a1.7') && // 闭合齿廓 path 起点（标准齿轮外形）
+      !ui.includes('M12 2.8v2.6M12 18.6v2.6') && // 旧的 8 条放射短线（=太阳）已移除
+      ui.includes('title="设置"') &&
+      ui.includes('aria-label="设置"');
+  } catch(e){ return false; } })());
 
 check('r152 速度条正常语速刻度：轨道 20% 标记 + 七语文案 + 动态重绘',
   veClient.includes('sd-video-export-speed-normal-mark') &&

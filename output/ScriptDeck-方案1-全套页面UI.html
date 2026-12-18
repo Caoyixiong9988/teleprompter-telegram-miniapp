@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ScriptDeck · 方案 1 全套页面 UI（苹果风格）</title>
+<style>
+  :root{
+    --bg:#eef0f4; --paper:#fff; --ink:#1d1d1f; --ink2:#6e6e73; --line:#e5e5ea;
+    --blue:#0a84ff; --purple:#7d5cff; --red:#ff3b30; --soft:#f2f2f7; --amber:#ffb300;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-font-smoothing:antialiased}
+  body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);padding:40px 22px 70px;line-height:1.5}
+  .head{max-width:1240px;margin:0 auto 34px;text-align:center}
+  .head h1{font-size:28px;font-weight:700;letter-spacing:-.6px}
+  .head p{font-size:14px;color:var(--ink2);margin-top:9px}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2);background:var(--paper);border:.5px solid var(--line);border-radius:20px;padding:6px 12px;margin:12px 5px 0}
+  .pill i{width:9px;height:9px;border-radius:50%;display:inline-block}
+  .grid{max-width:1240px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(268px,1fr));gap:22px}
+  .card{background:var(--paper);border-radius:24px;padding:18px 16px 20px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 10px 30px rgba(0,0,0,.07);border:.5px solid rgba(0,0,0,.04);display:flex;flex-direction:column;align-items:center}
+  .card h2{font-size:15px;font-weight:650;align-self:flex-start;margin:2px 2px 14px}
+  .phone{position:relative;width:236px;height:482px;border-radius:38px;background:#000;padding:10px;box-shadow:0 8px 22px rgba(0,0,0,.2),inset 0 0 0 2px #3a3a3c}
+  .island{position:absolute;top:17px;left:50%;transform:translateX(-50%);width:70px;height:20px;background:#000;border-radius:18px;z-index:6}
+  .screen{position:relative;width:100%;height:100%;border-radius:30px;overflow:hidden;background:#fbfbfd;display:flex;flex-direction:column}
+  .status{height:40px;flex:0 0 40px;display:flex;align-items:flex-end;justify-content:space-between;padding:0 18px 5px;font-size:10px;font-weight:600}
+  .nav{flex:0 0 38px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:13px;font-weight:600;border-bottom:.5px solid var(--line)}
+  .nav .back{color:var(--blue);font-size:12px}
+  .body{flex:1;overflow:hidden;padding:14px}
+  .cap{font-size:10px;font-weight:600;color:var(--ink2);letter-spacing:.3px;margin:0 0 6px;display:flex;align-items:center;gap:5px}
+  .cap i{width:5px;height:5px;border-radius:50%;display:inline-block}
+  .cap.free i{background:var(--blue)} .cap.pro i{background:var(--purple)}
+  .ib{flex:0 0 auto;display:grid;place-items:center;border-radius:12px;background:#fff;border:.5px solid var(--line);color:#3a3a3c;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+  .ib svg{display:block}
+  .ib.s{width:36px;height:36px}.ib.s svg{width:19px;height:19px}
+  .ib.play{width:46px;height:46px;border-radius:50%;background:var(--blue);border:none;color:#fff;box-shadow:0 5px 12px rgba(10,132,255,.36)}.ib.play svg{width:22px;height:22px}
+  .ib.rec{background:#fff;border-color:#ffd9d6;color:var(--red)}
+  .ib.pro{background:#f6f3ff;border-color:#e8e0ff;color:var(--purple)}
+  .dock{border-top:.5px solid var(--line);background:rgba(255,255,255,.92);padding:9px 12px 14px;backdrop-filter:blur(16px)}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:4px}
+  .sep{height:1px;background:var(--line);margin:8px 0}
+  .tele-lines{display:flex;flex-direction:column;gap:12px;padding-top:34px}
+  .tele-lines .ln{height:11px;border-radius:5px;background:#d7d9e0}
+  .tele-lines .hl{background:rgba(255,196,46,.82);box-shadow:0 0 0 1px rgba(150,100,0,.4)}
+  .readmark{position:absolute;left:0;right:0;top:78px;height:26px;background:rgba(255,196,46,.82);border-bottom:2px solid #e8a000;border-radius:3px}
+  .list-item{display:flex;align-items:center;gap:9px;padding:9px;margin-bottom:7px;border-radius:12px;background:#fff;border:.5px solid var(--line)}
+  .list-item .ic{width:30px;height:30px;border-radius:8px;background:var(--soft);display:grid;place-items:center;color:var(--ink2);flex:0 0 auto}
+  .list-item .ic svg{width:17px;height:17px}
+  .list-item .meta{flex:1;min-width:0}
+  .list-item .t{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .list-item .s{font-size:10px;color:var(--ink2);margin-top:2px}
+  .list-item .del{color:var(--red);font-size:14px}
+  .set-row{display:flex;align-items:center;justify-content:space-between;padding:9px 2px;border-bottom:.5px solid var(--line);font-size:12px}
+  .set-row .v{color:var(--ink2);font-size:11px}
+  .toggle{width:34px;height:20px;border-radius:12px;background:var(--blue);position:relative}
+  .toggle::after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff}
+  .seg{display:flex;background:var(--soft);border-radius:10px;padding:3px;gap:3px}
+  .seg span{flex:1;text-align:center;font-size:11px;padding:5px 4px;border-radius:8px}
+  .seg span.on{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12);font-weight:600}
+  .cardpreview{width:100%;aspect-ratio:3/4;border-radius:14px;background:linear-gradient(160deg,#1b2a4a,#0d1426);color:#fff;padding:16px;display:flex;flex-direction:column;justify-content:flex-end}
+  .cardpreview .big{font-size:22px;font-weight:700}
+  .cardpreview .sub{font-size:11px;opacity:.75;margin-top:6px}
+  .note{font-size:12px;color:var(--ink2);margin-top:14px;text-align:center;line-height:1.6;max-width:250px}
+  .note b{color:var(--ink);font-weight:600}
+  .foot{max-width:1240px;margin:32px auto 0;text-align:center;font-size:12px;color:#9a9aa0}
+</style>
+</head>
+<body>
+<div class="head">
+  <h1>ScriptDeck · 方案 1 全套页面 UI</h1>
+  <p>选定方案：双行胶囊 · 纯物品图标 · 白底细灰边 · 苹果极简</p>
+  <div>
+    <span class="pill"><i style="background:#0a84ff"></i>蓝色 = 主操作</span>
+    <span class="pill"><i style="background:#ff3b30"></i>红色 = 录制（摄像机图标）</span>
+    <span class="pill"><i style="background:#7d5cff"></i>紫色 = Pro（含多文档）</span>
+  </div>
+</div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z" fill="currentColor"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 5v4h4"/></symbol>
+  <symbol id="card" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 9h6M7 13h10"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.64 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.64a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.36 9c.13.4.5.68.92.7H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.3z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="cam" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="7" width="13" height="10" rx="3"/><path d="M15.5 10.5l5.5-3v9l-5.5-3z"/><circle cx="9" cy="12" r="2.3"/></symbol>
+  <symbol id="docs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h7l4 4v10a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M15 3v4h4"/><path d="M4.5 7v12a2 2 0 0 0 2 2H14"/><path d="M12 12.5v5M9.5 15h5"/></symbol>
+  <symbol id="remote" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="8" width="6.5" height="10" rx="1.8"/><path d="M4.2 11h2.1M4.2 13.5h1.4"/><path d="M9.5 13h4M11.5 11l2 2-2 2"/><rect x="15" y="3.5" width="7" height="17" rx="2"/><path d="M16.8 7h3.4M16.8 10h3.4"/></symbol>
+  <symbol id="voice" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="2.5" width="6" height="10" rx="3"/><path d="M5 9.5a7 7 0 0 0 14 0M12 16.5v2"/><path d="M4 5.5a10 10 0 0 1 2-2M20 5.5a10 10 0 0 0-2-2"/><rect x="7.5" y="19" width="9" height="2.6" rx="1" fill="currentColor" stroke="none" opacity=".85"/></symbol>
+  <symbol id="timer" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l3 2M9 2h6"/></symbol>
+  <symbol id="doc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5"/><path d="M8 12h7M8 16h5"/></symbol>
+</svg>
+
+<div class="grid">
+
+<!-- 1 主提词 -->
+<section class="card"><h2>① 主提词界面</h2>
+<div class="phone"><div class="island"></div><div class="screen">
+  <div class="status"><span>9:41</span><span>▮▮▮ ▰</span></div>
+  <div class="nav"><span class="back">‹ 文稿</span><span>提词器</span><span style="color:var(--blue)">⋯</span></div>
+  <div class="body" style="position:relative;background:linear-gradient(180deg,#fbfbfd,#f5f7fb)">
+    <div class="tele-lines">
+      <div class="ln" style="width:90%"></div><div class="ln" style="width:96%"></div>
+      <div class="ln hl" style="width:70%"></div><div class="ln" style="width:94%"></div>
+      <div class="ln" style="width:82%"></div><div class="ln" style="width:60%"></div>
+    </div>
+    <div class="readmark"></div>
+  </div>
+  <div class="dock">
+    <div class="cap free"><i></i>常用</div>
+    <div class="row">
+      <div class="ib play"><svg><use href="#play"/></svg></div>
+      <div class="ib s"><svg><use href="#reset"/></svg></div>
+      <div class="ib s"><svg><use href="#card"/></svg></div>
+      <div class="ib s" title="设置" aria-label="设置"><svg><use href="#gear"/></svg></div>
+      <div class="ib s rec"><svg><use href="#cam"/></svg></div>
+    </div>
+    <div class="sep"></div>
+    <div class="cap pro"><i></i>Pro</div>
+    <div class="row">
+      <div class="ib s pro"><svg><use href="#docs"/></svg></div>
+      <div class="ib s pro"><svg><use href="#remote"/></svg></div>
+      <div class="ib s pro"><svg><use href="#voice"/></svg></div>
+      <div class="ib s pro"><svg><use href="#timer"/></svg></div>
+    </div>
+  </div>
+</div></div>
+<p class="note"><b>分组用中性措辞。</b>第一行标「常用」，第二行标 Pro；录制=红色摄像机图标；齿轮（上排左四，标题/悬停显示「设置」）= 设置入口。</p>
+</section>
+
+<!-- 2 讲稿库 -->
+<section class="card"><h2>② 讲稿库 · 多文档</h2>
+<div class="phone"><div class="island"></div><div class="screen">
+  <div class="status"><span>9:41</span><span>▮▮▮ ▰</span></div>
+  <div class="nav"><span>讲稿库</span><span class="ib s pro" style="width:28px;height:28px"><svg><use href="#docs"/></svg></span></div>
+  <div class="body">
+    <div class="list-item"><div class="ic"><svg><use href="#doc"/></svg></div><div class="meta"><div class="t">产品发布会演讲稿</div><div class="s">1,280 字 · 约 5 分钟</div></div><span class="del">✕</span></div>
+    <div class="list-item"><div class="ic"><svg><use href="#doc"/></svg></div><div class="meta"><div class="t">圆觉经序文</div><div class="s">860 字 · 约 3 分钟</div></div><span class="del">✕</span></div>
+    <div class="list-item"><div class="ic"><svg><use href="#doc"/></svg></div><div class="meta"><div class="t">读书会分享稿</div><div class="s">2,040 字 · 约 8 分钟</div></div><span class="del">✕</span></div>
+    <div class="list-item" style="border-style:dashed;justify-content:center;color:var(--purple)"><span style="font-size:12px">＋ 新建讲稿</span></div>
+  </div>
+  <div class="dock">
+    <div class="cap free"><i></i>常用</div>
+    <div class="row">
+      <div class="ib play"><svg><use href="#play"/></svg></div>
+      <div class="ib s"><svg><use href="#reset"/></svg></div>
+      <div class="ib s"><svg><use href="#card"/></svg></div>
+      <div class="ib s"><svg><use href="#gear"/></svg></div>
+      <div class="ib s rec"><svg><use href="#cam"/></svg></div>
+    </div>
+    <div class="sep"></div>
+    <div class="cap pro"><i></i>Pro</div>
+    <div class="row">
+      <div class="ib s pro"><svg><use href="#docs"/></svg></div>
+      <div class="ib s pro"><svg><use href="#remote"/></svg></div>
+      <div class="ib s pro"><svg><use href="#voice"/></svg></div>
+      <div class="ib s pro"><svg><use href="#timer"/></svg></div>
+    </div>
+  </div>
+</div></div>
+<p class="note"><b>多文档入口统一图标。</b>叠页加号 = 打开/新增讲稿，紫色 Pro 标识，一眼可懂。</p>
+</section>
+
+<!-- 3 录制视频 -->
+<section class="card"><h2>③ 录制视频详情层</h2>
+<div class="phone"><div class="island"></div><div class="screen">
+  <div class="status"><span>9:41</span><span>▮▮▮ ▰</span></div>
+  <div class="nav"><span class="back">✕ 关闭</span><span>录制视频</span><span style="color:var(--purple)">1080p</span></div>
+  <div class="body">
+    <div class="seg"><span>标清 720p</span><span class="on" style="color:var(--purple)">高清 1080p · Pro</span></div>
+    <div style="margin-top:10px;border-radius:12px;background:#000;height:210px;position:relative;overflow:hidden">
+      <div style="position:absolute;left:50%;top:56%;transform:translateX(-50%);background:rgba(255,205,51,.82);padding:1px 5px;border-radius:3px;font-size:13px;color:#111;font-weight:700">圆</div>
+    </div>
+    <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--ink2);margin-top:7px"><span>提词速度 · 1× 正常语速</span><span>已录 00:08</span></div>
+    <input type="range" min="0" max="100" value="20" style="width:100%;accent-color:var(--blue);margin-top:5px"/>
+  </div>
+  <div class="dock">
+    <div class="cap free"><i></i>常用</div>
+    <div class="row">
+      <div class="ib play" style="background:var(--red);box-shadow:0 5px 12px rgba(255,59,48,.35)"><svg><use href="#cam"/></svg></div>
+      <div class="ib s"><svg><use href="#reset"/></svg></div>
+      <div class="ib s"><svg><use href="#card"/></svg></div>
+      <div class="ib s"><svg><use href="#gear"/></svg></div>
+      <div class="ib s"><svg><use href="#play"/></svg></div>
+    </div>
+    <div class="sep"></div>
+    <div class="cap pro"><i></i>Pro</div>
+    <div class="row">
+      <div class="ib s pro"><svg><use href="#docs"/></svg></div>
+      <div class="ib s pro"><svg><use href="#remote"/></svg></div>
+      <div class="ib s pro"><svg><use href="#voice"/></svg></div>
+      <div class="ib s pro"><svg><use href="#timer"/></svg></div>
+    </div>
+  </div>
+</div></div>
+<p class="note"><b>录制页实心黄光标。</b>速度条标「1× 正常语速」，1080p 去水印标 Pro；黄块为实心非描边框。</p>
+</section>
+
+<!-- 4 设置 -->
+<section class="card"><h2>④ 设置面板</h2>
+<div class="phone"><div class="island"></div><div class="screen">
+  <div class="status"><span>9:41</span><span>▮▮▮ ▰</span></div>
+  <div class="nav"><span class="back">‹ 返回</span><span>设置</span><span style="color:var(--blue)">完成</span></div>
+  <div class="body">
+    <div class="set-row"><span>字号</span><span class="v">44 px</span></div>
+    <div class="set-row"><span>文字颜色</span><span class="v">深灰</span></div>
+    <div class="set-row"><span>逐词高亮</span><span class="toggle"></span></div>
+    <div class="set-row"><span>高亮强度</span><span class="v">强底色</span></div>
+    <div class="set-row"><span>镜像翻转</span><span class="v">关</span></div>
+    <div class="set-row"><span>正常语速</span><span class="v">150 字/分</span></div>
+    <div class="set-row"><span>语言</span><span class="v">简体中文</span></div>
+  </div>
+  <div class="dock">
+    <div class="cap free"><i></i>常用</div>
+    <div class="row">
+      <div class="ib play"><svg><use href="#play"/></svg></div>
+      <div class="ib s"><svg><use href="#reset"/></svg></div>
+      <div class="ib s"><svg><use href="#card"/></svg></div>
+      <div class="ib s"><svg><use href="#gear"/></svg></div>
+      <div class="ib s rec"><svg><use href="#cam"/></svg></div>
+    </div>
+    <div class="sep"></div>
+    <div class="cap pro"><i></i>Pro</div>
+    <div class="row">
+      <div class="ib s pro"><svg><use href="#docs"/></svg></div>
+      <div class="ib s pro"><svg><use href="#remote"/></svg></div>
+      <div class="ib s pro"><svg><use href="#voice"/></svg></div>
+      <div class="ib s pro"><svg><use href="#timer"/></svg></div>
+    </div>
+  </div>
+</div></div>
+<p class="note"><b>设置沿用同一底栏。</b>正常语速显示校准后的 150 字/分，与 1× 刻度一致。</p>
+</section>
+
+<!-- 5 成片卡 -->
+<section class="card"><h2>⑤ 成片分享卡</h2>
+<div class="phone"><div class="island"></div><div class="screen">
+  <div class="status"><span>9:41</span><span>▮▮▮ ▰</span></div>
+  <div class="nav"><span class="back">‹ 返回</span><span>成片卡</span><span style="color:var(--blue)">导出</span></div>
+  <div class="body">
+    <div class="cardpreview">
+      <div style="font-size:11px;opacity:.8">ScriptDeck</div>
+      <div class="big">把想说的话<br>稳稳说出来</div>
+      <div class="sub">720p · 带水印</div>
+    </div>
+    <div class="set-row" style="margin-top:10px"><span>分辨率</span><span class="v">720p</span></div>
+    <div class="set-row"><span>水印</span><span class="v">已烧入</span></div>
+  </div>
+  <div class="dock">
+    <div class="cap free"><i></i>常用</div>
+    <div class="row">
+      <div class="ib play"><svg><use href="#play"/></svg></div>
+      <div class="ib s"><svg><use href="#reset"/></svg></div>
+      <div class="ib s"><svg><use href="#card"/></svg></div>
+      <div class="ib s"><svg><use href="#gear"/></svg></div>
+      <div class="ib s rec"><svg><use href="#cam"/></svg></div>
+    </div>
+    <div class="sep"></div>
+    <div class="cap pro"><i></i>Pro</div>
+    <div class="row">
+      <div class="ib s pro"><svg><use href="#docs"/></svg></div>
+      <div class="ib s pro"><svg><use href="#remote"/></svg></div>
+      <div class="ib s pro"><svg><use href="#voice"/></svg></div>
+      <div class="ib s pro"><svg><use href="#timer"/></svg></div>
+    </div>
+  </div>
+</div></div>
+<p class="note"><b>交付路径不变。</b>先回传聊天，再在聊天中长按保存；卡片图标=导出成片卡。</p>
+</section>
+
+<!-- 6 关于 -->
+<section class="card"><h2>⑥ 关于 · Pro 权益</h2>
+<div class="phone"><div class="island"></div><div class="screen">
+  <div class="status"><span>9:41</span><span>▮▮▮ ▰</span></div>
+  <div class="nav"><span class="back">‹ 返回</span><span>关于 ScriptDeck</span><span></span></div>
+  <div class="body">
+    <div style="text-align:center;padding:10px 0 14px">
+      <div style="width:50px;height:50px;border-radius:14px;background:var(--blue);color:#fff;display:grid;place-items:center;margin:0 auto;font-size:22px">▤</div>
+      <div style="font-size:14px;font-weight:700;margin-top:8px">ScriptDeck</div>
+      <div style="font-size:10px;color:var(--ink2)">提词器 · 流畅提词，解放双眼</div>
+    </div>
+    <div class="set-row"><span>多文档讲稿</span><span class="v" style="color:var(--purple)">Pro</span></div>
+    <div class="set-row"><span>遥控 / 语音跟随</span><span class="v" style="color:var(--purple)">Pro</span></div>
+    <div class="set-row"><span>定时读完</span><span class="v" style="color:var(--purple)">Pro</span></div>
+    <div class="set-row"><span>1080p 去水印</span><span class="v" style="color:var(--purple)">Pro</span></div>
+  </div>
+  <div class="dock">
+    <div class="cap free"><i></i>常用</div>
+    <div class="row">
+      <div class="ib play"><svg><use href="#play"/></svg></div>
+      <div class="ib s"><svg><use href="#reset"/></svg></div>
+      <div class="ib s"><svg><use href="#card"/></svg></div>
+      <div class="ib s"><svg><use href="#gear"/></svg></div>
+      <div class="ib s rec"><svg><use href="#cam"/></svg></div>
+    </div>
+    <div class="sep"></div>
+    <div class="cap pro"><i></i>Pro</div>
+    <div class="row">
+      <div class="ib s pro"><svg><use href="#docs"/></svg></div>
+      <div class="ib s pro"><svg><use href="#remote"/></svg></div>
+      <div class="ib s pro"><svg><use href="#voice"/></svg></div>
+      <div class="ib s pro"><svg><use href="#timer"/></svg></div>
+    </div>
+  </div>
+</div></div>
+<p class="note"><b>Pro 权益一目了然。</b>紫色统一标识 Pro 项；价格与收银台本轮未动。</p>
+</section>
+
+</div>
+<p class="foot">方案 1 全套页面设计稿 · 尚未改代码 · 全部遵循「中性分组、留 Pro、纯物品图标」</p>
+</body>
+</html>
