@@ -83,6 +83,12 @@ async function bootVideo(page, opts = {}) {
   await page.evaluate((text) => {
     state.scripts = [{ id: 've-test', title: '', content: text, updatedAt: Date.now(), cloudId: null }];
     state.activeScriptId = 've-test';
+    // r155：同步讲稿到 DOM 并重建 token，使 gate.normalFinishSec() 读到的是本用例讲稿。
+    // 生产环境讲稿本就在 DOM；测试夹具 init 后才覆盖 state，必须手动对齐，否则
+    // 普通播放排版读默认稿，录制速度基准就会按错稿计算。
+    scrollText.textContent = text;
+    readTokensDirty = true;
+    buildReadTokens();
     // r153：用【倍率】而非绝对 px 固定测试速度。正常语速基准被 0.6 校准后，
     // 若仍硬编码 40px，ratio 会从 2.66 放大到 4.43 越过滑块上限被 clamp，
     // 令所有用例时长行为漂移。按当前 normal 取 2.66×，跨基准稳定复现原节奏。
@@ -1277,17 +1283,23 @@ test.describe('r133 视频导出', () => {
     expect(recording.hlDisplay).toBe('block');
     expect(parseFloat(recording.hlTop), '高亮带定位到阅读头行').toBeGreaterThanOrEqual(0);
     expect(parseFloat(recording.hlHeight), '高亮带高度=一行').toBeGreaterThan(0);
-    // r153：用户真机反馈「还是黄色的框」→ 改为实心黄底，不再是空心描边框。
-    // 锁死实心黄背景 + 无 inset 黄线，防止退回 r149 的空心框或淡黄细带。
+    // r155：外观与普通播放 #readMark 严格一致——半透明黄底 + 2px 下边框 + 3px 圆角 + 无阴影。
+    // 取代 r153 的实心+双层阴影（用户反馈「和普通播放外观不一样」）。
     const hlContrast = await page.evaluate(() => {
       const cs = getComputedStyle(document.getElementById('sd-video-export-highlight'));
-      return { bg: cs.backgroundColor, bgImage: cs.backgroundImage, shadow: cs.boxShadow };
+      const rm = getComputedStyle(document.getElementById('readMark'));
+      return { bg: cs.backgroundColor, bgImage: cs.backgroundImage, shadow: cs.boxShadow,
+        border: cs.borderBottom, radius: cs.borderRadius,
+        normBg: rm.backgroundColor, normBorder: rm.borderBottom, normRadius: rm.borderRadius,
+        normShadow: rm.boxShadow };
     });
-    expect(hlContrast.bg, '高亮必须是实心黄底（整块填充，不是空心框）')
-      .toMatch(/rgba\(255, 205, 51, 0\.82\)/);
-    expect(hlContrast.bgImage, '高亮不得再用渐变深色底').toBe('none');
-    expect(hlContrast.shadow, '高亮不得再有 inset 黄描边（那会变回框）')
-      .not.toMatch(/inset/);
+    expect(hlContrast.bg, '黄底颜色必须与普通播放 #readMark 一致')
+      .toBe(hlContrast.normBg);
+    expect(hlContrast.border, '下边框必须与普通播放一致').toBe(hlContrast.normBorder);
+    expect(hlContrast.radius, '圆角必须与普通播放一致').toBe(hlContrast.normRadius);
+    expect(hlContrast.shadow, '必须无阴影（与普通播放一致）').toBe(hlContrast.normShadow);
+    expect(hlContrast.shadow, '不得有 inset 描边（防止退回空心框）').not.toMatch(/inset/);
+    expect(hlContrast.bgImage, '高亮不得用渐变深色底').toBe('none');
 
     // 5) 成片不含提词文字（高亮只在预览层）——overlay 有文字但 canvas 采集不受影响。
     await page.click('#sd-video-export-stop');
@@ -1381,10 +1393,11 @@ test.describe('r133 视频导出', () => {
     expect(Math.max(...offs) - Math.min(...offs), '滚动相位必须推进').toBeGreaterThan(0);
 
     // 4) 一致性：left 与诊断字符 x0 同源（scale 换算），top 跟随行内进度。
+    //    r155：黄块不再左右外扩（去 -2/+4），top 系数改用 SD_HL_STYLE.topRatio(-0.02)。
     const c = live[live.length - 1];
     const r = await page.evaluate(() => window.__SD_VIDEO_EXPORT__.overlayRect);
-    expect(c.left).toBeCloseTo(r.padScaled + c.cell.x0 * r.scale - 2, 0);
-    expect(c.top).toBeCloseTo(r.textTop - c.cell.inLine * r.scale - r.lineH * 0.18, 0);
+    expect(c.left).toBeCloseTo(r.padScaled + c.cell.x0 * r.scale, 0);
+    expect(c.top).toBeCloseTo(r.textTop - c.cell.inLine * r.scale + r.lineH * -0.02, 0);
 
     await page.click('#sd-video-export-cancel');
   });
@@ -1402,7 +1415,9 @@ test.describe('r133 视频导出', () => {
       return {
         readSeconds: s.readSeconds, recBaseSpeedPx: s.recBaseSpeedPx,
         actualSpeedPx: s.actualSpeedPx, ratio: s.speedRatio,
-        lines: s.lines, lineH: s.lineHeightPx,
+        lines: s.lines, lineH: s.lineHeightPx, scrollEndPx: s.scrollEndPx,
+        normalFinishSec: s.normalFinishSec,
+        gateNormalFinishSec: g.normalFinishSec ? g.normalFinishSec() : 0,
         gateReadSec: g.readSeconds(),
         paceFactor: g.paceFactor ? g.paceFactor() : 1,
         humanSec: 60 * (c.cjk / 250 + c.latin / 600),
@@ -1415,9 +1430,20 @@ test.describe('r133 视频导出', () => {
     const calibratedSec = d.humanSec / 0.6;
     expect(d.gateReadSec, 'gate 暴露校准后朗读秒数').toBeCloseTo(calibratedSec, 0);
     expect(d.readSeconds).toBeCloseTo(calibratedSec, 0);
-    expect(d.recBaseSpeedPx, '基准 = 录制全文高/朗读秒数').toBeGreaterThan(0);
-    expect(d.recBaseSpeedPx)
-      .toBeCloseTo((d.lines * d.lineH) / d.readSeconds, 0);
+    // r155：基准 = 录制行程 / 普通播放同源读完秒（逐字耗时严格一致），
+    // 不再是「全文高/朗读秒数」——后者比普通播放慢 9~14%。
+    expect(d.recBaseSpeedPx, '基准 > 0').toBeGreaterThan(0);
+    expect(d.gateNormalFinishSec, 'gate 暴露普通播放同源读完秒').toBeGreaterThan(0);
+    expect(d.normalFinishSec, '录制层记录同源读完秒')
+      .toBeCloseTo(d.gateNormalFinishSec, 1);
+    expect(d.recBaseSpeedPx, '基准 = 录制行程/同源读完秒')
+      .toBeCloseTo(d.scrollEndPx / d.normalFinishSec, 1);
+    // 关键回归：1× 时录制读完耗时必须等于普通播放读完耗时（用户「慢20%」）。
+    const recFinish = d.scrollEndPx / d.recBaseSpeedPx;
+    expect(recFinish, '录制读完耗时 == 普通播放逐字耗时（差<3%）')
+      .toBeLessThan(d.normalFinishSec * 1.03);
+    expect(recFinish, '录制读完耗时不得明显快于普通播放（差>3%）')
+      .toBeGreaterThan(d.normalFinishSec * 0.97);
     expect(d.actualSpeedPx, '实际速度 = 基准 × 倍率')
       .toBeCloseTo(d.recBaseSpeedPx * d.ratio, 1);
 
@@ -1481,6 +1507,10 @@ test.describe('r133 视频导出', () => {
     await page.evaluate((text) => {
       state.scripts = [{ id: 've-r154', title: '', content: text, updatedAt: Date.now(), cloudId: null }];
       state.activeScriptId = 've-r154';
+      // r155：同步 DOM，使 gate.normalFinishSec() 按本讲稿排版（同上）。
+      scrollText.textContent = text;
+      readTokensDirty = true;
+      buildReadTokens();
       state.speedUnit = 'px';
       state.speedPx = window.__SD_VIDEO_EXPORT_GATE__.normalSpeedPx();
       state.speedAutoNormal = false;

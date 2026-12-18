@@ -48,6 +48,18 @@
   var UPLOAD_WARN_BYTES = 40 * 1024 * 1024; // 40MB 起主动告警，别等上传失败（§8.121）
   var TIMESLICE_MS = 1000;                 // WebKit Bug 315091 规避：必须给 timeslice
 
+  /* r155：高亮黄块样式单一来源——与主界面 #readMark 视觉参数严格一致。
+   * 主界面：background:rgba(255,196,46,.38); border-bottom:2px solid #e8a000;
+   *         border-radius:3px; 无 box-shadow。录制层复用同一串，用户所见即同一光标。 */
+  var SD_HL_STYLE = {
+    css: 'border-radius:3px;background:rgba(255,196,46,.38);border-bottom:2px solid #e8a000;',
+    // 高度系数：r155 实测普通播放 markH/lineH = 58/68.19 ≈ 0.85；严格同值。
+    heightRatio: 0.85,
+    // 垂直位置：普通播放黄块 top=字顶、高=字高（黄块顶与字顶齐平）。
+    // 录制层 readHead 行锚点在行顶，故黄块顶略上移 0.02 行高即可视觉齐平字顶。
+    topRatio: -0.02
+  };
+
   // r146：模块自带七语文案。宿主 gate.lang() 提供当前界面语言（缺省 zh），
   // applyI18n() 切语言后调用 API.rerenderI18n() 立即重绘用户可见文案。
   // 诊断字段不进字典——它们只属于 __SD_VIDEO_EXPORT__ / E2E，不属于用户。
@@ -389,6 +401,8 @@
       // r152：录制层自己的 1× 基准（录制排版全文高/朗读秒数）+ 实际驱动 px/s。
       // 光标逐字节奏由它决定，必须与普通播放同源；诊断对象自证，不再照搬主界面绝对 px/s。
       readSeconds: 0,
+      // r155：普通播放同源读完秒（gate.normalFinishSec），用于校准逐字耗时一致。
+      normalFinishSec: 0,
       recBaseSpeedPx: 0,
       actualSpeedPx: 0,
       // r154：按字符匀速——当前行权重缩放因子 / 空行快进次数 / 当前行字数 / 总字数。
@@ -807,10 +821,12 @@
           // 单字宽黄块：left 随当前字的 x0 逐字推进，宽度=单字 x1-x0。
           // top 跟随当前行实际屏幕位置（行随相位上滚 inLine*scale）——否则文字滚走、
           // 黄块钉死原地，正是用户说的「框不动、字穿过」。换行时 inLine 归 0 自然回到阅读线。
-          pxLeft = r.padScaled + cell.x0 * r.scale - 2;
-          pxW = Math.max(8, (cell.x1 - cell.x0) * r.scale + 4);
-          pxTop = r.textTop - cell.inLine * r.scale - r.lineH * 0.18;
-          pxH = r.lineH * 1.18;
+          // r155：几何对齐普通播放——高度贴字高(0.78行高)、黄块底边压字底，
+          // 左右不再额外 +2/+4 外扩（主界面黄块宽=字测量宽，不多包白边）。
+          pxLeft = r.padScaled + cell.x0 * r.scale;
+          pxW = Math.max(8, (cell.x1 - cell.x0) * r.scale);
+          pxH = r.lineH * SD_HL_STYLE.heightRatio;
+          pxTop = r.textTop - cell.inLine * r.scale + r.lineH * SD_HL_STYLE.topRatio;
           el.style.left = pxLeft + 'px';
           el.style.width = pxW + 'px';
           el.style.top = pxTop + 'px';
@@ -1028,13 +1044,13 @@
     // 固定落在阅读头行，文字滚过时被照亮；不拆文本节点，长稿用例结构不变。
     highlightEl = document.createElement('div');
     highlightEl.id = 'sd-video-export-highlight';
+    /* ★ r155：外观与普通播放 #readMark 严格一致（用户：「黄色光标外观还是和普通播放不一样」）。
+     * 主界面 #readMark = 半透明黄底 rgba(255,196,46,.38) + 2px 下边框 #e8a000
+     * + border-radius:3px、无阴影、高度贴合字高。r153 曾按反馈改实心黄底+双层阴影+4px
+     * 圆角，形态就与主界面分叉了。这里恢复同一套参数，视觉语言完全对齐。
+     * 样式值集中在 SD_HL_STYLE 单一来源，主界面也在 index.html 同步同值，避免再漂移。 */
     highlightEl.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:0;' +
-      'display:none;pointer-events:none;border-radius:4px;z-index:1;' +
-      // r153 真机反馈「光标还是黄色的框」：r149 的深色渐变底 + inset 黄边在真机上就是空心框。
-      // 改为实心黄底（黄块整块填充），不再是描边框；0.82 不透明度确保预览层白字仍清晰可读。
-      // 外描边只勾轮廓、不做 inset 黄线，避免又变回「框」。
-      'background:rgba(255,205,51,.82);' +
-      'box-shadow:0 0 0 1px rgba(150,100,0,.55),0 1px 8px rgba(0,0,0,.4)';
+      'display:none;pointer-events:none;' + SD_HL_STYLE.css + 'z-index:1;';
     liveWrap.appendChild(highlightEl);
     card.appendChild(liveWrap);
 
@@ -2021,7 +2037,24 @@
     try { readSec = Number(gate.readSeconds && gate.readSeconds()) || 0; } catch (e) {}
     var recFullH = Math.max(1, lines.length) * lineHeight;
     D.readSeconds = Math.round(readSec * 100) / 100;
-    D.recBaseSpeedPx = readSec > 0 ? recFullH / readSec : 0;
+    /* ★ r155：1× 基准速度必须与普通播放「逐字耗时」严格同源。
+     * 旧版 recFullH/readSec 的 finishSec=(行数-1)/行数×readSec，而普通播放
+     * finishSec=endY/normalPx=endY×readSec/offsetHeight（含 padding/tailRoom）。
+     * 两者天然差 9~14%（用户实测「录制光标比正常语速慢约20%」）。
+     * 修法：用 gate.normalFinishSec()（主界面真实读完秒）作唯一真源，录制层
+     * 「读完 span」的耗时 = span/recBaseSpeedPx，令两者相等 →
+     *   recBaseSpeedPx = span / normalFinishSec
+     * 这样两种排版下每字耗时一致，字号/PACE 系数变化只在一处校准。
+     * 契约：span 用 (行数-1)行高（与 D.scrollEndPx 同源，避免尾部多算一行）。 */
+    var recSpan = Math.max(1, lines.length - 1) * lineHeight;
+    D.normalFinishSec = 0;
+    try { D.normalFinishSec = Math.max(0, Number(gate.normalFinishSec && gate.normalFinishSec()) || 0); } catch (e) {}
+    if (D.normalFinishSec > 0) {
+      D.recBaseSpeedPx = recSpan / D.normalFinishSec;
+    } else {
+      // 宿主未提供同源耗时（旧版宿主/测试替身）：回退旧口径，保证不回归。
+      D.recBaseSpeedPx = readSec > 0 ? recFullH / readSec : 0;
+    }
     lastHlKey = '';
     D.highlightChar = null;
     // ★ §8.114：完成判据与阅读头同源 = 最后一行抵达阅读头。

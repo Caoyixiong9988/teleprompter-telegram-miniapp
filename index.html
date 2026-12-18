@@ -217,6 +217,9 @@
   #playProgress > i::after{ content:none; }
   /* 逐词跟随标记：固定在视口阅读点（上 1/5），由 JS 把词/字的屏幕坐标写进来。
      pointer-events:none 保证它永远不会挡住点按定位与文字编辑。 */
+  /* ★ r155：黄块视觉参数（底色/下边框/圆角/无阴影/高度比≈0.85行高）是全局单一来源。
+     录制层 modules/video-export/video-export.js 的 SD_HL_STYLE 与本段严格同值，
+     确保「视频里的高亮光标」与「普通播放的高亮光标」外观一致；改这里须同步那边。 */
   #readMark{
     position:absolute; left:0; top:0; display:none; z-index:5;
     background:rgba(255,196,46,.38); border-bottom:2px solid #e8a000;
@@ -12716,6 +12719,22 @@ init();
       },
       // r153：诊断自证——1× 当前校准系数（用户实测 0.6）。
       paceFactor: function(){ return NORMAL_PACE_FACTOR; },
+      /* ★ r155：普通播放 1× 的「真实读完整篇耗时」，供录制层严格同源对齐。
+       * 旧版录制层自己算 recBaseSpeedPx = 录制全文高/朗读秒数，finishSec 口径
+       * =(行数-1)/行数×readSec，而普通播放 finishSec=endY/normalPx
+       * =endY×readSec/scrollText.offsetHeight（含 padding/tailRoom，分母更大）。
+       * 两者天然差 9~14%，表现就是「录制光标比正常语速慢」（用户实测约20%）。
+       * 单一真源：把主界面逐字节奏的真实耗时暴露出去，录制层据此反推自己的
+       * 基准速度，从而两种排版下每字耗时严格一致——字号/PACE 系数/讲稿变化
+       * 都只在一处校准，不再各算一遍漂移。 */
+      normalFinishSec: function(){
+        try {
+          buildReadTokens();
+          const endY = readEndContentY();
+          const nps = normalPxPerSec();
+          return (endY > 0 && nps > 0) ? endY / nps : 0;
+        } catch (e){ return 0; }
+      },
       speedRatio: function(){
         var n = normalPxPerSec();
         var px = (state.speedUnit === 'px') ? state.speedPx

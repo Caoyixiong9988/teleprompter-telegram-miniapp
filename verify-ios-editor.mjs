@@ -1969,13 +1969,14 @@ check('r148 提词高亮带：预览层阅读线，不拆文本节点、成片�
   veClient.includes("D.state === 'recording' && D.overlayTextRendered") &&
   veClient.includes('c !== overlayEl && c !== highlightEl') &&
   veClient.includes("hlOn: '高亮：开'"));
-check('r153 高亮光标=实心黄底（用户嫌 r149 空心黄框）：整块填充、无 inset 描边、无渐变深色底',
-  veClient.includes('background:rgba(255,205,51,.82)') &&
+check('r153→r155 高亮光标外观最终对齐普通播放 #readMark（黄底+下边框+3px圆角+无阴影，取代 r153 实心+阴影）',
+  veClient.includes('SD_HL_STYLE.css') &&
+  veClient.includes('background:rgba(255,196,46,.38)') &&
+  veClient.includes('border-bottom:2px solid #e8a000') &&
+  !veClient.includes('background:rgba(255,205,51,.82)') &&
   !veClient.includes('background:linear-gradient(90deg,rgba(10,12,18,.34)') &&
   !veClient.includes('inset 0 2px 0 #ffd54f') &&
-  !veClient.includes('inset 5px 0 0 #ffb300') &&
-  !veClient.includes('rgba(255,214,92,.42)') &&
-  specClient.includes('高亮必须是实心黄底（整块填充，不是空心框）'));
+  !veClient.includes('rgba(255,214,92,.42)'));
 check('r150 开录后自动滚入阅读线：结构可见≠视口可见（真机 Telegram 头部占位回归）',
   veClient.includes('function ensureReadHeadVisible()') &&
   veClient.includes("detailEl.querySelector('#sd-video-export-detail-card')") &&
@@ -1989,9 +1990,9 @@ check('r151 逐字高亮（普通播放同款）：单字宽黄块随相位推�
   veClient.includes('var lineChars = []') &&
   veClient.includes('ctx.measureText(ln[ci]).width') &&
   veClient.includes('var targetX = frac * rowW') &&
-  veClient.includes('r.padScaled + cell.x0 * r.scale - 2') &&
-  veClient.includes('(cell.x1 - cell.x0) * r.scale + 4') &&
-  veClient.includes('r.textTop - cell.inLine * r.scale - r.lineH * 0.18') &&
+  veClient.includes('r.padScaled + cell.x0 * r.scale;') &&
+  veClient.includes('Math.max(8, (cell.x1 - cell.x0) * r.scale);') &&
+  veClient.includes('r.textTop - cell.inLine * r.scale + r.lineH * SD_HL_STYLE.topRatio') &&
   veClient.includes('now - lastHlMs >= 45') &&
   veClient.includes('head >= span) return null') &&
   !veClient.includes('(r.boxW + 8)') &&
@@ -2054,6 +2055,27 @@ check('r154 按字符匀速 + 空行快进：移植普通播放 paceScaleForHead
   specClient.includes('V-E2E-30 r154') &&
   specClient.includes('每字停留时间应恒定') &&
   specClient.includes('光标不得停留在空行'));
+
+check('r155 速度同源：录制 1× 逐字耗时 == 普通播放（gate.normalFinishSec 单一真源，修复慢9~14%）',
+  html.includes('normalFinishSec: function()') &&
+  html.includes('const endY = readEndContentY();') &&
+  html.includes('const nps = normalPxPerSec();') &&
+  veClient.includes('D.normalFinishSec = 0;') &&
+  veClient.includes('gate.normalFinishSec && gate.normalFinishSec()') &&
+  veClient.includes('D.recBaseSpeedPx = recSpan / D.normalFinishSec;') &&
+  veClient.includes('var recSpan = Math.max(1, lines.length - 1) * lineHeight;') &&
+  veClient.includes('D.recBaseSpeedPx = readSec > 0 ? recFullH / readSec : 0;') && // 旧宿主回退仍在
+  specClient.includes('normalFinishSec') &&
+  specClient.includes('录制读完耗时 == 普通播放逐字耗时'));
+
+check('r155 外观对齐：录制高亮黄块与普通播放 #readMark 同配色/下边框/圆角/无阴影/高度比',
+  veClient.includes('var SD_HL_STYLE = {') &&
+  veClient.includes("css: 'border-radius:3px;background:rgba(255,196,46,.38);border-bottom:2px solid #e8a000;'") &&
+  veClient.includes('heightRatio: 0.85') &&
+  veClient.includes('SD_HL_STYLE.css') &&
+  veClient.includes('pxH = r.lineH * SD_HL_STYLE.heightRatio;') &&
+  !veClient.includes('box-shadow:0 0 0 1px rgba(150,100,0,.55),0 1px 8px rgba(0,0,0,.4)') &&
+  html.includes('录制层 modules/video-export/video-export.js 的 SD_HL_STYLE 与本段严格同值'));
 
 check('r152 速度条正常语速刻度：轨道 20% 标记 + 七语文案 + 动态重绘',
   veClient.includes('sd-video-export-speed-normal-mark') &&
