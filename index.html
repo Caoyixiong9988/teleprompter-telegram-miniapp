@@ -951,7 +951,7 @@
           <button class="btn pro-lock" id="btnTimedRead" style="min-width:auto; padding:8px 12px;" data-i18n="timedReadEntry">设置目标时长</button>
           <span class="hint" id="timedReadSummary" style="flex:1 1 auto;min-width:120px;"></span>
         </div>
-        <div class="hint" id="timedCountRule" data-i18n="timedCountRule">计数口径：中日韩汉字／假名／韩文音节算 1 字，拉丁字母算 1 字符，数字与标点不计；中文 250 字/分、拉丁 600 字符/分。</div>
+        <div class="hint" id="timedCountRule" data-i18n="timedCountRule">计数口径：中日韩汉字／假名／韩文音节算 1 字，拉丁字母算 1 字符，数字与标点不计；中文 250 字/分、拉丁 1060 字符/分。</div>
       </div>
 
       <div class="field">
@@ -1448,7 +1448,7 @@ const I18N = {
   timedReadTitle:"整篇 N 分钟读完（Pro）",
   timedReadEntry:"设置目标时长",
   timedStopwatch:"秒表",
-  timedReadHint:"目标时长仅在你点「按目标时长播放」后生效；未设定时显示 0，且不会随正文变化。下方「当前讲稿估算」按 250 字/分（中韩）+ 600 字符/分（拉丁）估算，仅供参考。",
+  timedReadHint:"目标时长仅在你点「按目标时长播放」后生效；未设定时显示 0，且不会随正文变化。下方「当前讲稿估算」按 250 字/分（中韩）+ 1060 字符/分（拉丁）估算，仅供参考。",
   timedStatsTitle:"当前讲稿估算",
   timedDurationLabel:"目标时长（分钟 / 秒，留空按 0 计）",
   timedMinutesLabel:"目标分钟数",
@@ -1458,7 +1458,7 @@ const I18N = {
   timedNeedPro:"「N 分钟读完」是 Pro 增强功能；手动调速、正常语速刻度与一键恢复始终免费。",
   timedOutOfRange:"请输入有效的目标时长（分钟和秒合计大于 0）。",
   timedActive:"已启用：目标 {n} 读完（等效速度 {x}×）",
-  timedCountRule:"计数口径：CJK 汉字／日文假名／韩文音节算 1 字，拉丁字母算 1 字符，数字与标点不计；基准中文 250 字/分、拉丁 600 字符/分。整篇时长 = CJK字数/250 + 拉丁字符数/600。",
+  timedCountRule:"计数口径：CJK 汉字／日文假名／韩文音节算 1 字，拉丁字母算 1 字符，数字与标点不计；基准中文 250 字/分、拉丁 1060 字符/分。整篇时长 = CJK字数/250 + 拉丁字符数/1060。",
   docTabAdd:"＋ 文档",
   docTabAddPro:"＋ 多文档（Pro）",
   docTabClose:"关闭此标签",
@@ -1813,7 +1813,7 @@ const I18N = {
   timedNeedPro:"N-minute reading is a Pro enhancement; manual speed, the normal-speed mark and one-tap reset stay free.",
   timedOutOfRange:"Please enter a valid target duration (minutes plus seconds greater than 0).",
   timedActive:"On: finish in {n} (equivalent speed {x}×)",
-  timedCountRule:"Counting rule: CJK ideographs / Japanese kana / Korean syllables count as 1 character-unit; Latin letters count as 1 character; digits and punctuation are not counted. Baseline: Chinese 250 units/min, Latin 600 characters/min. Total minutes = CJK/250 + Latin/600.",
+  timedCountRule:"Counting rule: CJK ideographs / Japanese kana / Korean syllables count as 1 character-unit; Latin letters count as 1 character; digits and punctuation are not counted. Baseline: Chinese 250 units/min, Latin 1060 characters/min. Total minutes = CJK/250 + Latin/1060.",
   docTabAdd:"＋ Document",
   docTabAddPro:"＋ Multiple docs (Pro)",
   docTabClose:"Close this tab",
@@ -2178,7 +2178,7 @@ const I18N = {
   timedNeedPro:'„N Minuten lesen“ ist eine Pro-Funktion; manuelle Geschwindigkeit, Normaltempo-Marke und Zurücksetzen bleiben kostenlos.',
   timedOutOfRange:'Bitte eine gültige Zielzeit eingeben (Minuten plus Sekunden größer als 0).',
   timedActive:'Aktiv: in {n} fertig (Äquivalentgeschwindigkeit {x}×)',
-  timedCountRule:'Zählweise: CJK-Zeichen / japanische Silben / koreanische Silben zählen als 1 Zeichen, lateinische Buchstaben als 1 Zeichen; Ziffern und Satzzeichen zählen nicht. Basis: Chinesisch 250 Zeichen/Min., Lateinisch 600 Zeichen/Min. Gesamtzeit = CJK/250 + Latein/600.',
+  timedCountRule:'Zählweise: CJK-Zeichen / japanische Silben / koreanische Silben zählen als 1 Zeichen, lateinische Buchstaben als 1 Zeichen; Ziffern und Satzzeichen zählen nicht. Basis: Chinesisch 250 Zeichen/Min., Lateinisch 1060 Zeichen/Min. Gesamtzeit = CJK/250 + Latein/1060.',
   docTabAdd:'＋ Dokument',
   docTabAddPro:'＋ Mehrere Dokumente (Pro)',
   docTabClose:'Diesen Tab schließen',
@@ -2544,7 +2544,7 @@ const I18N = {
   timedNeedPro:'« Lire en N minutes » est une fonction Pro ; vitesse manuelle, repère de vitesse normale et réinitialisation restent gratuits.',
   timedOutOfRange:'Veuillez saisir une durée cible valide (minutes plus secondes superieures a 0).',
   timedActive:'Activé : lecture terminée en {n} (vitesse équivalente {x}×)',
-  timedCountRule:'Comptage : les sinogrammes CJK / kanas japonais / syllabes coréennes comptent pour 1 caractère, les lettres latines pour 1 caractère ; chiffres et ponctuation exclus. Référence : chinois 250 caractères/min, latin 600 caractères/min. Durée totale = CJK/250 + latin/600.',
+  timedCountRule:'Comptage : les sinogrammes CJK / kanas japonais / syllabes coréennes comptent pour 1 caractère, les lettres latines pour 1 caractère ; chiffres et ponctuation exclus. Référence : chinois 250 caractères/min, latin 1060 caractères/min. Durée totale = CJK/250 + latin/1060.',
   docTabAdd:'＋ Document',
   docTabAddPro:'＋ Documents multiples (Pro)',
   docTabClose:'Fermer cet onglet',
@@ -2896,7 +2896,7 @@ const I18N = {
   timedNeedPro:"「N 分で読む」は Pro 機能です。手動速度・通常速度の目盛り・ワンタップ復元は無料のままです。",
   timedOutOfRange:"有効な目標時間（分と秒の合計が 0 より大きい値）を入力してください。",
   timedActive:"有効：目標 {n} で読み終え（等価速度 {x}×）",
-  timedCountRule:"数え方：CJK 漢字／日本語かな／韓国語音節は 1 文字、ラテン文字は 1 文字、数字と句読点は数えません。基準は中国語 250 文字/分・ラテン文字 600 文字/分。全体時間 = CJK/250 + ラテン/600。",
+  timedCountRule:"数え方：CJK 漢字／日本語かな／韓国語音節は 1 文字、ラテン文字は 1 文字、数字と句読点は数えません。基準は中国語 250 文字/分・ラテン文字 1060 文字/分。全体時間 = CJK/250 + ラテン/1060。",
   docTabAdd:"＋ 文档",
   docTabAddPro:"＋ 複数文档（Pro）",
   docTabClose:"このタブを閉じる",
@@ -3249,7 +3249,7 @@ const I18N = {
   timedNeedPro:"「N분 안에 읽기」는 Pro 기능입니다. 수동 속도, 보통 속도 눈금, 원터치 복원은 계속 무료입니다.",
   timedOutOfRange:"유효한 목표 시간(분과 초의 합이 0보다 큰 값)을 입력하세요.",
   timedActive:"사용 중: 목표 {n}에 완료 (등가 속도 {x}×)",
-  timedCountRule:"계산 기준: CJK 한자/일본어 가나/한국어 음절은 1자, 라틴 문자는 1문자로 세며 숫자와 문장부호는 세지 않습니다. 기준 속도는 중국어 250자/분, 라틴 문자 600자/분입니다. 전체 시간 = CJK/250 + 라틴/600.",
+  timedCountRule:"계산 기준: CJK 한자/일본어 가나/한국어 음절은 1자, 라틴 문자는 1문자로 세며 숫자와 문장부호는 세지 않습니다. 기준 속도는 중국어 250자/분, 라틴 문자 1060자/분입니다. 전체 시간 = CJK/250 + 라틴/1060.",
   docTabAdd:"＋ 문서",
   docTabAddPro:"＋ 여러 문서 (Pro)",
   docTabClose:"이 탭 닫기",
@@ -3602,7 +3602,7 @@ const I18N = {
   timedNeedPro:"«Прочитать за N минут» — функция Pro; ручная скорость,метка нормальной скорости и сброс в один тап остаются бесплатными.",
   timedOutOfRange:"Введите корректное целевое время (минуты плюс секунды больше 0).",
   timedActive:"Включено: прочитать за {n} (эквивалентная скорость {x}×)",
-  timedCountRule:"Правила счёта: иероглифы CJK / японская кана / корейские слоги считаются за 1 знак, латинские буквы — за 1 символ; цифры и знаки препинания не учитываются. База: китайский 250 знаков/мин, латиница 600 символов/мин. Общее время = CJK/250 + латиница/600.",
+  timedCountRule:"Правила счёта: иероглифы CJK / японская кана / корейские слоги считаются за 1 знак, латинские буквы — за 1 символ; цифры и знаки препинания не учитываются. База: китайский 250 знаков/мин, латиница 1060 символов/мин. Общее время = CJK/250 + латиница/1060.",
   docTabAdd:"＋ Документ",
   docTabAddPro:"＋ Несколько документов (Pro)",
   docTabClose:"Закрыть эту вкладку",
@@ -6593,20 +6593,24 @@ function measureCharWidth(fs){
    - CJK 汉字 / 日文假名 / 韩文音节 → 1 个「字」；
    - 拉丁字母（含带重音字符）→ 1 个「字符」；
    - 数字、标点、空白 → 不计入（它们不占朗读时长）。
-   基准：中文 250 字/分，拉丁 600 字符/分；整篇分钟数 = CJK/250 + 拉丁/600。 */
+   基准（r157 校准）：中文 250 字/分，拉丁 1060 字符/分。西语母语正常 167 词/分
+   （BizzyLingo 4200 视频实测中位），平均词长 4.7 字母（Trinity College 4.96 /
+   arxiv 频率加权 4.61）→ 785 字母/分；除以体感系数 0.74 得名义基准≈1060，
+   于是有效速度 = 1060×0.74≈785 字母/分≈167 西语词/分。
+   整篇分钟数 = CJK/250 + 拉丁/1060。 */
 const PACE_CJK_PER_MIN = 250;
-const PACE_LATIN_PER_MIN = 600;
+const PACE_LATIN_PER_MIN = 1060;
 const PACE_MIN_MUL = 0.5, PACE_MAX_MUL = 2;
-/* r153 真机校准：用户实测自己的正常朗读语速 ≈ 产品名义「正常语速」的 0.6 倍。
-   250 字/分是播音级快读，普通用户跟读 150 字/分才舒服；旧版 1× 刻度因此偏快，
-   用户只能把滑块手动拖到 0.6× 勉强跟上。
-   r156 再校准：用户拿真机拍屏视频对比后反馈 1× 仍比自己的正常语速慢约 5%，
-   系数由 0.6 → 0.63（名义 250×0.63≈157.5 字/分），仍在成人朗读 150~200 字/分区间内。
-   只缩放【速度基准】，不改 readDurationMinutes 的字数估算模型（1000 字≈4 分、A41
-   与目标时长展示都不受影响）：normalPxPerSec 的秒数 ÷ 系数 → 速度 × 系数；
+/* 正常语速体感系数校准链：r153 0.6 → r156 0.63 → r157 0.74。
+   r153：用户实测自己的正常朗读 ≈ 名义 250 字/分（播音级）的 0.6 倍；旧版 1× 偏快。
+   r156：真机拍屏视频反馈 1× 仍慢约 5%，0.6→0.63（≈157.5 字/分）。
+   r157：用户录制中调速度条后确认 1× 应≈185 字/分（权威讲课 150~200 字/分区间上沿），
+   系数 0.63→0.74（名义 250×0.74=185 字/分）。注意用户口头说的「1.35 倍」相对
+   157.5 其实是 213 字/分；以明确给出的 185 字/分为准，避免过量提速。
+   只缩放【速度基准】，不改字数估算模型：normalPxPerSec 秒数 ÷ 系数 → 速度 × 系数；
    gate.readSeconds 同除以系数 → 录制层 recBaseSpeedPx 同步变快，保持 r155 的
    「录制逐字节奏 = 普通播放逐字节奏」契约。1× 刻度从此名副其实=用户正常语速。 */
-const NORMAL_PACE_FACTOR = 0.63;
+const NORMAL_PACE_FACTOR = 0.74;
 
 function countReadUnits(text){
   const src = String(text == null ? '' : text);
@@ -12714,7 +12718,7 @@ init();
       // 1× 基准 = normalPxPerSec()；倍率显示口径与 renderSpeedUI 一致（不含遥控倍率）。
       normalSpeedPx: function(){ return normalPxPerSec(); },
       // r152：录制层高亮逐字节奏必须与普通播放同源——朗读秒数直接复用主界面
-      // readDurationMinutes（PACE 250/600 单一来源），不另起一套字数/语速常量。
+      // readDurationMinutes（PACE 250/1060 单一来源），不另起一套字数/语速常量。
       readSeconds: function(){
         // r153/r156：与 normalPxPerSec 同步应用系数校准——录制层 1× 也等于用户正常语速。
         try { return readDurationMinutes(getActiveContent()) * 60 / NORMAL_PACE_FACTOR; } catch (e) { return 0; }
