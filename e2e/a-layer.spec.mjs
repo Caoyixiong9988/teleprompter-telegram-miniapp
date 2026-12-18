@@ -3582,7 +3582,7 @@ test('A40 九十五轮：打开遥控面板时入口按钮变主色，关闭后�
 });
 
 /* ★ 九十六轮：整篇 N 分钟读完（Pro）+ 正常语速刻度（免费） + 高清导出 Pro 门禁 */
-test('A41 九十六轮：字数模型 中文1000字≈4分 / 拉丁600≈1分 / 混合加权 / clamp', async ({ page }) => {
+test('A41 九十六轮：字数模型 中文1000字≈4分 / 拉丁1060≈1分 / 混合加权 / clamp', async ({ page }) => {
   await boot(page);
   const r = await page.evaluate(() => {
     const zh = '中'.repeat(1000);
@@ -3590,6 +3590,7 @@ test('A41 九十六轮：字数模型 中文1000字≈4分 / 拉丁600≈1分 / 
     return {
       zh: countReadUnits(zh), zhMin: readDurationMinutes(zh),
       la: countReadUnits(la), laMin: readDurationMinutes(la),
+      la1060: readDurationMinutes('a'.repeat(1060)),
       mix: countReadUnits(zh + la), mixMin: readDurationMinutes(zh + la),
       // 数字标点不计
       punct: countReadUnits('你好，世界！123 ABC'),
@@ -3601,10 +3602,11 @@ test('A41 九十六轮：字数模型 中文1000字≈4分 / 拉丁600≈1分 / 
   expect(r.zh.cjk).toBe(1000);
   expect(r.zh.latin).toBe(0);
   expect(r.zhMin).toBeCloseTo(4, 6);                 // 1000/250
-  expect(r.la.latin).toBe(600);
-  expect(r.laMin).toBeCloseTo(1, 6);                 // 600/600
+  expect(r.la.latin).toBe(600);                      // 计数口径不变：600 个字母仍是 600 单位
+  expect(r.la1060).toBeCloseTo(1, 6);                // r157：拉丁基准 600→1060，1060/1060=1 分
+  expect(r.laMin).toBeCloseTo(600/1060, 6);          // 600 字母≈0.566 分
   expect(r.mix.cjk + r.mix.latin).toBe(1600);
-  expect(r.mixMin).toBeCloseTo(5, 6);                // 4 + 1 加权
+  expect(r.mixMin).toBeCloseTo(4 + 600/1060, 6);     // 中文 4 分 + 拉丁 600/1060 分加权
   expect(r.punct.cjk).toBe(4);                        // 你好世界
   expect(r.punct.latin).toBe(3);                      // ABC，数字标点不计
   /* 一百零五轮：目标时长改为精准计时制，倍率只做估算展示、不再 clamp，
