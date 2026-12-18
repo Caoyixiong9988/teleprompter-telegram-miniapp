@@ -883,7 +883,7 @@
     var card = document.createElement('div');
     card.id = 'sd-video-export-detail-card';
     card.style.cssText = 'width:100%;max-width:min(480px,100vw);max-height:92dvh;overflow-y:auto;' +
-      'overscroll-behavior:contain;background:rgba(16,18,24,.98);border-radius:14px 14px 0 0;' +
+      'overscroll-behavior:contain;background:rgba(16,18,24,.98);border-radius:20px 20px 0 0;' +
       'padding:10px 12px 14px;box-shadow:0 -6px 24px rgba(0,0,0,.5)';
 
     var header = document.createElement('div');
@@ -894,7 +894,7 @@
     closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.id = 'sd-video-export-close';
-    closeBtn.style.cssText = 'padding:4px 10px;border:1px solid #5b8def;border-radius:6px;' +
+    closeBtn.style.cssText = 'padding:4px 10px;border:1px solid #5b8def;border-radius:8px;' +
       'background:#12213a;color:#cfe0ff;cursor:pointer;font-size:12px';
     closeBtn.addEventListener('click', closeDetail);
     header.appendChild(detailTitleEl);
@@ -924,7 +924,7 @@
     cancelBtn.id = 'sd-video-export-cancel';
     [startBtn, stopBtn, cancelBtn].forEach(function (b) {
       b.style.cssText = 'margin:0;flex:1 1 auto;white-space:nowrap;padding:6px 8px;' +
-        'border:1px solid #5b8def;border-radius:6px;background:#1b3b6f;color:#fff;cursor:pointer';
+        'border:1px solid #5b8def;border-radius:9px;background:#1b3b6f;color:#fff;cursor:pointer';
     });
     // 停止按钮不 disabled：无录制时给可见提示，不在 WKWebView 上静默无反应。
     stopBtn.style.opacity = '0.55';
@@ -969,7 +969,7 @@
     hlBtn.type = 'button';
     hlBtn.id = 'sd-video-export-highlight-btn';
     hlBtn.style.cssText = 'flex:1 1 auto;margin:0;padding:6px 8px;white-space:nowrap;' +
-      'border:1px solid #5b8def;border-radius:6px;background:#12213a;color:#9fb8dd;cursor:pointer';
+      'border:1px solid #5b8def;border-radius:9px;background:#12213a;color:#9fb8dd;cursor:pointer';
     hlBtn.addEventListener('click', toggleHighlight);
     controlsEl.appendChild(hlBtn);
 
@@ -983,7 +983,7 @@
     // 体积/时长上限是发送成败的硬约束，详情层必须常驻可见。
     sizeHintEl = document.createElement('div');
     sizeHintEl.id = 'sd-video-export-size-hint';
-    sizeHintEl.style.cssText = 'margin-top:5px;padding:4px 7px;border-radius:5px;' +
+    sizeHintEl.style.cssText = 'margin-top:5px;padding:4px 7px;border-radius:7px;' +
       'background:rgba(60,52,20,.85);border:1px solid #9a8038;color:#f2dfa8;font-size:11px;line-height:1.45';
     card.appendChild(sizeHintEl);
 
@@ -1001,7 +1001,7 @@
     tierHdBtn.id = 'sd-video-export-tier-hd';
     [tierSdBtn, tierHdBtn].forEach(function (b) {
       b.style.cssText = 'margin:0 4px 0 0;padding:4px 7px;border:1px solid #5b8def;' +
-        'border-radius:5px;background:#12213a;color:#9fb8dd;cursor:pointer;font-size:11px';
+        'border-radius:7px;background:#12213a;color:#9fb8dd;cursor:pointer;font-size:11px';
     });
     tierRow.appendChild(tierLabelEl);
     tierRow.appendChild(tierSdBtn);
@@ -1014,14 +1014,14 @@
     fitBtn = document.createElement('button');
     fitBtn.type = 'button';
     fitBtn.id = 'sd-video-export-fit';
-    fitBtn.style.cssText = 'padding:4px 7px;border:1px solid #5b8def;border-radius:5px;' +
+    fitBtn.style.cssText = 'padding:4px 7px;border:1px solid #5b8def;border-radius:7px;' +
       'background:#12213a;color:#9fb8dd;cursor:pointer;font-size:11px';
     fitRow.appendChild(fitBtn);
     card.appendChild(fitRow);
 
     noticeEl = document.createElement('div');
     noticeEl.id = 'sd-video-export-notice';
-    noticeEl.style.cssText = 'display:none;margin-top:6px;padding:5px 7px;border-radius:5px;' +
+    noticeEl.style.cssText = 'display:none;margin-top:6px;padding:5px 7px;border-radius:7px;' +
       'font-size:11px;line-height:1.5';
     card.appendChild(noticeEl);
 
@@ -1029,7 +1029,7 @@
     liveWrap = document.createElement('div');
     liveWrap.id = 'sd-video-export-live';
     liveWrap.style.cssText = 'position:relative;display:none;margin-top:8px;width:100%;' +
-      'border-radius:6px;overflow:hidden;background:#000';
+      'border-radius:9px;overflow:hidden;background:#000';
     overlayEl = document.createElement('div');
     overlayEl.id = 'sd-video-export-overlay';
     // r147 长稿修复：overlay 自身绝不能 height:100%+overflow:hidden——那会把超出一屏的
@@ -1059,7 +1059,7 @@
     previewEl.setAttribute('playsinline', '');
     previewEl.controls = true;
     previewEl.style.cssText = 'display:none;width:100%;height:auto;aspect-ratio:9/16;' +
-      'object-fit:contain;margin-top:8px;border-radius:6px;background:#000';
+      'object-fit:contain;margin-top:8px;border-radius:9px;background:#000';
     card.appendChild(previewEl);
 
     detailEl.appendChild(card);
