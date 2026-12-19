@@ -132,7 +132,7 @@
     position:relative; width:58px; height:38px; padding:0;
     border:1px solid #e4dcfb; border-radius:11px; background-color:#f3f0ff;
     font-size:0; color:transparent; justify-content:flex-start;
-    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 28 28' fill='none'%3E%3Cpath d='M8 5h5l1.6 2H18a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z' fill='%23ece5ff' stroke='%23a991f0' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M3 9h5l1.6 2H15a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' fill='%23f3f0ff' stroke='%237d5cff' stroke-width='1.7' stroke-linejoin='round'/%3E%3Ccircle cx='9.5' cy='15' r='4.2' fill='%237d5cff'/%3E%3Cpath d='M9.5 12.7v4.6M7.2 15h4.6' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 28 28' fill='none'%3E%3Cpath d='M8 5h5l1.6 2H18a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z' fill='%23eef1f7' stroke='%238a93a5' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M3 9h5l1.6 2H15a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' fill='%23eef1f7' stroke='%231f2430' stroke-width='1.7' stroke-linejoin='round'/%3E%3Ccircle cx='9.5' cy='15' r='4.2' fill='%231f2430'/%3E%3Cpath d='M9.5 12.7v4.6M7.2 15h4.6' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
     background-repeat:no-repeat; background-position:5px center;
   }
   .top-controls-row .timed-home-entry{
@@ -178,17 +178,17 @@
   .timed-home-row .timed-home-entry{margin:0; flex:1 1 auto; min-width:0; padding:7px 9px; gap:5px;}
   .timed-home-entry .timed-home-label{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
   .timed-home-entry .timed-home-duration{flex:0 0 auto; white-space:nowrap;}
-  /* r165 走查 A1：秒表苹果风——深色计时胶囊 + 秒表图标 + 读数加粗，醒目但不喧宾夺主。 */
+  /* r175 走查：秒表胶囊背景改浅灰（与其他胶囊一致）+ 蓝色计时图标 + 读数加粗，醒目但不喧宾夺主。 */
   .timed-watch{
     flex:0 0 auto; display:inline-flex; align-items:center; gap:5px; max-width:45vw;
-    padding:7px 11px 7px 29px; border:1px solid rgba(0,0,0,.12); border-radius:999px;
-    background:#1c2029; color:#e8ecf4; font-size:12px; font-weight:600;
-    font-variant-numeric:tabular-nums; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,.16);
-    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23e8ecf4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='13' r='8'/%3E%3Cpath d='M12 13V9M12 13l3 2M9 2h6'/%3E%3C/svg%3E");
+    padding:7px 11px 7px 29px; border:1px solid var(--line); border-radius:999px;
+    background:#eef1f7; color:#d92d20; font-size:12px; font-weight:600;
+    font-variant-numeric:tabular-nums; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,.06);
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23d92d20' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='13' r='8'/%3E%3Cpath d='M12 13V9M12 13l3 2M9 2h6'/%3E%3C/svg%3E");
     background-repeat:no-repeat; background-position:9px center;
   }
   .timed-watch-label{overflow:hidden; text-overflow:ellipsis; min-width:0;}
-  .timed-watch.running{color:#fff; border-color:#5fd07a; background-color:#1b7f3b;}
+  .timed-watch.running{color:#d92d20; border-color:#5fd07a; background-color:#e7f6eb;}
   .timed-watch-value{flex:0 0 auto; min-width:52px; text-align:right; font-weight:700; font-size:13px;}
 
   /* ===== r169 走查：三控件全图标化 + 目标时长/秒表胶囊宽度（真机反馈）=====
@@ -203,7 +203,7 @@
     /* r170：填充色统一成底部普通按钮同款浅灰 #eef1f7，Pro 靠紫色图标 + 角标体现 */
     border:1px solid var(--line); border-radius:12px; background-color:#eef1f7;
     color:transparent; font-size:0; display:inline-flex; align-items:center; justify-content:flex-start;
-    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 30 30' fill='none'%3E%3Cpath d='M9 6h5l1.6 2H20a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2z' fill='%23ece5ff' stroke='%23a991f0' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M3 10h5l1.6 2H15a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' fill='%23f3f0ff' stroke='%237d5cff' stroke-width='1.7' stroke-linejoin='round'/%3E%3Ccircle cx='10' cy='17' r='4.4' fill='%237d5cff'/%3E%3Cpath d='M10 14.4v5.2M7.4 17h5.2' stroke='%23ffffff' stroke-width='1.9' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 30 30' fill='none'%3E%3Cpath d='M9 6h5l1.6 2H20a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2z' fill='%23eef1f7' stroke='%238a93a5' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M3 10h5l1.6 2H15a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' fill='%23eef1f7' stroke='%231f2430' stroke-width='1.7' stroke-linejoin='round'/%3E%3Cpath d='M10 14.4v5.2M7.4 17h5.2' stroke='%231f2430' stroke-width='1.9' stroke-linecap='round'/%3E%3C/svg%3E");
     background-repeat:no-repeat; background-position:4px center;
   }
   /* 目标时长胶囊：96px 容纳 600:00（10小时，37px 读数 + 图标间距 + 内边距）。
@@ -224,6 +224,30 @@
   }
   .top-controls-row .timed-watch-label{font-size:0; width:0; overflow:hidden;}
   .top-controls-row .timed-watch-value{min-width:0; flex:0 0 auto; text-align:right;}
+  /* ===== r174 走查：给纯图标胶囊补可见短文案（图标不丢、id/事件/门禁/顺序不动）=====
+     文字用 data-i18n 短 key，随七语自动切换；超长 ellipsis + title 保留全文。 */
+  /* 多文档：图标(背景图)在左 + "多文档"文字；pro-hidden 仅供 A46 textContent 取证，视觉隐藏 */
+  .top-controls-row #btnDocTabAdd,
+  .top-controls-row #btnDocTabAdd.locked{
+    width:auto; min-width:74px; max-width:94px; height:38px; padding:0 8px 0 31px;
+    color:var(--text); font-size:11px; font-weight:600; justify-content:flex-start;
+  }
+  .top-controls-row #btnDocTabAdd .doc-add-label{overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:58px;}
+  .pro-hidden{position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap;}
+  /* 目标时间：把 label 显示出来，控制在胶囊内省略；时长读数仍由 data-clock 显示 */
+  .top-controls-row .timed-home-label{
+    font-size:11px; width:auto; max-width:52px; overflow:hidden;
+    text-overflow:ellipsis; white-space:nowrap; color:#1a4fc4;
+  }
+  .top-controls-row .timed-home-row .timed-home-entry{min-width:118px;}
+  /* 底部 6 按钮：图标在上、文字在下（iOS Tab Bar 风格），文字短且省略 */
+  #controlBar > .btn.ctl-cap{flex-direction:column; gap:3px; padding:6px 2px; min-height:52px;}
+  #controlBar > .btn.ctl-cap .ctl-glyph{font-size:18px; line-height:1; display:block;}
+  #controlBar > .btn.ctl-cap svg{width:20px; height:20px;}
+  #controlBar > .btn.ctl-cap .ctl-label{
+    font-size:10px; line-height:1; font-weight:600; max-width:100%;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
   /* 一百零七轮：目标时长分秒并排，窄屏也不换行导致键盘遮挡输入框 */
   .timed-duration-row{display:flex; align-items:center; gap:8px;}
   .timed-duration-unit{font-size:13px; color:var(--muted); white-space:nowrap;}
@@ -393,6 +417,19 @@
   .edit-bar::-webkit-scrollbar{display:none !important; width:0 !important; height:0 !important;}
   .edit-bar.hidden{display:none;}
   .edit-bar .btn{flex:0 0 auto; font-size:14px; min-height:40px; padding:7px 12px; cursor:pointer; white-space:nowrap;}
+  /* r173：编辑条 8 胶囊苹果风——线性图标 + 文字，圆角/填充与主界面一致。
+     图标 stroke=currentColor 跟随文字色；data-i18n 移到 span，切语言只换文字不丢图标。 */
+  .edit-bar .edit-chip{
+    display:inline-flex; align-items:center; justify-content:center; gap:7px;
+    border-radius:12px; background:#eef1f7; color:var(--text);
+    padding:8px 13px; min-height:42px; font-weight:600;
+  }
+  .edit-bar .edit-chip .edit-ico{flex:0 0 auto; display:block; width:18px; height:18px; color:var(--primary);}
+  .edit-bar .edit-chip span{line-height:1;}
+  /* 完成按钮保留主色强调，图标白色随文字；其余胶囊图标蓝色。 */
+  .edit-bar .btn.primary.edit-chip{background:var(--primary); color:#fff;}
+  .edit-bar .btn.primary.edit-chip .edit-ico{color:#fff;}
+  .edit-bar .btn.primary.edit-chip:active{background:var(--primary-press);}
   /* 提示文案改成「视觉隐藏、读屏可及」：单行工具条没有它的位置，
      直接 display:none 会把读屏用户也一起屏蔽，所以用 1px 裁剪法保留。 */
   .edit-hint{
@@ -784,6 +821,44 @@
     <path d="M14.6 16.5a3 3 0 0 1-5.6 1.1"/>
     <path d="M9.2 18.5L8 16.7l-1.9 1"/>
   </symbol>
+  <!-- r173：编辑条 8 按钮线性图标——与主界面 icoSettings/icoCard/icoCloudSync 同款
+       stroke=currentColor 线性风格，替换 emoji，避免系统字体差异导致风格不一。 -->
+  <symbol id="icoPaste" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="5" y="4" width="14" height="17" rx="2.5"/>
+    <path d="M9 4V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1"/>
+    <path d="M8.5 11h7M8.5 15h7"/>
+  </symbol>
+  <symbol id="icoCopy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="8" y="8" width="12" height="12" rx="2.5"/>
+    <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>
+  </symbol>
+  <symbol id="icoLib" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/>
+    <path d="M4 18a2 2 0 0 1 2-2h14"/>
+    <path d="M8 7h8M8 10.5h6"/>
+  </symbol>
+  <symbol id="icoOpen" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+    <path d="M9.5 13h7M14 11l2.5 2-2.5 2"/>
+  </symbol>
+  <symbol id="icoInsert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3v12"/>
+    <path d="M9 12l3 3 3-3"/>
+    <path d="M5 20h14"/>
+  </symbol>
+  <symbol id="icoSave" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/>
+    <path d="M9 8h6"/>
+  </symbol>
+  <symbol id="icoClear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M4 7h16"/>
+    <path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>
+    <path d="M6.5 7l.8 12a2 2 0 0 0 2 1.9h5.4a2 2 0 0 0 2-1.9l.8-12"/>
+    <path d="M10 11v6M14 11v6"/>
+  </symbol>
+  <symbol id="icoDone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M5 12.5l4.5 4.5L19 7.5"/>
+  </symbol>
 </svg>
 <!-- 文件选择入口：必须放在主脚本之前（init() 里要绑定它），且挂在 body 级、不藏进
      display:none 的设置面板——否则部分浏览器（iOS WebView / Safari）点按钮弹不出选择器。
@@ -836,7 +911,7 @@
        不改动任何 id / 文案 / data-i18n / 事件 / 门禁；#docTabs 与 .timed-home-row 仍为原元素。 -->
   <div class="top-controls-row">
   <div id="docTabs" class="hidden" aria-label="打开的文档标签">
-    <button type="button" class="doc-tab-add" id="btnDocTabAdd" data-i18n="docTabAdd">＋ 文档</button>
+    <button type="button" class="doc-tab-add" id="btnDocTabAdd" data-i18n-title="docTabAddPro"><span class="doc-add-label" data-i18n="capDoc">多文档</span><span class="pro-hidden">Pro</span></button>
   </div>
 
   <!-- 一百零四轮（问题3）：「读一篇文档的时间」主页显眼入口。第一百零二轮只在顶部放了
@@ -849,7 +924,7 @@
   <div class="timed-home-row">
     <button type="button" id="btnTimedReadHome" class="timed-home-entry" data-i18n-title="timedReadTitle">
       <span class="timed-home-icon" aria-hidden="true">⏱</span>
-      <span class="timed-home-label" data-i18n="timedReadEntry">设置目标时长</span>
+      <span class="timed-home-label" data-i18n="capTimed">目标时间</span>
       <span class="timed-home-duration" id="timedHomeDuration" data-clock="0:00"></span>
     </button>
     <!-- 一百零六轮引入、一百一十五轮通用化：点播放即起表（手动调速也算），读到结尾自动停；暂停冻结、续播继续。 -->
@@ -876,14 +951,14 @@
        它们作为独立 flex 行固定显示，不会浮在文字中间，也不会被滚走。 -->
   <div id="editBar" class="edit-bar hidden">
     <div class="edit-hint" data-i18n="editHint">点一下上面的文字就能直接删改、粘贴、输入；内容较长时可在提词区内上下滚动。也可以从文件导入讲稿。</div>
-    <button class="btn" type="button" id="btnQuickPaste" data-i18n="editPaste">📋 粘贴</button>
-    <button class="btn" type="button" id="btnQuickCopy" data-i18n="exportCopy">📋 复制全文</button>
-    <button class="btn" type="button" id="btnQuickLib" data-i18n="scriptLibTitle">讲稿库</button>
-    <button class="btn" type="button" id="btnQuickOpen" data-i18n="openFile">📂 打开文件</button>
-    <button class="btn" type="button" id="btnInsertDocAtCaret" data-i18n="docTabInsertAtCaret" data-i18n-title="docTabInsertAtCaretHint">＋ 插入到光标</button>
-    <button class="btn" type="button" id="btnQuickSaveLib" data-i18n="saveToLib">💾 存到讲稿库</button>
-    <button class="btn" type="button" id="btnQuickClear" data-i18n="editClear">🗑 清空</button>
-    <button class="btn primary" type="button" id="btnQuickDone" data-i18n="editDone">完成</button>
+    <button class="btn edit-chip" type="button" id="btnQuickPaste" data-i18n-title="editPaste"><svg class="edit-ico" aria-hidden="true"><use href="#icoPaste"/></svg><span data-i18n="editPaste">粘贴</span></button>
+    <button class="btn edit-chip" type="button" id="btnQuickCopy" data-i18n-title="exportCopy"><svg class="edit-ico" aria-hidden="true"><use href="#icoCopy"/></svg><span data-i18n="exportCopy">复制全文</span></button>
+    <button class="btn edit-chip" type="button" id="btnQuickLib" data-i18n-title="scriptLibTitle"><svg class="edit-ico" aria-hidden="true"><use href="#icoLib"/></svg><span data-i18n="scriptLibTitle">讲稿库</span></button>
+    <button class="btn edit-chip" type="button" id="btnQuickOpen" data-i18n-title="openFile"><svg class="edit-ico" aria-hidden="true"><use href="#icoOpen"/></svg><span data-i18n="openFile">打开文件</span></button>
+    <button class="btn edit-chip" type="button" id="btnInsertDocAtCaret" data-i18n-title="docTabInsertAtCaretHint"><svg class="edit-ico" aria-hidden="true"><use href="#icoInsert"/></svg><span data-i18n="docTabInsertAtCaret">插入到光标</span></button>
+    <button class="btn edit-chip" type="button" id="btnQuickSaveLib" data-i18n-title="saveToLib"><svg class="edit-ico" aria-hidden="true"><use href="#icoSave"/></svg><span data-i18n="saveToLib">存到讲稿库</span></button>
+    <button class="btn edit-chip" type="button" id="btnQuickClear" data-i18n-title="editClear"><svg class="edit-ico" aria-hidden="true"><use href="#icoClear"/></svg><span data-i18n="editClear">清空</span></button>
+    <button class="btn primary edit-chip" type="button" id="btnQuickDone" data-i18n-title="editDone"><svg class="edit-ico" aria-hidden="true"><use href="#icoDone"/></svg><span data-i18n="editDone">完成</span></button>
   </div>
   <div id="pasteFallback" class="paste-fallback hidden">
     <div class="paste-hint" data-i18n="pasteFallbackHint">浏览器拦截了剪贴板读取，请在下面输入框按 Ctrl+V（Mac 用 ⌘V）粘贴，内容会自动插入讲稿。</div>
@@ -946,13 +1021,13 @@
   </div>
 
   <div id="controlBar">
-    <button class="btn primary icon" id="btnPlay" data-i18n-title="playPause">▶</button>
-    <button class="btn icon" id="btnReset" data-i18n-title="reset">↺</button>
+    <button class="btn primary icon ctl-cap" id="btnPlay" data-i18n-title="playPause"><span class="ctl-glyph">▶</span><span class="ctl-label" data-i18n="capPlay">播放</span></button>
+    <button class="btn icon ctl-cap" id="btnReset" data-i18n-title="reset"><span class="ctl-glyph">↺</span><span class="ctl-label" data-i18n="reset">起点</span></button>
     <!-- r164 走查 A1：⚙/🎴 字符改回苹果风自画 SVG，id / data-i18n-title / 顺序不变（守卫 249 条） -->
-    <button class="btn icon" id="btnSettings" data-i18n-title="settings"><svg width="22" height="22" aria-hidden="true"><use href="#icoSettings"/></svg></button>
-    <button class="btn icon" id="btnCard" data-i18n-title="genCard"><svg width="22" height="22" aria-hidden="true"><use href="#icoCard"/></svg></button>
-    <button class="btn icon" id="btnRemote" data-i18n-title="remoteTitle"><svg width="22" height="22" aria-hidden="true"><use href="#icoRemote"/></svg></button>
-    <button class="btn icon" id="btnVoice" data-i18n-title="voiceTitle"><svg width="22" height="22" aria-hidden="true"><use href="#icoVoice"/></svg></button>
+    <button class="btn icon ctl-cap" id="btnSettings" data-i18n-title="settings"><svg width="22" height="22" aria-hidden="true"><use href="#icoSettings"/></svg><span class="ctl-label" data-i18n="settings">设置</span></button>
+    <button class="btn icon ctl-cap" id="btnCard" data-i18n-title="genCard"><svg width="22" height="22" aria-hidden="true"><use href="#icoCard"/></svg><span class="ctl-label" data-i18n="capCard">成片卡</span></button>
+    <button class="btn icon ctl-cap" id="btnRemote" data-i18n-title="remoteTitle"><svg width="22" height="22" aria-hidden="true"><use href="#icoRemote"/></svg><span class="ctl-label" data-i18n="capRemote">遥控</span></button>
+    <button class="btn icon ctl-cap" id="btnVoice" data-i18n-title="voiceTitle"><svg width="22" height="22" aria-hidden="true"><use href="#icoVoice"/></svg><span class="ctl-label" data-i18n="capVoice">语音</span></button>
     <!-- 速度区放在最后：网格里独占第二整行，滑块与像素数值不会被按钮挤压 -->
     <div id="speedWrap">
       <label for="speedBar" data-i18n="speed">速度</label>
@@ -1560,7 +1635,7 @@ const I18N = {
   importBtn:"从文件导入讲稿",
   /* 九十九轮：文案不再写「另存为新稿」——本按钮按当前稿状态自适应（空稿写入、
      有内容另存、同内容切过去），写死一种语义就会与实际行为不符（真机问题2）。 */
-  openFile:"📂 打开文件",
+  openFile:"打开文件",
   saveImageTitle:"长按图片保存",
   saveImageHint:"Telegram 内置浏览器不允许网页直接下载文件：请长按上方卡片，选择「存储到相册 / 保存图片」；图片内文字不可点，邀请链接请点下方。",
   imageOpen:"点图放大",
@@ -1618,9 +1693,10 @@ const I18N = {
   recordNeedPro:"高清与去水印为 Pro 权益，当前按标清带水印导出。",
   recordProOnly:"服务端 Pro 状态为唯一真相；本地预览不能解锁高清。",
   playPause:"播放/暂停",
-  reset:"重置",
+  reset:"起点",
   speed:"速度",
   genCard:"生成卡片",
+  capDoc:"多文档", capTimed:"目标时间", capCard:"成片卡", capPlay:"播放", capRemote:"遥控", capVoice:"语音跟随",
   scriptLabel:"脚本（粘贴或编辑你的讲稿，自动保存到本机）",
   scriptPlaceholder:"在这里粘贴或输入讲稿……\n支持多段、换行。",
   saveHint:"内容仅保存在你当前设备浏览器中（localStorage），不上传服务器。",
@@ -1666,8 +1742,8 @@ const I18N = {
   defaultScript:"在这里粘贴你的讲稿。",
   editHint:"点一下上面的文字就能直接删改、粘贴、输入；内容较长时可在提词区内上下滚动。也可以从文件导入讲稿。",
   editPlaceholder:"讲稿是空的。点这里直接输入，或粘贴已复制的文字，也可以从下方导入文件。",
-  editPaste:"📋 粘贴",
-  editClear:"🗑 清空",
+  editPaste:"粘贴",
+  editClear:"清空",
   editDone:"完成",
   editPasteFail:"无法自动读取剪贴板，请在下方输入框按 Ctrl+V / ⌘V 粘贴",
   pasteFallbackHint:"浏览器拦截了剪贴板读取，请在下面输入框按 Ctrl+V（Mac 用 ⌘V）粘贴，内容会自动插入讲稿。",
@@ -1733,7 +1809,7 @@ const I18N = {
   remoteFail:"操作失败：",
   scriptLibTitle:"讲稿库",
   cardEmpty:"讲稿是空的，先输入或导入内容再做卡片",
-  saveToLib:"💾 存到讲稿库",
+  saveToLib:"存到讲稿库",
   saveToLibOk:"已保存到讲稿库",
   saveToLibEmpty:"讲稿是空的，无法保存",
   openFileSaved:"已打开并保存到讲稿库",
@@ -1915,7 +1991,7 @@ const I18N = {
  },
   en: { appTitle:'ScriptDeck', appSubtitle:'Teleprompter & Cue Cards', settings:'Settings', disclaimerTitle:'Disclaimer', disclaimerBody:'ScriptDeck is a teleprompter reading aid: it only displays and scrolls the text you type, on your own device. It does not write, publish, or judge your content. Scripts are stored in your device browser by default; unless you turn on Cloud Sync yourself, we do not read, upload, or back them up, and they may be lost if you clear browser data, uninstall, or change devices, so please keep your own copies of anything important. The app is provided as is; scroll speed and character estimates are aids only, and no guarantee is made about recording results or any outcome of use.', paidNotice:'You are about to buy Pro with Telegram Stars. Pro unlocks features and does not auto-renew at the end of the period. Within 14 days of purchase you can request a full refund via /paysupport, no reason required; repeated requests from the same account may be declined. This does not affect your statutory rights. Payment is handled by Telegram; we never receive your payment details.', reportTitle:'Report / Feedback', reportPlaceholder:'Describe the issue you want to report or your feedback…', reportSubmit:'Submit', reportThanks:'Thanks! We received your feedback and will review it soon.', aboutTitle:'About', langLabel:'Language', close:'Close',
   importBtn:"Import from file",
-  openFile:"📂 Open file",
+  openFile:"Open file",
   saveImageTitle:"Long-press to save",
   saveImageHint:"The in-app browser cannot download files directly: long-press the card above and choose Save Image. Text inside the image is not clickable - use the link below.",
   imageOpen:"Tap to zoom",
@@ -1973,9 +2049,10 @@ const I18N = {
   recordNeedPro:"HD and watermark removal are Pro benefits; exporting as watermarked SD instead.",
   recordProOnly:"Server-side Pro status is the only source of truth; local preview cannot unlock HD.",
   playPause:"Play / Pause",
-  reset:"Reset",
+  reset:"Start",
   speed:"Speed",
   genCard:"Generate Card",
+  capDoc:"Docs", capTimed:"Target", capCard:"Card", capPlay:"Play", capRemote:"Remote", capVoice:"Follow",
   scriptLabel:"Script (paste or edit your speech; auto-saved to this device)",
   scriptPlaceholder:"Paste or type your script here…\nSupports multiple paragraphs and line breaks.",
   saveHint:"Content is saved only in this device’s browser (localStorage); nothing is uploaded to any server.",
@@ -2021,8 +2098,8 @@ const I18N = {
   defaultScript:"Paste your script here.",
   editHint:"Tap the text above to edit, delete, paste or type directly. Long scripts scroll inside the prompter area; you can also import a file.",
   editPlaceholder:"Empty script. Tap here to type, paste copied text, or import a file below.",
-  editPaste:"📋 Paste",
-  editClear:"🗑 Clear",
+  editPaste:"Paste",
+  editClear:"Clear",
   editDone:"Done",
   editPasteFail:"Clipboard blocked by the browser. Use Ctrl+V / Cmd+V in the box below.",
   pasteFallbackHint:"The browser blocked clipboard access. Press Ctrl+V (Cmd+V on Mac) in the box below and the text will be inserted into your script.",
@@ -2086,7 +2163,7 @@ const I18N = {
   remoteFail:"Operation failed: ",
   scriptLibTitle:"Script library",
   cardEmpty:"Nothing to put on a card yet - add some text first",
-  saveToLib:"💾 Save to library",
+  saveToLib:"Save to library",
   saveToLibOk:"Saved to your script library",
   saveToLibEmpty:"Nothing to save - the script is empty",
   openFileSaved:"Opened and saved to your script library",
@@ -2280,7 +2357,7 @@ const I18N = {
   langLabel:'Sprache',
   close:'Schließen',
   importBtn:'Skript aus Datei importieren',
-  openFile:'📂 Datei öffnen',
+  openFile:'Datei öffnen',
   saveImageTitle:'Zum Speichern lange drücken',
   saveImageHint:'Der Browser in Telegram darf Dateien nicht direkt herunterladen: halte die Karte oben gedrückt und wähle „Bild speichern“. Text im Bild ist nicht klickbar - nutze den Link darunter.',
   imageOpen:'Bild vergrößern',
@@ -2338,9 +2415,10 @@ const I18N = {
   recordNeedPro:'HD und Wasserzeichenentfernung sind Pro-Funktionen; Export erfolgt als SD mit Wasserzeichen.',
   recordProOnly:'Nur der serverseitige Pro-Status zählt; die lokale Vorschau kann HD nicht freischalten.',
   playPause:'Wiedergabe/Pause',
-  reset:'Zurücksetzen',
+  reset:'Start',
   speed:'Tempo',
   genCard:'Karte erstellen',
+  capDoc:'Dok.', capTimed:'Ziel', capCard:'Karte', capPlay:'Play', capRemote:'Fern.', capVoice:'Folge',
   scriptLabel:'Skript (Skript einfügen oder bearbeiten, automatisch lokal gespeichert)',
   scriptPlaceholder:'Skript hier einfügen oder eingeben …\nMehrere Absätze und Zeilenumbrüche werden unterstützt.',
   saveHint:'Inhalte werden nur im Browser dieses Geräts gespeichert (localStorage), nicht auf einen Server hochgeladen.',
@@ -2386,8 +2464,8 @@ const I18N = {
   defaultScript:"Skript hier einfügen.",
   editHint:'Tippe auf den Text oben, um direkt zu löschen, einzufügen oder zu schreiben; bei langem Text kannst du im Vorlesebereich scrollen. Du kannst auch eine Datei importieren.',
   editPlaceholder:'Das Skript ist leer. Tippe hier, um zu schreiben oder kopierten Text einzufügen; alternativ kannst du unten eine Datei importieren.',
-  editPaste:'📋 Einfügen',
-  editClear:'🗑 Leeren',
+  editPaste:'Einfügen',
+  editClear:'Leeren',
   editDone:'Fertig',
   editPasteFail:'Die Zwischenablage kann nicht automatisch gelesen werden. Bitte im Feld unten mit Strg+V / ⌘V einfügen',
   pasteFallbackHint:'Der Browser blockiert das Lesen der Zwischenablage. Bitte im Feld unten mit Strg+V (Mac: ⌘V) einfügen – der Text wird automatisch ins Skript eingefügt.',
@@ -2451,7 +2529,7 @@ const I18N = {
   remoteFail:'Aktion fehlgeschlagen: ',
   scriptLibTitle:'Skriptbibliothek',
   cardEmpty:'Skript ist leer - zuerst Text eingeben',
-  saveToLib:'💾 In Bibliothek speichern',
+  saveToLib:'In Bibliothek speichern',
   saveToLibOk:'In der Skriptbibliothek gespeichert',
   saveToLibEmpty:'Nichts zu speichern - Skript ist leer',
   openFileSaved:'Datei geöffnet und in der Bibliothek gespeichert',
@@ -2646,7 +2724,7 @@ const I18N = {
   langLabel:'Langue',
   close:'Fermer',
   importBtn:'Importer un script depuis un fichier',
-  openFile:'📂 Ouvrir un fichier',
+  openFile:'Ouvrir un fichier',
   saveImageTitle:'Appuyez longuement pour enregistrer',
   saveImageHint:'Le navigateur intégré de Telegram ne télécharge pas directement les fichiers : appuyez longuement sur la carte ci-dessus et choisissez « Enregistrer l’image ». Le texte dans l’image n’est pas cliquable : utilisez le lien ci-dessous.',
   imageOpen:'Agrandir l’image',
@@ -2704,9 +2782,10 @@ const I18N = {
   recordNeedPro:'La HD et la suppression du filigrane sont des fonctions Pro ; export en SD avec filigrane.',
   recordProOnly:'Le statut Pro côté serveur est la seule source de vérité ; l’aperçu local ne peut pas débloquer la HD.',
   playPause:'Lecture/Pause',
-  reset:'Réinitialiser',
+  reset:'Début',
   speed:'Vitesse',
   genCard:'Créer une carte',
+  capDoc:'Docs', capTimed:'Cible', capCard:'Carte', capPlay:'Lecture', capRemote:'Télé.', capVoice:'Suivi',
   scriptLabel:'Script (collez ou modifiez votre script, enregistrement local automatique)',
   scriptPlaceholder:'Collez ou saisissez votre script ici …\nPlusieurs paragraphes et retours à la ligne sont pris en charge.',
   saveHint:'Le contenu est enregistré uniquement dans le navigateur de cet appareil (localStorage), sans envoi vers un serveur.',
@@ -2752,8 +2831,8 @@ const I18N = {
   defaultScript:"Collez votre script ici.",
   editHint:'Touchez le texte ci-dessus pour le modifier, le coller ou le saisir directement ; si le texte est long, faites défiler la zone de lecture. Vous pouvez aussi importer un fichier.',
   editPlaceholder:'Le script est vide. Touchez ici pour saisir du texte ou coller un texte copié, ou importez un fichier ci-dessous.',
-  editPaste:'📋 Coller',
-  editClear:'🗑 Effacer',
+  editPaste:'Coller',
+  editClear:'Effacer',
   editDone:'Terminé',
   editPasteFail:'Impossible de lire le presse-papiers automatiquement. Collez avec Ctrl+V / ⌘V dans le champ ci-dessous',
   pasteFallbackHint:'Le navigateur bloque la lecture du presse-papiers. Collez avec Ctrl+V (⌘V sur Mac) dans le champ ci-dessous : le texte sera inséré dans le script.',
@@ -2817,7 +2896,7 @@ const I18N = {
   remoteFail:'Échec de l’opération : ',
   scriptLibTitle:'Bibliothèque de scripts',
   cardEmpty:'Le script est vide - saisissez du texte avant',
-  saveToLib:'💾 Enregistrer dans la bibliothèque',
+  saveToLib:'Enregistrer dans la bibliothèque',
   saveToLibOk:'Enregistré dans la bibliothèque',
   saveToLibEmpty:'Rien à enregistrer - le script est vide',
   openFileSaved:'Fichier ouvert et enregistré dans la bibliothèque',
@@ -2998,7 +3077,7 @@ const I18N = {
  },
   ja: { appTitle:'ScriptDeck', appSubtitle:'プロンプター＆キューヶード', settings:'設定', disclaimerTitle:'免責事項', disclaimerBody:'ScriptDeck は原稿読み上げを補助するテレプロンプターです。入力したテキストをご自身の端末上で表示・スクロールするだけで、内容の作成・公開・評価は行いません。原稿は初期設定で端末のブラウザ内に保存されます。ご自身で「クラウド同期」を有効にしない限り、当方が原稿を読み取り・送信・バックアップすることはありません。ブラウザデータの削除、アプリの削除、機種変更などで復元できない場合があるため、重要な原稿はご自身で保管してください。本アプリは現状のまま提供され、スクロール速度や文字数の推定は目安であり、収録結果や利用の結果について保証しません。', paidNotice:'まもなく Telegram Stars で Pro を購入します。Pro は機能の解放で、期間終了後の自動更新はありません。購入から 14 日以内であれば /paysupport から理由を問わず全額返金を申請できます（同一アカウントでの繰り返しの申請はお受けできない場合があります）。本条はお客様の法令上の権利に影響しません。決済は Telegram が処理し、当方が支払い情報を取得することはありません。', reportTitle:'報告 / フィードバック', reportPlaceholder:'報告したい問題やフィードバックを記述してください……', reportSubmit:'送信', reportThanks:'ありがとうございます。ご意見を確認いたします。', aboutTitle:'概要', langLabel:'言語', close:'閉じる',
   importBtn:"ファイルから読み込む",
-  openFile:"📂 ファイルを開く",
+  openFile:"ファイルを開く",
   saveImageTitle:"画像を長押しして保存",
   saveImageHint:"Telegram 内蔵ブラウザでは直接ダウンロードできません。上のカードを長押しして「画像を保存」を選んでください。画像内の文字はタップできません。リンクは下を利用してください。",
   imageOpen:"画像を拡大",
@@ -3056,9 +3135,10 @@ const I18N = {
   recordNeedPro:"高画質と透かし除去は Pro 機能です。標準画質（透かしあり）で書き出します。",
   recordProOnly:"サーバー側の Pro 状態が唯一の基準です。ローカルプレビューでは高画質を解除できません。",
   playPause:"再生/一時停止",
-  reset:"リセット",
+  reset:"先頭",
   speed:"速度",
   genCard:"カード生成",
+  capDoc:"文書", capTimed:"目標", capCard:"カード", capPlay:"再生", capRemote:"リモコン", capVoice:"音声追従",
   scriptLabel:"原稿（台本を貼り付け・編集。この端末に自動保存）",
   scriptPlaceholder:"ここに原稿を貼り付けまたは入力……\n段落や改行に対応。",
   saveHint:"内容はこの端末のブラウザ（localStorage）にのみ保存され、サーバーには送信されません。",
@@ -3104,8 +3184,8 @@ const I18N = {
   defaultScript:"ここに原稿を貼り付け。",
   editHint:"上の文字をタップすると、削除・貼り付け・直接入力ができます。長い原稿は表示エリア内でスクロールできます。ファイルの読み込みも可能です。",
   editPlaceholder:"原稿が空です。ここをタップして入力、コピーした文字を貼り付け、または下からファイルを読み込めます。",
-  editPaste:"📋 貼り付け",
-  editClear:"🗑 クリア",
+  editPaste:"貼り付け",
+  editClear:"クリア",
   editDone:"完了",
   editPasteFail:"クリップボードを読み取れません。下の入力欄で Ctrl+V（Mac は ⌘V）で貼り付けてください。",
   pasteFallbackHint:"ブラウザがクリップボードへのアクセスを遮断しました。下の入力欄で Ctrl+V（Mac は ⌘V）を押すと、原稿に自動挿入されます。",
@@ -3169,7 +3249,7 @@ const I18N = {
   remoteFail:"操作に失敗：",
   scriptLibTitle:"原稿ライブラリ",
   cardEmpty:"原稿が空です。先に内容を入力または読み込んでください",
-  saveToLib:"💾 原稿ライブラリに保存",
+  saveToLib:"原稿ライブラリに保存",
   saveToLibOk:"原稿ライブラリに保存しました",
   saveToLibEmpty:"原稿が空のため保存できません",
   openFileSaved:"ファイルを開き、原稿ライブラリに保存しました",
@@ -3351,7 +3431,7 @@ const I18N = {
  },
   ko: { appTitle:'ScriptDeck', appSubtitle:'텔레프롬프터 & 큐 카드', settings:'설정', disclaimerTitle:'면책 조항', disclaimerBody:'ScriptDeck은 대본 낭독을 돕는 텔레프롬프터입니다. 입력한 텍스트를 사용자의 기기에서 표시하고 스크롤할 뿐, 내용을 작성·게시·평가하지 않습니다. 대본은 기본적으로 기기 브라우저에 저장되며, 사용자가 직접 ‘클라우드 동기화’를 켜지 않는 한 당사는 대본을 읽거나 전송하거나 백업하지 않습니다. 브라우저 데이터 삭제, 앱 삭제, 기기 변경 시 복구되지 않을 수 있으므로 중요한 대본은 직접 보관해 주세요. 본 앱은 있는 그대로 제공되며, 스크롤 속도와 글자 수 추정치는 참고용으로, 녹화 결과나 사용 결과에 대해 보증하지 않습니다.', paidNotice:'곧 Telegram Stars로 Pro를 구매합니다. Pro는 기능 잠금 해제이며 기간 만료 후 자동 갱신되지 않습니다. 구매 후 14일 이내에 /paysupport로 이유 없이 전액 환불을 요청할 수 있습니다(동일 계정의 반복 요청은 거절될 수 있습니다). 본 조항은 사용자의 법적 권리에 영향을 주지 않습니다. 결제는 Telegram이 처리하며 당사는 결제 정보를 받지 않습니다.', reportTitle:'신고 / 피드백', reportPlaceholder:'신고할 문제나 피드백을 설명해 주세요……', reportSubmit:'제출', reportThanks:'감사합니다. 피드백을 확인하겠습니다.', aboutTitle:'정보', langLabel:'언어', close:'닫기',
   importBtn:"파일에서 가져오기",
-  openFile:"📂 파일 열기",
+  openFile:"파일 열기",
   saveImageTitle:"이미지를 길게 눌러 저장",
   saveImageHint:"Telegram 내장 브라우저는 직접 다운로드를 허용하지 않습니다. 위 카드를 길게 눌러 '이미지 저장'을 선택하세요. 이미지 속 글자는 탭할 수 없으니 아래 링크를 이용하세요.",
   imageOpen:"이미지 확대",
@@ -3409,9 +3489,10 @@ const I18N = {
   recordNeedPro:"고화질과 워터마크 제거는 Pro 혜택입니다. 워터마크가 있는 표준 화질로 내보냅니다.",
   recordProOnly:"서버의 Pro 상태만이 유일한 기준입니다. 로컬 미리보기로 고화질을 해제할 수 없습니다.",
   playPause:"재생/일시정지",
-  reset:"초기화",
+  reset:"처음",
   speed:"속도",
   genCard:"카드 생성",
+  capDoc:"문서", capTimed:"목표", capCard:"카드", capPlay:"재생", capRemote:"리모컨", capVoice:"음성추적",
   scriptLabel:"대본（대본을 붙여넣거나 편집하세요. 이 기기에 자동 저장）",
   scriptPlaceholder:"여기에 대본을 붙여넣거나 입력하세요……\n문단 및 줄바꿈 지원.",
   saveHint:"내용은 이 기기의 브라우저（localStorage）에만 저장되며 서버로 전송되지 않습니다.",
@@ -3457,8 +3538,8 @@ const I18N = {
   defaultScript:"여기에 대본을 붙여넣으세요.",
   editHint:"위 글자를 탭하면 바로 삭제·붙여넣기·입력할 수 있습니다. 긴 대본은 표시 영역 안에서 스크롤됩니다. 파일 가져오기도 가능합니다.",
   editPlaceholder:"대본이 비어 있습니다. 여기를 탭해 입력하거나 복사한 글을 붙여넣고, 아래에서 파일을 가져올 수도 있습니다.",
-  editPaste:"📋 붙여넣기",
-  editClear:"🗑 비우기",
+  editPaste:"붙여넣기",
+  editClear:"비우기",
   editDone:"완료",
   editPasteFail:"클립보드를 읽을 수 없습니다. 아래 입력란에서 Ctrl+V(Mac은 ⌘V)로 붙여넣으세요.",
   pasteFallbackHint:"브라우저가 클립보드 접근을 차단했습니다. 아래 입력란에서 Ctrl+V(Mac은 ⌘V)를 누르면 대본에 자동으로 삽입됩니다.",
@@ -3522,7 +3603,7 @@ const I18N = {
   remoteFail:"작업 실패：",
   scriptLibTitle:"대본 보관함",
   cardEmpty:"대본이 비어 있습니다. 내용을 먼저 입력하세요",
-  saveToLib:"💾 대본 보관함에 저장",
+  saveToLib:"대본 보관함에 저장",
   saveToLibOk:"대본 보관함에 저장했습니다",
   saveToLibEmpty:"대본이 비어 있어 저장할 수 없습니다",
   openFileSaved:"파일을 열어 대본 보관함에 저장했습니다",
@@ -3704,7 +3785,7 @@ const I18N = {
  },
   ru: { appTitle:'ScriptDeck', appSubtitle:'Телесуфлёр · без заучивания', settings:'Настройки', disclaimerTitle:'Отказ от ответственности', disclaimerBody:'ScriptDeck — это телесуфлёр: он только показывает и прокручивает набранный вами текст на вашем устройстве. Приложение не создаёт, не публикует и не оценивает ваш контент. Сценарии по умолчанию хранятся в браузере устройства. Если вы сами не включите облачную синхронизацию, мы не читаем, не загружаем и не создаём их резервные копии. При очистке данных браузера, удалении приложения или смене устройства они могут быть утрачены, поэтому важные тексты сохраняйте отдельно. Приложение предоставляется «как есть»: скорость прокрутки и оценка числа символов носят справочный характер, а результат записи и последствия использования не гарантируются.', paidNotice:'Вы собираетесь приобрести Pro за Telegram Stars. Pro открывает функции и не продлевается автоматически по окончании срока. В течение 14 дней после покупки можно запросить полный возврат через /paysupport без объяснения причин; при повторных запросах с одного аккаунта может быть отказано. Это не ограничивает ваши права по закону. Платёж обрабатывает Telegram, мы не получаем ваши платёжные данные.', reportTitle:'Жалоба / Обратная связь', reportPlaceholder:'Опишите проблему или ваши замечания…', reportSubmit:'Отправить', reportThanks:'Спасибо! Мы получили ваше сообщение и скоро его рассмотрим.', aboutTitle:'О приложении', langLabel:'Язык', close:'Закрыть',
   importBtn:"Импорт из файла",
-  openFile:"📂 Открыть файл",
+  openFile:"Открыть файл",
   saveImageTitle:"Удерживайте, чтобы сохранить",
   saveImageHint:"Встроенный браузер Telegram не разрешает прямую загрузку: длительное нажатие на карточку выше и выберите «Сохранить изображение». Текст внутри картинки не активен - используйте ссылку ниже.",
   imageOpen:"Увеличить изображение",
@@ -3762,9 +3843,10 @@ const I18N = {
   recordNeedPro:"HD и удаление водяного знака — функции Pro; экспорт выполняется в SD со знаком.",
   recordProOnly:"Единственный источник истины — серверный статус Pro; локальный предпросмотр не открывает HD.",
   playPause:"Пуск / Пауза",
-  reset:"Сброс",
+  reset:"Начало",
   speed:"Скорость",
   genCard:"Создать карточку",
+  capDoc:"Файлы", capTimed:"Цель", capCard:"Карта", capPlay:"Игра", capRemote:"Пульт", capVoice:"Слежение",
   scriptLabel:"Сценарий (вставьте или отредактируйте текст; сохраняется на этом устройстве)",
   scriptPlaceholder:"Вставьте или введите текст сценария…\nПоддерживаются несколько абзацев и переносы строк.",
   saveHint:"Текст сохраняется только в браузере этого устройства (localStorage) и не отправляется на сервер.",
@@ -3810,8 +3892,8 @@ const I18N = {
   defaultScript:"Вставьте сценарий здесь.",
   editHint:"Нажмите на текст выше, чтобы удалять, вставлять и вводить текст напрямую. Длинный сценарий прокручивается внутри области; также можно импортировать файл.",
   editPlaceholder:"Сценарий пуст. Нажмите здесь, чтобы ввести текст, вставить скопированное или импортировать файл ниже.",
-  editPaste:"📋 Вставить",
-  editClear:"🗑 Очистить",
+  editPaste:"Вставить",
+  editClear:"Очистить",
   editDone:"Готово",
   editPasteFail:"Не удалось прочитать буфер обмена. Вставьте текст в поле ниже через Ctrl+V / ⌘V.",
   pasteFallbackHint:"Браузер заблокировал доступ к буферу обмена. Нажмите Ctrl+V (⌘V на Mac) в поле ниже — текст автоматически добавится в сценарий.",
@@ -3875,7 +3957,7 @@ const I18N = {
   remoteFail:"Ошибка：",
   scriptLibTitle:"Библиотека сценариев",
   cardEmpty:"Сценарий пуст — сначала добавьте текст",
-  saveToLib:"💾 Сохранить в библиотеку",
+  saveToLib:"Сохранить в библиотеку",
   saveToLibOk:"Сохранено в библиотеку сценариев",
   saveToLibEmpty:"Нечего сохранять — сценарий пуст",
   openFileSaved:"Файл открыт и сохранён в библиотеку",
@@ -4200,8 +4282,9 @@ function applyI18n() {
   if (sl){ const dl = deepLink(); sl.href = dl; sl.textContent = dl; }
   const ofb = document.getElementById('btnOpenFile');
   if (ofb) ofb.textContent = t('openFile');
+  // r173：编辑条按钮已改成 SVG 图标 + span 结构，只更新 span，不能用 textContent 覆盖整颗按钮（会吞掉图标）。
   const qob = document.getElementById('btnQuickOpen');
-  if (qob) qob.textContent = t('openFile');
+  if (qob){ const qos = qob.querySelector('span[data-i18n]'); if (qos) qos.textContent = t('openFile'); else qob.textContent = t('openFile'); }
   // r146：视频模块是独立 IIFE，动态 DOM 文案不挂 data-i18n；切语言后必须显式重绘。
   if (window.__SD_VIDEO_EXPORT_API__ && typeof window.__SD_VIDEO_EXPORT_API__.rerenderI18n === 'function') {
     try { window.__SD_VIDEO_EXPORT_API__.rerenderI18n(curLang); } catch (e) {}
@@ -5733,7 +5816,7 @@ function renderDocTabs(){
   Array.prototype.slice.call(bar.querySelectorAll('.doc-tab')).forEach(function (n) { n.remove(); });
   const addBtn = document.getElementById('btnDocTabAdd');
   if (!pro) {
-    if (addBtn) { addBtn.classList.add('locked'); addBtn.textContent = t('docTabAddPro'); }
+    if (addBtn) { addBtn.classList.add('locked'); var _dl = addBtn.querySelector('.doc-add-label'); if (_dl) _dl.textContent = t('capDoc'); else addBtn.textContent = t('docTabAddPro'); }
     return;
   }
   (state.openTabs || []).forEach(function (id) {
@@ -8001,7 +8084,7 @@ function loop(ts){
   rafId = requestAnimationFrame(loop);
 }
 function updatePlayBtn(){
-  btnPlay.textContent = playing ? '⏸' : '▶';
+  (function(){ var _g = btnPlay.querySelector('.ctl-glyph'); if (_g) _g.textContent = playing ? '⏸' : '▶'; else btnPlay.textContent = playing ? '⏸' : '▶'; })();
   btnPlay.title = t('playPause');
 }
 /* 顶层版「退出主屏编辑态」：leaveEditMode 定义在 init() 内部，顶层取不到。

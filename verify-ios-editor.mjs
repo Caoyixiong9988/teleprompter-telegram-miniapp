@@ -254,7 +254,7 @@ Object.defineProperty(vpEl, 'clientHeight', { value: 300, configurable: true });
 
 // 播放 → 暂停 → 位置保持 → 继续
 ev('offset=200; setPlaying(true);');
-check('播放中按钮显示 ⏸（明确的暂停入口）', doc.getElementById('btnPlay').textContent === '⏸');
+check('播放中按钮显示 ⏸（明确的暂停入口）', doc.getElementById('btnPlay').querySelector('.ctl-glyph').textContent === '⏸');
 check('播放态给 #app 加 playing（关闭原生滚动条）', appEl.classList.contains('playing'));
 doc.getElementById('btnPlay').click();
 check('播放中点击可暂停', ev('playing') === false);
@@ -289,7 +289,7 @@ ev('offset=500; setPlaying(true);');
 vpEl.scrollTop = 500;
 doc.getElementById('btnReset').click();
 check('刷新把阅读位置与滚动条归零', ev('offset') === 0 && vpEl.scrollTop === 0, 'offset=' + ev('offset') + ' scrollTop=' + vpEl.scrollTop);
-check('刷新后暂停并显示 ▶', ev('playing') === false && doc.getElementById('btnPlay').textContent === '▶');
+check('刷新后暂停并显示 ▶', ev('playing') === false && doc.getElementById('btnPlay').querySelector('.ctl-glyph').textContent === '▶');
 const sel11 = window.getSelection();
 check('刷新后输入光标回到讲稿开头', sel11.anchorOffset === 0 && st.contains(sel11.anchorNode), 'anchorOffset=' + sel11.anchorOffset);
 check('刷新提示正确', doc.getElementById('toast').textContent === ev('t("resetDone")'));
@@ -2172,6 +2172,107 @@ check('r172 录制中翻转=热切换视频轨（只换视频不动音频/录制
   veClient.includes("showNotice('block', 'noticeFlipFail');") &&
   veClient.includes("var busy = D.state === 'saving';") &&
   veClient.includes('function stopStreamTracks(s)'));
+
+check('r173 编辑条 8 胶囊苹果风：线性 SVG 图标 + data-i18n 在 span + 七语字典去 emoji',
+  (function(){
+    var ids = ['btnQuickPaste','btnQuickCopy','btnQuickLib','btnQuickOpen','btnInsertDocAtCaret','btnQuickSaveLib','btnQuickClear','btnQuickDone'];
+    var allChip = ids.every(function(id){
+      var b = doc.getElementById(id);
+      return b && b.classList.contains('edit-chip') &&
+        b.querySelector('svg.edit-ico use') &&
+        b.querySelector('span[data-i18n]');
+    });
+    var syms = ['icoPaste','icoCopy','icoLib','icoOpen','icoInsert','icoSave','icoClear','icoDone'];
+    var allSym = syms.every(function(s){ return !!doc.getElementById(s); });
+    var langOk = ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>` +
+      `['editPaste','exportCopy','scriptLibTitle','openFile','docTabInsertAtCaret','saveToLib','editClear','editDone']` +
+      `.every(k=>typeof I18N[l][k]==='string' && I18N[l][k].length>0 && !/[\\u{1F300}-\\u{1FAFF}]/u.test(I18N[l][k])))`);
+    return allChip && allSym && langOk &&
+      /\.edit-bar \.edit-chip[^}]*gap:7px/.test(css) &&
+      /\.edit-bar \.edit-chip \.edit-ico[^}]*color:var\(--primary\)/.test(css);
+  })());
+
+check('r174 三处图标胶囊补可见短文案（多文档/目标时间/成片卡），底部图标+文字',
+  (function(){
+    var docBtn = doc.getElementById('btnDocTabAdd');
+    var docLabel = docBtn && docBtn.querySelector('.doc-add-label[data-i18n="capDoc"]');
+    var proHidden = docBtn && docBtn.querySelector('.pro-hidden');
+    var timedLabel = doc.querySelector('#btnTimedReadHome .timed-home-label[data-i18n="capTimed"]');
+    var ids = ['btnPlay','btnReset','btnSettings','btnCard','btnRemote','btnVoice'];
+    var capKeys = ['capPlay','reset','settings','capCard','capRemote','capVoice'];
+    var allCap = ids.every(function(id, i){
+      var b = doc.getElementById(id);
+      return b && b.classList.contains('ctl-cap') && b.querySelector('.ctl-label[data-i18n="'+capKeys[i]+'"]');
+    });
+    var glyphs = doc.querySelector('#btnPlay .ctl-glyph') && doc.querySelector('#btnReset .ctl-glyph');
+    var langOk = ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>` +
+      `['capDoc','capTimed','capCard','capPlay','capRemote','capVoice']` +
+      `.every(k=>typeof I18N[l][k]==='string' && I18N[l][k].length>0 && I18N[l][k].length<=10))`);
+    return !!docLabel && !!proHidden && !!timedLabel && allCap && !!glyphs && langOk &&
+      /#btnDocTabAdd \.doc-add-label\{[^}]*text-overflow:ellipsis/.test(css) &&
+      /#controlBar > \.btn\.ctl-cap \.ctl-label\{[^}]*text-overflow:ellipsis/.test(css);
+  })());
+
+check('r175 语音按钮文案改为「语音跟随」语义（七语齐全、≤10字符、ellipsis 保留）',
+  (function(){
+    var expect = {
+      zh:'语音跟随', en:'Follow', de:'Folge', fr:'Suivi',
+      ja:'音声追従', ko:'음성추적', ru:'Слежение'
+    };
+    var ok = Object.keys(expect).every(function(l){
+      var v = ev(`I18N['${l}'].capVoice`);
+      return v === expect[l] && v.length <= 10;
+    });
+    var voiceCap = doc.querySelector('#btnVoice .ctl-label[data-i18n="capVoice"]');
+    return ok && !!voiceCap && /#controlBar > \.btn\.ctl-cap \.ctl-label\{[^}]*text-overflow:ellipsis/.test(css);
+  })());
+
+check('r175/r178 秒表胶囊浅灰底 + 红色读数（醒目试做）：深色底已移除、running 保留浅绿底',
+  (function(){
+    return /background:#1c2029/.test(html) === false &&
+      /\.timed-watch\{[\s\S]{0,400}background:#eef1f7; color:#d92d20/.test(html) &&
+      /\.timed-watch\.running\{color:#d92d20; border-color:#5fd07a; background-color:#e7f6eb;\}/.test(html) &&
+      /stroke='%23d92d20' stroke-width='2'/.test(html);
+  })());
+
+check('r176 回到起点按钮文案改为「起点」语义（七语齐全、≤10字符）',
+  (function(){
+    var expect = {
+      zh:'起点', en:'Start', de:'Start', fr:'Début',
+      ja:'先頭', ko:'처음', ru:'Начало'
+    };
+    var ok = Object.keys(expect).every(function(l){
+      var v = ev(`I18N['${l}'].reset`);
+      return v === expect[l] && v.length <= 10;
+    });
+    var resetCap = doc.querySelector('#btnReset .ctl-label[data-i18n="reset"]');
+    return ok && !!resetCap && resetCap.textContent === '起点';
+  })());
+
+check('r178 多文档图标紫色→黑色（与其他图标一致），两处 SVG 均改、Pro 角标仍紫',
+  (function(){
+    var svgPurple = /%23ece5ff|%23a991f0|%23f3f0ff|%237d5cff/.test(html);
+    var blackDoc = (html.match(/fill='%23eef1f7' stroke='%238a93a5'/g) || []).length === 2 &&
+      (html.match(/fill='%23eef1f7' stroke='%231f2430'/g) || []).length === 2 &&
+      (html.match(/fill='%231f2430'/g) || []).length >= 1;
+    var proBadgePurple = /#controlBar > #btnVoice::after\{[\s\S]{0,200}color:#7d5cff/.test(css) ||
+      /color:#7d5cff; letter-spacing:\.2px/.test(css);
+    return !svgPurple && blackDoc && proBadgePurple;
+  })());
+
+check('r180 多文档图标去黑色圆底、加号改黑（浅灰底上黑色加号）',
+  (function(){
+    // 26×26 那条多文档 SVG：不再有 r=4.4 的黑圆底；加号 stroke 由白改黑
+    var noCircle = !/circle cx='10' cy='17' r='4.4' fill='%231f2430'/.test(html);
+    var blackPlus = /d='M10 14\.4v5\.2M7\.4 17h5\.2' stroke='%231f2430' stroke-width='1\.9'/.test(html);
+    var noWhitePlus = !/M10 14\.4v5\.2M7\.4 17h5\.2' stroke='%23ffffff'/.test(html);
+    // SVG 语法完整性：删圆底后每个 <path .../> 必须闭合，不能有残缺的 /%3Cpath
+    var brokenTag = /\/%3Cpath/.test(html); // path 未以 %3E 闭合就接下一个标签
+    // 26×26 多文档 SVG 应有 1 个后文件夹 path + 1 个前文件夹 path + 1 个加号 path = 3 个
+    var m = html.match(/viewBox='0 0 30 30'[^"]*?%3C\/svg%3E/);
+    var pathCount = m ? (m[0].match(/%3Cpath/g) || []).length : 0;
+    return noCircle && blackPlus && noWhitePlus && !brokenTag && pathCount === 3;
+  })());
 
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);

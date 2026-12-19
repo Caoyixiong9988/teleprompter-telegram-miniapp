@@ -6056,3 +6056,42 @@ test('A117 r172：云同步按钮线性 SVG 图标与主界面同款、三态文
   expect(r.afterEn.hasSvg, '切英文后图标仍在（renderSyncStatus 只改 span）').toBe(true);
   expect(r.afterEn.labelText, '切英文后文案跟随语言').toContain('Pro');
 });
+
+test('A118 r173：编辑条 8 胶囊苹果风——线性 SVG 图标、七语无 emoji、切语言图标不丢、按钮可点', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const ids = ['btnQuickPaste','btnQuickCopy','btnQuickLib','btnQuickOpen','btnInsertDocAtCaret','btnQuickSaveLib','btnQuickClear','btnQuickDone'];
+    const snap = () => ids.map(id => {
+      const b = document.getElementById(id);
+      const use = b && b.querySelector('svg.edit-ico use');
+      const span = b && b.querySelector('span[data-i18n]');
+      return {
+        id, chip: !!(b && b.classList.contains('edit-chip')),
+        href: use && use.getAttribute('href'),
+        text: span ? span.textContent : (b ? b.textContent : ''),
+        hasEmoji: /[\u{1F300}-\u{1FAFF}]/u.test(span ? span.textContent : '')
+      };
+    });
+    setLang('zh');
+    const zh = snap();
+    setLang('en');
+    const en = snap();
+    setLang('zh');
+    return { zh, en };
+  });
+  expect(r.zh.length, '编辑条 8 按钮').toBe(8);
+  for (const item of r.zh) {
+    expect(item.chip, item.id + ' 苹果风胶囊').toBe(true);
+    expect(item.href, item.id + ' 引用线性 SVG symbol').toMatch(/^#ico/);
+    expect(item.hasEmoji, item.id + ' 文案无 emoji').toBe(false);
+    expect(item.text.length, item.id + ' 文案非空').toBeGreaterThan(0);
+  }
+  for (let i = 0; i < r.zh.length; i++) {
+    expect(r.en[i].href, r.zh[i].id + ' 切英文后图标仍在').toBe(r.zh[i].href);
+    expect(r.en[i].text, r.zh[i].id + ' 切英文后文案变化').not.toBe(r.zh[i].text);
+  }
+  // 功能回归：完成按钮仍可退出编辑态
+  await page.evaluate(() => document.getElementById('editBar').classList.remove('hidden'));
+  await page.click('#btnQuickDone');
+  await page.waitForFunction(() => document.getElementById('editBar').classList.contains('hidden'));
+});
