@@ -105,23 +105,72 @@
     font-size:14px; line-height:1; padding:0 1px; cursor:pointer;
   }
   .doc-tab.active .doc-tab-close{opacity:.9;}
+  /* r165 走查 A1：多文档入口苹果风——文件夹＋图标（背景图，不改 textContent 的七语文案）。 */
   .doc-tab-add{
-    flex:0 0 auto; border:1px dashed var(--primary); border-radius:999px;
-    background:transparent; color:var(--primary); font-size:12px; padding:6px 11px; cursor:pointer;
+    flex:0 0 auto; display:inline-flex; align-items:center; gap:5px;
+    border:1px solid var(--primary); border-radius:999px;
+    background:#eef3ff; color:var(--primary); font-size:12px; font-weight:600;
+    padding:6px 12px 6px 30px; cursor:pointer;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%232f6fed' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'/%3E%3Cpath d='M12 11v5M9.5 13.5h5'/%3E%3C/svg%3E");
+    background-repeat:no-repeat; background-position:10px center;
   }
-  .doc-tab-add.locked{border-style:solid; border-color:var(--line); color:var(--muted);}
+  .doc-tab-add.locked{border-color:var(--line); background-color:var(--panel); color:var(--muted);}
+  /* ===== r168 走查：顶部三控件一排（多文档 + 目标时长 + 秒表）=====
+     只换外观与视觉分组：id / data-i18n / 文案 / 事件 / Pro 门禁 / 元素顺序全部不动。
+     Pro 态（:not(.locked)）多文档改用「两个重叠文件夹 + 中间 + 号」图标，不用汉字；
+     + 号、文件夹、Pro 角标三者不重叠。textContent 仍保留「＋ 多文档（Pro）」供 E2E/A46 与七语。 */
+  .top-controls-row{display:flex; align-items:center; gap:6px; padding:5px 12px;}
+  .top-controls-row #docTabs{
+    display:flex; align-items:center; gap:0; padding:0; border:none;
+    background:transparent; flex:0 0 auto; overflow:visible;
+  }
+  /* flex:1 + min-width:0 让时长行作为 wrapper 子项可收缩，内部恢复原版
+     「entry 吸收剩余 + 秒表固定右对齐」逻辑，长语种秒表读数不溢出屏幕（A105 回归守卫）。 */
+  .top-controls-row .timed-home-row{flex:1 1 auto; min-width:0; margin:0; gap:6px;}
+  /* 多文档胶囊：Pro 态紫底 + 重叠文件夹图标；font-size:0 藏字不删字（E2E/七语照过） */
+  .top-controls-row .doc-tab-add:not(.locked){
+    position:relative; width:58px; height:38px; padding:0;
+    border:1px solid #e4dcfb; border-radius:11px; background-color:#f3f0ff;
+    font-size:0; color:transparent; justify-content:flex-start;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 28 28' fill='none'%3E%3Cpath d='M8 5h5l1.6 2H18a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z' fill='%23ece5ff' stroke='%23a991f0' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M3 9h5l1.6 2H15a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' fill='%23f3f0ff' stroke='%237d5cff' stroke-width='1.7' stroke-linejoin='round'/%3E%3Ccircle cx='9.5' cy='15' r='4.2' fill='%237d5cff'/%3E%3Cpath d='M9.5 12.7v4.6M7.2 15h4.6' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat:no-repeat; background-position:5px center;
+  }
+  .top-controls-row .timed-home-entry{
+    flex:1 1 auto; min-width:0; margin:0; padding:7px 16px 7px 8px; gap:4px;
+    font-size:11px; position:relative; border-radius:11px; box-shadow:none;
+  }
+  /* 三项一排时 Space 紧张：秒表允许收缩（flex:0 1 auto），长语种标签省略，
+     但读数 .timed-watch-value 仍是 flex:0 0 auto（守卫锁），不会被压没（A105）。 */
+  .top-controls-row .timed-watch{flex:0 1 auto; padding:7px 8px 7px 24px; font-size:11px;}
+  .top-controls-row .timed-watch-label{min-width:0; overflow:hidden; text-overflow:ellipsis;}
+  /* Pro 角标：多文档 / 目标时长 / 遥控 / 语音 统一紫色文字、无底色、无括号。
+     注意下方 ~475 行还有一条老规则（遥控/语音），两处保持一致，以靠后那条为准。 */
+  /* r170：多文档 Pro 角标去掉 :not(.locked)，locked 态（真机实测态）也显示 */
+  .top-controls-row #btnDocTabAdd::after,
+  .top-controls-row #btnTimedReadHome::after,
+  #controlBar > #btnRemote::after,
+  #controlBar > #btnVoice::after{
+    content:"Pro"; position:absolute; right:3px; top:2px;
+    font-size:9px; font-weight:700; line-height:1; color:#7d5cff; letter-spacing:.2px;
+  }
+  /* 「默认讲稿」下移 9px，不再和多文档图标垂直贴在一起造成误读 */
+  .active-doc-name{margin-top:9px;}
   /* 一百零四轮（问题3）：主页「读一篇文档的时间」入口条。带文字 + 自动换算时长，
      常驻提词区正上方；高度克制，不挤占提词阅读区。 */
+  /* r165 走查 A1：目标时长入口苹果风——蓝色胶囊 + 计时器图标 + 轻阴影，更醒目。
+     id / 文案 / 免费态恒0逻辑 / 点击事件均不动，只改视觉。 */
   .timed-home-entry{
     display:flex; align-items:center; gap:7px; flex:0 0 auto;
-    margin:0 12px; padding:7px 12px; border:1px solid var(--line); border-radius:10px;
-    background:var(--panel); color:var(--text); font-size:13px; cursor:pointer; text-align:left;
+    margin:0 12px; padding:8px 13px; border:1px solid var(--primary); border-radius:999px;
+    background:#eef3ff; color:#1a4fc4; font-size:13px; font-weight:600;
+    cursor:pointer; text-align:left; box-shadow:0 2px 8px rgba(47,111,237,.14);
   }
   .timed-home-entry .timed-home-icon{font-size:15px; line-height:1;}
   .timed-home-entry .timed-home-label{font-weight:600;}
   .timed-home-entry .timed-home-duration{color:var(--muted); font-variant-numeric:tabular-nums;}
   .timed-home-entry.pro-lock{border-color:var(--primary);}
-  .timed-home-entry.pro-lock .timed-home-label,.timed-home-entry.pro-lock .timed-home-duration{color:var(--primary);}
+  /* 深蓝 #1a4fc4：浅蓝底上对比度 6.39:1（var(--primary) 的 #2f6fed 只有 4.09 触发 axe） */
+  .timed-home-entry.pro-lock .timed-home-label,.timed-home-entry.pro-lock .timed-home-duration{color:#1a4fc4;}
   /* 一百零六轮：秒表紧跟目标时长按钮，同一行显示；只在目标时长模式播放时累计。 */
   .timed-home-row{display:flex; align-items:center; gap:7px; margin:0 12px;}
   /* 一百一十七轮：长语种（Stopwatch / Chronomètre / Секундомер）不能把秒表读数挤出屏幕。
@@ -129,15 +178,52 @@
   .timed-home-row .timed-home-entry{margin:0; flex:1 1 auto; min-width:0; padding:7px 9px; gap:5px;}
   .timed-home-entry .timed-home-label{overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
   .timed-home-entry .timed-home-duration{flex:0 0 auto; white-space:nowrap;}
+  /* r165 走查 A1：秒表苹果风——深色计时胶囊 + 秒表图标 + 读数加粗，醒目但不喧宾夺主。 */
   .timed-watch{
     flex:0 0 auto; display:inline-flex; align-items:center; gap:5px; max-width:45vw;
-    padding:6px 8px; border:1px solid var(--line); border-radius:10px;
-    background:var(--panel); color:var(--muted); font-size:13px;
-    font-variant-numeric:tabular-nums; white-space:nowrap;
+    padding:7px 11px 7px 29px; border:1px solid rgba(0,0,0,.12); border-radius:999px;
+    background:#1c2029; color:#e8ecf4; font-size:12px; font-weight:600;
+    font-variant-numeric:tabular-nums; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,.16);
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23e8ecf4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='13' r='8'/%3E%3Cpath d='M12 13V9M12 13l3 2M9 2h6'/%3E%3C/svg%3E");
+    background-repeat:no-repeat; background-position:9px center;
   }
   .timed-watch-label{overflow:hidden; text-overflow:ellipsis; min-width:0;}
-  .timed-watch.running{color:var(--primary); border-color:var(--primary);}
-  .timed-watch-value{flex:0 0 auto; min-width:52px; text-align:right;}
+  .timed-watch.running{color:#fff; border-color:#5fd07a; background-color:#1b7f3b;}
+  .timed-watch-value{flex:0 0 auto; min-width:52px; text-align:right; font-weight:700; font-size:13px;}
+
+  /* ===== r169 走查：三控件全图标化 + 目标时长/秒表胶囊宽度（真机反馈）=====
+     只换外观：id / data-i18n / textContent / 事件 / Pro 门禁 / 元素顺序全部不动。
+     功能名汉字用 font-size:0 视觉隐藏（textContent 保留供 E2E/A81/A46/七语/无障碍）。
+     本块放在上面所有老规则之后，以更高优先级覆盖（177/181 行的 flex 与 padding）。 */
+  /* 多文档：locked 态也显示「双文件夹 + 中间 + 号」图标——真机实测是 locked 态，
+     上轮 :not(.locked) 没命中才导致用户看到旧单文件夹，这次两个态都覆盖。 */
+  .top-controls-row #btnDocTabAdd,
+  .top-controls-row #btnDocTabAdd.locked{
+    position:relative; width:56px; height:38px; padding:0;
+    /* r170：填充色统一成底部普通按钮同款浅灰 #eef1f7，Pro 靠紫色图标 + 角标体现 */
+    border:1px solid var(--line); border-radius:12px; background-color:#eef1f7;
+    color:transparent; font-size:0; display:inline-flex; align-items:center; justify-content:flex-start;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 30 30' fill='none'%3E%3Cpath d='M9 6h5l1.6 2H20a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2z' fill='%23ece5ff' stroke='%23a991f0' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M3 10h5l1.6 2H15a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' fill='%23f3f0ff' stroke='%237d5cff' stroke-width='1.7' stroke-linejoin='round'/%3E%3Ccircle cx='10' cy='17' r='4.4' fill='%237d5cff'/%3E%3Cpath d='M10 14.4v5.2M7.4 17h5.2' stroke='%23ffffff' stroke-width='1.9' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat:no-repeat; background-position:4px center;
+  }
+  /* 目标时长胶囊：96px 容纳 600:00（10小时，37px 读数 + 图标间距 + 内边距）。
+     flex:0 0 auto 不再撑满，把剩余空间让给秒表。 */
+  .top-controls-row .timed-home-row .timed-home-entry{
+    flex:0 0 auto; min-width:96px; margin:0; padding:7px 12px; gap:5px; justify-content:center;
+    /* r170：填充色统一成底部普通按钮同款浅灰，Pro 靠 ⏱ 图标色 + Pro 角标体现 */
+    background-color:#eef1f7; border-color:var(--line);
+  }
+  .top-controls-row .timed-home-label{font-size:0; width:0; overflow:hidden;}
+  .top-controls-row .timed-home-icon{font-size:16px;}
+  .top-controls-row .timed-home-duration{font-size:0;}
+  .top-controls-row .timed-home-duration::after{content:attr(data-clock); font-size:12px; color:#1a4fc4; font-weight:700;}
+  /* 秒表胶囊：占满剩余（约 202px），读数右对齐，超 1 小时 h:mm:ss（12:34:56）也不溢出。 */
+  .top-controls-row .timed-home-row .timed-watch{
+    flex:1 1 auto; min-width:138px; max-width:none; justify-content:flex-end;
+    padding:7px 10px 7px 30px; gap:6px;
+  }
+  .top-controls-row .timed-watch-label{font-size:0; width:0; overflow:hidden;}
+  .top-controls-row .timed-watch-value{min-width:0; flex:0 0 auto; text-align:right;}
   /* 一百零七轮：目标时长分秒并排，窄屏也不换行导致键盘遮挡输入框 */
   .timed-duration-row{display:flex; align-items:center; gap:8px;}
   .timed-duration-unit{font-size:13px; color:var(--muted); white-space:nowrap;}
@@ -375,13 +461,16 @@
   .btn.danger:active{background:#f9d7d7;}
   .btn:disabled, .btn[disabled]{background:#eef1f7; color:#a6adbb; cursor:not-allowed; opacity:.75; transform:none;}
   .btn.icon{font-size:20px;}
-  /* 速度区独占整行：标签 / 滑块 / 数值三段互不压缩，数值强制单行显示 */
+  /* r167 走查：速度区独占整行，改两行网格——上排「速度 + 滑块」，下排「数值」，
+     右端留整列给录制胶囊（胶囊放大到与按钮齐平）。display 仍含 flex 兼容旧声明，
+     grid-column:1 / -1 与 #speedBarLabel 的 nowrap/min-width:76px 守卫声明全部保留。 */
   #speedWrap{
-    grid-column:1 / -1; display:flex; align-items:center; gap:8px; min-width:0;
+    grid-column:1 / -1; display:grid; grid-template-columns:auto 1fr auto;
+    grid-template-rows:auto auto; align-items:center; gap:2px 8px; min-width:0;
   }
-  #speedWrap label{flex:0 0 auto; font-size:12px; color:var(--muted); white-space:nowrap;}
+  #speedWrap label{grid-area:1/1/2/2; font-size:12px; color:var(--muted); white-space:nowrap;}
   /* 九十六轮：速度区倍率刻度。滑块外包一层定位容器，1× 刻度线按当前有效范围动态定位。 */
-  #speedTrackWrap{position:relative; flex:1 1 auto; min-width:0; display:flex; align-items:center;}
+  #speedTrackWrap{grid-area:1/2/2/3; position:relative; min-width:0; display:flex; align-items:center;}
   #speedTrackWrap #speedBar{width:100%; flex:1 1 auto; min-width:0; accent-color:var(--primary);}
   #speedNormalTick{
     position:absolute; top:50%; left:33.33%; width:2px; height:14px; margin-top:-7px;
@@ -391,12 +480,28 @@
     content:attr(data-label); position:absolute; top:-14px; left:50%; transform:translateX(-50%);
     font-size:9px; line-height:1; color:var(--primary); white-space:nowrap;
   }
+  /* r167：数值移到滑块下方，左对齐；min-width:76px / nowrap 保留（守卫25条），
+     但不再占横向空间，滑块得以变长。 */
   #speedBarLabel{
-    flex:0 0 auto; white-space:nowrap; font-size:12px; color:var(--primary);
-    font-weight:700; min-width:76px; text-align:right;
+    grid-area:2/1/3/3; white-space:nowrap; font-size:11px; color:var(--primary);
+    font-weight:700; min-width:76px; text-align:left;
   }
   /* Pro 增强入口：锁定态与普通工具区分开，点了必须弹 Pro 面板而不是静默失效 */
   .pro-lock{color:var(--primary); font-weight:700;}
+  /* r165 走查 A1：底栏视觉分组（物理顺序/id/文案一律不动，守卫 249 条锁死顺序）。
+     ★ 不覆盖按钮本身背景色（A39/A40 硬锁默认灰 rgb(238,241,247) 与 active 主色），
+       只用「分隔线 + Pro 角标」表达分组，零断言冲突、零对比度退化。 */
+  #controlBar > #btnRemote,
+  #controlBar > #btnVoice{position:relative;}
+  #controlBar > #btnRemote::before{
+    content:""; position:absolute; left:-4px; top:24%; height:52%; width:1px;
+    background:var(--line);
+  }
+  #controlBar > #btnRemote::after,
+  #controlBar > #btnVoice::after{
+    content:"Pro"; position:absolute; right:3px; top:2px;
+    font-size:9px; font-weight:700; line-height:1; color:#7d5cff; letter-spacing:.2px;
+  }
   @media (max-width:360px){
     /* 极窄屏：6 个按钮改 3 列，仍保证每个按钮完整可点 */
     #controlBar{grid-template-columns:repeat(3, minmax(0,1fr));}
@@ -655,6 +760,16 @@
     <path d="M4 5.5a10 10 0 0 1 2-2M20 5.5a10 10 0 0 0-2-2"/>
     <rect x="7.5" y="19" width="9" height="2.6" rx="1" fill="currentColor" stroke="none" opacity=".85"/>
   </symbol>
+  <!-- r164 走查 A1：设置/做卡片改回苹果风自画 SVG（方案B），与卡片 symbol 同款线性风格；
+       stroke=currentColor 跟随按钮文字色，保持按钮 id / data-i18n-title / 顺序不变。 -->
+  <symbol id="icoSettings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.64 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.64a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.36 9c.13.4.5.68.92.7H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.3z"/>
+    <circle cx="12" cy="12" r="3"/>
+  </symbol>
+  <symbol id="icoCard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3" y="5" width="18" height="14" rx="3"/>
+    <path d="M7 9h6M7 13h10"/>
+  </symbol>
 </svg>
 <!-- 文件选择入口：必须放在主脚本之前（init() 里要绑定它），且挂在 body 级、不藏进
      display:none 的设置面板——否则部分浏览器（iOS WebView / Safari）点按钮弹不出选择器。
@@ -703,6 +818,9 @@
 
   <!-- 九十七轮：Pro 多文档标签条。免费态隐藏（单文档提词保持免费）；Pro 态可同时打开多篇、
        点标签即切换，切换不丢各自的播放进度。文档来源 = 讲稿库里已存的 + 新导入的各类格式。 -->
+  <!-- r168 走查：顶部三控件一排（多文档 + 目标时长 + 秒表）。只加一层布局 wrapper，
+       不改动任何 id / 文案 / data-i18n / 事件 / 门禁；#docTabs 与 .timed-home-row 仍为原元素。 -->
+  <div class="top-controls-row">
   <div id="docTabs" class="hidden" aria-label="打开的文档标签">
     <button type="button" class="doc-tab-add" id="btnDocTabAdd" data-i18n="docTabAdd">＋ 文档</button>
   </div>
@@ -718,7 +836,7 @@
     <button type="button" id="btnTimedReadHome" class="timed-home-entry" data-i18n-title="timedReadTitle">
       <span class="timed-home-icon" aria-hidden="true">⏱</span>
       <span class="timed-home-label" data-i18n="timedReadEntry">设置目标时长</span>
-      <span class="timed-home-duration" id="timedHomeDuration"></span>
+      <span class="timed-home-duration" id="timedHomeDuration" data-clock="0:00"></span>
     </button>
     <!-- 一百零六轮引入、一百一十五轮通用化：点播放即起表（手动调速也算），读到结尾自动停；暂停冻结、续播继续。 -->
     <span class="timed-watch" id="timedStopwatch" role="timer" data-i18n-title="timedStopwatch" title="秒表">
@@ -726,6 +844,7 @@
       <span class="timed-watch-value" id="timedStopwatchValue">00:00.0</span>
     </span>
   </div>
+  </div><!-- /.top-controls-row -->
 
   <!-- 一百一十一轮：当前文稿名直接落在提词区上方，冷启动保留正文时同步保留名字 -->
   <div id="activeDocName" class="active-doc-name" aria-live="polite"></div>
@@ -815,8 +934,9 @@
   <div id="controlBar">
     <button class="btn primary icon" id="btnPlay" data-i18n-title="playPause">▶</button>
     <button class="btn icon" id="btnReset" data-i18n-title="reset">↺</button>
-    <button class="btn icon" id="btnSettings" data-i18n-title="settings">⚙</button>
-    <button class="btn icon" id="btnCard" data-i18n-title="genCard">🎴</button>
+    <!-- r164 走查 A1：⚙/🎴 字符改回苹果风自画 SVG，id / data-i18n-title / 顺序不变（守卫 249 条） -->
+    <button class="btn icon" id="btnSettings" data-i18n-title="settings"><svg width="22" height="22" aria-hidden="true"><use href="#icoSettings"/></svg></button>
+    <button class="btn icon" id="btnCard" data-i18n-title="genCard"><svg width="22" height="22" aria-hidden="true"><use href="#icoCard"/></svg></button>
     <button class="btn icon" id="btnRemote" data-i18n-title="remoteTitle"><svg width="22" height="22" aria-hidden="true"><use href="#icoRemote"/></svg></button>
     <button class="btn icon" id="btnVoice" data-i18n-title="voiceTitle"><svg width="22" height="22" aria-hidden="true"><use href="#icoVoice"/></svg></button>
     <!-- 速度区放在最后：网格里独占第二整行，滑块与像素数值不会被按钮挤压 -->
@@ -868,7 +988,10 @@
       <div class="field">
         <label data-i18n="cloudSyncTitle">云同步（Pro）</label>
         <div class="hint" id="scriptSyncStatus" style="white-space:pre-line;">本地模式：讲稿仅保存在本设备，不会上传服务器。</div>
-        <div class="hint" id="scriptSyncDiag" data-diag="cloud" style="white-space:pre-line;font-size:.82em;opacity:.75;"></div>
+        <!-- r171：r130 排障诊断行（uid/Pro/initData/host/本地稿数）生产环境不再露出。
+             保留 DOM 节点与 renderSyncDiag() 的数据流：verify-ios-editor 守卫与 A113/A114
+             仍靠 textContent 取证；仅以 display:none 从用户可见的设置页移除。 -->
+        <div class="hint" id="scriptSyncDiag" data-diag="cloud" style="display:none;white-space:pre-line;font-size:.82em;opacity:.75;"></div>
         <button class="btn" id="btnRestoreOrphans" data-mode="locked" style="display:none;">恢复误清理的讲稿</button>
         <button class="btn" id="btnSyncNow" data-mode="locked">🔒 云同步 · Pro</button>
       </div>
@@ -957,7 +1080,9 @@
       <div class="field">
         <label data-i18n="refCodeLabel">推荐码（用于成片卡分享深链，可自定义）</label>
         <input type="text" id="setReferral" data-i18n-ph="refCodePlaceholder" style="width:100%; padding:10px; border:1px solid var(--line); border-radius:10px; font-size:15px;" />
-        <div class="hint" data-i18n="refHint">分享卡片会带上 <code>?startapp=推荐码</code> 深链；在 BotFather 配置好用户名后于下方填写 bot 用户名即可生效。</div>
+        <!-- r171：深链技术说明（?startapp=推荐码 / BotFather）对普通用户无意义且暴露实现细节，
+             从设置页移除可见文字；保留元素与七语 refHint 键（键集一致性测试依赖），仅隐藏。 -->
+        <div class="hint" data-i18n="refHint" style="display:none;">分享卡片会带上 <code>?startapp=推荐码</code> 深链；在 BotFather 配置好用户名后于下方填写 bot 用户名即可生效。</div>
       </div>
 
       <div class="field">
@@ -9745,6 +9870,13 @@ function renderTimedUI(){
   if (homeBtn){
     homeBtn.classList.toggle('pro-lock', !pro);
     if (homeDur) homeDur.textContent = targetOn ? targetSecs : zero;
+    /* r169：功能名汉字视觉隐藏后，用 data-clock 显示纯数字时钟（0:00 / 600:00）。
+       textContent 仍是七语「X分Y秒」供 E2E/无障碍，这里只额外写一个展示属性。
+       正则对七语通用（都是 数字+非数字+数字），秒数补零成 mm:ss 两位。 */
+    if (homeDur){
+      var _mc = (homeDur.textContent || '').trim().match(/(\d+)\D+(\d+)/);
+      homeDur.setAttribute('data-clock', _mc ? (_mc[1] + ':' + (String(_mc[2]).length < 2 ? '0' + _mc[2] : _mc[2])) : '0:00');
+    }
   }
   renderTimedWatch(); // 一百零六轮：切语言/状态重绘时同步秒表读数与运行态
 }

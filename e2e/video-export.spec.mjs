@@ -1569,4 +1569,48 @@ test.describe('r133 视频导出', () => {
     await page.click('#sd-video-export-cancel');
   });
 
+  test('V-E2E-31 r171：翻转摄像头——默认后置、录制中禁用、七语文案、API 取证', async ({ page }) => {
+    await bootVideo(page, { tier: 'sd' });
+    const d0 = await diag(page);
+    expect(d0.facingMode, '默认后置（用户认为拍他人/场景更常用）').toBe('environment');
+    expect(d0.lastVideoFacingMode, '尚未录制时记录为空').toBe('');
+
+    // 翻转按钮存在、带可访问名、初始可用
+    const flip = page.locator('#sd-video-export-flip');
+    expect(await flip.count()).toBe(1);
+    expect(await flip.isEnabled()).toBe(true);
+    expect(await flip.getAttribute('aria-label')).toContain('后置');
+
+    // 点击翻转 → 前置，flipCount 累加，文案/朝向同步
+    await flip.click();
+    const d1 = await diag(page);
+    expect(d1.facingMode).toBe('user');
+    expect(d1.flipCount).toBe(1);
+    expect(await flip.getAttribute('aria-label')).toContain('前置');
+    expect(await page.locator('#sd-video-export-notice').textContent()).toContain('前置');
+
+    // 七语：切到英语后按钮文案英文，朝向不丢
+    await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__ && window.__SD_VIDEO_EXPORT_API__.rerenderI18n('en'));
+    expect(await flip.getAttribute('aria-label')).toContain('Front');
+    await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__ && window.__SD_VIDEO_EXPORT_API__.rerenderI18n('zh'));
+
+    // 再翻回后置，起录 → 取流朝向必须写入 lastVideoFacingMode
+    await flip.click();
+    expect((await diag(page)).facingMode).toBe('environment');
+    await startAndWait(page);
+    const d2 = await diag(page);
+    expect(d2.state).toBe('recording');
+    expect(d2.lastVideoFacingMode, '实际取流朝向=用户选定朝向').toBe('environment');
+    expect(await flip.isDisabled(), '录制中禁止切摄像头').toBe(true);
+
+    // 录制中点击（API 直调）不得改变朝向，且给出忙碌提示
+    const after = await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__.flipCamera());
+    expect(after).toBe('environment');
+    expect((await diag(page)).flipCount).toBe(2); // 录制中这次未计数
+    expect(await page.locator('#sd-video-export-notice').textContent()).toContain('不能切换摄像头');
+
+    await page.click('#sd-video-export-stop');
+    await page.waitForFunction(() => ['saving','saved','ready'].indexOf(window.__SD_VIDEO_EXPORT__.state) >= 0);
+  });
+
 });

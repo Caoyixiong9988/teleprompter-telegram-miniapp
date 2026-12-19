@@ -5990,3 +5990,31 @@ test('A115 r132：到期前7天提醒 / 降级数据保留提示 / 从未买过�
   expect(r.never.kind, '免费用户不显示').toBe('');
   expect(r.never.hidden, '免费用户提示隐藏').toBe(true);
 });
+
+test('A116 r171：设置页排障诊断行与深链技术说明对用户不可见，但 DOM 取证链保留', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    // 触发一次诊断行写入，确认函数照常工作（E2E/守卫取证链未断）
+    if (typeof renderSyncDiag === 'function') renderSyncDiag();
+    const diag = document.getElementById('scriptSyncDiag');
+    const hint = document.querySelector('[data-i18n="refHint"]');
+    const syncBtn = document.getElementById('btnSyncNow');
+    const cloudLabel = document.querySelector('[data-i18n="cloudSyncTitle"]');
+    return {
+      diagExists: !!diag,
+      diagVisible: diag ? getComputedStyle(diag).display !== 'none' : null,
+      diagText: diag ? diag.textContent : '',
+      hintExists: !!hint,
+      hintVisible: hint ? getComputedStyle(hint).display !== 'none' : null,
+      syncText: syncBtn ? syncBtn.textContent : '',
+      cloudLabel: cloudLabel ? cloudLabel.textContent : ''
+    };
+  });
+  expect(r.diagExists, '诊断行 DOM 保留供取证').toBe(true);
+  expect(r.diagVisible, '诊断行对用户不可见').toBe(false);
+  expect(r.diagText, '诊断数据流仍在（含 uid/initData 字段）').toContain('initData=');
+  expect(r.hintExists, 'refHint 元素与七语键保留').toBe(true);
+  expect(r.hintVisible, '深链技术说明对用户不可见').toBe(false);
+  expect(r.syncText, '云同步按钮 Pro 标识保留').toContain('Pro');
+  expect(r.cloudLabel, '云同步 label Pro 标识保留').toContain('Pro');
+});

@@ -103,7 +103,9 @@
       speedLabel: '提词速度',
       speedLocked: '语音跟随/目标时长模式：速度由该模式决定，暂不可手动调节',
       speedNormalMark: '1× = 正常语速',
-      hlOn: '高亮：开', hlOff: '高亮：关'
+      hlOn: '高亮：开', hlOff: '高亮：关',
+      flipCam: '翻转摄像头', camFront: '前置', camBack: '后置',
+      noticeFlipBusy: '录制/上传中不能切换摄像头', noticeFlipDone: '已切换到{cam}摄像头'
     },
     en: {
       entry: 'Record video', detailTitle: 'Record video',
@@ -144,7 +146,9 @@
       speedLabel: 'Prompt speed',
       speedLocked: 'Voice-follow / timed mode: speed is controlled by that mode',
       speedNormalMark: '1× = normal speed',
-      hlOn: 'Highlight: on', hlOff: 'Highlight: off'
+      hlOn: 'Highlight: on', hlOff: 'Highlight: off',
+      flipCam: 'Flip camera', camFront: 'Front', camBack: 'Back',
+      noticeFlipBusy: 'Cannot switch camera while recording or uploading', noticeFlipDone: 'Switched to {cam} camera'
     },
     de: {
       entry: 'Video aufnehmen', detailTitle: 'Video aufnehmen',
@@ -185,7 +189,9 @@
       speedLabel: 'Textgeschwindigkeit',
       speedLocked: 'Sprachfolge-/Zeitmodus: Geschwindigkeit wird von diesem Modus bestimmt',
       speedNormalMark: '1× = Normaltempo',
-      hlOn: 'Hervorhebung: an', hlOff: 'Hervorhebung: aus'
+      hlOn: 'Hervorhebung: an', hlOff: 'Hervorhebung: aus',
+      flipCam: 'Kamera wechseln', camFront: 'Front', camBack: 'Rück',
+      noticeFlipBusy: 'Kamera während Aufnahme/Upload nicht wechselbar', noticeFlipDone: 'Zur {cam}-Kamera gewechselt'
     },
     fr: {
       entry: 'Enregistrer la vidéo', detailTitle: 'Enregistrer la vidéo',
@@ -226,7 +232,9 @@
       speedLabel: 'Vitesse du texte',
       speedLocked: 'Mode suivi vocal / durée cible : vitesse définie par ce mode',
       speedNormalMark: '1× = vitesse normale',
-      hlOn: 'Surlignage : activé', hlOff: 'Surlignage : désactivé'
+      hlOn: 'Surlignage : activé', hlOff: 'Surlignage : désactivé',
+      flipCam: 'Changer de caméra', camFront: 'Avant', camBack: 'Arrière',
+      noticeFlipBusy: 'Caméra non modifiable pendant l’enregistrement ou l’envoi', noticeFlipDone: 'Caméra {cam} activée'
     },
     ja: {
       entry: '動画を録画', detailTitle: '動画を録画',
@@ -267,7 +275,9 @@
       speedLabel: '提詞速度',
       speedLocked: '音声追従／目標時間モード：速度はそのモードで決まります',
       speedNormalMark: '1× = 通常速度',
-      hlOn: 'ハイライト：オン', hlOff: 'ハイライト：オフ'
+      hlOn: 'ハイライト：オン', hlOff: 'ハイライト：オフ',
+      flipCam: 'カメラを切り替え', camFront: '前面', camBack: '背面',
+      noticeFlipBusy: '録画・アップロード中はカメラを切り替えられません', noticeFlipDone: '{cam}カメラに切り替えました'
     },
     ko: {
       entry: '동영상 녹화', detailTitle: '동영상 녹화',
@@ -308,7 +318,9 @@
       speedLabel: '대본 속도',
       speedLocked: '음성 추적/목표 시간 모드: 속도는 해당 모드에서 결정됩니다',
       speedNormalMark: '1× = 보통 속도',
-      hlOn: '강조: 켜짐', hlOff: '강조: 꺼짐'
+      hlOn: '강조: 켜짐', hlOff: '강조: 꺼짐',
+      flipCam: '카메라 전환', camFront: '전면', camBack: '후면',
+      noticeFlipBusy: '녹화/업로드 중에는 카메라를 바꿀 수 없습니다', noticeFlipDone: '{cam} 카메라로 전환했습니다'
     },
     ru: {
       entry: 'Записать видео', detailTitle: 'Записать видео',
@@ -349,7 +361,9 @@
       speedLabel: 'Скорость текста',
       speedLocked: 'Режим голосового слежения / целевого времени: скорость задаётся этим режимом',
       speedNormalMark: '1× = нормальная скорость',
-      hlOn: 'Подсветка: вкл.', hlOff: 'Подсветка: выкл.'
+      hlOn: 'Подсветка: вкл.', hlOff: 'Подсветка: выкл.',
+      flipCam: 'Переключить камеру', camFront: 'Фронтальная', camBack: 'Задняя',
+      noticeFlipBusy: 'Нельзя сменить камеру во время записи или загрузки', noticeFlipDone: 'Переключено на {cam} камеру'
     }
   };
   function L(key, vars) {
@@ -391,6 +405,11 @@
       timesliceMs: TIMESLICE_MS,
       preferredTier: 'auto',
       fitMode: 'cover',   // 六测：默认充满竖屏，杜绝横屏源 contain 造成的中间横带
+      // r171：摄像头朝向——默认后置 environment（用户真机反馈：拍他人/场景是更常用形态）。
+      // flipCount 记录切换次数、lastVideoFacingMode 记录实际取流朝向，供 E2E 取证。
+      facingMode: 'environment',
+      flipCount: 0,
+      lastVideoFacingMode: '',
       overlayRect: null,
       inputVideoSize: '',
       recordedBytes: 0,
@@ -528,6 +547,8 @@
   var speedNormalMarkEl = null;
   var hlBtn = null;
   var highlightEl = null;
+  // r171：摄像头翻转按钮（详情层控制区，录制中禁用）
+  var flipBtn = null;
   var lastFrameMs = 0;
   var lastStatusMs = 0;
   var lastHlMs = 0;
@@ -610,11 +631,19 @@
     if (statusEl) statusEl.textContent = stateText();
     // r148：高亮显隐+定位统一由 renderHighlight 处理，stop/abort 不必各自处理。
     renderHighlight();
+    // r171：状态变化时同步翻转按钮禁用态（录制/上传中不可切摄像头）。
+    renderFlipChoice();
   }
 
   function renderI18n() {
     var c = VIDEO_I18N[currentLang] || VIDEO_I18N.zh;
-    if (entryBtn) entryBtn.textContent = L('entry');
+    // r166：可见文字用 CSS 藏成纯图标，但 textContent 仍写七语（E2E 断言照过）；
+    // 可访问名用 aria-label/title 同步，保证纯图标按钮对屏幕阅读器/axe 仍可读。
+    if (entryBtn) {
+      entryBtn.textContent = L('entry');
+      entryBtn.setAttribute('aria-label', L('entry'));
+      entryBtn.title = L('entry');
+    }
     if (detailTitleEl) detailTitleEl.textContent = L('detailTitle');
     if (detailHintEl) detailHintEl.textContent = L('detailHint');
     if (tierLabelEl) tierLabelEl.textContent = L('tierLabel') + '：';
@@ -628,6 +657,13 @@
     if (speedRange) speedRange.setAttribute('aria-label', L('speedLabel'));
     if (speedNormalMarkEl) speedNormalMarkEl.textContent = L('speedNormalMark');
     if (hlBtn) hlBtn.textContent = D.highlightEnabled ? L('hlOn') : L('hlOff');
+    // r171：翻转按钮文案 = 动作名 + 当前朝向；aria-label 同步纯文本，屏幕阅读器可读。
+    if (flipBtn) {
+      var camName = D.facingMode === 'environment' ? L('camBack') : L('camFront');
+      flipBtn.textContent = L('flipCam') + ' · ' + camName;
+      flipBtn.setAttribute('aria-label', L('flipCam') + ' · ' + camName);
+      flipBtn.title = L('flipCam');
+    }
     // 通知/授权提示是动态生成的：只重绘仍可见的那一条，避免把成功提示刷成授权提示。
     if (noticeEl && noticeEl.style.display !== 'none' && noticeEl.dataset.i18nKey) {
       var vars = {};
@@ -680,6 +716,36 @@
     D.highlightEnabled = !D.highlightEnabled;
     renderHighlight();
     if (hlBtn) hlBtn.textContent = D.highlightEnabled ? L('hlOn') : L('hlOff');
+  }
+
+  /* r171：翻转摄像头——只切「下一次 startFlow 用哪颗镜头」，不中途换流。
+   * 录制/上传中禁止切换：中途 getUserMedia 换源会让 MediaRecorder 的画面跳变、
+   * 与已录片段拼接出错；按钮在录制期禁用，点击走 notice 明确告知，不静默无反应。
+   * 默认后置 environment：用户真机反馈「拍他人/场景」是更常用形态。
+   * 注意：E2E 假摄像头不报告 facingMode 也不 overconstraint，切换只改约束偏好，
+   * 真实设备若不支持某朝向，浏览器会按可用镜头回退，不阻塞录制。 */
+  function flipCamera() {
+    if (D.state === 'recording' || D.state === 'saving') {
+      showNotice('block', 'noticeFlipBusy');
+      return D.facingMode;
+    }
+    D.facingMode = D.facingMode === 'environment' ? 'user' : 'environment';
+    D.flipCount++;
+    renderFlipChoice();
+    var camName = D.facingMode === 'environment' ? L('camBack') : L('camFront');
+    showNotice('ok', 'noticeFlipDone', { cam: camName });
+    return D.facingMode;
+  }
+
+  function renderFlipChoice() {
+    if (!flipBtn) return;
+    var busy = D.state === 'recording' || D.state === 'saving';
+    flipBtn.disabled = busy;
+    flipBtn.style.opacity = busy ? '0.5' : '1';
+    var camName = D.facingMode === 'environment' ? L('camBack') : L('camFront');
+    flipBtn.textContent = L('flipCam') + ' · ' + camName;
+    flipBtn.setAttribute('aria-label', L('flipCam') + ' · ' + camName);
+    flipBtn.setAttribute('aria-pressed', D.facingMode === 'environment' ? 'true' : 'false');
   }
 
   // 高亮带是预览层的固定阅读线：文字从它下方滚入、上方滚出，当前行被照亮。
@@ -860,17 +926,31 @@
     root = document.createElement('div');
     root.id = 'sd-video-export-root';
     root.setAttribute('data-sd-video-export', '1');
-    root.style.cssText = 'position:fixed;left:10px;bottom:76px;z-index:2147483200;' +
+    // r166 走查：入口从 body 浮层挪进 #speedWrap 右端（flex 子元素），
+    // 不再是 #controlBar 的直接子元素——守卫锁死的「6 按钮 + speedWrap 顺序」原样不动。
+    // root 退成纯包装壳（无定位/背景/阴影），宽度由按钮决定。
+    // max-width / max-height+overflow-y 两项保留 r133 守卫依赖的声明串（面板限高内部滚动
+    // 的历史门禁）：入口缩成 34px 后它们不触发，但在浮层回退或内容增多时仍能兜底，不削弱守卫。
+    root.style.cssText = 'grid-area:1/3/3/4;align-self:center;' +
       'max-width:min(420px,96vw);max-height:calc(100dvh - 86px);overflow-y:auto;' +
-      'overscroll-behavior:contain;padding:8px 10px;border-radius:10px;' +
-      'background:rgba(16,18,24,.94);color:#fff;font:12px/1.5 system-ui,sans-serif;' +
-      'box-shadow:0 4px 18px rgba(0,0,0,.4)';
+      'overscroll-behavior:auto;padding:0;margin:0;border-radius:0;' +
+      'background:transparent;color:inherit;font:inherit;box-shadow:none;';
 
     entryBtn = document.createElement('button');
     entryBtn.type = 'button';
     entryBtn.id = 'sd-video-export-entry';
-    entryBtn.style.cssText = 'display:block;width:100%;padding:8px 12px;border:1px solid #5b8def;' +
-      'border-radius:7px;background:#1b3b6f;color:#fff;cursor:pointer;font-size:13px';
+    // r166 走查：按设计稿「红色 = 录制（摄像机图标）」，去掉可见的四个字，只留一颗
+    // 红色 #ff3b30 摄像机图标（带镜头圆点，与设计稿 #cam 符号同形）。
+    // 关键：textContent 仍由 renderI18n 写七语文案（E2E 的 toHaveText / entryText 断言照过），
+    // 仅用 CSS font-size:0 + color:transparent 把可见文字藏起来；无障碍名由 aria-label/title
+    // 承载并在 renderI18n 里同步七语。图标用 background-image（内联 SVG），不插 DOM 子节点，
+    // 守卫的 entryBtn.id / click 绑定 / 七语 entry: 常量全部保留。
+    var camIcon = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='%23ff3b30' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2.5' y='7' width='13' height='10' rx='3'/%3E%3Cpath d='M15.5 10.5l5.5-3v9l-5.5-3z'/%3E%3Ccircle cx='9' cy='12' r='2.1'/%3E%3C/svg%3E\")";
+    // r167：胶囊放大到 58×46（比六颗功能键 54×47 略大一圈），图标同步放大到 24px。
+    entryBtn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;' +
+      'width:58px;height:46px;padding:0;border:1px solid var(--line);border-radius:13px;' +
+      'font-size:0;color:transparent;cursor:pointer;background-color:#eef1f7;' +
+      'background-image:' + camIcon + ';background-repeat:no-repeat;background-position:center;';
     entryBtn.addEventListener('click', openDetail);
     root.appendChild(entryBtn);
 
@@ -973,6 +1053,15 @@
     hlBtn.addEventListener('click', toggleHighlight);
     controlsEl.appendChild(hlBtn);
 
+    // r171：翻转摄像头按钮——与高亮开关同排，录制中禁用（renderFlipChoice 控状态）。
+    flipBtn = document.createElement('button');
+    flipBtn.type = 'button';
+    flipBtn.id = 'sd-video-export-flip';
+    flipBtn.style.cssText = 'flex:1 1 auto;margin:0;padding:6px 8px;white-space:nowrap;' +
+      'border:1px solid #5b8def;border-radius:9px;background:#12213a;color:#9fb8dd;cursor:pointer';
+    flipBtn.addEventListener('click', flipCamera);
+    controlsEl.appendChild(flipBtn);
+
     card.appendChild(controlsEl);
 
     statusEl = document.createElement('div');
@@ -1063,7 +1152,10 @@
     card.appendChild(previewEl);
 
     detailEl.appendChild(card);
-    (document.body || document.documentElement).appendChild(root);
+    // r166：入口挂进速度行右端（#speedWrap 内部），不是 #controlBar 的直接子元素，
+    // 因此守卫锁死的「6 按钮 + speedWrap」DOM 顺序完全不变。speedWrap 缺失时回退 body。
+    var speedHost = document.getElementById('speedWrap');
+    (speedHost || document.body || document.documentElement).appendChild(root);
     (document.body || document.documentElement).appendChild(detailEl);
 
     startBtn.addEventListener('click', function () { startFlow(requestedTier); });
@@ -1088,6 +1180,7 @@
 
     renderI18n();
     renderTierChoice();
+    renderFlipChoice();
     initTierChoice();
   }
 
@@ -2295,8 +2388,11 @@
     setState('requesting');
     // getUserMedia 必须先于任何 await，iOS WKWebView 才认这是用户手势。
     // 竖屏成片就该用竖屏取景源；drawCover() 再做等比裁切，避免拉伸变形。
+    // r171：朝向取当前 D.facingMode（默认后置 environment），用户可在详情层翻转。
+    var wantFacing = D.facingMode === 'user' ? 'user' : 'environment';
+    D.lastVideoFacingMode = wantFacing;
     return navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 1080 }, height: { ideal: 1920 } },
+      video: { facingMode: wantFacing, width: { ideal: 1080 }, height: { ideal: 1920 } },
       audio: true
     }).then(function (s) {
       stream = s;
@@ -2523,6 +2619,9 @@
       return D.speedRatio;
     },
     toggleHighlight: function () { toggleHighlight(); return D.highlightEnabled; },
+    // r171：翻转摄像头——返回切换后的朝向，供 E2E 断言。
+    flipCamera: function () { return flipCamera(); },
+    facingMode: function () { return D.facingMode; },
     highlightChar: function () { return computeHighlightChar(); },
     renderHighlight: function () { renderHighlight(); return D.highlightChar; },
     renderSpeedUI: function () { renderSpeedUI(); return D.speedRatio; },

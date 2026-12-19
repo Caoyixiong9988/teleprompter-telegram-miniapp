@@ -1998,16 +1998,17 @@ check('r151 逐字高亮（普通播放同款）：单字宽黄块随相位推�
   !veClient.includes('(r.boxW + 8)') &&
   specClient.includes('V-E2E-28 r151') &&
   specClient.includes('黄块宽度=单字宽，不得整行横条'));
-check('r148/r152 七语字典 47 键 × 7 语一致（speedLabel/speedLocked/hlOn/hlOff/speedNormalMark）',
+check('r148/r152/r171 七语字典 52 键 × 7 语一致（速度/高亮/翻转摄像头全键）',
   (function(){
     var m = veClient.match(/var VIDEO_I18N = (\{[\s\S]*?\n  \});/);
     if (!m) return false;
     var o = eval('(' + m[1] + ')');
     var langs = ['zh','en','de','fr','ja','ko','ru'];
     var base = Object.keys(o.zh).sort().join(',');
-    return Object.keys(o.zh).length === 47 &&
+    return Object.keys(o.zh).length === 52 &&
       langs.every(function(l){ return Object.keys(o[l]).sort().join(',') === base; }) &&
-      langs.every(function(l){ return ['speedLabel','speedLocked','hlOn','hlOff','speedNormalMark'].every(function(k){
+      langs.every(function(l){ return ['speedLabel','speedLocked','hlOn','hlOff','speedNormalMark',
+        'flipCam','camFront','camBack','noticeFlipBusy','noticeFlipDone'].every(function(k){
         return typeof o[l][k] === 'string' && o[l][k].length > 0;
       }); });
   })());
@@ -2135,6 +2136,32 @@ check('r133 服务端二次验权 + sendVideo + 下载响应头',
 check('r133 模块不接收银台、不含价格与付费墙文案',
   !veClient.includes('invoice') && !veClient.includes('PRO_PRICE') &&
   !veWorker.includes('STARS_PRODUCTS') && !veWorker.includes('createInvoiceLink'));
+
+// r171：设置页诊断行/深链说明生产隐藏 + 录制翻转摄像头 + 云同步保持 Pro 在设置内
+check('r171 设置页排障诊断行从用户可见处移除，但保留 DOM/函数供 E2E 取证',
+  /id="scriptSyncDiag"[^>]*style="[^"]*display:none/.test(html) &&
+  /function renderSyncDiag\(\)/.test(html) &&
+  /getElementById\('scriptSyncDiag'\)/.test(html));
+check('r171 设置页推荐码深链技术说明隐藏，七语 refHint 键保留',
+  /data-i18n="refHint"[^>]*style="[^"]*display:none/.test(html) &&
+  ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>!!I18N[l].refHint && I18N[l].refHint.length>0)`));
+check('r171 云同步留在设置内且保留 Pro 标识（不新增主界面胶囊，避免挤占提词区）',
+  /id="btnSyncNow"[^>]*>🔒 云同步 · Pro</.test(html) &&
+  /data-i18n="cloudSyncTitle">云同步（Pro）</.test(html) &&
+  !/id="btnCloudSyncHome"/.test(html));
+check('r171 录制详情层翻转摄像头：默认后置、录制中禁用、七语齐全、API 可取证',
+  veClient.includes("var flipBtn = null;") &&
+  veClient.includes("flipBtn.id = 'sd-video-export-flip'") &&
+  veClient.includes('function flipCamera()') &&
+  veClient.includes('function renderFlipChoice()') &&
+  veClient.includes("D.facingMode = D.facingMode === 'environment' ? 'user' : 'environment';") &&
+  veClient.includes("facingMode: 'environment',") &&
+  veClient.includes('facingMode: wantFacing') &&
+  veClient.includes("D.flipCount++;") &&
+  veClient.includes('flipCamera: function () { return flipCamera(); }') &&
+  !veClient.includes("facingMode: 'user', width: { ideal: 1080 }") &&
+  veClient.includes("flipCam: '翻转摄像头'") &&
+  veClient.includes("flipCam: 'Flip camera'"));
 
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
