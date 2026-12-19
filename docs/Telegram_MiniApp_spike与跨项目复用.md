@@ -381,3 +381,5 @@ E2E 一直 abort 真 SDK，所以从没覆盖过「SDK 脚本加载失败/阻塞
 - **决策④（翻转摄像头）**：详情层控制区加翻转按钮，默认 **后置 environment**（用户认为拍他人/场景更常用）；录制/上传中禁用切换（中途 getUserMedia 换源会让 MediaRecorder 画面跳变、与已录片段拼接出错）；`startFlow` 用 `D.facingMode` 取流并写 `lastVideoFacingMode`；`flipCount` 供 E2E 取证；七语新增 5 键（52 键 × 7 语）。真机若不支持某朝向，浏览器按可用镜头回退，不阻塞录制。
 - **验证**：守卫 498/498（新增 r171 四项 + 字典 47→52 键）、Node 223/223、i18n 65/65、视频 E2E 31/31（新增 V-E2E-31）、A 层 171/171（新增 A116）、无障碍 3/3、核心流程 10/10。A15 一次时基抖动（40.8px vs 阈值 39.6）单跑 4/4 过，与本次无关。
 - **红线**：价格、收银台、Play 仓、Telegram 内测入口全部未动；Worker 无需改动。
+
+- **部署排障（r171 踩坑，务必复用）**：Pages 部署目录 `output/pages-deploy/dist/` 里视频模块的真实加载路径是 **`modules/video-export/video-export.js`（子目录）**，不是 `modules/video-export.js`（根）。本次先改了后者，wrangler 报 `already uploaded` 但线上模块一直是 r166 旧版（135294 字节 vs 新 140351）。**判据：①部署后必须直连 `https://<域>/modules/video-export/video-export.js` 核对字节数/哈希与本地一致；②`already uploaded` 是内容哈希去重的正常提示，不等于部署失败，但也不保证你改的那个副本被引用——要确认改的是页面实际加载的路径；③用真实浏览器 `waitForFunction(() => !!window.__SD_VIDEO_EXPORT_API__)` 再做 DOM 断言（hasFlip/facingMode），curl 可能因 SPA fallback 把 index.html 当模块返回，不足为凭；④网络不稳时 curl 分段/超时会产生假哈希，改用稳定重试 + 浏览器双验证。**

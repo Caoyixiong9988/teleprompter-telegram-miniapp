@@ -5,6 +5,7 @@
 - **决策依据**：云同步是低频设置型操作，主界面已近饱和（顶部三控件+底部六按钮+录制胶囊），再加会挤占提词区、破坏 A105 长语种秒表布局；设置里已有完整 Pro 标识，已满足「留在设置里 + Pro 字样」。
 - **怎么验证**：守卫 498/498（r171 四项 + 字典键数同步）、Node 223/223、i18n 65/65、视频 E2E 31/31（新增 V-E2E-31 翻转用例）、A 层 171→172（新增 A116 可见性用例）、无障碍 3/3、核心流程 10/10。A15 一次时基抖动单跑 4/4 过，与本次无关。
 - **涉及文件**：index.html、modules/video-export/video-export.js、verify-ios-editor.mjs、e2e/video-export.spec.mjs、e2e/a-layer.spec.mjs、跨项目手册 §9.22。Worker/价格/收银台/Play 仓/内测入口均未改。
+- **部署**：Pages 生产域 `teleprompter-49y.pages.dev` 与专属域 `bfa9ea6a.teleprompter-49y.pages.dev` 已上线，index.html 哈希 `18d08525...`、模块 `d94e63d5...` 与本地一致；真实浏览器确认翻转按钮/默认后置/两处隐藏均生效。排障要点（模块真实路径是 `dist/modules/video-export/video-export.js` 子目录）见跨项目手册 §9.22。
 
 ## 2026-12-18（r157 权威语速双重校准）fix — 中文 185 字/分 + 西语/拉丁 167 词/分
 
