@@ -383,3 +383,14 @@ E2E 一直 abort 真 SDK，所以从没覆盖过「SDK 脚本加载失败/阻塞
 - **红线**：价格、收银台、Play 仓、Telegram 内测入口全部未动；Worker 无需改动。
 
 - **部署排障（r171 踩坑，务必复用）**：Pages 部署目录 `output/pages-deploy/dist/` 里视频模块的真实加载路径是 **`modules/video-export/video-export.js`（子目录）**，不是 `modules/video-export.js`（根）。本次先改了后者，wrangler 报 `already uploaded` 但线上模块一直是 r166 旧版（135294 字节 vs 新 140351）。**判据：①部署后必须直连 `https://<域>/modules/video-export/video-export.js` 核对字节数/哈希与本地一致；②`already uploaded` 是内容哈希去重的正常提示，不等于部署失败，但也不保证你改的那个副本被引用——要确认改的是页面实际加载的路径；③用真实浏览器 `waitForFunction(() => !!window.__SD_VIDEO_EXPORT_API__)` 再做 DOM 断言（hasFlip/facingMode），curl 可能因 SPA fallback 把 index.html 当模块返回，不足为凭；④网络不稳时 curl 分段/超时会产生假哈希，改用稳定重试 + 浏览器双验证。**
+
+
+### 9.23 r172：CI 时序修复 + 录制中热切换摄像头 + 云同步图标化 + Pro 标注决策（2026-12-19）
+
+- **触发**：用户四问——①GitHub Test gate 工作流失败；②为什么录制过程中不能翻转摄像头；③设置页云同步按钮能否做成与主界面同款图标、填充色一致；④Pro 功能用「Pro」文字还是锁头图标标注更好。
+- **①CI 失败根因（高价值排障）**：GitHub Actions 的 A68「切语言后速度白点与正常语速刻度重合」稳定红，本地 5/5 过。错误 `Math.abs(tick-expect) < 0.01` 实际 0.524（百分点）。根因：`normalPxPerSec()` 依赖 `scrollText.offsetHeight`；`applyI18n()` 中部的 `rescaleSpeedForContentChange()` 算刻度时，提词区高度还没算最终态——此后 `refreshCurrentScriptTitle`/`renderReadCharsBadge`/`renderVerifyStatus` 等还会改上方文案，令高度再变。本地字体度量下两次高度相同，CI（Ubuntu）+ 时序下差 0.5%，tick 停在中间布局。**修复：在 applyI18n 末尾（所有 DOM 更新完成后）再调一次 `renderSpeedUI()`，只重绘 UI 不改速度状态，让 tick 对齐最终布局。** **可复用原则：依赖 offsetHeight/布局度量的计算，必须在同一次 DOM 变更「全部完成后」再取值；中部算、尾部还在改 DOM = CI 与本地分叉的经典来源。**
+- **②录制中翻转（认知修正）**：r171 禁用录制中翻转的理由（换源会破坏成片拼接）是**错的**——MediaRecorder 录的是 `canvas.captureStream()`，摄像头 stream 只是 `drawFrame` 每帧喂给 canvas 的输入；换镜头不必重建录制流。**r172 改为热切换：只替换 `stream` 的视频轨（removeTrack+stop 旧、addTrack 新），音频轨早已 addTrack 进 compositeStream 不动，MediaRecorder 不中断。** 失败降级：新轨拿不到就保持原镜头继续录并提示，绝不中断；saving 态（录制流已停）仍禁用。七语新增 `noticeFlipFail`（52→53 键）。**可复用原则：当录制/编码管线与输入源解耦（canvas 中转），换输入源≠换录制流，不要过早禁用。**
+- **③云同步图标化**：设置页 `#btnSyncNow` 从 emoji 🔒 改为主界面同款线性 SVG symbol `#icoCloudSync`（云朵+环流箭头，`stroke=currentColor`），填充色仍 #eef1f7 与主界面胶囊一致。三态只改 `#btnSyncNowLabel` 的 span 文案，`renderSyncStatus` 不再写 `btn.textContent`（否则清掉 SVG）；`btn.textContent` 仍含 Pro 供取证。
+- **④Pro 标注决策（搜索结论）**：Lazyweb 2026-07 对 809 App 调研——Pro/Premium 文字徽标 22% > 解锁 CTA 20% > 锁头图标 12%。业界共识：图标是辅助线索，首次出现处应配文字；锁头有歧义（隐私/加密/禁用）；WCAG 不靠颜色/图标单独表意。**结论：维持「Pro 文字为主、图标为辅」，当前主界面紫角标 + 云同步 Pro 字样已是此组合，不切换成锁头。**
+- **验证**：守卫 499/499（字典 52→53 键 + r172 三项）、Node 223/223、i18n 65/65、视频 E2E 31/31（V-E2E-31 改录制中可热切换）、A 层 172→173（新增 A117 图标）、无障碍 3/3、核心流程 10/10。A68 本地 5/5 过，CI 修复待推送后复验。
+- **红线**：价格、收银台、Play 仓、Telegram 内测入口全部未动；Worker 无需改动。

@@ -6018,3 +6018,41 @@ test('A116 r171：设置页排障诊断行与深链技术说明对用户不可�
   expect(r.syncText, '云同步按钮 Pro 标识保留').toContain('Pro');
   expect(r.cloudLabel, '云同步 label Pro 标识保留').toContain('Pro');
 });
+
+test('A117 r172：云同步按钮线性 SVG 图标与主界面同款、三态文案保留、切语言图标不丢', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const btn = document.getElementById('btnSyncNow');
+    const svg = btn && btn.querySelector('svg.sync-ico');
+    const use = svg && svg.querySelector('use');
+    const label = document.getElementById('btnSyncNowLabel');
+    const sym = document.getElementById('icoCloudSync');
+    const settingsUse = document.querySelector('#btnSettings use');
+    const before = {
+      hasSvg: !!svg, useHref: use && use.getAttribute('href'),
+      labelText: label ? label.textContent : '',
+      btnText: btn ? btn.textContent : '',
+      symExists: !!sym,
+      symStroke: sym && sym.getAttribute('stroke'),
+      settingsHref: settingsUse && settingsUse.getAttribute('href'),
+      mode: btn && btn.dataset.mode
+    };
+    setLang('en');
+    const afterEn = {
+      hasSvg: !!(btn && btn.querySelector('svg.sync-ico')),
+      labelText: label ? label.textContent : ''
+    };
+    setLang('zh');
+    return { before, afterEn };
+  });
+  expect(r.before.hasSvg, 'SVG 图标存在（非 emoji）').toBe(true);
+  expect(r.before.useHref, '引用 icoCloudSync symbol').toBe('#icoCloudSync');
+  expect(r.before.symExists, 'icoCloudSync symbol 已定义').toBe(true);
+  expect(r.before.symStroke, '与主界面同款 currentColor 线性风格').toBe('currentColor');
+  expect(r.before.settingsHref, '与设置按钮共用同一 symbol 定义区块').toBeTruthy();
+  expect(r.before.btnText, '按钮 textContent 仍含 Pro（取证链保留）').toContain('Pro');
+  expect(r.before.labelText, '初始文案含 Pro').toContain('Pro');
+  expect(r.before.mode, '初始未解锁态').toBe('locked');
+  expect(r.afterEn.hasSvg, '切英文后图标仍在（renderSyncStatus 只改 span）').toBe(true);
+  expect(r.afterEn.labelText, '切英文后文案跟随语言').toContain('Pro');
+});

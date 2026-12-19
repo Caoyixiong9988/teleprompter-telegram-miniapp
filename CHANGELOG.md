@@ -1,3 +1,11 @@
+## 2026-12-19（r172 四问）fix/feat — CI A68 时序修复 + 录制中热切换摄像头 + 云同步图标化 + Pro 标注决策
+
+- **改了什么**：① 修复 GitHub Test gate 的 A68（切语言后速度刻度）稳定失败——`applyI18n()` 末尾补 `renderSpeedUI()`，让刻度基于所有 DOM 更新后的最终布局（原中部算刻度、尾部还在改提词区高度，CI Ubuntu 字体下差 0.5%）；② 录制中翻转摄像头从「禁用」改为「热切换」——只换 canvas 的视频轨，音频轨与 MediaRecorder 流不动，录制不中断，失败降级保持原镜头；③ 设置页云同步按钮 emoji 🔒 改为主界面同款线性 SVG 图标 `#icoCloudSync`，填充色仍 #eef1f7，三态只改文字；④ 七语字典 52→53 键（新增 `noticeFlipFail`）。
+- **为什么**：用户真机反馈 GitHub 工作流失败、疑惑录制中为何不能翻转、要求云同步图标与主界面风格一致、问 Pro 用文字还是锁头标注。
+- **决策依据**：Pro 标注——809 App 调研 Pro 文字徽标 22% > 解锁 CTA 20% > 锁头 12%，图标是辅助线索不能单独表意，WCAG 不靠颜色/图标单独传达信息，故维持「Pro 文字为主、图标为辅」。
+- **怎么验证**：守卫 499/499、Node 223/223、i18n 65/65、视频 E2E 31/31（V-E2E-31 改录制中热切换实测）、A 层 172→173（新增 A117 图标）、无障碍 3/3、核心流程 10/10。
+- **涉及文件**：index.html、modules/video-export/video-export.js、verify-ios-editor.mjs、e2e/video-export.spec.mjs、e2e/a-layer.spec.mjs、跨项目手册 §9.23。Worker/价格/收银台/Play 仓/内测入口均未改。
+
 ## 2026-12-19（r171 真机四件事）feat/fix — 云同步归属决策 + 设置页去技术化 + 录制翻转摄像头
 
 - **改了什么**：① 云同步决定留在设置里（已有 Pro 标识三处，不新增主界面胶囊）；② 设置页排障诊断行 `#scriptSyncDiag`（uid/Pro/initData/host/本地稿数）与「分享卡片会带上 ?startapp=推荐码 深链」说明 `refHint` 以 `display:none` 从用户可见处移除，DOM/函数/七语键保留供取证；③ 录制详情层新增翻转摄像头按钮，默认后置 environment，录制/上传中禁用，`startFlow` 按 `D.facingMode` 取流；④ 七语字典 47→52 键。

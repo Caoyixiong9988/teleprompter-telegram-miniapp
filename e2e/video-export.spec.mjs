@@ -1569,7 +1569,7 @@ test.describe('r133 视频导出', () => {
     await page.click('#sd-video-export-cancel');
   });
 
-  test('V-E2E-31 r171：翻转摄像头——默认后置、录制中禁用、七语文案、API 取证', async ({ page }) => {
+  test('V-E2E-31 r171/r172：翻转摄像头——默认后置、录制中可热切换、七语文案、API 取证', async ({ page }) => {
     await bootVideo(page, { tier: 'sd' });
     const d0 = await diag(page);
     expect(d0.facingMode, '默认后置（用户认为拍他人/场景更常用）').toBe('environment');
@@ -1601,13 +1601,16 @@ test.describe('r133 视频导出', () => {
     const d2 = await diag(page);
     expect(d2.state).toBe('recording');
     expect(d2.lastVideoFacingMode, '实际取流朝向=用户选定朝向').toBe('environment');
-    expect(await flip.isDisabled(), '录制中禁止切摄像头').toBe(true);
+    expect(await flip.isEnabled(), 'r172：录制中允许热切换摄像头').toBe(true);
 
-    // 录制中点击（API 直调）不得改变朝向，且给出忙碌提示
-    const after = await page.evaluate(() => window.__SD_VIDEO_EXPORT_API__.flipCamera());
-    expect(after).toBe('environment');
-    expect((await diag(page)).flipCount).toBe(2); // 录制中这次未计数
-    expect(await page.locator('#sd-video-export-notice').textContent()).toContain('不能切换摄像头');
+    // r172：录制中点翻转 → 朝向切到前置、计数累加、取流朝向写入；录制不中断
+    await flip.click();
+    await page.waitForFunction(() => window.__SD_VIDEO_EXPORT__.lastVideoFacingMode === 'user', null, { timeout: 8000 });
+    const d3 = await diag(page);
+    expect(d3.facingMode).toBe('user');
+    expect(d3.flipCount).toBe(3);
+    expect(d3.state, '热切换后仍在录制，未被中断').toBe('recording');
+    expect(await flip.getAttribute('aria-label')).toContain('前置');
 
     await page.click('#sd-video-export-stop');
     await page.waitForFunction(() => ['saving','saved','ready'].indexOf(window.__SD_VIDEO_EXPORT__.state) >= 0);

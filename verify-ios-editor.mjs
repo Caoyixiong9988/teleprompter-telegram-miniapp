@@ -1998,17 +1998,17 @@ check('r151 逐字高亮（普通播放同款）：单字宽黄块随相位推�
   !veClient.includes('(r.boxW + 8)') &&
   specClient.includes('V-E2E-28 r151') &&
   specClient.includes('黄块宽度=单字宽，不得整行横条'));
-check('r148/r152/r171 七语字典 52 键 × 7 语一致（速度/高亮/翻转摄像头全键）',
+check('r148/r152/r171/r172 七语字典 53 键 × 7 语一致（速度/高亮/翻转摄像头全键）',
   (function(){
     var m = veClient.match(/var VIDEO_I18N = (\{[\s\S]*?\n  \});/);
     if (!m) return false;
     var o = eval('(' + m[1] + ')');
     var langs = ['zh','en','de','fr','ja','ko','ru'];
     var base = Object.keys(o.zh).sort().join(',');
-    return Object.keys(o.zh).length === 52 &&
+    return Object.keys(o.zh).length === 53 &&
       langs.every(function(l){ return Object.keys(o[l]).sort().join(',') === base; }) &&
       langs.every(function(l){ return ['speedLabel','speedLocked','hlOn','hlOff','speedNormalMark',
-        'flipCam','camFront','camBack','noticeFlipBusy','noticeFlipDone'].every(function(k){
+        'flipCam','camFront','camBack','noticeFlipBusy','noticeFlipDone','noticeFlipFail'].every(function(k){
         return typeof o[l][k] === 'string' && o[l][k].length > 0;
       }); });
   })());
@@ -2145,11 +2145,12 @@ check('r171 设置页排障诊断行从用户可见处移除，但保留 DOM/函
 check('r171 设置页推荐码深链技术说明隐藏，七语 refHint 键保留',
   /data-i18n="refHint"[^>]*style="[^"]*display:none/.test(html) &&
   ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>!!I18N[l].refHint && I18N[l].refHint.length>0)`));
-check('r171 云同步留在设置内且保留 Pro 标识（不新增主界面胶囊，避免挤占提词区）',
-  /id="btnSyncNow"[^>]*>🔒 云同步 · Pro</.test(html) &&
+check('r171/r172 云同步留在设置内且保留 Pro 标识（不新增主界面胶囊，避免挤占提词区）',
+  /id="btnSyncNow"[^>]*><svg class="sync-ico"[^>]*><use href="#icoCloudSync"\/><\/svg><span id="btnSyncNowLabel">云同步 · Pro<\/span>/.test(html) &&
   /data-i18n="cloudSyncTitle">云同步（Pro）</.test(html) &&
+  /<symbol id="icoCloudSync"/.test(html) &&
   !/id="btnCloudSyncHome"/.test(html));
-check('r171 录制详情层翻转摄像头：默认后置、录制中禁用、七语齐全、API 可取证',
+check('r171/r172 录制详情层翻转摄像头：默认后置、录制中可热切换、七语齐全、API 可取证',
   veClient.includes("var flipBtn = null;") &&
   veClient.includes("flipBtn.id = 'sd-video-export-flip'") &&
   veClient.includes('function flipCamera()') &&
@@ -2162,6 +2163,15 @@ check('r171 录制详情层翻转摄像头：默认后置、录制中禁用、�
   !veClient.includes("facingMode: 'user', width: { ideal: 1080 }") &&
   veClient.includes("flipCam: '翻转摄像头'") &&
   veClient.includes("flipCam: 'Flip camera'"));
+check('r172 录制中翻转=热切换视频轨（只换视频不动音频/录制流）、失败降级不中断、saving 才禁用',
+  veClient.includes("if (D.state === 'recording' && stream && navigator.mediaDevices && navigator.mediaDevices.getUserMedia)") &&
+  veClient.includes('audio: false') &&
+  veClient.includes('stream.removeTrack(t); t.stop();') &&
+  veClient.includes('stream.addTrack(t);') &&
+  veClient.includes('videoEl.srcObject = stream; videoEl.play();') &&
+  veClient.includes("showNotice('block', 'noticeFlipFail');") &&
+  veClient.includes("var busy = D.state === 'saving';") &&
+  veClient.includes('function stopStreamTracks(s)'));
 
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);

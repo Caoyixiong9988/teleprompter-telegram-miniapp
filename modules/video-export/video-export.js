@@ -105,7 +105,8 @@
       speedNormalMark: '1× = 正常语速',
       hlOn: '高亮：开', hlOff: '高亮：关',
       flipCam: '翻转摄像头', camFront: '前置', camBack: '后置',
-      noticeFlipBusy: '录制/上传中不能切换摄像头', noticeFlipDone: '已切换到{cam}摄像头'
+      noticeFlipBusy: '录制/上传中不能切换摄像头', noticeFlipDone: '已切换到{cam}摄像头',
+      noticeFlipFail: '切换摄像头失败，已保持原镜头继续录制'
     },
     en: {
       entry: 'Record video', detailTitle: 'Record video',
@@ -148,7 +149,8 @@
       speedNormalMark: '1× = normal speed',
       hlOn: 'Highlight: on', hlOff: 'Highlight: off',
       flipCam: 'Flip camera', camFront: 'Front', camBack: 'Back',
-      noticeFlipBusy: 'Cannot switch camera while recording or uploading', noticeFlipDone: 'Switched to {cam} camera'
+      noticeFlipBusy: 'Cannot switch camera while recording or uploading', noticeFlipDone: 'Switched to {cam} camera',
+      noticeFlipFail: 'Camera switch failed; kept the original lens and continued recording'
     },
     de: {
       entry: 'Video aufnehmen', detailTitle: 'Video aufnehmen',
@@ -191,7 +193,8 @@
       speedNormalMark: '1× = Normaltempo',
       hlOn: 'Hervorhebung: an', hlOff: 'Hervorhebung: aus',
       flipCam: 'Kamera wechseln', camFront: 'Front', camBack: 'Rück',
-      noticeFlipBusy: 'Kamera während Aufnahme/Upload nicht wechselbar', noticeFlipDone: 'Zur {cam}-Kamera gewechselt'
+      noticeFlipBusy: 'Kamera während Aufnahme/Upload nicht wechselbar', noticeFlipDone: 'Zur {cam}-Kamera gewechselt',
+      noticeFlipFail: 'Kamerawechsel fehlgeschlagen; Originalobjektiv bleibt aktiv'
     },
     fr: {
       entry: 'Enregistrer la vidéo', detailTitle: 'Enregistrer la vidéo',
@@ -234,7 +237,8 @@
       speedNormalMark: '1× = vitesse normale',
       hlOn: 'Surlignage : activé', hlOff: 'Surlignage : désactivé',
       flipCam: 'Changer de caméra', camFront: 'Avant', camBack: 'Arrière',
-      noticeFlipBusy: 'Caméra non modifiable pendant l’enregistrement ou l’envoi', noticeFlipDone: 'Caméra {cam} activée'
+      noticeFlipBusy: 'Caméra non modifiable pendant l’enregistrement ou l’envoi', noticeFlipDone: 'Caméra {cam} activée',
+      noticeFlipFail: 'Bascule impossible ; objectif initial conservé, enregistrement poursuivi'
     },
     ja: {
       entry: '動画を録画', detailTitle: '動画を録画',
@@ -277,7 +281,8 @@
       speedNormalMark: '1× = 通常速度',
       hlOn: 'ハイライト：オン', hlOff: 'ハイライト：オフ',
       flipCam: 'カメラを切り替え', camFront: '前面', camBack: '背面',
-      noticeFlipBusy: '録画・アップロード中はカメラを切り替えられません', noticeFlipDone: '{cam}カメラに切り替えました'
+      noticeFlipBusy: '録画・アップロード中はカメラを切り替えられません', noticeFlipDone: '{cam}カメラに切り替えました',
+      noticeFlipFail: 'カメラ切替に失敗しました。元のレンズで録画を続けます'
     },
     ko: {
       entry: '동영상 녹화', detailTitle: '동영상 녹화',
@@ -320,7 +325,8 @@
       speedNormalMark: '1× = 보통 속도',
       hlOn: '강조: 켜짐', hlOff: '강조: 꺼짐',
       flipCam: '카메라 전환', camFront: '전면', camBack: '후면',
-      noticeFlipBusy: '녹화/업로드 중에는 카메라를 바꿀 수 없습니다', noticeFlipDone: '{cam} 카메라로 전환했습니다'
+      noticeFlipBusy: '녹화/업로드 중에는 카메라를 바꿀 수 없습니다', noticeFlipDone: '{cam} 카메라로 전환했습니다',
+      noticeFlipFail: '카메라 전환 실패. 기존 렌즈로 녹화를 계속합니다'
     },
     ru: {
       entry: 'Записать видео', detailTitle: 'Записать видео',
@@ -363,7 +369,8 @@
       speedNormalMark: '1× = нормальная скорость',
       hlOn: 'Подсветка: вкл.', hlOff: 'Подсветка: выкл.',
       flipCam: 'Переключить камеру', camFront: 'Фронтальная', camBack: 'Задняя',
-      noticeFlipBusy: 'Нельзя сменить камеру во время записи или загрузки', noticeFlipDone: 'Переключено на {cam} камеру'
+      noticeFlipBusy: 'Нельзя сменить камеру во время записи или загрузки', noticeFlipDone: 'Переключено на {cam} камеру',
+      noticeFlipFail: 'Не удалось сменить камеру; запись продолжается с прежней камерой'
     }
   };
   function L(key, vars) {
@@ -718,28 +725,59 @@
     if (hlBtn) hlBtn.textContent = D.highlightEnabled ? L('hlOn') : L('hlOff');
   }
 
-  /* r171：翻转摄像头——只切「下一次 startFlow 用哪颗镜头」，不中途换流。
-   * 录制/上传中禁止切换：中途 getUserMedia 换源会让 MediaRecorder 的画面跳变、
-   * 与已录片段拼接出错；按钮在录制期禁用，点击走 notice 明确告知，不静默无反应。
-   * 默认后置 environment：用户真机反馈「拍他人/场景」是更常用形态。
-   * 注意：E2E 假摄像头不报告 facingMode 也不 overconstraint，切换只改约束偏好，
-   * 真实设备若不支持某朝向，浏览器会按可用镜头回退，不阻塞录制。 */
+  /* r171：翻转摄像头——默认后置 environment（用户真机反馈「拍他人/场景」更常用）。
+   * r172：录制中也可以翻转。关键认知：MediaRecorder 录的是 canvas.captureStream()，
+   * 摄像头 stream 只是 drawFrame 每帧喂给 canvas 的输入，换镜头不必重建录制流——
+   * 只替换 stream 里的「视频轨」，音频轨早就 addTrack 进 compositeStream 且继续工作，
+   * 所以既不会中断录制、也不会丢音频或造成片段拼接错误。iOS 上 getUserMedia 换源
+   * 会短暂取帧空档（下一帧用新轨补全），比不让翻转的体验好得多。
+   * 保存/上传中（saving）不换：此时录制流已停，换轨无意义且可能与 finalize 清理打架。
+   * 失败降级：新轨拿不到就保持原镜头继续录，提示 noticeFlipFail，绝不中断录制。
+   * 注意：E2E 假摄像头不报告 facingMode 也不 overconstraint，切换只改约束偏好。 */
   function flipCamera() {
-    if (D.state === 'recording' || D.state === 'saving') {
+    if (D.state === 'saving') {
       showNotice('block', 'noticeFlipBusy');
       return D.facingMode;
     }
     D.facingMode = D.facingMode === 'environment' ? 'user' : 'environment';
     D.flipCount++;
-    renderFlipChoice();
     var camName = D.facingMode === 'environment' ? L('camBack') : L('camFront');
-    showNotice('ok', 'noticeFlipDone', { cam: camName });
+    if (D.state === 'recording' && stream && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      // 录制中热切换：只换视频轨，音频轨与 compositeStream/MediaRecorder 保持不动。
+      var wantFacing = D.facingMode;
+      navigator.mediaDevices.getUserMedia({
+        video: { facingMode: wantFacing, width: { ideal: 1080 }, height: { ideal: 1920 } },
+        audio: false
+      }).then(function (newStream) {
+        if (D.state !== 'recording' || !stream) { stopStreamTracks(newStream); return; }
+        var oldVideo = stream.getVideoTracks() || [];
+        oldVideo.forEach(function (t) { try { stream.removeTrack(t); t.stop(); } catch (e) {} });
+        (newStream.getVideoTracks() || []).forEach(function (t) { try { stream.addTrack(t); } catch (e) {} });
+        // videoEl.srcObject 仍指向同一个 stream，drawFrame 下一帧自动用新轨；部分内核需重绑触发换轨。
+        if (videoEl) { try { videoEl.srcObject = stream; videoEl.play(); } catch (e) {} }
+        D.lastVideoFacingMode = wantFacing;
+        showNotice('ok', 'noticeFlipDone', { cam: camName });
+      }).catch(function () {
+        // 取流失败：朝向标记回退到实际仍在用的旧镜头，flipCount 保留（用户确实点过）。
+        D.facingMode = wantFacing === 'environment' ? 'user' : 'environment';
+        D.lastVideoFacingMode = D.facingMode;
+        showNotice('block', 'noticeFlipFail');
+      });
+    } else {
+      showNotice('ok', 'noticeFlipDone', { cam: camName });
+    }
+    renderFlipChoice();
     return D.facingMode;
+  }
+  function stopStreamTracks(s) {
+    if (!s) return;
+    try { s.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); } catch (e) {}
   }
 
   function renderFlipChoice() {
     if (!flipBtn) return;
-    var busy = D.state === 'recording' || D.state === 'saving';
+    // r172：录制中允许热切换，只有 saving（录制流已停）时禁用。
+    var busy = D.state === 'saving';
     flipBtn.disabled = busy;
     flipBtn.style.opacity = busy ? '0.5' : '1';
     var camName = D.facingMode === 'environment' ? L('camBack') : L('camFront');
