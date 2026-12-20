@@ -1381,7 +1381,7 @@
         <div class="pro-plan featured" id="proPlanYear" data-plan="year" role="button" tabindex="0" aria-pressed="false">
           <div class="pro-plan-badge" data-i18n="proYearSave">省 2 个月</div>
           <div class="pro-plan-name" data-i18n="proYear">年付</div>
-          <div class="pro-plan-price"><b id="proPriceYear">1</b> ⭐<span data-i18n="proPerYear">/年</span></div>
+          <div class="pro-plan-price"><b id="proPriceYear">4000</b> ⭐<span data-i18n="proPerYear">/年</span></div>
         </div>
       </div>
 
@@ -1588,10 +1588,10 @@ const CONFIG = {
   // 接入 TMA 广告网络（TMAds / Adexium / Monetag 等）后置为 true，
   // 并用对应 SDK 把素材注入 #adSlotSettings（设置面板底部）/ #adSlotCard（成片卡页底部）。
   AD_SLOTS_ENABLED: false,
-  // Pro 定价（Telegram Stars）：2026-12-20 真机 debug 临时价——年付 1⭐（便于订阅年会员继续 debug），月付恢复生产价 400⭐。
-  // 临时价结束须把 PRO_PRICE_YEAR_STARS 恢复为 4000，并与服务端 STARS_PRODUCTS 对齐后重部署 Pages + Worker。
+  // Pro 定价（Telegram Stars）：生产价——月付 400⭐ / 年付 4000⭐。
+  // 2026-12-20 年付曾临时降为 1⭐ 供真机订阅 debug，用户购得年会员后已恢复 4000，与服务端 STARS_PRODUCTS 对齐。
   PRO_PRICE_MONTH_STARS: 400,
-  PRO_PRICE_YEAR_STARS: 1,
+  PRO_PRICE_YEAR_STARS: 4000,
   // ★ 第三十一轮（真机「朗读约两秒光标才动」取证）：诊断开关。
   //   true 时语音面板状态行下方多一行数字：AC 状态 / 首次采样耗时 / 首采 rms /
   //   首片发出耗时 / 首个锚点耗时 / 光标首次起走耗时。用于区分三种假设：
@@ -8595,6 +8595,16 @@ function setVoiceFollowingView(on){
   if (sheet) sheet.classList.toggle('voice-live', !!on);
 }
 function openProSheetSafe(){ const el = document.getElementById('proSheet'); if (el) el.classList.remove('hidden'); }
+/* r183：从视频录制面板（z-index 2147483300）点「高清 1080p」未授权时，要把 Pro 购买界面
+   弹在录制面板之上。普通入口仍走 openProSheetSafe 保持原层级；这里仅临时抬高 z-index，
+   关闭（btnClosePro）时恢复，避免常驻盖住 toast / 其他模态。 */
+function openProSheetOverVideo(){
+  var el = document.getElementById('proSheet');
+  if (!el) return;
+  el.style.zIndex = '2147483400';
+  el.classList.remove('hidden');
+  if (typeof checkProStatus === 'function') checkProStatus();
+}
 // 「不支持」时按环境选文案：iOS 引导去系统设置，Android 内置浏览器引导换 Chrome，
 // 其余给通用说明。两处调用（renderVoiceUI / startVoiceFollow）共用，避免文案漂移。
 function voiceUnsupportedTip(){
@@ -10799,7 +10809,7 @@ async function openProCheckout(){
         if (ok){
           if (!maybeNotifyProActivated()) toast(t('paySuccess'), 3600);
           const sheet = document.getElementById('proSheet');
-          if (sheet) sheet.classList.add('hidden');
+          if (sheet) { sheet.classList.add('hidden'); sheet.style.zIndex = ''; }
         } else {
           toast(t('payPending'), 3600);
         }
@@ -12249,7 +12259,9 @@ function init(){
     checkProStatus();
   });
   document.getElementById('btnClosePro').addEventListener('click', function () {
-    document.getElementById('proSheet').classList.add('hidden');
+    var ps = document.getElementById('proSheet');
+    ps.classList.add('hidden');
+    ps.style.zIndex = ''; // r183：恢复默认层级，避免影响普通入口的 toast / 其他模态
   });
   // 升级 Pro：选套餐 → 后端 createInvoiceLink → Telegram 官方收银台 → 服务端确认权益
   document.getElementById('btnProCta').addEventListener('click', openProCheckout);
@@ -13027,6 +13039,8 @@ init();
         return apiUrl(p);
       },
       toast: function(msg){ if (typeof toast === 'function') toast(msg); },
+      // r183：录制面板点「高清 1080p」未 Pro 时弹 Pro 购买界面（临时抬层级盖住录制面板）。
+      openPro: function(){ if (typeof openProSheetOverVideo === 'function') openProSheetOverVideo(); },
       // r146：视频模块自带七语字典，但当前语种必须由宿主提供（与设置面板一致）。
       lang: function(){ return curLang; },
       translate: function(k, vars){

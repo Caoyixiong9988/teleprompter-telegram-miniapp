@@ -1,4 +1,15 @@
+## 2026-12-20（r183）feat/price — 点高清未授权弹 Pro 购买界面 + 年付恢复 4000⭐（生产价）
+
+- **改了什么**：① **录制面板点「高清 1080p」未授权时弹 Pro 购买界面**——`chooseTier()` 里 HD 未授权分支保留红色降级框 `noticeHdRequestedSd`（继续告知「将按标清 720p 导出」这个重要事实），同时新增调用 `gate.openPro()` → 宿主 `openProSheetOverVideo()` 弹出 Pro 会员界面；因录制面板 `z-index:2147483300` 极高，弹窗时把 proSheet 临时抬到 `2147483400` 盖住它，关闭（btnClosePro / 支付成功）时恢复默认层级，普通入口仍走原 `openProSheetSafe()` 不受影响。② **年付从 1⭐ 恢复为 4000⭐（生产价）**，月付保持 400⭐；前端 `CONFIG.PRO_PRICE_YEAR_STARS` + HTML 字面值 + 后端 `STARS_PRODUCTS.pro_year.stars` 三处同步，i18n / pro-status / 静态守卫三处断言同步更新。
+- **为什么**：真机截图显示点 1080P 只弹一个孤零零的红色消息框，用户不知道去哪买 Pro——应直接弹出 Pro 会员界面引导升级；用户已购得年会员，按 r182 恢复清单把年付临时价 1⭐ 恢复为生产价 4000⭐。
+- **门禁不变**：能否用高清仍由服务端 `/video/entitlement` 权威裁定；非 Pro 依旧走标清带水印（录制行为不变），只是多了「引导购买」这一步；已购年会员的权益按购买时 productId 与到期时间授权，不受价格恢复影响。
+- **怎么验证**：守卫 516/516（新增 r183 三条：模块调用 gate.openPro / 宿主抬层级与恢复 / E2E 断言；价格断言改为年 4000）、E2E chromium 全套、Node 全套、i18n 全套；V-E2E-7/8 针对性 2/2 通过；浏览器实测层级 50→2147483400→恢复。
+- **涉及文件**：index.html、modules/video-export/video-export.js、p3-payments/payments-core.js、test_i18n_real.mjs、p3-payments/test-pro-status.mjs、verify-ios-editor.mjs、e2e/video-export.spec.mjs。价格恢复属 r182 恢复清单第①②③步执行完毕；第④步 1080 内测白名单已于 r182 删除且保持不恢复。收银台/Play 仓/Telegram 内测入口未改。
+
 ## 2026-12-20（r182）fix/price — 去掉 1080 内测白名单 + 年付 1⭐/月付 400⭐ debug 临时价 + 保存讲稿弹窗 cancel 英文胶囊七语修复
+
+> **恢复状态（2026-12-20 r183）**：下方「临时价恢复清单」第①②③步（年付 1→4000、前后端与测试断言）已在 r183 执行完毕；第④步 1080 内测白名单已删除并保持。临时价已全部结束，现为生产价（月 400 / 年 4000）。
+
 
 - **改了什么**：① **去掉 1080 导出内测权限**——删除 Worker secret `INTERNAL_VIDEO_HD_USERS`（原 uid 9283848039），删除后即时生效、无需重部署；Pro 用户仍凭 `users_pro.expires_at` 走 HD，免费用户回 SD 带水印。② **临时 debug 价**：年付 4000→**1⭐**（用户订阅年会员继续 debug），月付 1→**400⭐**（恢复生产价）；前端 `CONFIG.PRO_PRICE_*` + HTML 字面值 + 后端 `STARS_PRODUCTS` 三处同步。③ **修复中文语境出现英文 `cancel` 胶囊**：根因是 `#btnSaveNameCancel` 的 `data-i18n="cancel"` 在七语字典里**整体缺失**这个 key，`t()` 回退成字面量 "cancel"；七语各补 `cancel` 键（取消/Cancel/Abbrechen/Annuler/キャンセル/취소/Отмена）。
 - **为什么**：用户要订阅年会员继续 debug，先把 1080 内测后门去掉（走正规 Pro 权益）、年付降到 1⭐ 便于订阅、月付回到生产价；真机截图发现保存讲稿弹窗中文下按钮是英文 cancel，要求全面排查七语胶囊一致性。

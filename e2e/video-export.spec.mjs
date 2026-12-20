@@ -81,6 +81,10 @@ async function bootVideo(page, opts = {}) {
   await page.goto(PAGE_URL);
   await page.waitForFunction(() => !!window.__SD_VIDEO_EXPORT__ && window.__SD_VIDEO_EXPORT__.enabled === true);
   await page.evaluate((text) => {
+    // r183：录制面板点高清未授权时会调 gate.openPro 弹 Pro 购买界面。E2E 用 spy 替换，
+    // 避免真弹窗（临时抬高的 z-index）遮挡后续录制用例，同时可断言调用次数。
+    window.__veProOpens = 0;
+    window.__SD_VIDEO_EXPORT_GATE__.openPro = function(){ window.__veProOpens++; };
     state.scripts = [{ id: 've-test', title: '', content: text, updatedAt: Date.now(), cloudId: null }];
     state.activeScriptId = 've-test';
     // r155：同步讲稿到 DOM 并重建 token，使 gate.normalFinishSec() 读到的是本用例讲稿。
@@ -305,6 +309,8 @@ test.describe('r133 视频导出', () => {
     const notice = await page.locator('#sd-video-export-notice').textContent();
     expect(notice, '未授权必须给出可见禁止消息框，不能静默降级').toContain('未授权');
     expect(notice).toContain('720p');
+    // r183：未授权点高清必须弹 Pro 购买界面（宿主 gate.openPro 回调），不再只丢红框。
+    expect(await page.evaluate(() => window.__veProOpens || 0), '未授权点高清应弹 Pro 界面').toBeGreaterThan(0);
     const d = await diag(page);
     expect(d.entitlementTier).toBe('sd');
     await startAndWait(page);

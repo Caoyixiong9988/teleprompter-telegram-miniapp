@@ -1297,7 +1297,10 @@
       D.state = 'idle';
       renderStatus();
       if (requestedTier === 'hd' && !hd) {
+        // r183：保留红色降级告知（仍按 720p 导出），同时弹 Pro 购买界面引导升级，
+        // 不再只丢一个孤零零的红色消息框。gate.openPro 由宿主提供，测试替身可为 spy。
         showNotice('block', 'noticeHdRequestedSd');
+        try { if (typeof gate.openPro === 'function') gate.openPro(); } catch (e) {}
       } else if (requestedTier === 'hd') {
         showNotice('ok', 'noticeHdOk');
       } else {

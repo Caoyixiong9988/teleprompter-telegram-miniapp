@@ -2303,12 +2303,25 @@ check('r182 cancel 键七语齐全且非英文回退',
 check('r182 保存讲稿弹窗取消按钮绑定 cancel 键（非硬编码英文）',
   /id="btnSaveNameCancel"[^>]*data-i18n="cancel"/.test(html));
 
-// --- r182：临时 debug 价（年付 1⭐ / 月付 400⭐）前后端一致 ---
-check('r182 前端价格：月 400 / 年 1（CONFIG + HTML 字面值一致）',
-  /PRO_PRICE_MONTH_STARS:\s*400/.test(html) && /PRO_PRICE_YEAR_STARS:\s*1/.test(html) &&
-  /id="proPriceMonth">400</.test(html) && /id="proPriceYear">1</.test(html));
-check('r182 服务端 STARS_PRODUCTS：月 400 / 年 1（与前端一致）',
-  /pro_month:\s*\{\s*stars:\s*400/.test(paymentsCore) && /pro_year:\s*\{\s*stars:\s*1/.test(paymentsCore));
+// --- 价格：生产价（月 400⭐ / 年 4000⭐）前后端一致；2026-12-20 年付临时 1⭐ debug 已恢复 ---
+check('价格：前端月 400 / 年 4000（CONFIG + HTML 字面值一致）',
+  /PRO_PRICE_MONTH_STARS:\s*400/.test(html) && /PRO_PRICE_YEAR_STARS:\s*4000/.test(html) &&
+  /id="proPriceMonth">400</.test(html) && /id="proPriceYear">4000</.test(html));
+check('价格：服务端 STARS_PRODUCTS 月 400 / 年 4000（与前端一致）',
+  /pro_month:\s*\{\s*stars:\s*400/.test(paymentsCore) && /pro_year:\s*\{\s*stars:\s*4000/.test(paymentsCore));
+
+// --- r183：录制面板点「高清 1080p」未授权 → 弹 Pro 购买界面（不再只丢红框）---
+check('r183 模块：HD 未授权时保留红框并调用 gate.openPro',
+  /if \(requestedTier === 'hd' && !hd\) \{[\s\S]{0,400}showNotice\('block', 'noticeHdRequestedSd'\)[\s\S]{0,200}gate\.openPro\(\)/.test(veClient) &&
+  veClient.includes('typeof gate.openPro === \'function\''));
+check('r183 宿主：gate 提供 openPro 回调 + 临时抬层级弹 Pro 界面 + 关闭恢复',
+  /openPro:\s*function\(\)\{ if \(typeof openProSheetOverVideo === 'function'\) openProSheetOverVideo\(\); \}/.test(html) &&
+  /function openProSheetOverVideo\(\)/.test(html) &&
+  /el\.style\.zIndex = '2147483400'/.test(html) &&
+  /ps\.style\.zIndex = ''/.test(html));
+check('r183 E2E：未授权点高清断言 Pro 弹窗回调被触发',
+  specClient.includes('window.__veProOpens') &&
+  /未授权点高清应弹 Pro 界面/.test(specClient));
 
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
