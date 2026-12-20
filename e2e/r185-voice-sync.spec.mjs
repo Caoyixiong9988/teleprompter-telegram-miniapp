@@ -88,6 +88,10 @@ async function startFollow(page) {
     voiceAudioLoudAt = Date.now(); voiceVadOffAt = 0;
     voiceVadStep(0.12, endY);
     readHeadContentY = voiceVadTargetY;
+    /* r186 第三次修正：显式建立会话水位。真实会话里 readHeadContentY 前进一步后，
+       rAF 会同步抬高 voiceHeadFloor；测试若不自己设，CI 慢环境下 floor 仍是 0，
+       「floor 不被云同步清零」就变成等 rAF 是否恰好跑过一帧的时序赌局。 */
+    voiceHeadFloor = readHeadContentY;
     offset = offsetForHead(readHeadContentY);
     applyVoiceTransform();
     return {
