@@ -3,7 +3,7 @@
 - **问题**：r185 提交 `6ac40d9` 的 GitHub Test gate 失败，唯一红例是 `e2e/r185-voice-sync.spec.mjs` 第一例 `pendingReload` 期望 true 实得 false；本地全套通过。第一次只加 `waitSyncIdle()` 等并发锁后，新 run `50596184559` 仍在同一断言失败。
 - **根因**：`pendingReload` 之外所有状态断言都过，r185 产品修复没回归。测试把「同步回写后的编辑器刷新契约」与完整 `syncScripts()` 绑在一起；CI 下 Pro 权威态、initData、网络 stub、并发锁任一变化都会让 `syncScripts()` 早退或异常，不执行 `refreshEditorAfterCloudSync()`。
 - **修复**：只改 E2E——该用例直接调用 `refreshEditorAfterCloudSync()`，只验证跟随中只登记待重载、不改阅读头/水位/词元/transform；`syncScripts()` 是否正确调用该 helper 继续由 `verify-ios-editor.mjs` 的 r185 静态守卫锁定。保留 `waitSyncIdle()` 作为启动跟随前的稳定性保护。
-- **验证**：修复前针对性 `--repeat-each=3` 6/6 且本地全量通过，但云端仍红；最终改法后针对性 6/6、本地全量门禁（守卫 524/524、E2E 222/222、Node 223/223、Worker smoke 18/18、i18n 65/65）全绿，云端 run 待复查。
+- **验证**：修复前针对性 `--repeat-each=3` 6/6 且本地全量通过，但云端仍红；最终改法后针对性 6/6、本地全量门禁（守卫 524/524、E2E 222/222、Node 223/223、Worker smoke 18/18、i18n 65/65）全绿；提交 `9e9f7ba` 双推后 GitHub Actions run `50599873243` 已 success，本地/GitHub/Gitee HEAD 三端一致。
 - **文档**：手册 §8.149、spike §9.28。产品代码、价格、收银台、Worker、视频导出、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口均未改。
 
 ## 2026-12-20（r185）fix/voice — 云同步在语音跟随中换稿：回跳/空白/闪烁/加速/提前弹卡同源修复
