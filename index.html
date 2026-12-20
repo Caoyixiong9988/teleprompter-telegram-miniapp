@@ -143,13 +143,15 @@
      但读数 .timed-watch-value 仍是 flex:0 0 auto（守卫锁），不会被压没（A105）。 */
   .top-controls-row .timed-watch{flex:0 1 auto; padding:7px 8px 7px 24px; font-size:11px;}
   .top-controls-row .timed-watch-label{min-width:0; overflow:hidden; text-overflow:ellipsis;}
-  /* Pro 角标：多文档 / 目标时长 / 遥控 / 语音 统一紫色文字、无底色、无括号。
+  /* Pro 角标：多文档 / 目标时长 / 遥控 / 语音 / 插入到光标 统一紫色文字、无底色、无括号。
      注意下方 ~475 行还有一条老规则（遥控/语音），两处保持一致，以靠后那条为准。 */
   /* r170：多文档 Pro 角标去掉 :not(.locked)，locked 态（真机实测态）也显示 */
+  /* r181：插入到光标复用 openDocTabPicker('insert')，同属 Pro，补同款角标 */
   .top-controls-row #btnDocTabAdd::after,
   .top-controls-row #btnTimedReadHome::after,
   #controlBar > #btnRemote::after,
-  #controlBar > #btnVoice::after{
+  #controlBar > #btnVoice::after,
+  #btnInsertDocAtCaret::after{
     content:"Pro"; position:absolute; right:3px; top:2px;
     font-size:9px; font-weight:700; line-height:1; color:#7d5cff; letter-spacing:.2px;
   }
@@ -426,6 +428,10 @@
   }
   .edit-bar .edit-chip .edit-ico{flex:0 0 auto; display:block; width:18px; height:18px; color:var(--primary);}
   .edit-bar .edit-chip span{line-height:1;}
+  /* r181：插入到光标是 Pro，右上角统一淡紫 Pro 角标。按钮设 relative 承托角标，
+     右侧留 22px 防压文字；七语长文案（德语 Am Cursor einfügen 等）省略号截断，title 保留全文。 */
+  .edit-bar #btnInsertDocAtCaret{position:relative; padding-right:22px;}
+  .edit-bar #btnInsertDocAtCaret span[data-i18n]{max-width:78px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
   /* 完成按钮保留主色强调，图标白色随文字；其余胶囊图标蓝色。 */
   .edit-bar .btn.primary.edit-chip{background:var(--primary); color:#fff;}
   .edit-bar .btn.primary.edit-chip .edit-ico{color:#fff;}

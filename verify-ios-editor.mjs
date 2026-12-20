@@ -2274,6 +2274,19 @@ check('r180 多文档图标去黑色圆底、加号改黑（浅灰底上黑色�
     return noCircle && blackPlus && noWhitePlus && !brokenTag && pathCount === 3;
   })());
 
+check('r181 插入到光标胶囊加统一淡紫 Pro 角标（relative 承托 + 右侧留位 + 七语省略）',
+  (function(){
+    var badge = /#btnInsertDocAtCaret::after\{[\s\S]{0,180}content:"Pro"; position:absolute; right:3px; top:2px;[\s\S]{0,120}color:#7d5cff/.test(css);
+    var anchor = /\.edit-bar #btnInsertDocAtCaret\{position:relative; padding-right:22px;\}/.test(css);
+    var ellipsis = /\.edit-bar #btnInsertDocAtCaret span\[data-i18n\]\{max-width:78px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;\}/.test(css);
+    var btn = /id="btnInsertDocAtCaret"[^>]*data-i18n-title="docTabInsertAtCaretHint"[^>]*><svg class="edit-ico"/.test(html);
+    return badge && anchor && ellipsis && btn;
+  })());
+
+check('r181 插入到光标确实走 Pro 门禁（角标与门禁一致，未误标）',
+  /btnInsertDocAtCaret\.addEventListener\('click', function\(\)\{ openDocTabPicker\('insert'\); \}\)/.test(html) &&
+  /function openDocTabPicker\(mode\)\{\s*if \(!docTabCanAdd\(\)\)\{ openProSheetSafe\(\); return; \}/.test(html));
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);
