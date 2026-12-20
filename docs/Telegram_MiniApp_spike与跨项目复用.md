@@ -433,3 +433,11 @@ E2E 一直 abort 真 SDK，所以从没覆盖过「SDK 脚本加载失败/阻塞
 - **证据链**：Edge 抽帧（hvc1 需 Edge）、Node MP4 box 解析、状态回放脚本 `output/r185-replay.cjs`（同步前后 head 1509→0、target/offset/transform 保留）、静态守卫 4 条新契约、E2E 两条新用例。完整根因与 Play 预防检查项见手册 §8.148。
 - **对 Google Play 版的复用提醒**：账号同步、断网重连、后台恢复、定时拉取都属于「后台数据更新」。这类回调触及正在被会话驱动的 UI 时，必须「会话中只记账、会话后刷新」；任何重置阅读位置的函数都要把阅读头、水位、词元、offset、transform、目标、计数当成一组原子状态，缺一项就会复现类似的空白/回跳/加速。
 - **红线**：只改 `index.html`（同步刷新路径 + 换稿保护）、静态守卫、E2E 与文档；价格、收银台、Worker、视频导出模块、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口均未改。
+
+### 9.28 r186：GitHub Test gate 假红——E2E 没等并发锁，误把同步空返回当结果（2026-12-20）
+
+- **项目线**：r185 双推后 GitHub Test gate 失败，邮件截图只有「Test gate / test Failed」。GitHub API 查到 run `50592659900` 对应 `6ac40d9`；jobs 显示 Unit/i18n/jsdom/Worker smoke 全绿，唯一红例是 `r185-voice-sync.spec.mjs` 的 `pendingReload` 期望 true 实得 false。
+- **判据**：产品代码里 `syncScripts()` 有并发锁，遇到 `syncInFlight` 会设 `syncRerunQueued` 后立刻返回。测试在冷启动 300ms 后直接调用同步；CI 慢环境下上一次同步仍在途，于是这次调用根本没有执行同步收尾，`editorReloadAfterVoice` 保持 false。其余状态断言全过，进一步证明不是 r185 修复回归。
+- **修法**：只改 E2E。新增 `waitSyncIdle()` 等 `!syncInFlight && !syncRerunQueued`，在所有触发同步的动作前后等待；显式同步前清零 `editorReloadAfterVoice`，只计量本次同步；同步后追加 `inFlight/queued` 断言，前置条件不成立就直接报清楚。
+- **验证与复用**：连续 `--repeat-each=3` 6/6 通过，全量门禁随后全绿。跨项目判据见手册 §8.149：任何有并发锁/防抖/排队重跑的异步函数，测试都必须等状态谓词并断言前置条件，固定 sleep 在 CI 上必然不稳定。
+- **红线**：本轮不改产品代码、不动价格/收银台/Worker/视频导出/Pro 门禁/DOM id/i18n/按钮顺序/Telegram 内测入口；只修测试时序与跨项目文档。

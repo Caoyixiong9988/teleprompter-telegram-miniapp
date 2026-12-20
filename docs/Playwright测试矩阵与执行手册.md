@@ -3310,3 +3310,12 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 - **修复**：①新增 `refreshEditorAfterCloudSync()`：跟随中只设 `editorReloadAfterVoice=true`，不碰编辑器；非跟随才 `loadActiveIntoEditor()`。②`syncScripts()` 末尾改走该 helper。③`stopVoiceFollow()` 收尾后消费标志再安全重载。④`loadActiveIntoEditor()` 自我保护：若仍在 `voiceFollowing` 就先 `stopVoiceFollow()`；换稿后同时清零 `offset`/`viewport.scrollTop` 并 `applyPrompterStyle()`，杜绝旧 transform 留白。
 - **验证**：静态守卫 524/524（新增 4 条 r185 契约）；Playwright chromium 222/222（新增 `e2e/r185-voice-sync.spec.mjs` 两条：同步中不重置阅读头/水位/词元/transform、只登记待重载；跟随中直接换稿先收尾并归零位移）；Node 223/223；i18n 65/65。修复后回放 `AFTER_SYNC` 与 `BEFORE` 完全一致，文本/transform 不再被后台同步改写。
 - **预防检查项（Google Play APP 必查）**：①任何「后台数据同步完成」回调都不能无条件重建正在被动画/会话驱动的 UI 状态；②「重置阅读头」「换稿」「清缓存」类函数必须成组清零——阅读头、水位、词元、offset、transform、目标、计数，漏一组就制造瞬移/空白；③会话期间的数据更新要么延迟到会话结束，要么走不可变增量更新，不要在 rAF 驱动中整体替换 DOM；④冷启动自动拉取、定时拉取、手动同步要共用同一条安全刷新路径，不能只修手动按钮；⑤回归测试必须把「跟随中触发云同步」作为独立用例，并断言目标/水位/词元/transform 均不被改动；⑥Google Play 版若有账号同步/断网重连/后台恢复，同样要遵守「会话中只记账、会话后刷新」。
+
+### 8.149 CI 并发锁导致的 E2E 假红：`await syncScripts()` 遇到 `syncInFlight` 空返回（2026-12-20，r186）
+
+- **问题现象**：r185 提交 `6ac40d9` 的 GitHub Test gate 失败，唯一红例是 `e2e/r185-voice-sync.spec.mjs` 第一例的 `expect(after.pendingReload).toBe(true)`：CI 得到 `false`，本地全套却通过。其余阅读头/水位/词元/transform/following/playing 断言全过，说明产品状态没有被破坏。
+- **根因**：`syncScripts()` 顶部有并发锁：`if (syncInFlight) { syncRerunQueued = true; return; }`。CI 比本机慢，`bootCloud()` 固定 `waitForTimeout(300)` 后冷启动同步仍可能在途；测试随后直接 `await syncScripts()`，这次调用只是登记排队并立即返回，根本没有走到 `refreshEditorAfterCloudSync()`，`editorReloadAfterVoice` 自然保持 `false`。这是**测试前置条件不成立导致的假红**，不是 r185 生产修复失效。
+- **取证**：GitHub run `50592659900` 的 annotation 精确指到 `e2e/r185-voice-sync.spec.mjs:116`；jobs API 显示 Unit/i18n/jsdom/Worker smoke 全绿，只有 `E2E A-layer` 失败；workflow 配置刻意使用 `--reporter=list,github`，未登录也能从 run 页面读到失败用例正文。
+- **修法**：只改测试，不改产品代码。新增 `waitSyncIdle(page)`，用 `page.waitForFunction(() => !syncInFlight && !syncRerunQueued)` 取代固定 sleep；在 `bootCloud()`、`startFollow()`、显式同步前、换稿前都等待同步真正空闲；计量本次同步前显式把 `editorReloadAfterVoice = false`，避免把冷启动遗留标志误当结果；同步返回后追加断言 `inFlight=false / queued=false`，让同类假红下次直接报前置条件。
+- **验证**：`e2e/r185-voice-sync.spec.mjs` 连续 `--repeat-each=3` 共 6/6 通过；随后全量 E2E / 守卫 / Node / i18n 全绿。
+- **预防检查项（跨项目通用）**：①被测函数若有「在途锁 / 排队重跑 / 防抖」，测试必须等状态谓词，不得用固定 `sleep` 碰运气；②调用前断言前置条件（无在途、无排队），调用后断言副作用确实发生，避免空返回被误判为成功；③CI 慢环境下固定 300ms 级等待一律视为不可靠；④这类假红优先看 annotation 中“只有一个派生标志失败、其余状态都正常”的形态，先查并发锁再查产品逻辑；⑤GitHub Actions 未登录无法下载 logs/artifact 时，用 `--reporter=list,github` 把失败正文写进 annotations，是低成本可观测性兜底。

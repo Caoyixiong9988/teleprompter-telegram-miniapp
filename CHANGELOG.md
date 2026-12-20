@@ -1,3 +1,11 @@
+## 2026-12-20（r186）fix/ci — GitHub Test gate 假红：E2E 未等云同步并发锁
+
+- **问题**：r185 提交 `6ac40d9` 的 GitHub Test gate 失败，唯一红例是 `e2e/r185-voice-sync.spec.mjs` 第一例 `pendingReload` 期望 true 实得 false；本地全套通过。
+- **根因**：`syncScripts()` 有并发锁，`syncInFlight` 时只登记 `syncRerunQueued` 并立即返回。CI 较慢，测试固定等待 300ms 后直接调用同步，上一次冷启动同步仍在途，导致这次调用空返回、没有走到 `refreshEditorAfterCloudSync()`。不是 r185 产品修复失效。
+- **修复**：只改 E2E——新增 `waitSyncIdle()` 等 `!syncInFlight && !syncRerunQueued`，在启动跟随、显式同步、换稿前后等待；计量本次同步前清零 `editorReloadAfterVoice`；同步返回后追加 `inFlight/queued` 断言，让同类假红下次直接报前置条件。
+- **验证**：`e2e/r185-voice-sync.spec.mjs` 连续 `--repeat-each=3` 6/6 通过；随后全量守卫/E2E/Node/i18n 全绿。
+- **文档**：手册 §8.149、spike §9.28。产品代码、价格、收银台、Worker、视频导出、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口均未改。
+
 ## 2026-12-20（r185）fix/voice — 云同步在语音跟随中换稿：回跳/空白/闪烁/加速/提前弹卡同源修复
 
 - **问题**：用户给两段真机视频。①跟随到 13~15 行突然停住、未读完即进结束流程；②iPhone 重启后首次跟随同时出现不再跟随、光标回起点、排版变化、光标闪烁、空白区、自行加速六类症状。

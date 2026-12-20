@@ -15,6 +15,14 @@ const PAGE_URL = pathToFileURL(path.resolve('index.html')).href;
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 const SCRIPT = Array(52).fill('云同步1').join(' ');
 
+/* r186：syncScripts() 有并发锁——syncInFlight 时只登记 syncRerunQueued 并立即返回。
+   CI（Ubuntu）比本机慢，启动跟随前若冷启动同步仍在途，直接 await syncScripts()
+   只会拿到空返回，editorReloadAfterVoice 自然还是 false。所有触发同步的用例
+   必须先等同步真正空闲，不能靠固定 sleep 碰运气。 */
+async function waitSyncIdle(page){
+  await page.waitForFunction(() => !syncInFlight && !syncRerunQueued, null, { timeout: 15000 });
+}
+
 async function bootCloud(browser) {
   const context = await browser.newContext({ viewport: { width: 393, height: 852 }, userAgent: IPHONE_UA });
   const page = await context.newPage();
@@ -51,10 +59,12 @@ async function bootCloud(browser) {
   });
   await page.goto(PAGE_URL);
   await page.waitForTimeout(300);
+  await waitSyncIdle(page);
   return { context, page };
 }
 
 async function startFollow(page) {
+  await waitSyncIdle(page);
   await page.evaluate((s) => {
     CONFIG.API_BASE = 'https://example.test';
     curLang = 'zh';
@@ -95,15 +105,21 @@ test('r185 云同步在语音跟随中完成：不重置阅读头/水位/词元�
   expect(before.lines).toBeGreaterThan(5);
   expect(before.head).toBeGreaterThan(100);
 
+  await waitSyncIdle(page);
   const after = await page.evaluate(async () => {
+    // 只计量本次显式同步，不能把冷启动遗留标志误当成这次的结果。
+    editorReloadAfterVoice = false;
     await syncScripts();
     return {
       head: readHeadContentY, floor: voiceHeadFloor, target: voiceVadTargetY,
       offset, transform: scrollText.style.transform, lines: readLines && readLines.length,
       endY: readEndContentY(), following: voiceFollowing, playing,
-      pendingReload: editorReloadAfterVoice
+      pendingReload: editorReloadAfterVoice,
+      inFlight: syncInFlight, queued: syncRerunQueued
     };
   });
+  expect(after.inFlight, '显式同步返回后不应仍有在途同步').toBe(false);
+  expect(after.queued, '显式同步返回后不应残留排队重跑').toBe(false);
 
   expect(after.head, '阅读头不能被云同步清零').toBeCloseTo(before.head, 1);
   expect(after.floor, '会话水位不能被云同步清零（可随正常帧推进）').toBeGreaterThanOrEqual(before.head - 1);
@@ -135,6 +151,7 @@ test('r185 云同步在语音跟随中完成：不重置阅读头/水位/词元�
 test('r185 跟随中直接换稿：先干净收尾会话并归零位移，不留下空白区', async ({ browser }) => {
   const { context, page } = await bootCloud(browser);
   await startFollow(page);
+  await waitSyncIdle(page);
   const r = await page.evaluate(() => {
     loadActiveIntoEditor(); // 模拟新建/导入/切稿等换稿入口
     return {
