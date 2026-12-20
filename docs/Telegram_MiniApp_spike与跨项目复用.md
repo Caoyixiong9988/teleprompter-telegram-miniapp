@@ -434,10 +434,10 @@ E2E 一直 abort 真 SDK，所以从没覆盖过「SDK 脚本加载失败/阻塞
 - **对 Google Play 版的复用提醒**：账号同步、断网重连、后台恢复、定时拉取都属于「后台数据更新」。这类回调触及正在被会话驱动的 UI 时，必须「会话中只记账、会话后刷新」；任何重置阅读位置的函数都要把阅读头、水位、词元、offset、transform、目标、计数当成一组原子状态，缺一项就会复现类似的空白/回跳/加速。
 - **红线**：只改 `index.html`（同步刷新路径 + 换稿保护）、静态守卫、E2E 与文档；价格、收银台、Worker、视频导出模块、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口均未改。
 
-### 9.28 r186：GitHub Test gate 假红——E2E 没等并发锁，误把同步空返回当结果（2026-12-20）
+### 9.28 r186：GitHub Test gate 假红——行为测试绑了完整云同步链路（2026-12-20）
 
-- **项目线**：r185 双推后 GitHub Test gate 失败，邮件截图只有「Test gate / test Failed」。GitHub API 查到 run `50592659900` 对应 `6ac40d9`；jobs 显示 Unit/i18n/jsdom/Worker smoke 全绿，唯一红例是 `r185-voice-sync.spec.mjs` 的 `pendingReload` 期望 true 实得 false。
-- **判据**：产品代码里 `syncScripts()` 有并发锁，遇到 `syncInFlight` 会设 `syncRerunQueued` 后立刻返回。测试在冷启动 300ms 后直接调用同步；CI 慢环境下上一次同步仍在途，于是这次调用根本没有执行同步收尾，`editorReloadAfterVoice` 保持 false。其余状态断言全过，进一步证明不是 r185 修复回归。
-- **修法**：只改 E2E。新增 `waitSyncIdle()` 等 `!syncInFlight && !syncRerunQueued`，在所有触发同步的动作前后等待；显式同步前清零 `editorReloadAfterVoice`，只计量本次同步；同步后追加 `inFlight/queued` 断言，前置条件不成立就直接报清楚。
-- **验证与复用**：连续 `--repeat-each=3` 6/6 通过，全量门禁随后全绿。跨项目判据见手册 §8.149：任何有并发锁/防抖/排队重跑的异步函数，测试都必须等状态谓词并断言前置条件，固定 sleep 在 CI 上必然不稳定。
-- **红线**：本轮不改产品代码、不动价格/收银台/Worker/视频导出/Pro 门禁/DOM id/i18n/按钮顺序/Telegram 内测入口；只修测试时序与跨项目文档。
+- **项目线**：r185 双推后 GitHub Test gate 失败，邮件截图只有「Test gate / test Failed」。GitHub API 查到 run `50592659900` 对应 `6ac40d9`；唯一红例是 `r185-voice-sync.spec.mjs` 的 `pendingReload` 期望 true 实得 false。先加 `waitSyncIdle()` 等并发锁后，新 run `50596184559` 仍在同一断言失败。
+- **判据**：`pendingReload` 之外的阅读头/水位/词元/transform/following/playing 全过，说明 r185 产品修复没回归。问题在测试把「同步回写后的刷新契约」和完整 `syncScripts()` 绑在一起：CI 下 Pro 权威态、initData、网络 stub、并发锁任一变化都会让 `syncScripts()` 早退或异常，不执行 `refreshEditorAfterCloudSync()`。
+- **修法**：只改 E2E。直接调用 `refreshEditorAfterCloudSync()` 驱动被测契约；`syncScripts()` 是否正确调用该 helper 交给 `verify-ios-editor.mjs` 的 r185 静态守卫。保留 `waitSyncIdle()` 作为启动跟随前的稳定性保护。
+- **验证与复用**：本地针对性 6/6、全量门禁通过（守卫 524/524、E2E 222/222、Node 223/223、Worker smoke 18/18、i18n 65/65）；云端 run 待复查。跨项目判据见手册 §8.149：行为测试只驱动被测契约本身，网络、账号、并发锁等外部环节分别用静态守卫或独立用例覆盖，避免一个用例承担多层职责。
+- **红线**：本轮不改产品代码、不动价格/收银台/Worker/视频导出/Pro 门禁/DOM id/i18n/按钮顺序/Telegram 内测入口；只修测试稳定性与跨项目文档。
