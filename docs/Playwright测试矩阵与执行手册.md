@@ -3259,3 +3259,34 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 - **根因**：`dist-fresh/` 是旧快照（829189 字节），`dist/` 才是实际部署目录；本轮改的是根 `index.html`（852989 字节），不先同步就部署会漏掉新样式。
 - **修法**：① 部署前 `cp index.html output/pages-deploy/dist/index.html` 并 `md5sum` 核对一致；② 视频模块源码与 dist 同哈希（本轮未改），无需重复同步；③ `wrangler pages deploy dist --project-name teleprompter --branch main` 必须带 `--branch main` 才进生产（否则 Preview）；④ token 从 `~/.workbuddy/cf-api-token.txt` 注入 `CLOUDFLARE_API_TOKEN`，不进对话；⑤ `deployment list` 首行 `Production/main` + commit hash 与本地一致才算上线成功；⑥ 双远端同推 `git push github master` + `git push origin master`（Gitee），pre-push 用 `SKIP_E2E=1 NODE_OPTIONS=""` 稳定过门禁，推完 `git ls-remote` 核对三端 HEAD。
 - **通用判据**：部署前先确认「真正被上传的目录」及其中文件哈希，别信目录名；`already uploaded` 是内容哈希去重正常提示，不等于新文件被引用；生产分支必须显式指定。
+
+### 8.145 补记：走查落地产品代码与 UI 改造的编译级踩坑（2026-12-18~19，r158-r170）
+
+> 补记说明：2026-12-20 检查跨项目文档完整性时发现遗漏——§8.142（r157，12-18）之后直接跳到 §8.143（r173-r181，12-20），中间 r158-r170（12-18~19）的走查落地经验未入册。编号按追加原则续写，时间上早于 8.143/8.144。
+
+- **现象**：r158-r170 按真机路径把视觉逐步落到 `index.html` / `video-export.js`，期间反复出现「测试红了但产品没错」或「改对了但看不见」——WebKit 21 项集体失败、A 层 npx Segmentation fault、axe 对比度报错、图标/秒表被裁切、切语言后溢出。
+- **根因（四类假象同源）**：① 环境差异（WebKit 无假摄像头、CI Ubuntu 字体度量、npx 进程崩溃）被误判成产品缺陷；② 守卫靠「声明串存在」而非真实行为判定，改 CSS 触发假红；③ E2E 断言依赖 `textContent` 而非可见文字，视觉隐藏方式错误会同时打断测试与无障碍；④ 布局容器约束（flex wrapper / CSS 覆盖顺序 / 最坏语种读数）没成立，导致溢出或裁切。
+- **修法与判据（逐条可复用）**：
+  1. **主题不可照搬**：录制层是深色视频取景（卡片 `rgba(16,18,24,.98)`），白字提词 + 半透明黄块靠深底才可见；照搬设计稿浅色主题会让高亮失效（呼应 §8.133）。跨主题移植只搬圆角/间距，不搬配色。
+  2. **凭想象补功能页必脱节**：r160 按想象补「权限引导页」，用户一眼识破「我们没做过这功能」——每个「缺页」必须先 grep 真实代码确认存在再画，画不出对应实现的页面一律据实画成程序当前表现。这是「按真机界面改」纪律的直接来源。
+  3. **硬颜色断言是红线**：`--primary` 被 A21/A39/A40 锁死，Pro 分组改用 `::before` 分隔线 + `::after` 角标，不覆盖背景色；浅底蓝字预跑对比度（`#2f6fed` on `#eef3ff` 仅 4.09:1 失败 → `#1a4fc4` 6.39:1 达标）。
+  4. **background 简写清空 background-image**：`.locked` / `.running` 处的 `background` 改 `background-color`，否则图标消失。
+  5. **藏字用 font-size:0 而非删文本**：E2E（V-E2E-24）断言 `textContent` 七语，删字则测试 + 无障碍双挂；纯图标按钮补 `aria-label` + `title` 七语保 axe button-name。
+  6. **守卫可能靠「声明串存在」判定**：改 CSS 前先 grep 守卫里对该字符串的依赖（如 `max-width:min(420px,96vw)`），保留声明串即可改 display，别 weaken 守卫。
+  7. **探针必须完整复刻测试环境**：只 `remove('locked')` 不够，要 `state.isPro=true` + `renderDocTabs` + `renderTimedUI`，否则免费态长文案造成假溢出（A105）。
+  8. **flex 容器包进 flex wrapper 后显式 `flex:1 1 auto; min-width:0`**：否则子项按 max-content 排开溢出（A105 en vRight=405>391）。
+  9. **CSS 覆盖规则放老规则之后或用更高优先级**：同优先级后置规则会覆盖前置；守卫锁死的代码行不能改，就在其后追加新逻辑（`data-clock`），textContent 不动只加展示属性；七语正则用 `数字\D+数字` 通用式，秒数补零。
+  10. **按最坏情况压测**：目标时长 10 小时=600:00、超 1 小时读数、长语种文案，把功能上限与视觉容量分开处理。
+  11. **环境级失败先隔离再判**：WebKit 21 项 `getUserMedia Not supported`（playwright.config 注明仅 chromium 带假摄像头）、A 层 npx Segmentation fault——用 `git stash` 回退对照证明基线同样失败即与改动无关，重跑/单跑即可。
+- **通用判据**：「测试红」先分清产品缺陷 / 环境缺失 / 守卫声明串假红三类；「改对了看不见」先查是否被 CSS 简写覆盖、是否需整页视口截图而非 `element.screenshot()`（后者自动滚入视口会制造可见性假阳性，见 §8.134）；对比页生成后校验左右图 base64 不同，避免覆盖旧图取成同一张。
+- **Play/iOS 复用点**：走查落地一律「先 grep 真实代码/守卫依赖 → 再改 → 守卫 + E2E + 真实代码渲染探针三重验收 → 逐屏截图」；视觉隐藏保留 textContent、纯图标补 aria-label、flex 容器 min-width:0、最坏语种压测四条直接复用；主题移植只搬几何不搬配色。
+
+### 8.146 补记：CI 布局度量分叉 + 录制管线与输入源解耦（2026-12-19，r171-r172）
+
+> 补记说明：r171/r172 的经验此前只写进 spike §9.22/9.23，手册 §8（通用判据主基地）缺位，2026-12-20 检查时补上。两条都是跨项目通用的 debug 判据。
+
+- **①CI 布局度量分叉（本地 5/5 过、CI 稳定红）**：GitHub Actions 的 A68「切语言后速度刻度重合」断言 `Math.abs(tick-expect)<0.01` 实测 0.524。根因：`normalPxPerSec()` 依赖 `scrollText.offsetHeight`；`applyI18n()` 中部 `rescaleSpeedForContentChange()` 算刻度时，尾部 `refreshCurrentScriptTitle`/`renderReadCharsBadge`/`renderVerifyStatus` 还在改提词区上方文案 → 高度再变。本地字体度量两次相同，CI（Ubuntu）差 0.5%，tick 停在中间布局。**修法：applyI18n 末尾（所有 DOM 更新完成后）再调一次 `renderSpeedUI()`，只重绘 UI 不改速度状态。** **通用判据：依赖 offsetHeight/布局度量的计算必须在同一次 DOM 变更「全部完成后」取值；中部算、尾部还在改 DOM = CI 与本地分叉的经典来源。** 排障法：本地复现不了就用 GitHub API（curl，gh 未装）读 checks/annotations 拿精确断言值，别猜。
+- **②录制管线与输入源解耦（认知修正）**：曾以为「录制中换摄像头会让 MediaRecorder 画面跳变、与已录片段拼接出错」而禁用翻转——**这是错的**。MediaRecorder 录的是 `canvas.captureStream()`，摄像头 stream 只是 `drawFrame` 每帧喂给 canvas 的输入；换镜头不必重建录制流。**修法：录制中热切换只替换 stream 视频轨（removeTrack+stop 旧、addTrack 新），音频轨早已 addTrack 进 compositeStream 不动，MediaRecorder 不中断；失败降级保持原镜头继续录；saving 态（录制流已停）仍禁用。** **通用判据：当录制/编码管线与输入源解耦（canvas 中转、离屏合成），换输入源≠换录制流，不要过早禁用；先看清「谁在录」再决定能不能换「喂给它的源」。**
+- **③排障行/技术说明「隐藏」≠「删除」**（r171）：设置页诊断行 `#scriptSyncDiag`、深链说明 `refHint` 用 `display:none` 从可见处移除，但保留 DOM 节点、数据流与七语键——守卫与 A 层靠 textContent 取证、i18n 键集一致性测试依赖键存在。**通用判据：对用户隐藏排障信息时只摘可见性，取证链与键集要留。**
+- **④部署模块路径**：Pages 部署目录 `output/pages-deploy/dist/` 下视频模块真实加载路径是 `modules/video-export/video-export.js`（子目录），不是 `modules/video-export.js`（根）。改错路径时 wrangler 报 `already uploaded` 但线上一直是旧版。**通用判据：部署后直连模块 URL 核对字节/哈希，用真实浏览器 `waitForFunction(() => !!window.__SD_VIDEO_EXPORT_API__)` 做 DOM 断言（curl 可能因 SPA fallback 把 index.html 当模块返回）。**
+- **Play/iOS 复用点**：任何依赖布局度量的动态计算（速度刻度/高亮定位/滚动终点）都要放到 DOM 变更末尾统一刷新；录制/编码类功能动手前先画清「采集源→中转→录制流→产物」的链路，再判断某操作是否真的危险；Play 原生侧无 canvas 中转时此判据不适用，按实际管线重新分析。
