@@ -1217,7 +1217,7 @@ const round25 = (function () {
   try {
     const src = html;
     const finish = /const vadFinished = voiceFollowing && voiceIsCloud\(\) && voiceMeterAlive &&\s*\n\s*voiceAnchorCount > 0 && endY > 0 && readHeadContentY >= endY - 0\.5;/.test(src) &&
-      /if \(finished && voiceFollowing && voiceProgressRatio < 0\.92 && !vadFinished\)\{/.test(src);
+      /if \(finished && voiceFollowing && voiceProgressRatio < 0\.92 && !vadFinished && !voicedExhausted\)\{/.test(src);
     const speed = /const VOICE_ANCHOR_CATCHUP = 1\.5;/.test(src) &&
       /const VOICE_RATE_ADJ_MIN = 1\.0;/.test(src);
     return finish && speed;

@@ -3332,3 +3332,17 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 - **影响范围**：只改 `index.html` 的位移/播放态切换、VAD 门限与末尾回退；未动价格、收银台、Worker、视频导出模块、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口。
 - **验证方法**：静态守卫 529/529（新增 r187 五条契约，r184 位移守卫随语义更新）；新增 `e2e/r187-voice-stability.spec.mjs` 4 条行为级回归，`--repeat-each=3` 12/12；`output/r187-replay.cjs` 修复后位移恒为 -600、噪声场景 `voicedMs=0`、末尾水位与阅读头同为 `endY-1`。本地全量门禁 Node 223/223、i18n 65/65、Worker smoke 18/18、Playwright E2E 226/226 全绿。
 - **预防检查项（Google Play APP 必查）**：①同一位移只能有一个坐标系真源；会话中若同时存在 transform 与原生 scrollTop，任何状态切换函数都不得跨层写入，否则叠加后把内容推出视口；②播放/暂停这类高频切换函数要把「哪些字段不能碰」写成集中分支，别只修一个分支留下另一个；③VAD 的关断门限必须高于噪声底，滞回续命要同时判「相对噪声底的绝对电平」，否则关机重启后 AGC 重收敛会把 VAD 永久卡在发声态；④给「发声但识别长期无结果」设强制关断兜底，防止任何门限自适应失灵时无限外推；⑤阅读头与单向水位栅栏必须成对更新，任何回退阅读头的路径都要同步放低水位，否则下一帧被栅栏拉回形成抖动；⑥回归矩阵必须包含「播放态反复切换 + 恒定噪声底 + 末尾未达完成进度」三条件，单测任一条件都漏掉本轮 bug。
+
+### 8.151 r188 重复稿语音跟随四类症状：加速/减速、读完不弹卡、重新排版（2026-12-20）
+
+- **问题现象与复现**：用户提供 `fac9ccf17c77f5ef234542325f404389.mp4`（89.4s、hvc1、720×1280，207 字重复稿「云同步1」×52）。四类症状：①朗读中间光标突然加速；②朗读中间光标突然减速；③朗读到最后没有弹出完成卡片；④中途提词区域重新排版（约 33s 处文字密度/行距视觉变化）。
+- **取证**：Node MP4 box 解析（timescale 1000 / duration 89433ms / hvc1+mp4a）；Edge 抽帧 `output/r188-extract-frames.cjs` 整段覆盖 + 末尾加密；放大对比 30s（稀疏正常）/33s（变密）/89s（无卡片、光标停末尾附近）。锚定/语速纯逻辑模拟 `output/r188-anchor-sim.cjs` 证明：重复稿下 `dPx` 在「锚点前进 180px」与「锚点停同组 0px」间交替，`inst=dPx/dVoiced` 冲到 natural 2 倍再被 EMA 拉回，`rate` 在 21.6↔27 px/s 间摆动（±25%）。
+- **根因**：
+  - **加速/减速**：`voiceVadStep()` 的 `rate` 来自实测语速 EMA `voiceMeasuredPxPerVs`；重复稿下 ASR 模糊匹配时而锚到下一组（`dPx>0` 冲高 `inst`）、时而停同组（`dPx=0` 不更新），EMA 在 natural×1.0~×1.25 摆动，叠加 `anchorAhead` 的 `VOICE_ANCHOR_CATCHUP=1.5` 倍追赶，光标忽快忽慢。
+  - **不弹卡**：完成判定 `asrReadEnd`（progress≥0.92）与 `vadFinished`（head≥endY-0.5）在重复稿下双失灵——`voiceCloudAnchorIdx` 单调推进的 progress 卡在 0.85~0.92，`voiceAnchorY` 到不了 `endY`，`targetY` 被 `baseY+leadCap` 钳住，`readHeadContentY` 永远差一截。
+  - **重新排版**：速率抖动使 `offsetForHead` 反推的 `offset`/`transform` 位移忽快忽慢，文稿滚动速度不均 → 视觉上文字密度/行距变化（这是「重新排版」的表象，非独立布局 bug；r187 的位移双写已修复，本轮是速率抖动的新表现）。
+- **修复**：①新增会话级平滑速率 `voiceSmoothedRate`，每帧最多向目标 rate 挪 ±20%，瞬时抖动被拉平、真实语速变化约 1s 跟上，随会话重置清零（两处 `startVoiceFollow`/`stopVoiceFollow` 重置点）；②新增「发声时长耗尽」安全出口：`voiceVoicedMs ≥ (endY/naturalRate)×1.15` 且 `voiceProgressRatio≥0.85` 时判定读完，不再要求静音 1.2s（重复稿下 VAD 可能被噪声顶住、静音判定迟迟不成立）。
+- **影响范围**：只改 `index.html` 的 `voiceVadStep` 速率平滑与 `loop` 完成判定；未动价格、收银台、Worker、视频导出、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口。
+- **验证方法**：静态守卫 532/532（新增 3 条 r188 契约：rate 平滑限 ±20%、voiceSmoothedRate 两处会话重置清零、发声耗尽安全出口）；新增 `e2e/r188-voice-pacing.spec.mjs` 4 条（rate 逐帧限幅 ≤20%、发声耗尽判定 true、未耗尽不误伤 false、会话重置重新建立平滑速率）；i18n 65/65（round25 完成判定断言随 `!voicedExhausted` 语义更新）。本地全量门禁 Node 223/223、Worker smoke、Playwright E2E 待全量复核。
+- **预防检查项（Google Play APP 必查）**：①驱动光标位置的速率若来自「实测语速 EMA」，重复稿/同义反复文本会让锚点位移 `dPx` 在 0 与大步之间交替，EMA 摆动叠加追赶倍率必然忽快忽慢——要给速率加会话级平滑（限相邻帧变化幅度），或直接以自然语速为锚、实测只做有界微调；②「读完了」的完成判定不能只依赖 ASR 文字进度（progress）或光标像素位置（head≥endY），重复稿下两者都会卡住，必须有一条基于「发声时长耗尽」的时间轴出口，且门限要 >1.0（留朗读尾音/停顿余量）防止误判；③「重新排版/排版突变」要分清是「真布局参数变了（字号/行高/换行）」还是「位移/滚动速度变了导致视觉密度变化」——前者查字号/测量/补白，后者查驱动位移的速率是否抖动；④回归矩阵必须包含「重复稿（或同义反复文本）+ 实测语速 EMA + 读到末尾」场景，单测正常文本漏掉本轮 bug。
+

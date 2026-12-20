@@ -1,4 +1,16 @@
-## 2026-12-20（r187）fix/voice — 关机重启后语音跟随八类症状：位移双写 / VAD 卡死 / 末尾抖动
+## 2026-12-20（r188）fix/voice — 重复稿语音跟随四类症状：光标加速/减速、读完不弹卡、重新排版
+
+- **问题**：用户给视频 `fac9ccf17…mp4`（89.4s HEVC，720×1280，207 字重复稿「云同步1」×52），实测四类症状：①朗读中间光标突然加速；②朗读中间光标突然减速；③朗读到最后没有弹出完成卡片；④中途提词区域重新排版。
+- **根因（三条，与 r187 的位移双写不同源）**：
+  - ①**加速/减速**：`voiceVadStep()` 的速率 `rate` 依赖实测语速 `voiceMeasuredPxPerVs`（EMA 平滑）。重复稿下 `voiceLocateInScript` 的模糊匹配时而锚到下一组「云同步1」（`dPx>0` 冲高 `inst`）、时而停在同组（`dPx=0` 不更新 measured），`voiceMeasuredPxPerVs` 在 natural×1.0 ~ ×1.25 间摆动，再叠加 `anchorAhead` 的 1.5 倍有界追赶 → 光标忽快忽慢。
+  - ②**不弹卡**：完成判定 `asrReadEnd`（progress≥0.92）与 `vadFinished`（head≥endY-0.5）在重复稿下双双失灵——`voiceCloudAnchorIdx` 单调推进的 progress 卡在 0.85~0.92，`voiceAnchorY` 到不了 `endY`，`voiceVadStep` 的 `targetY` 被 `baseY+leadCap` 钳住，`readHeadContentY` 永远差一截 → 光标停在末尾附近却不弹卡。
+  - ③**重新排版**：光标速率抖动使 `offsetForHead` 反推的 `offset` 与 `transform` 位移忽快忽慢，文稿在视口内的滚动速度不均匀，视觉上文字密度/行距看起来在变（配合高亮块位置突变）。
+- **修复**：①新增会话级平滑速率 `voiceSmoothedRate`，每帧最多向目标 rate 挪 ±20%，拉平瞬时抖动，真实语速变化仍约 1 秒内跟上；随会话重置清零。②新增「发声时长耗尽」安全出口：`voiceVoicedMs ≥ 读完全文所需时长（endY/naturalRate）×1.15` 且 `voiceProgressRatio≥0.85` 时判定读完，不再要求静音 1.2s（重复稿下 VAD 可能被噪声顶住、静音判定迟迟不成立）。③rate 平滑后位移抖动消除，重新排版随加速/减速一起收敛。
+- **影响范围**：只改 `index.html` 的 `voiceVadStep` 速率平滑与 `loop` 完成判定，以及静态守卫、E2E、i18n 契约和文档；价格、收银台、Worker、视频导出模块、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口均未改。
+- **验证**：静态守卫 532/532（新增 3 条 r188 契约）、新增 `e2e/r188-voice-pacing.spec.mjs` 4 条（rate 平滑限幅、发声耗尽判定、未耗尽不误伤、会话重置清零）；本地全量门禁 Node 223/223、i18n 65/65（round25 完成判定断言随 `voicedExhausted` 语义更新）、Worker smoke、Playwright E2E 待全量复核。
+- **文档**：手册 §8.151、spike §9.30。
+
+
 
 - **问题**：用户给视频 `1f04b772…mp4`（65.5s HEVC，207 字重复稿「云同步1」×52），关机重启后首次跟随同时出现：①光标突然加速；②光标消失；③突然空白；④有文字无光标；⑤停读后光标仍快速后退；⑥题词区排版突然变化；⑦文字上移但无光标；⑧读到末尾先跳到附近位置、再跳到最后才弹卡。r185 的云同步保护已生效，但症状仍在。
 - **根因（三条独立破坏链）**：

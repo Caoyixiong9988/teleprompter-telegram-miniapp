@@ -2373,6 +2373,20 @@ check('r187 末尾回退同步水位：阅读头与 voiceHeadFloor 一起放低'
   /function rollbackVoiceHeadAtEnd\(endY\)\{[\s\S]{0,300}if \(voiceHeadFloor > readHeadContentY\) voiceHeadFloor = readHeadContentY;/.test(html) &&
   /rollbackVoiceHeadAtEnd\(endY\);/.test(html));
 
+// --- r188：重复稿语音跟随四类症状（加速 / 减速 / 不弹卡 / 重新排版）---
+check('r188 加速减速修复：会话级平滑速率 voiceSmoothedRate 每帧限 ±20%',
+  /if \(voiceSmoothedRate <= 0\) voiceSmoothedRate = rate;/.test(html) &&
+  /const maxStep = voiceSmoothedRate \* 0\.2;/.test(html) &&
+  /rate = voiceSmoothedRate;/.test(html) &&
+  /let voiceSmoothedRate = 0;\s*\/\/ r188/.test(html));
+check('r188 平滑速率随会话重置清零（两处会话重置都清）',
+  (html.match(/voiceSmoothedRate = 0;/g) || []).length >= 3);
+check('r188 不弹卡修复：发声时长耗尽安全出口 voiceVoicedMs ≥ 读完全文时长 1.15 倍',
+  /let voicedExhausted = false;/.test(html) &&
+  /\(voiceVoicedMs \/ 1000\) >= needSec \* 1\.15/.test(html) &&
+  /voiceProgressRatio >= 0\.85/.test(html) &&
+  /if \(finished && voiceFollowing && voiceProgressRatio < 0\.92 && !vadFinished && !voicedExhausted\)\{/.test(html));
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);

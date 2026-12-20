@@ -6746,6 +6746,7 @@ let voiceAnchorVoicedMs = 0;      // 该锚点对应音频结束时的累计发�
 let voiceAnchorUpdatedAt = 0;
 let voiceAnchorCount = 0;         // 本会话已生效的锚点数
 let voiceMeasuredPxPerVs = 0;     // 实测语速：px / 发声秒（0 = 尚未测出，用自然语速当前验）
+let voiceSmoothedRate = 0;        // r188：会话级平滑速率，消除实测语速 EMA 抖动导致的忽快忽慢
 /* ★ 二十二轮：两条「只前进」的栅栏。
    - voiceVadTargetY：发声模型算出的目标位置只增不减。锚点被 ASR 噪声定位到前面时，
      目标不回退，否则会凭空产生一段「往后跑」的需求。
@@ -8126,7 +8127,33 @@ function loop(ts){
     }
     const vadFinished = voiceFollowing && voiceIsCloud() && voiceMeterAlive &&
       voiceAnchorCount > 0 && endY > 0 && readHeadContentY >= endY - 0.5;
-    if (finished && voiceFollowing && voiceProgressRatio < 0.92 && !vadFinished){
+    /* ★ r188 不弹卡修复：重复稿（如「云同步1」×52）下 ASR 锚点单调推进的 progress
+       会卡在 0.85~0.92 之间（voiceLocateInScript 的模糊匹配在完全相同的重复句里反复
+       命中同一位置），于是 voiceAnchorY 到不了 endY、voiceVadStep 的 targetY 被
+       baseY+leadCap 钳住、readHeadContentY 永远差一截 → asrReadEnd(≥0.92) 与
+       vadFinished(≥endY-0.5) 两道门都过不了，光标停在末尾附近却不弹完成卡。
+       修法：新增「发声时长耗尽」安全出口——用户累计发声时长已超过读完全文所需
+       时长的 1.15 倍，且 ASR 进度确实已读到 0.85 以上（确凿读过大半），判定读完。
+       这与下面 tailOk（0.85 + 静音 1.2s）同尺度，但不再要求「静音」——重复稿场景下
+       VAD 可能被噪声顶住、静音判定迟迟不成立，发声时长才是最可靠的时间轴。 */
+    let voicedExhausted = false;
+    if (voiceFollowing && voiceIsCloud() && voiceMeterAlive && voiceAnchorCount > 0 &&
+        endY > 0 && voiceProgressRatio >= 0.85){
+      const naturalNow = voiceNaturalRatePx(endY);
+      const rateNow = naturalNow > 0 ? naturalNow : voiceDefaultRatePx(endY);
+      const needSec = endY / rateNow;                 // 读完全文所需发声秒数
+      if (needSec > 0 && (voiceVoicedMs / 1000) >= needSec * 1.15){
+        voicedExhausted = true;
+      }
+    }
+    if (voicedExhausted && readHeadContentY < endY){
+      readHeadContentY = endY;
+      offset = offsetForHead(readHeadContentY);
+      voicePlanTargetY = null;
+      if (readHeadContentY > voiceHeadFloor) voiceHeadFloor = readHeadContentY;
+      finished = true;
+    }
+    if (finished && voiceFollowing && voiceProgressRatio < 0.92 && !vadFinished && !voicedExhausted){
       const tailOk = voiceProgressRatio >= 0.85 && !voiceSpeakActive &&
         (Date.now() - voiceLastSpeechAt) > 1200;
       if (!tailOk){
@@ -8402,6 +8429,21 @@ function voiceVadStep(dt, vEnd){
     rate = Math.max(natural * VOICE_RATE_ADJ_MIN,
       Math.min(natural * VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs));
   }
+  /* ★ r188 加速/减速修复：rate 逐帧平滑，消除重复稿下实测语速 EMA 抖动带来的忽快忽慢。
+     「云同步1」这类重复稿里 ASR 锚点时而前进(dPx>0 冲高 inst)、时而停在同组(dPx=0
+     拉低 measured)，voiceMeasuredPxPerVs 在 natural*1.0 ~ natural*1.25 间摆动；再叠加
+     下面 anchorAhead 的 1.5 倍追赶，光标体感「加速一阵、减速一阵」。
+     修法：维护会话级平滑速率 voiceSmoothedRate，每帧最多向目标 rate 挪 ±20%，
+     瞬时抖动被拉平，但真实语速变化（如用户换语速）仍能在约 1 秒内跟上。 */
+  if (voiceSmoothedRate <= 0) voiceSmoothedRate = rate;
+  else {
+    const delta = rate - voiceSmoothedRate;
+    const maxStep = voiceSmoothedRate * 0.2;
+    if (delta > maxStep) voiceSmoothedRate += maxStep;
+    else if (delta < -maxStep) voiceSmoothedRate -= maxStep;
+    else voiceSmoothedRate = rate;
+  }
+  rate = voiceSmoothedRate;
   /* ★ r184 停止跟随修复：外推上限要区分「用户仍在发声」和「已停读」。
      旧版无条件把 voicedSec 钉死在 VOICE_CLOUD_EXTRAP_MAX_SEC(7s)，重复稿场景下
      Whisper 反复输出同一句、去重后 ASR 锚点停更，用户明明还在朗读（voicedMs 持续
@@ -9563,6 +9605,7 @@ async function startCloudVoice(session){
   voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
   voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0; voiceRmsPrev = 0;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
+  voiceSmoothedRate = 0;
   voiceCloudPendingVoicedMs = 0;
   voiceVadTargetY = 0; voiceHeadFloor = 0;
   startVoiceAudioMeter(stream); // 十八轮：实时音量 → 即时停读（失败自动降级）
@@ -9745,6 +9788,7 @@ function startVoiceFollow(){
   voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
   voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0; voiceRmsPrev = 0;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
+  voiceSmoothedRate = 0;
   voiceCloudPendingVoicedMs = 0;
   voiceVadTargetY = 0; voiceHeadFloor = 0;
   voicePlanTargetY = null;
