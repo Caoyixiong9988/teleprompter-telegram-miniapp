@@ -395,3 +395,12 @@ E2E 一直 abort 真 SDK，所以从没覆盖过「SDK 脚本加载失败/阻塞
 - **验证**：守卫 499/499（字典 52→53 键 + r172 三项）、Node 223/223、i18n 65/65、视频 E2E 31/31（V-E2E-31 改录制中可热切换）、A 层 172→173（新增 A117 图标）、无障碍 3/3、核心流程 10/10。**CI 复验通过**：推送后 GitHub Actions run `50463889243`（head `7b37f5f7`）`completed success`，A68 转绿、annotations 404（无失败注解）——确认 applyI18n 末尾补重绘的修复在 CI Ubuntu 环境生效。
 - **部署**：Pages 专属域 `02cd46ff` 已上线，浏览器验证云同步 SVG 图标（`#icoCloudSync`）、翻转按钮、模块加载全部正确；生产域 `teleprompter-49y.pages.dev` 浏览器确认新图标上线。Gitee/GitHub master 均 `7b37f5f7`。
 - **红线**：价格、收银台、Play 仓、Telegram 内测入口全部未动；Worker 无需改动。
+
+### 9.24 r173-r181：苹果风 UI 走查收尾 + 插入到光标 Pro 角标 + 双远端同推部署（2026-12-20）
+
+- **触发**：用户按真机路径逐页走查 UI，要求苹果风、每段先看对比页确认再提交/推送/部署；最后问「打开文件也是 Pro 吗」，并要给「插入到光标」加统一 Pro 字样。
+- **①Pro 门禁核实（先查文档再答，避免误标）**：查 CHANGELOG 九十七轮 + 功能清单 §1.2 + 功能走查清单 A4 + 源码调用链确认——「打开文件」`#btnQuickOpen → pickOpenFile() → handleOpenFile()` 全链路无 `isPro()`，免费可用（仅免费 3 篇额度约束）；「存到讲稿库」同理免费；只有「插入到光标」`#btnInsertDocAtCaret → openDocTabPicker('insert') → docTabCanAdd()=isPro()` 属 Pro。**可复用原则：给功能打付费标记前必须追调用链确认门禁，功能名字面不能当真源；「同时打开多篇」才是 Pro，单文档提词是免费核心动作。**
+- **②苹果风走查 9 轮（视觉可搬骨架不能换）**：r173 编辑条 8 胶囊 SVG 线性图标 + `data-i18n` 文字移到 span；r174 图标补可见短文案（多文档/目标时间/成片卡）；r175 语音→「语音跟随」+ 秒表浅灰底；r176 起点；r177 对比页还原真实 SVG 不用 emoji；r178 多文档图标黑 + 秒表红字；r179 Pro 统一淡紫 `Pro`（`#7d5cff` 9px 右上角）；r180 多文档加号去圆底改黑；r181「插入到光标」补 Pro 角标。**通用纪律见手册 §8.143**：span 化保 SVG、七语 ellipsis + title 保留全文、`font-size:0` 视觉隐藏保留 textContent、角标 CSS `::after` + `position:relative` 承托、对比页必须取产品真实 `<symbol>` path。
+- **验证**：守卫 508/508（新增 r181 角标样式 + 门禁一致性两条）、Playwright E2E chromium 218/218（V-E2E-1 假摄像头 `Could not start video source` 偶发失败，单跑重过，与 CSS 改动无关）、Node 223/223、i18n 65/65。全程只改 CSS/SVG/span/文案，DOM id / i18n 机制 / 事件 / 门禁 / 按钮顺序零改动。
+- **部署与双远端**：提交 `30e55c1`；`git push github master` + `git push origin master`（Gitee）双远端同推，pre-push 用 `SKIP_E2E=1 NODE_OPTIONS=""` 过门禁，三端 HEAD 均 `30e55c15c5f175e055079ed625c863c6329e2bd6` 一致。Pages 部署目录是 `output/pages-deploy/dist/`（非仓库根 `dist/`），先 `cp index.html` 同步并核对 md5，再 `wrangler pages deploy dist --project-name teleprompter --branch main`；专属域 `29af0988.teleprompter-49y.pages.dev`，`deployment list` 首行 `Production/main = 30e55c1` 确认上线。部署目录踩坑详见手册 §8.144。
+- **红线**：价格、收银台、Play 仓、Telegram 内测入口、Worker 全部未动。

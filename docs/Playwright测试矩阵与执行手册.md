@@ -3244,3 +3244,18 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 - **修法**：① 中文 `NORMAL_PACE_FACTOR` 0.63→0.74（名义 250×0.74=185 字/分），以明确的 185 字/分为准而非含糊的 1.35 倍；② 拉丁 `PACE_LATIN_PER_MIN` 600→1060（785÷0.74≈1060，使有效速度 1060×0.74≈785 字母/分≈167 西语词/分）；③ 七语 `timedCountRule`/`timedReadHint` 展示数字 600→1060 同步，避免 UI 自证与计算不符；④ 录制层经 gate 的 `paceFactor`/`readSeconds` 自动同源，无需改模块。
 - **通用判据**：① 用户同时给出「倍率」和「绝对目标」且换算冲突时，以可量化的绝对值（字/分、秒数、像素）为准，倍率常是口语估算；要在注释里留痕冲突与取舍，方便下一轮回溯。② 跨语言语速基准必须统一到同一计数单位——本例「西语 167 词/分」是词、「代码 600」是字母，不乘平均词长直接比就是数量级错误；先归一到字母/分再折算。③ 语速体感系数是全局标量，会同时放大所有语种，改它之前先确认各语种基准的单位与量级是否同构。④ 展示给用户的估算口径文案（七语 hint）与计算常量是同一真源的两处投影，改常量必须同步扫描全部本地化文案，否则自证打架。
 - **Play/iOS 复用点**：iOS 版若支持多语讲稿，同样要按「字符/词」分别建模，不能把中文 250 字/分与拉丁 600 字符/分当同一量纲；跨语言语速校准一律先查平均词长再换算。
+
+### 8.143 苹果风 UI 走查：视觉可搬骨架不能换 + span 化保 SVG + Pro 角标先核门禁再标（2026-12-20，r173-r181）
+
+- **现象**：用户对单文件 `index.html` 按真机路径逐页走查 9 轮（编辑条胶囊、七语短文案、语音跟随/起点文案、秒表配色、图标色、Pro 角标、多文档加号、插入到光标 Pro 标注），要求苹果风、每段先看对比页确认再提交/推送/部署，且反复强调「不改 DOM id / i18n 机制 / 事件 / 门禁 / 按钮物理顺序」。
+- **根因（走查类需求的最大风险）**：视觉改造极易顺手改坏功能骨架——按钮 `textContent` 重绘会吞掉 SVG；七语短文案直接塞进按钮会在长语种（德语 `Am Cursor einfügen`）溢出胶囊；凭印象给按钮加 Pro 角标会误标免费功能（用户一度以为「打开文件」是 Pro，实际只有多文档/插入到光标走 Pro）。
+- **修法（可复用的改造纪律）**：① **span 化**——`data-i18n` 从按钮移到内部 `<span>`，切语言只换 span 文字，SVG `<use>` 兄弟节点不受影响；② **七语防溢出**——短文案 `text-overflow:ellipsis; white-space:nowrap; max-width`，`title` 保留全文，守卫用真实 `clientWidth/scrollWidth` 验证（德语实测 78px 截断/122px 全文）；③ **视觉隐藏而非删除**——功能名用 `font-size:0` 或 `.pro-hidden` 1px 裁剪法，保留 `textContent` 供 E2E/A 层取证；④ **角标用 CSS `::after`**——统一 `content:"Pro"; right:3px; top:2px; color:#7d5cff`，按钮需 `position:relative` 承托、右侧留 padding 防压字；⑤ **对比页用产品真实 SVG**——不能拿 emoji/自画图糊弄，要从 `index.html` 的 `<symbol>` 原样取 path（本轮用户明确批评过偷懒）；⑥ **Pro 门禁先核实再标**——加角标前追调用链：`btnInsertDocAtCaret → openDocTabPicker('insert') → docTabCanAdd()=isPro()`，确认「打开文件/存讲稿库」只受免费 3 篇额度约束、非 Pro 墙，故不加角标。
+- **通用判据**：① 视觉改造的验收标准不是「看起来对」，而是「守卫/E2E 全绿 + 骨架零改动」——本轮守卫 508、E2E 218、Node 223、i18n 65 全过，改动仅限 CSS/SVG/span/文案；② 每段先看对比页确认再提交，是避免大返工的有效节奏；③ 给功能打付费标记属于**产品语义**而非视觉，必须以代码门禁为唯一真源，绝不能凭功能名猜；④ 对比页与产品代码要同步真实 SVG 和角标，否则评审失真。
+- **Play/iOS 复用点**：Play 仓若做同款苹果风走查，直接复用「span 化 + 七语 ellipsis + CSS ::after Pro 角标 + 视觉隐藏保留 textContent」四件套；任何 Pro 标注意同样先追门禁调用链，iOS 内购权益与 Telegram Stars 权益口径不同，不要照抄角标对应的功能集合。
+
+### 8.144 部署目录与双远端同推的踩坑复验（2026-12-20，r181 部署）
+
+- **现象**：部署前发现仓库根没有 `dist/`，真实 Pages 部署目录是 `output/pages-deploy/dist/`；三个 `index.html`（根 / dist / dist-fresh）哈希各不相同，容易误判上线版本。
+- **根因**：`dist-fresh/` 是旧快照（829189 字节），`dist/` 才是实际部署目录；本轮改的是根 `index.html`（852989 字节），不先同步就部署会漏掉新样式。
+- **修法**：① 部署前 `cp index.html output/pages-deploy/dist/index.html` 并 `md5sum` 核对一致；② 视频模块源码与 dist 同哈希（本轮未改），无需重复同步；③ `wrangler pages deploy dist --project-name teleprompter --branch main` 必须带 `--branch main` 才进生产（否则 Preview）；④ token 从 `~/.workbuddy/cf-api-token.txt` 注入 `CLOUDFLARE_API_TOKEN`，不进对话；⑤ `deployment list` 首行 `Production/main` + commit hash 与本地一致才算上线成功；⑥ 双远端同推 `git push github master` + `git push origin master`（Gitee），pre-push 用 `SKIP_E2E=1 NODE_OPTIONS=""` 稳定过门禁，推完 `git ls-remote` 核对三端 HEAD。
+- **通用判据**：部署前先确认「真正被上传的目录」及其中文件哈希，别信目录名；`already uploaded` 是内容哈希去重正常提示，不等于新文件被引用；生产分支必须显式指定。
