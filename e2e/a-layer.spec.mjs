@@ -2301,27 +2301,41 @@ test('A16 二十六轮：环境噪声抬高时自动抬门限，停读后不被�
   await context.close();
 });
 
-test('A16 二十六轮：ASR 8 秒无新结果时目标退回最后锚点，不再外推跑飞', async ({ browser }) => {
+test('A16 二十六轮+r184：ASR 陈旧时静音退回锚点，持续发声仍外推', async ({ browser }) => {
   const { context, page } = await bootCloudScript(browser, { asrTexts: [] });
   const r = await page.evaluate(() => {
     const endY = readEndContentY() || Math.max(600, scrollText.offsetHeight || 0);
-    voiceMeterAlive = true; voiceVadOn = true;
-    voiceAudioLoudAt = Date.now(); voiceVadOffAt = 0;
-    voiceAnchorCount = 1; voiceAnchorY = endY * 0.3; voiceAnchorVoicedMs = 1000;
+    const anchor = endY * 0.3;
+    voiceMeterAlive = true;
+    voiceAnchorCount = 1; voiceAnchorY = anchor; voiceAnchorVoicedMs = 1000;
     voiceVoicedMs = 30000;             // 噪声把发声时长充到 30 秒
     voiceMeasuredPxPerVs = 0;
     voiceLastResultAt = Date.now() - 12000; // ASR 12 秒没新结果
-    readHeadContentY = endY * 0.3; voiceVadTargetY = 0;
-    voiceVadStep(0.1, endY);
-    const staleTarget = voiceVadTargetY;
+    voiceAsrAt = Date.now() - 12000;        // r184：stale 心跳也停更
+    readHeadContentY = anchor;
 
-    // 对照：ASR 新鲜时仍按发声时长正常外推
-    voiceLastResultAt = Date.now();
+    // ① 二十六轮原语义：ASR 陈旧 + 没有真实发声证据 → 退回最后锚点，不按噪声外推。
+    // 仍保留 hold 尾音让 speaking=true，才能观察到 stale 回退写入栅栏。
+    voiceVadOn = false; voiceVadEvidenceAt = 0;
+    voiceVadOffAt = Date.now() - 100; voiceAudioLoudAt = Date.now();
     voiceVadTargetY = 0;
     voiceVadStep(0.1, endY);
-    return { staleTarget, freshTarget: voiceVadTargetY, anchor: voiceAnchorY, endY };
+    const staleSilentTarget = voiceVadTargetY;
+
+    // ② r184：重复稿被去重、ASR 心跳停更，但用户仍在发声 → 不能冻结/回跳。
+    voiceVadOn = true; voiceVadEvidenceAt = Date.now(); voiceAudioLoudAt = Date.now();
+    voiceVadTargetY = 0;
+    voiceVadStep(0.1, endY);
+    const staleSpeakingTarget = voiceVadTargetY;
+
+    // 对照：ASR 新鲜时仍按发声时长正常外推
+    voiceAsrAt = Date.now(); voiceLastResultAt = Date.now();
+    voiceVadTargetY = 0;
+    voiceVadStep(0.1, endY);
+    return { staleSilentTarget, staleSpeakingTarget, freshTarget: voiceVadTargetY, anchor, endY };
   });
-  expect(Math.abs(r.staleTarget - r.anchor), 'ASR 陈旧时目标必须退回锚点').toBeLessThan(1);
+  expect(Math.abs(r.staleSilentTarget - r.anchor), 'ASR 陈旧且无发声证据时目标必须退回锚点').toBeLessThan(1);
+  expect(r.staleSpeakingTarget, 'ASR 陈旧但持续发声时目标必须继续外推，不冻结').toBeGreaterThan(r.anchor + 1);
   expect(r.freshTarget, 'ASR 新鲜时仍应正常外推').toBeGreaterThan(r.anchor + 1);
   await context.close();
 });

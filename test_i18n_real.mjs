@@ -1099,7 +1099,9 @@ const round21 = (function () {
     const onset = /if \(!playing && voiceFollowing\) setPlaying\(true\);/.test(src);
     // ③ 运动模型：锚点 + 发声时长 × 实测语速；静音归零
     const model = /function voiceVadStep\(dt, vEnd\)\{/.test(src) &&
-      /const voicedSec = Math\.min\(VOICE_CLOUD_EXTRAP_MAX_SEC,\s*\n?\s*Math\.max\(0, voiceVoicedMs - voiceAnchorVoicedMs\) \/ 1000\);/.test(src) &&
+      // r184：停读仍用 7s 上限；持续发声时改用会话级上限，避免重复稿去重停更后冻结
+      /const extrapCapSec = stillSpeaking \? VOICE_CLOUD_SESSION_MAX_SEC : VOICE_CLOUD_EXTRAP_MAX_SEC;/.test(src) &&
+      /const voicedSec = Math\.min\(extrapCapSec,\s*\n?\s*Math\.max\(0, voiceVoicedMs - voiceAnchorVoicedMs\) \/ 1000\);/.test(src) &&
       /const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;/.test(src) &&
       /const baseY = voiceAnchorCount > 0 \? voiceAnchorY : 0;/.test(src) &&
       /let targetY = baseY \+ voicedSec \* rate;/.test(src) &&
@@ -1233,9 +1235,14 @@ const round26 = (function () {
       /voiceNoiseFloor = voiceNoiseFloor > 0 \? voiceNoiseFloor \* 0\.8 \+ low \* 0\.2 : low;/.test(src) &&
       /const adaptiveOn = Math\.max\(0\.004, Math\.min\(0\.02, voiceNoiseFloor \* 2\.5\)\);/.test(src) &&
       /voiceVadGateOn = Math\.max\(0\.002, adaptiveOn \* voiceVadScale\);/.test(src);
-    const stale = /const asrStaleNow = voiceAnchorCount > 0 && voiceLastResultAt > 0 &&/.test(src) &&
+    // r184：stale 判定改用心跳 voiceAsrAt（重复稿去重时文本变化时间戳会停更），
+    // 但二十六轮的「静音且 ASR 陈旧 → 回锚点」语义保留，仅在持续发声时不回退。
+    const stale = /const asrStale = voiceAnchorCount > 0 && voiceAsrAt > 0 &&/.test(src) &&
+      /\(now - voiceAsrAt\) > VOICE_ASR_STALE_MS;/.test(src) &&
+      /if \(asrStale && !stillSpeaking\) targetY = baseY;/.test(src) &&
+      /const asrStaleNow = voiceAnchorCount > 0 && voiceAsrAt > 0 &&/.test(src) &&
       /const atEndNow = !!\(loc && loc\.progress >= 0\.985\);/.test(src) &&
-      /\(now - voiceLastResultAt\) > VOICE_ASR_STALE_MS\) targetY = baseY;/.test(src);
+      /const asrStaleSilence = voiceAnchorCount > 0 && voiceAsrAt > 0 &&/.test(src);
     return adaptive && stale;
   } catch (e) { return false; }
 })();

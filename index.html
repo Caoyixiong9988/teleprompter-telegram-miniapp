@@ -6527,6 +6527,12 @@ let voiceSessionId = 0;
 let voiceRatePx = 0;
 let voiceLastUnits = 0;
 let voiceLastResultAt = 0;
+/* ★ r184：ASR 心跳——每次收到识别结果（含去重后文本未变的片）都刷新。
+   与 voiceLastResultAt（只在文本真变化时更新，供语速估算）分开：重复稿场景下
+   Whisper 反复输出同一句、被去重丢弃，voiceLastResultAt 停更会误触发 stale，
+   把光标拽回锚点（回跳）+ 外推封顶（停止）。stale 判定改用心跳，识别链路只要
+   还在回结果就不算陈旧。 */
+let voiceAsrAt = 0;
 let voiceStartAt = 0;
 /* 十二轮追修：识别武装（arm）定时器与看门狗。
    - voiceArmTimer：所有「稍后重启识别」的定时器共用一个句柄，防止 onend/onerror
@@ -6691,6 +6697,10 @@ const VOICE_ASR_STALE_MS = 8000;
    （用户在脱稿发挥 / ASR 一直匹配不上 / 服务失败）——此时必须停住等重新锚定，
    否则会按实测语速一路跑到「领先全文 35%」的安全网边界。 */
 const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;
+/* ★ r184：用户仍在发声时的外推上限。ASR 锚点停更（重复稿去重/识别停滞）时，发声
+   时长是唯一可信的时间轴，不能再用 7s 封顶把光标钉死；放宽到单次跟随上限(180s)，
+   仍由 baseY+35% 与文末两道安全网约束，不会跑飞。停读时仍用 7s 上限防噪声顶飞。 */
+const VOICE_CLOUD_SESSION_MAX_SEC = 180;
 let voiceVadOn = false;           // 当前是否判定为「正在发声」
 let voiceVadOffAt = 0;            // 最近一次由发声转为静音的时刻
 let voiceMeterAlive = false;      // 电平采样是否真的跑起来了（决定走发声模型还是降级）
@@ -7653,9 +7663,17 @@ function setPlaying(on, keepMark){
   const ap = document.getElementById('app');
   if (ap) ap.classList.toggle('playing', playing);
   if (playing){
-    programmaticScrollTarget = 0;           // R88：下面赋值会异步触发 scroll，记录期望值
-    viewport.scrollTop = 0;                 // 位移交给 transform
-    programmaticScrollTarget = viewport.scrollTop; // 用浏览器实际采用值校准
+    /* ★ r184 语音跟随回跳修复：语音跟随态文稿位移靠 transform（applyVoiceTransform），
+       viewport 保留原生滚动条给手指预览（#app.voice-following #viewport{overflow-y:auto}）。
+       旧版无条件 scrollTop=0：语音跟随时 VAD 开口 / ASR 新文字会反复 setPlaying(true)，
+       每次都把用户手指预览的 scrollTop 清零 → 文稿瞬间弹回顶部；随后暂停分支又设回
+       offset → 文稿在顶部与跟随位置间来回跳（r184 视频 12.8s 回顶、13.6s 又滚下去）。
+       修法：语音跟随态不改 scrollTop，让手指预览位置与 transform 位移各自独立叠加。 */
+    if (!voiceFollowing){
+      programmaticScrollTarget = 0;         // R88：下面赋值会异步触发 scroll，记录期望值
+      viewport.scrollTop = 0;               // 位移交给 transform
+      programmaticScrollTarget = viewport.scrollTop; // 用浏览器实际采用值校准
+    }
     lastTs = null;
   } else {
     /* R88：把播放位置还原成原生滚动。浏览器会把 scrollTop 取整/钳制，
@@ -8343,7 +8361,15 @@ function voiceVadStep(dt, vEnd){
     rate = Math.max(natural * VOICE_RATE_ADJ_MIN,
       Math.min(natural * VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs));
   }
-  const voicedSec = Math.min(VOICE_CLOUD_EXTRAP_MAX_SEC,
+  /* ★ r184 停止跟随修复：外推上限要区分「用户仍在发声」和「已停读」。
+     旧版无条件把 voicedSec 钉死在 VOICE_CLOUD_EXTRAP_MAX_SEC(7s)，重复稿场景下
+     Whisper 反复输出同一句、去重后 ASR 锚点停更，用户明明还在朗读（voicedMs 持续
+     增长），外推却在 7s 处封顶、再被 baseY+35% 上限锁死 → 光标彻底停止（r184 视频
+     14s 后高亮与文稿都不再动）。修法：仍在发声（VAD 判 on）时放宽外推上限到一整个
+     跟随会话长度，只保留文末/35% 安全网；停读时才回到 7s 上限（防噪声把光标顶飞）。 */
+  const stillSpeaking = voiceVadOn || (voiceVadEvidenceAt > 0 && (now - voiceVadEvidenceAt) < 900);
+  const extrapCapSec = stillSpeaking ? VOICE_CLOUD_SESSION_MAX_SEC : VOICE_CLOUD_EXTRAP_MAX_SEC;
+  const voicedSec = Math.min(extrapCapSec,
     Math.max(0, voiceVoicedMs - voiceAnchorVoicedMs) / 1000);
   const baseY = voiceAnchorCount > 0 ? voiceAnchorY : 0;
   /* ★ 二十八轮（1b1d 视频）：用户原话「启动之后是按设定语速 × 这一段朗读时间把
@@ -8358,11 +8384,19 @@ function voiceVadStep(dt, vEnd){
   /* ★ 二十六轮：ASR 陈旧兜底。环境噪声若持续把 voiceVoicedMs 顶上去，
      >8s 没有新识别结果就认定没在朗读，目标退回最后一个锚点，不再外推。
      自适应门限是主修法，这一条只防极端（噪声底估计也失灵）时一路跑飞。 */
-  if (voiceAnchorCount > 0 && voiceLastResultAt > 0 &&
-      (now - voiceLastResultAt) > VOICE_ASR_STALE_MS) targetY = baseY;
+  /* ★ r184：ASR 陈旧兜底同样要区分发声/静音。旧版无条件把 targetY 拉回 baseY，
+     重复稿去重导致 ASR 停更时，用户仍在朗读却把光标拽回旧锚点 = 「回跳到起点」；
+     同时外推封顶 = 「停止跟随」。修法：仍在发声时不回退（发声时长是真实证据），
+     只有静音（用户真停读、锚点又迟到）才回退到锚点，与原设计意图一致。 */
+  const asrStale = voiceAnchorCount > 0 && voiceAsrAt > 0 &&
+      (now - voiceAsrAt) > VOICE_ASR_STALE_MS;
+  if (asrStale && !stillSpeaking) targetY = baseY;
   /* 安全网：① 相对最新锚点的领先量不超过全文 35%（ASR 长时间不回来也不跑飞）；
-     ② 绝不越过文末（越界会立刻触发完成卡）；③ ★ 目标只增不减。 */
-  targetY = Math.min(vEnd, targetY, baseY + vEnd * VOICE_CLOUD_MAX_LEAD_RATIO);
+     ② 绝不越过文末（越界会立刻触发完成卡）；③ ★ 目标只增不减。
+     ★ r184：仍在发声且 ASR 停更时放宽 35% 网到 95%（否则外推还是撞 35% 停住），
+     仅此特例；用户停读立刻回到 35%，安全网语义不变。 */
+  const leadCap = (asrStale && stillSpeaking) ? 0.95 : VOICE_CLOUD_MAX_LEAD_RATIO;
+  targetY = Math.min(vEnd, targetY, baseY + vEnd * leadCap);
   const sinceLoud = voiceAudioLoudAt > 0 ? (now - voiceAudioLoudAt) : Infinity;
   const evidence = voiceVadEvidenceAt > 0 && (now - voiceVadEvidenceAt) < 900;
   const speaking = voiceVadOn || evidence || (voiceVadOffAt > 0 && now - voiceVadOffAt < VOICE_VAD_HOLD_MS);
@@ -8904,8 +8938,8 @@ function voiceOnResult(res){
               无论电平此刻是否还在响都应钉到位并弹卡，这正是用户要的"到末尾即弹"；
               真机上它还能绕开"环境噪声顶住 loudAt → quietNow 永远 false"的死结。
            ② ASR 超过 8s 没有新结果——环境噪声误触发 VAD 时的兜底。 */
-        const asrStaleNow = voiceAnchorCount > 0 && voiceLastResultAt > 0 &&
-          (now - voiceLastResultAt) > VOICE_ASR_STALE_MS;
+        const asrStaleNow = voiceAnchorCount > 0 && voiceAsrAt > 0 &&
+          (now - voiceAsrAt) > VOICE_ASR_STALE_MS;
         const atEndNow = !!(loc && loc.progress >= 0.985);
         const quietNow = !voiceMeterAlive || atEndNow || asrStaleNow ||
           (Date.now() - voiceAudioLoudAt) > VOICE_AUDIO_QUIET_MS;
@@ -8963,6 +8997,7 @@ function voiceOnResult(res){
   }
   voiceLastNorm = normNow;
   voiceLastEventAt = now;
+  voiceAsrAt = now; // ★ r184：识别心跳（含去重片），供 stale 判定用，文本变化语义仍归 voiceLastResultAt
 
   // 语速估算仍保留（状态/兜底），但基于 final 去重文本 + 严格限幅，绝不爆表。
   // 注意：语音模式下 loop 不再用速度自动步进（见 loop），位置完全由上面的文本匹配驱动，
@@ -9042,8 +9077,8 @@ function voiceSilenceCheck(){
      人声一回来当帧就能继续，不必等 ASR 批次到达。 */
   /* ★ 二十六轮：ASR 陈旧也算静音。环境噪声把 loudAt 顶住时，电平判停永远不成立，
      此时若 8s 没有新识别结果，就当用户已停读，让下面的收尾/完成逻辑照常执行。 */
-  const asrStaleSilence = voiceAnchorCount > 0 && voiceLastResultAt > 0 &&
-    (now - voiceLastResultAt) > VOICE_ASR_STALE_MS;
+  const asrStaleSilence = voiceAnchorCount > 0 && voiceAsrAt > 0 &&
+    (now - voiceAsrAt) > VOICE_ASR_STALE_MS;
   const audioSilent = cloud && voiceMeterAlive &&
     ((now - voiceAudioLoudAt) > VOICE_PAUSE_QUIET_MS || asrStaleSilence);
   const asrSilent = (now - voiceLastSpeechAt) > asrSilenceMs;
@@ -9631,6 +9666,7 @@ function startVoiceFollow(){
   voiceRatePx = 0;
   voiceLastUnits = 0;
   voiceLastResultAt = 0;
+  voiceAsrAt = 0; // ★ r184：新会话清空 ASR 心跳
   voiceStartAt = Date.now();
   voiceDiagReset(); // ★ 第三十一轮：每次会话重新计时（仅诊断）
   voiceLastEventAt = 0;
@@ -9801,7 +9837,7 @@ function stopVoiceFollow(keepStatus){
   stopCloudRecorder(); // C 方案：停录音、关麦克风、丢弃迟到转写
   voiceScrollPx = null; voiceWindow = [];
   voiceTargetProgress = 0;
-  voiceRatePx = 0; voiceLastUnits = 0; voiceLastResultAt = 0; voiceStartAt = 0; voiceLastEventAt = 0;
+  voiceRatePx = 0; voiceLastUnits = 0; voiceLastResultAt = 0; voiceStartAt = 0; voiceLastEventAt = 0; voiceAsrAt = 0;
   voiceMicStartAt = 0; voiceLastNorm = ''; voiceBatchSec = 0.6; voiceSnapToProg = null;
   voiceSpeakActive = false; voiceSpeakStartAt = 0; voiceSpeakBaseY = 0;
   voiceSpeakSeen = false; voiceMissCount = 0; voiceNoResultShown = false;

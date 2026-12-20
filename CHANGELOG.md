@@ -1,3 +1,12 @@
+## 2026-12-21（r184）fix/voice — 语音跟随回跳起点 + 十几秒停止跟随双 BUG 修复
+
+- **问题**：Telegram iOS 云端 ASR 朗读重复稿「云同步1」×8，真机拍屏 24.13s 中约 12.8s 文稿弹回顶部、13.6s 又滚回，14s 后高亮与文稿彻底停止；用户连续四次复现。
+- **根因**：① `setPlaying(true)` 无条件 `viewport.scrollTop=0`，VAD 开口 / ASR 新文字反复触发时把手指预览位置清零，暂停分支又设回 offset → 来回跳；② 重复稿转写被去重后 `voiceLastResultAt` 停更，旧逻辑把它当「用户停读」→ 回退锚点 + 7s 外推封顶 + 35% 安全网三锁合一 → 光标永久冻结。
+- **修复**：语音跟随态 `setPlaying` 不再改 `scrollTop`（普通播放仍归零）；新增 ASR 心跳 `voiceAsrAt`，每次 `voiceOnResult()` 无条件刷新（含去重片），三处 stale 判定改用它；新增会话级外推上限 `VOICE_CLOUD_SESSION_MAX_SEC=180`，仅持续发声时替代 7s；stale 且仍在发声时不回锚点、35% 安全网放宽到 95%，静音立即恢复原 7s + 35% 语义；会话开始/结束清空心跳。
+- **影响范围**：只改 `index.html` 语音跟随状态机、静态守卫、E2E 与跨项目文档；未动价格、收银台、Worker、视频导出模块、Pro 门禁、DOM id/i18n/按钮顺序；本地 Web Speech 路径与云端 ASR 共用 `scrollTop` 修复。
+- **验证**：守卫 520/520（新增 4 条 r184 契约）、E2E chromium 220/220（新增 `e2e/r184-voice-follow.spec.mjs` 两条，A16 陈旧锚点用例改为静音/发声双断言）、Node 223/223、i18n 65/65；状态回放 `before=120 → afterFollowing=120 → afterNormal=0`，ASR 停更 20s 且持续发声时 target `251 → 312.4 → 364.4`。
+- **文档**：手册 §8.147 写全现象/复现/根因/修复/验证/Play 预防检查项；spike §9.26 写项目线与 Google Play 复用提醒。
+
 ## 2026-12-20（r183）feat/price — 点高清未授权弹 Pro 购买界面 + 年付恢复 4000⭐（生产价）
 
 - **改了什么**：① **录制面板点「高清 1080p」未授权时弹 Pro 购买界面**——`chooseTier()` 里 HD 未授权分支保留红色降级框 `noticeHdRequestedSd`（继续告知「将按标清 720p 导出」这个重要事实），同时新增调用 `gate.openPro()` → 宿主 `openProSheetOverVideo()` 弹出 Pro 会员界面；因录制面板 `z-index:2147483300` 极高，弹窗时把 proSheet 临时抬到 `2147483400` 盖住它，关闭（btnClosePro / 支付成功）时恢复默认层级，普通入口仍走原 `openProSheetSafe()` 不受影响。② **年付从 1⭐ 恢复为 4000⭐（生产价）**，月付保持 400⭐；前端 `CONFIG.PRO_PRICE_YEAR_STARS` + HTML 字面值 + 后端 `STARS_PRODUCTS.pro_year.stars` 三处同步，i18n / pro-status / 静态守卫三处断言同步更新。

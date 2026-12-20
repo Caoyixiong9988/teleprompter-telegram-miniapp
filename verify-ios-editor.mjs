@@ -2323,6 +2323,23 @@ check('r183 E2E：未授权点高清断言 Pro 弹窗回调被触发',
   specClient.includes('window.__veProOpens') &&
   /未授权点高清应弹 Pro 界面/.test(specClient));
 
+// --- r184：语音跟随两个 bug（回跳起点 + 十几秒停止）---
+check('r184 回跳修复：setPlaying 播放态在 voiceFollowing 时不重置 scrollTop',
+  /if \(playing\)\{[\s\S]{0,800}if \(!voiceFollowing\)\{[\s\S]{0,200}viewport\.scrollTop = 0/.test(html) &&
+  /语音跟随态文稿位移靠 transform/.test(html));
+check('r184 停止修复：发声态外推上限放宽到会话级常量',
+  /const VOICE_CLOUD_SESSION_MAX_SEC = 180/.test(html) &&
+  /const stillSpeaking = voiceVadOn \|\|/.test(html) &&
+  /const extrapCapSec = stillSpeaking \? VOICE_CLOUD_SESSION_MAX_SEC : VOICE_CLOUD_EXTRAP_MAX_SEC/.test(html));
+check('r184 停止修复：ASR 停更时发声态不回退 baseY、35% 网放宽到 95%',
+  /if \(asrStale && !stillSpeaking\) targetY = baseY/.test(html) &&
+  /const leadCap = \(asrStale && stillSpeaking\) \? 0\.95 : VOICE_CLOUD_MAX_LEAD_RATIO/.test(html));
+check('r184 心跳：ASR 心跳字段三处 stale 判定使用 + 每次 onresult 无条件刷新 + 会话重置',
+  /let voiceAsrAt = 0/.test(html) &&
+  (html.match(/voiceAsrAt > 0 &&/g) || []).length === 3 &&
+  /voiceAsrAt = now; \/\/ ★ r184/.test(html) &&
+  /voiceAsrAt = 0; \/\/ ★ r184/.test(html));
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);

@@ -3290,3 +3290,14 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 - **③排障行/技术说明「隐藏」≠「删除」**（r171）：设置页诊断行 `#scriptSyncDiag`、深链说明 `refHint` 用 `display:none` 从可见处移除，但保留 DOM 节点、数据流与七语键——守卫与 A 层靠 textContent 取证、i18n 键集一致性测试依赖键存在。**通用判据：对用户隐藏排障信息时只摘可见性，取证链与键集要留。**
 - **④部署模块路径**：Pages 部署目录 `output/pages-deploy/dist/` 下视频模块真实加载路径是 `modules/video-export/video-export.js`（子目录），不是 `modules/video-export.js`（根）。改错路径时 wrangler 报 `already uploaded` 但线上一直是旧版。**通用判据：部署后直连模块 URL 核对字节/哈希，用真实浏览器 `waitForFunction(() => !!window.__SD_VIDEO_EXPORT_API__)` 做 DOM 断言（curl 可能因 SPA fallback 把 index.html 当模块返回）。**
 - **Play/iOS 复用点**：任何依赖布局度量的动态计算（速度刻度/高亮定位/滚动终点）都要放到 DOM 变更末尾统一刷新；录制/编码类功能动手前先画清「采集源→中转→录制流→产物」的链路，再判断某操作是否真的危险；Play 原生侧无 canvas 中转时此判据不适用，按实际管线重新分析。
+
+### 8.147 语音跟随双 BUG：回跳起点 + 十几秒停住（2026-12-21，r184）
+
+- **问题现象与复现**：Telegram iOS Mini App 云端 ASR 链路（`getUserMedia → 分片 → /api/asr → Whisper → voiceOnResult → VAD 外推`），朗读重复稿「云同步1」×8（约 207 字）。用户拍屏 24.13s：约 12.8s 光标突然弹回文稿顶部，13.6s 又滚回跟随位置；约 14s 后高亮和文稿都不再前进，连续四次复现。短稿/非重复稿不明显，重复稿是强触发条件。
+- **取证方法**：`ffprobe` 不可用、Python CV 库不可用、Chromium 解不了 `hvc1`（`videoWidth=0`）。改用 Node 解析 MP4 box 确认 720×1280 / hvc1 / 24.13s，再用 Playwright `channel:'msedge'` 抽密集帧定位 12.8s/13.6s/14s 三个时间点。**通用判据：HEVC 拍屏先用 Edge 解码，不要用 Chromium 的 0 字节抽帧误判为视频损坏。**
+- **根因①「回跳到起点」**：语音跟随时文稿位移靠 `transform`（`applyVoiceTransform`），`viewport.scrollTop` 保留给手指预览；但 `setPlaying(true)` 无条件 `viewport.scrollTop = 0`，而 VAD 开口 / ASR 新文字会反复调用 `setPlaying(true)`。每次都把用户手指预览位置清零，暂停分支又设回 offset，于是文稿在顶部与跟随位置间来回跳。
+- **根因②「十几秒后停止」**：Whisper 对重复稿反复输出同一句，文本归一化后被去重丢弃；`voiceLastResultAt` 只在文本真变化时更新，于是停更，`voiceCloudAnchorIdx` 也停住。旧逻辑把「ASR 停更」等同于「用户停读」：`targetY = baseY` 回退锚点；同时 `voicedSec` 无条件撞 `VOICE_CLOUD_EXTRAP_MAX_SEC=7s` 上限，再叠加 `baseY + 35%全文` 安全网，`voiceVadTargetY` 永久冻结。发声时长仍在增长，但被三道闸门锁死。
+- **修复方案**：①`setPlaying()` 播放分支只在 `!voiceFollowing` 时重置 `scrollTop`，语音跟随态保持手指预览位置；②新增 ASR 心跳 `voiceAsrAt`，每次 `voiceOnResult()` 无条件刷新（含去重片），三处 stale 判定（运动回退、静音收尾、暂停判定）改用它，保留 `voiceLastResultAt` 只做语速估算；③新增会话级外推上限 `VOICE_CLOUD_SESSION_MAX_SEC=180`，仅 `stillSpeaking`（VAD on 或 900ms evidence）时替代 7s；④`asrStale && !stillSpeaking` 才回退 `baseY`，`asrStale && stillSpeaking` 时 35% 安全网放宽到 95%，停读立即恢复 7s + 35% 原语义；⑤会话开始/结束清空心跳。
+- **影响范围**：只改 `index.html` 的语音跟随运行时状态机 + 对应静态守卫/E2E；未动 Pro 门禁、价格、收银台、Worker、视频导出模块、DOM id/i18n/按钮顺序。本地 Web Speech 路径与云端 ASR 共用 `setPlaying` 修复；外推/心跳改动只作用于云端 ASR 发声驱动模型。
+- **验证方法**：静态守卫 520/520（新增 4 条 r184 契约）；Playwright chromium 220/220（新增 `e2e/r184-voice-follow.spec.mjs` 两条行为级回归 + 改写 A16 陈旧锚点用例区分静音/发声）；Node 223/223；i18n 65/65。行为级回放：`before=120 → afterFollowing=120 → afterNormal=0` 证明回跳修复且普通播放仍归零；ASR 停更 20s、持续发声时 target `251 → 312.4 → 364.4`，证明不再冻结。
+- **预防检查项（Google Play APP 必查）**：①任何「播放态重置滚动」都要先判当前跟随模式，勿让状态机反复触发时把用户手势位置抹掉；②给识别链路单独设「心跳」时间戳，不要拿「文本变化时间戳」兼做链路存活判定——重复稿/静默识别会伪造停更；③stale 兜底必须区分「用户停读」和「识别没回来」，二者都回锚点会同时制造回跳和停住；④外推封顶与安全网要按证据源切换，放宽时只放宽到会话级并保留文末/比例双网；⑤回归测试必须包含「重复稿 + ASR 心跳停更 + 持续发声」三条件同时成立的场景，单测重复文本或单测停更都漏掉本 bug。
