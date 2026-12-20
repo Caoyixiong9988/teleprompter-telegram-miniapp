@@ -1,3 +1,12 @@
+## 2026-12-20（r185）fix/voice — 云同步在语音跟随中换稿：回跳/空白/闪烁/加速/提前弹卡同源修复
+
+- **问题**：用户给两段真机视频。①跟随到 13~15 行突然停住、未读完即进结束流程；②iPhone 重启后首次跟随同时出现不再跟随、光标回起点、排版变化、光标闪烁、空白区、自行加速六类症状。
+- **根因**：冷启动 `checkProStatus()` 确认 Pro 后自动 `syncScripts()`，旧版末尾无条件 `loadActiveIntoEditor()` → `resetReadHighlight()` 清掉阅读头/水位/词元/计数，却保留 `offset`/transform/`voiceVadTargetY`。文稿被旧 transform 推离视口（空白），光标回起点后从 0 追旧目标（加速），词元重建造成排版变化/闪烁，计数重置且目标仍指文末导致提前弹卡。
+- **修复**：新增 `refreshEditorAfterCloudSync()`，跟随中只登记 `editorReloadAfterVoice`，`stopVoiceFollow()` 收尾后再重载；`syncScripts()` 改走该 helper；`loadActiveIntoEditor()` 自我保护（跟随中先停会话，换稿后 offset/scrollTop/transform 一起归零）。
+- **影响范围**：只改 `index.html` 同步刷新路径与换稿保护、静态守卫、E2E 与文档；价格、收银台、Worker、视频导出模块、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口未改。
+- **验证**：守卫 524/524（新增 4 条 r185 契约）、E2E chromium 222/222（新增 `e2e/r185-voice-sync.spec.mjs` 两条）、Node 223/223、i18n 65/65。状态回放修复后 `AFTER_SYNC` 与 `BEFORE` 的 head/target/offset/transform/lines 完全一致。
+- **文档**：手册 §8.148、spike §9.26 之后新增 §9.27，写全现象/复现/根因/修复/验证/Play 预防检查项。
+
 ## 2026-12-21（r184）fix/voice — 语音跟随回跳起点 + 十几秒停止跟随双 BUG 修复
 
 - **问题**：Telegram iOS 云端 ASR 朗读重复稿「云同步1」×8，真机拍屏 24.13s 中约 12.8s 文稿弹回顶部、13.6s 又滚回，14s 后高亮与文稿彻底停止；用户连续四次复现。

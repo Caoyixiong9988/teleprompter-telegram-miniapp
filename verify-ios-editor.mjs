@@ -1230,7 +1230,7 @@ check('主界面存在当前讲稿标题元素 currentScriptTitle',
   /data-i18n-title="scriptTitleLabel"/.test(html));
 check('存在 refreshCurrentScriptTitle 并在载入/切语言时调用',
   /function refreshCurrentScriptTitle/.test(html) &&
-  /function loadActiveIntoEditor[\s\S]{0,700}refreshCurrentScriptTitle\(\)/.test(html) &&
+  /function loadActiveIntoEditor[\s\S]{0,1200}refreshCurrentScriptTitle\(\)/.test(html) &&
   /function applyI18n[\s\S]{0,2600}refreshCurrentScriptTitle\(\)/.test(html));
 // 运行时：切到命名讲稿 → 主界面标题显示该标题
 ev("state.scripts=[{id:'t1',title:'会议纪要',titleKind:'custom',content:'AAA',updatedAt:0},{id:'t2',title:'演讲稿二',titleKind:'custom',content:'BBB',updatedAt:0}]; state.activeScriptId='t2'; selectScript('t1');");
@@ -2339,6 +2339,19 @@ check('r184 心跳：ASR 心跳字段三处 stale 判定使用 + 每次 onresult
   (html.match(/voiceAsrAt > 0 &&/g) || []).length === 3 &&
   /voiceAsrAt = now; \/\/ ★ r184/.test(html) &&
   /voiceAsrAt = 0; \/\/ ★ r184/.test(html));
+
+// --- r185：云同步/换稿不能在语音跟随中重置阅读头（回跳/空白/闪烁/加速/提前弹卡）---
+check('r185 云同步不再在跟随中直接换稿：syncScripts 走 refreshEditorAfterCloudSync',
+  /saveState\(\); renderScriptList\(\); refreshEditorAfterCloudSync\(\);/.test(html) &&
+  /function refreshEditorAfterCloudSync\(\)\{[\s\S]{0,300}if \(voiceFollowing\)\{[\s\S]{0,120}editorReloadAfterVoice = true/.test(html) &&
+  !/async function syncScripts\(\)\{[\s\S]{0,5000}saveState\(\); renderScriptList\(\); loadActiveIntoEditor\(\);/.test(html));
+check('r185 延迟重载：stopVoiceFollow 收尾后消费 editorReloadAfterVoice',
+  /let editorReloadAfterVoice = false/.test(html) &&
+  /function stopVoiceFollow\(keepStatus\)\{[\s\S]{0,2200}if \(editorReloadAfterVoice\)\{[\s\S]{0,160}editorReloadAfterVoice = false;[\s\S]{0,120}loadActiveIntoEditor\(\);/.test(html));
+check('r185 换稿入口自我保护：voiceFollowing 中 loadActiveIntoEditor 先收尾会话',
+  /function loadActiveIntoEditor\(\)\{[\s\S]{0,400}if \(voiceFollowing && typeof stopVoiceFollow === 'function'\) stopVoiceFollow\(\);/.test(html));
+check('r185 换稿后位移归零：清阅读头同时清 offset/scrollTop/transform',
+  /function loadActiveIntoEditor\(\)\{[\s\S]{0,1800}resetReadHighlight\(\);[\s\S]{0,320}offset = 0;[\s\S]{0,160}viewport\.scrollTop = 0;[\s\S]{0,120}applyPrompterStyle\(\);/.test(html));
 
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);

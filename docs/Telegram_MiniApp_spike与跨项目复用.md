@@ -424,3 +424,12 @@ E2E 一直 abort 真 SDK，所以从没覆盖过「SDK 脚本加载失败/阻塞
 - **证据链**：Edge 抽帧（Chromium 不支持 hvc1）、Node MP4 box 解析、Playwright 状态回放、静态守卫 4 条新契约、两条 r184 行为级 E2E、改写 A16 陈旧锚点用例为「静音回退 / 发声继续」双断言。完整根因、修复与 Play 预防检查项见手册 §8.147。
 - **对 Google Play 版的复用提醒**：Play 端若自研语音跟随，别把「文本变化时间戳」当识别链路心跳；滚动容器与跟随 transform 要分成两层，任何播放态重置都不能越界；回归矩阵必须包含重复稿场景。此 bug 由真机重复稿触发，普通短稿单测完全测不到，Google Play 上线前应把该场景写进验收清单。
 - **红线**：本轮只改 `index.html` 语音跟随逻辑与测试/文档，未动价格、收银台、Worker、视频导出模块、Pro 门禁、DOM id/i18n/按钮顺序；Telegram 内测入口保持不变。
+
+### 9.27 r185：冷启动云同步在语音跟随中换稿——两段视频六类症状同源（2026-12-20）
+
+- **项目线**：用户在 r184 修复后又给两段视频。第一段跟随到 13~15 行突然停住、没读完就进结束流程；第二段是 iPhone 重启后首次使用语音跟随，同时出现不再跟随、光标回起点、排版变化、光标闪烁、空白区、自行加速六类症状。逐帧与状态回放后确认不是六个 bug，而是**同一个后台同步副作用**。
+- **触发链**：冷启动 → `checkProStatus()` 确认服务端权威 Pro → 自动 `syncScripts()` → 末尾无条件 `loadActiveIntoEditor()` → `resetReadHighlight()` 清掉阅读头/水位/词元/计数，但保留 offset/transform/外推目标 → 文稿被 transform 推出视口（空白）、光标回起点、从 0 追旧目标（加速）、词元重建（排版变化/闪烁）、计数重置且目标仍在文末（提前弹卡）。
+- **修法**：`syncScripts()` 改走 `refreshEditorAfterCloudSync()`；跟随中只设 `editorReloadAfterVoice`，`stopVoiceFollow()` 收尾后再重载；`loadActiveIntoEditor()` 自我保护，跟随中先停会话，换稿后 offset/scrollTop/transform 一起归零。
+- **证据链**：Edge 抽帧（hvc1 需 Edge）、Node MP4 box 解析、状态回放脚本 `output/r185-replay.cjs`（同步前后 head 1509→0、target/offset/transform 保留）、静态守卫 4 条新契约、E2E 两条新用例。完整根因与 Play 预防检查项见手册 §8.148。
+- **对 Google Play 版的复用提醒**：账号同步、断网重连、后台恢复、定时拉取都属于「后台数据更新」。这类回调触及正在被会话驱动的 UI 时，必须「会话中只记账、会话后刷新」；任何重置阅读位置的函数都要把阅读头、水位、词元、offset、transform、目标、计数当成一组原子状态，缺一项就会复现类似的空白/回跳/加速。
+- **红线**：只改 `index.html`（同步刷新路径 + 换稿保护）、静态守卫、E2E 与文档；价格、收银台、Worker、视频导出模块、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口均未改。

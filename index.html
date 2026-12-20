@@ -5543,6 +5543,11 @@ function scriptTitleInputValue(s){
 }
 // 把当前讲稿载入编辑器（textarea + 标题 + 提词区 + 默认稿标记）
 function loadActiveIntoEditor(){
+  /* ★ r185：任何会整体换稿的路径（新建/导入/切换/云同步）若发生在语音跟随中，
+     必须先干净收尾会话。否则本函数重写 textContent + resetReadHighlight() 会把
+     阅读头/水位/词元清零，而 offset/transform/voiceVadTargetY 还停在旧位置，
+     真机就出现回跳、空白、闪烁、加速和提前弹卡。 */
+  if (voiceFollowing && typeof stopVoiceFollow === 'function') stopVoiceFollow();
   const s = activeScript();
   const content = s ? s.content : '';
   if (setScript) setScript.value = content;
@@ -5550,6 +5555,11 @@ function loadActiveIntoEditor(){
   if (scrollText) scrollText.textContent = content;
   readTokensDirty = true; // 文本节点被整体替换，逐词高亮必须重建缓存
   if (typeof resetReadHighlight === 'function') resetReadHighlight(); // 切换讲稿：清掉旧稿高亮定格
+  /* r185：换稿后位移必须归零。旧版只清阅读头却保留 transform/scrollTop，
+     语音会话被 stopVoiceFollow() 收尾后仍可能把文稿留在视口外（空白区）。 */
+  offset = 0;
+  if (viewport) viewport.scrollTop = 0;
+  applyPrompterStyle();
   const st = document.getElementById('setScriptTitle');
   if (st) st.value = scriptTitleInputValue(s);
   if (typeof refreshCurrentScriptTitle === 'function') refreshCurrentScriptTitle();
@@ -9851,6 +9861,11 @@ function stopVoiceFollow(keepStatus){
   // 致命错误停止时保留错误提示，用户关面板再打开仍看得到原因
   if (!keepStatus) setVoiceStatus(t('voiceStatusIdle'));
   renderVoiceUI();
+  /* ★ r185：云同步若在跟随中完成，只记了待重载；会话已干净收尾，现在安全刷新。 */
+  if (editorReloadAfterVoice){
+    editorReloadAfterVoice = false;
+    loadActiveIntoEditor();
+  }
 }
 
 /* ---------- 阅读等级（免费头衔，纯荣誉，不影响任何功能权限） ---------- */
@@ -10987,6 +11002,10 @@ let syncLastOutcome = ''; // r130 诊断：最近一次拉取 outcome（成功�
 // 结束后再合并跑一次（只跑最终态，不叠加中间态）。
 let syncInFlight = false;
 let syncRerunQueued = false;
+/* ★ r185：云同步在语音跟随中完成后，不能立刻 loadActiveIntoEditor()（会重置阅读头、
+   清掉词元缓存、重写 textContent，真机表现为回跳/空白/闪烁/加速/提前弹卡）。
+   这里只记「待重载」，等本次跟随正常 stopVoiceFollow() 收尾后再刷新编辑器。 */
+let editorReloadAfterVoice = false;
 function cloudOnlyKey(c){ return String(c.title || '') + '\u0000' + String(c.content || ''); }
 
 /* r131：孤儿稿清理 + 可恢复备份。
@@ -11042,6 +11061,18 @@ function findOrphanScripts(scripts, cloud, tombstones, serverTombstones){
     return !cloudIds.has(String(s.cloudId));                 // 云端查无此 id = 孤儿
   });
 }
+/* r185：云同步回写后的编辑器刷新必须避开语音跟随会话。
+   旧版无条件 loadActiveIntoEditor() → resetReadHighlight() 把 readHeadContentY /
+   voiceHeadFloor / readLines 全清零，却保留 offset/transform 与 voiceVadTargetY，
+   于是文稿被 transform 推离视口（空白）、光标回起点、随后追旧目标加速、提前弹卡。 */
+function refreshEditorAfterCloudSync(){
+  if (voiceFollowing){
+    editorReloadAfterVoice = true;
+    return;
+  }
+  loadActiveIntoEditor();
+}
+
 async function syncScripts(){
   if (!canCloudSync()) {
     // r130：把「为什么不拉」写进诊断行，避免网页端静默失败无从排查。
@@ -11116,7 +11147,7 @@ async function syncScripts(){
         state.reads = confirmed; renderRank();
       }
     } catch (e) { /* 统计上报失败不影响讲稿同步成功态，下次同步重试 */ }
-    saveState(); renderScriptList(); loadActiveIntoEditor();
+    saveState(); renderScriptList(); refreshEditorAfterCloudSync();
     if (syncError) throw syncError;
     syncLastOutcome = '成功(' + cloud.length + '篇云端)';
     renderSyncStatus('done'); renderSyncDiag();
