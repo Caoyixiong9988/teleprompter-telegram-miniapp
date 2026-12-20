@@ -45,16 +45,16 @@ export const STARS_PRODUCTS = {
     description: '6500 credits — heavy creator usage',
   },
   // Pro 订阅（与前端 CONFIG.PRO_PRICE_*_STARS 对齐）：购买后写 users_pro，到期前解锁 Pro 权益（如去水印高清导出）。不发放积分。
-  // 2026-12-12 真机实测临时价：月付 1⭐；年付 4000⭐ 不变。实测结束恢复 400，与前端 CONFIG 对齐后重部署 Pages + Worker。
+  // 2026-12-20 真机 debug 临时价：年付 1⭐（便于订阅年会员继续 debug），月付恢复生产价 400⭐。debug 结束年付恢复 4000，与前端 CONFIG 对齐后重部署 Pages + Worker。
   pro_month: {
-    stars: 1,
+    stars: 400,
     credits: 0,
     kind: 'pro',
     title: 'Pro Monthly',
     description: 'Pro membership — watermark-free high-res card export, voice-follow, cloud sync, remote control, unlimited scripts, caption export (30 days)',
   },
   pro_year: {
-    stars: 4000,
+    stars: 1,
     credits: 0,
     kind: 'pro',
     title: 'Pro Yearly',

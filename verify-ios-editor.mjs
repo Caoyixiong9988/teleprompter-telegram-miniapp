@@ -5,6 +5,7 @@ const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const veClient = readFileSync(new URL('./modules/video-export/video-export.js', import.meta.url), 'utf8');
 const specClient = readFileSync(new URL('./e2e/video-export.spec.mjs', import.meta.url), 'utf8');
 const veWorker = readFileSync(new URL('./video-export/video-worker.js', import.meta.url), 'utf8');
+const paymentsCore = readFileSync(new URL('./p3-payments/payments-core.js', import.meta.url), 'utf8');
 const errors = [];
 const vc = new VirtualConsole();
 vc.on('jsdomError', e => errors.push(e.message));
@@ -2286,6 +2287,28 @@ check('r181 插入到光标胶囊加统一淡紫 Pro 角标（relative 承托 + 
 check('r181 插入到光标确实走 Pro 门禁（角标与门禁一致，未误标）',
   /btnInsertDocAtCaret\.addEventListener\('click', function\(\)\{ openDocTabPicker\('insert'\); \}\)/.test(html) &&
   /function openDocTabPicker\(mode\)\{\s*if \(!docTabCanAdd\(\)\)\{ openProSheetSafe\(\); return; \}/.test(html));
+
+// --- r182：cancel 七语 key + data-i18n 孤儿 key 审计（截图 bug 的根因防线）---
+check('r182 cancel 键七语齐全且非英文回退',
+  ev(`['zh','en','de','fr','ja','ko','ru'].every(l=>typeof I18N[l].cancel==='string' && I18N[l].cancel.length>0)`) &&
+  ev(`I18N.zh.cancel==='取消' && I18N.en.cancel==='Cancel' && I18N.de.cancel==='Abbrechen' && I18N.fr.cancel==='Annuler' && I18N.ja.cancel==='キャンセル' && I18N.ko.cancel==='취소' && I18N.ru.cancel==='Отмена'`));
+// 审计所有 data-i18n* 引用的 key 必须在字典里——\"cancel\" 曾因整体缺 key 回退成英文而漏过七语一致性测试。
+{
+  const refRe = /data-i18n(?:-title|-ph|-aria)?="([A-Za-z0-9_]+)"/g;
+  const refs = new Set(); let mm;
+  while ((mm = refRe.exec(html))) refs.add(mm[1]);
+  const orphan = [...refs].filter(k => !ev(`!!I18N.zh[${JSON.stringify(k)}]`));
+  check('r182 HTML 所有 data-i18n 引用 key 均在字典（无孤儿 key）', orphan.length === 0, '孤儿=' + orphan.join(','));
+}
+check('r182 保存讲稿弹窗取消按钮绑定 cancel 键（非硬编码英文）',
+  /id="btnSaveNameCancel"[^>]*data-i18n="cancel"/.test(html));
+
+// --- r182：临时 debug 价（年付 1⭐ / 月付 400⭐）前后端一致 ---
+check('r182 前端价格：月 400 / 年 1（CONFIG + HTML 字面值一致）',
+  /PRO_PRICE_MONTH_STARS:\s*400/.test(html) && /PRO_PRICE_YEAR_STARS:\s*1/.test(html) &&
+  /id="proPriceMonth">400</.test(html) && /id="proPriceYear">1</.test(html));
+check('r182 服务端 STARS_PRODUCTS：月 400 / 年 1（与前端一致）',
+  /pro_month:\s*\{\s*stars:\s*400/.test(paymentsCore) && /pro_year:\s*\{\s*stars:\s*1/.test(paymentsCore));
 
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);

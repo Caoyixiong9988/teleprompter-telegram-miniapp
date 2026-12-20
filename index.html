@@ -1376,12 +1376,12 @@
       <div class="pro-plans">
         <div class="pro-plan selected" id="proPlanMonth" data-plan="month" role="button" tabindex="0" aria-pressed="true">
           <div class="pro-plan-name" data-i18n="proMonth">月付</div>
-          <div class="pro-plan-price"><b id="proPriceMonth">1</b> ⭐<span data-i18n="proPerMonth">/月</span></div>
+          <div class="pro-plan-price"><b id="proPriceMonth">400</b> ⭐<span data-i18n="proPerMonth">/月</span></div>
         </div>
         <div class="pro-plan featured" id="proPlanYear" data-plan="year" role="button" tabindex="0" aria-pressed="false">
           <div class="pro-plan-badge" data-i18n="proYearSave">省 2 个月</div>
           <div class="pro-plan-name" data-i18n="proYear">年付</div>
-          <div class="pro-plan-price"><b id="proPriceYear">4000</b> ⭐<span data-i18n="proPerYear">/年</span></div>
+          <div class="pro-plan-price"><b id="proPriceYear">1</b> ⭐<span data-i18n="proPerYear">/年</span></div>
         </div>
       </div>
 
@@ -1588,10 +1588,10 @@ const CONFIG = {
   // 接入 TMA 广告网络（TMAds / Adexium / Monetag 等）后置为 true，
   // 并用对应 SDK 把素材注入 #adSlotSettings（设置面板底部）/ #adSlotCard（成片卡页底部）。
   AD_SLOTS_ENABLED: false,
-  // Pro 定价（Telegram Stars）：月付 1⭐ 为 2026-12-12 真机实测临时价；年付 4000⭐ 不变。
-  // 实测结束须把 PRO_PRICE_MONTH_STARS 恢复为 400，并与服务端 STARS_PRODUCTS 对齐后重部署 Pages + Worker。
-  PRO_PRICE_MONTH_STARS: 1,
-  PRO_PRICE_YEAR_STARS: 4000,
+  // Pro 定价（Telegram Stars）：2026-12-20 真机 debug 临时价——年付 1⭐（便于订阅年会员继续 debug），月付恢复生产价 400⭐。
+  // 临时价结束须把 PRO_PRICE_YEAR_STARS 恢复为 4000，并与服务端 STARS_PRODUCTS 对齐后重部署 Pages + Worker。
+  PRO_PRICE_MONTH_STARS: 400,
+  PRO_PRICE_YEAR_STARS: 1,
   // ★ 第三十一轮（真机「朗读约两秒光标才动」取证）：诊断开关。
   //   true 时语音面板状态行下方多一行数字：AC 状态 / 首次采样耗时 / 首采 rms /
   //   首片发出耗时 / 首个锚点耗时 / 光标首次起走耗时。用于区分三种假设：
@@ -1895,6 +1895,7 @@ const I18N = {
   saveNameLabel:"讲稿名称",
   saveNamePh:"请输入讲稿名称",
   saveNameConfirm:"保存为新讲稿",
+  cancel:"取消",
   saveNameEmpty:"请先填写讲稿名称",
   unitCpm:"字/分",
   proEntry:"升级 Pro / 查看权益",
@@ -2249,6 +2250,7 @@ const I18N = {
   saveNameLabel:"Script name",
   saveNamePh:"Enter a script name",
   saveNameConfirm:"Save as new script",
+  cancel:"Cancel",
   saveNameEmpty:"Please enter a script name",
   unitCpm:"char/min",
   proEntry:"Upgrade to Pro / View benefits",
@@ -2615,6 +2617,7 @@ const I18N = {
   saveNameLabel:'Skriptname',
   saveNamePh:'Skriptnamen eingeben',
   saveNameConfirm:'Als neues Skript speichern',
+  cancel:'Abbrechen',
   saveNameEmpty:'Bitte einen Skriptnamen eingeben',
   unitCpm:'Zeichen/min',
   proEntry:'Pro holen / Vorteile ansehen',
@@ -2982,6 +2985,7 @@ const I18N = {
   saveNameLabel:'Nom du script',
   saveNamePh:'Saisissez un nom de script',
   saveNameConfirm:'Enregistrer comme nouveau script',
+  cancel:'Annuler',
   saveNameEmpty:'Veuillez saisir un nom de script',
   unitCpm:'car./min',
   proEntry:'Passer à Pro / voir les avantages',
@@ -3335,6 +3339,7 @@ const I18N = {
   saveNameLabel:"原稿名",
   saveNamePh:"原稿名を入力",
   saveNameConfirm:"新しい原稿として保存",
+  cancel:"キャンセル",
   saveNameEmpty:"原稿名を入力してください",
   unitCpm:"文字/分",
   proEntry:"Pro にアップグレード / 特典を見る",
@@ -3689,6 +3694,7 @@ const I18N = {
   saveNameLabel:"대본 이름",
   saveNamePh:"대본 이름을 입력하세요",
   saveNameConfirm:"새 대본으로 저장",
+  cancel:"취소",
   saveNameEmpty:"대본 이름을 입력하세요",
   unitCpm:"자/분",
   proEntry:"Pro 업그레이드 / 혜택 보기",
@@ -4043,6 +4049,7 @@ const I18N = {
   saveNameLabel:"Название сценария",
   saveNamePh:"Введите название сценария",
   saveNameConfirm:"Сохранить как новый сценарий",
+  cancel:"Отмена",
   saveNameEmpty:"Введите название сценария",
   unitCpm:"симв/мин",
   proEntry:"Перейти на Pro / Посмотреть возможности",

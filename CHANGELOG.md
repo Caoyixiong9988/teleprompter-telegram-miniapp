@@ -1,3 +1,12 @@
+## 2026-12-20（r182）fix/price — 去掉 1080 内测白名单 + 年付 1⭐/月付 400⭐ debug 临时价 + 保存讲稿弹窗 cancel 英文胶囊七语修复
+
+- **改了什么**：① **去掉 1080 导出内测权限**——删除 Worker secret `INTERNAL_VIDEO_HD_USERS`（原 uid 9283848039），删除后即时生效、无需重部署；Pro 用户仍凭 `users_pro.expires_at` 走 HD，免费用户回 SD 带水印。② **临时 debug 价**：年付 4000→**1⭐**（用户订阅年会员继续 debug），月付 1→**400⭐**（恢复生产价）；前端 `CONFIG.PRO_PRICE_*` + HTML 字面值 + 后端 `STARS_PRODUCTS` 三处同步。③ **修复中文语境出现英文 `cancel` 胶囊**：根因是 `#btnSaveNameCancel` 的 `data-i18n="cancel"` 在七语字典里**整体缺失**这个 key，`t()` 回退成字面量 "cancel"；七语各补 `cancel` 键（取消/Cancel/Abbrechen/Annuler/キャンセル/취소/Отмена）。
+- **为什么**：用户要订阅年会员继续 debug，先把 1080 内测后门去掉（走正规 Pro 权益）、年付降到 1⭐ 便于订阅、月付回到生产价；真机截图发现保存讲稿弹窗中文下按钮是英文 cancel，要求全面排查七语胶囊一致性。
+- **全面排查结论**：审计了 HTML 全部 `data-i18n`/`-title`/`-ph` 引用（177 个）与七语字典（366 键），**孤儿 key 仅 `cancel` 一处**；各语言字典值与中文相同的漏翻译项 0 个；浏览器运行时七语逐一切换，所有 i18n 元素零回退、零空值。已把「孤儿 key 审计」写进守卫，杜绝此类 key 整体缺失再漏过七语一致性测试（旧测试只查七语之间一致，七语都缺同一 key 时照样通过）。
+- **怎么验证**：守卫 513/513（新增 cancel 七语/孤儿 key 审计/价格前后端一致 5 条）、E2E chromium 218/218、Node 223/223、i18n 65/65（价格断言由 1/4000 改 400/1）。浏览器实测七语保存弹窗取消按钮全部正确。
+- **临时价恢复清单（debug 结束立即执行）**：① 前端 `index.html`：`PRO_PRICE_YEAR_STARS: 1`→4000、`PRO_PRICE_MONTH_STARS: 400` 保持 400、`id="proPriceYear">1<`→4000、注释回生产口径；② 后端 `p3-payments/payments-core.js`：`pro_year.stars: 1`→4000、注释回生产口径；③ 测试 `test_i18n_real.mjs` 的 `priceY === '1'`→'4000'、`test-pro-status.mjs` 断言年 1→4000 + 标题、`verify-ios-editor.mjs` 的 r182 价格断言；④ 如需恢复 1080 内测白名单：`wrangler secret put INTERNAL_VIDEO_HD_USERS`（填入测试 uid）；⑤ 重部署 Pages + Worker，核对线上价格。详见 `.workbuddy/memory/2026-12-20.md`。
+- **涉及文件**：index.html、p3-payments/payments-core.js、test_i18n_real.mjs、test-pro-status.mjs、verify-ios-editor.mjs。Worker secret 变更不在代码库。价格属临时 debug 价，收银台/Play 仓/Telegram 内测入口未改。
+
 ## 2026-12-20（r173-r181 苹果风 UI 走查收尾）style — 编辑条胶囊图标化 + 七语短文案 + Pro 角标统一 + 插入到光标 Pro 门禁标注
 
 - **改了什么**：① r173 长按台词编辑条 8 颗按钮改苹果风胶囊——线性 SVG 图标 + `data-i18n` 文字移到 span（切语言只换文字不吞图标）；② r174 顶部多文档/目标时间/成片卡等辨识度低的图标补可见短文案，七语 `text-overflow:ellipsis` 防溢出、`title` 保留全文；③ r175 语音按钮文案改「语音跟随」语义、秒表胶囊深色底 `#1c2029`→浅灰 `#eef1f7`；④ r176 回到起点按钮文案改「起点」；⑤ r177 对比页语音/设置还原真实 SVG（不用 emoji）；⑥ r178 多文档图标紫→黑、秒表读数改红 `#d92d20`；⑦ r179 所有 Pro 功能统一淡紫 `Pro` 字样（`#7d5cff` · 9px · 右上角）；⑧ r180 多文档加号去黑色圆底、加号改黑；⑨ **r181「插入到光标」胶囊补统一 Pro 角标**——按钮加 `position:relative` 承托角标、右侧留 22px 防压字，七语长文案省略号截断。
