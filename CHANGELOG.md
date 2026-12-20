@@ -1,3 +1,15 @@
+## 2026-12-20（r187）fix/voice — 关机重启后语音跟随八类症状：位移双写 / VAD 卡死 / 末尾抖动
+
+- **问题**：用户给视频 `1f04b772…mp4`（65.5s HEVC，207 字重复稿「云同步1」×52），关机重启后首次跟随同时出现：①光标突然加速；②光标消失；③突然空白；④有文字无光标；⑤停读后光标仍快速后退；⑥题词区排版突然变化；⑦文字上移但无光标；⑧读到末尾先跳到附近位置、再跳到最后才弹卡。r185 的云同步保护已生效，但症状仍在。
+- **根因（三条独立破坏链）**：
+  - ①**位移双写**：`applyPrompterStyle()` 用 `playing ? -offset : 0`；`setPlaying()` 播放分支在 `voiceFollowing` 时不写 `scrollTop`，但暂停分支仍把同一段 `offset` 写进 `scrollTop`。`voiceSilenceCheck` 停读时 `setPlaying(false,true)`、随后 VAD/ASR 又 `setPlaying(true)`，于是 `scrollTop=offset` 与 `transform=-offset` 同时存在，文稿被推离视口 → 空白 / 光标消失 / 文字上移无光标 / 排版看似变化。
+  - ②**VAD 卡死**：关断门限 `max(0.0012, gateOn*0.6)` 低于关机重启后 AGC 重新收敛的恒定噪声底（RMS 0.006~0.015）。VAD 一旦被真人声触发就再也不关，`voiceVoicedMs` 持续充电；叠加 r184 为重复稿放宽的 95% 外推上限，光标加速、停读仍前进、提前弹卡。
+  - ③**末尾抖动**：残留保护只把 `readHeadContentY` 退回 `endY-1`，`voiceHeadFloor` 仍钉在 `endY`；下一帧会话级水位栅栏又把阅读头拉回 `endY`，形成「附近↔末尾」抖动后再弹卡。
+- **修复**：①`applyPrompterStyle()` 在 `voiceFollowing` 时 transform 恒为 `-offset`；`setPlaying()` 会话内两个分支都绝不写 `scrollTop`，并清空 `programmaticScrollTarget`；②新增 `voiceVadGateOffFor(gateOn,floor)`，关断门限取 `max(0.0012, gateOn*0.6, floor*1.8)`，滞回续命只在电平明显高于噪声底时刷新 `voiceAudioLoudAt`，新增 `voiceVadAsrStuck()`：ASR 连续 8s 无结果强制关断 VAD；③新增 `rollbackVoiceHeadAtEnd()`，回退阅读头时同步放低水位。
+- **影响范围**：只改 `index.html` 的位移/播放态切换、VAD 门限与末尾回退路径，以及静态守卫、E2E、i18n 契约和文档；价格、收银台、Worker、视频导出模块、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口均未改。
+- **验证**：行为回放 `output/r187-replay.cjs` 修复前证明 `scrollTop=600 + transform=-600` 双写、噪声 0.006 下 `voicedMs` 涨到 12000ms、末尾 head 在 1864/1863 震荡；修复后位移恒为 -600、噪声下 `voicedMs=0`、水位与阅读头同步。静态守卫 529/529（新增 5 条 r187 契约，r184 守卫随语义扩展更新）、新增 `e2e/r187-voice-stability.spec.mjs` 4 条且 `--repeat-each=3` 12/12；本地全量门禁 Node 223/223、i18n 65/65、Worker smoke 18/18、Playwright E2E 226/226 全绿。
+- **文档**：手册 §8.150、spike §9.29。
+
 ## 2026-12-20（r186）fix/ci — GitHub Test gate 假红：行为测试不该绑完整链路，夹具不依赖 rAF
 
 - **问题**：r185 提交 `6ac40d9` 的 GitHub Test gate 失败，唯一红例是 `e2e/r185-voice-sync.spec.mjs` 第一例 `pendingReload` 期望 true 实得 false；本地全套通过。第一次只加 `waitSyncIdle()` 等并发锁后，新 run `50596184559` 仍在同一断言失败。

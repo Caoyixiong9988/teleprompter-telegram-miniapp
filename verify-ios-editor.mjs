@@ -2324,9 +2324,9 @@ check('r183 E2E：未授权点高清断言 Pro 弹窗回调被触发',
   /未授权点高清应弹 Pro 界面/.test(specClient));
 
 // --- r184：语音跟随两个 bug（回跳起点 + 十几秒停止）---
-check('r184 回跳修复：setPlaying 播放态在 voiceFollowing 时不重置 scrollTop',
-  /if \(playing\)\{[\s\S]{0,800}if \(!voiceFollowing\)\{[\s\S]{0,200}viewport\.scrollTop = 0/.test(html) &&
-  /语音跟随态文稿位移靠 transform/.test(html));
+check('r184 回跳修复：setPlaying 播放态在 voiceFollowing 时不重置 scrollTop（r187 扩展到暂停态）',
+  /if \(voiceFollowing\)\{\s*programmaticScrollTarget = null;/.test(html) &&
+  /语音跟随会话中，两个分支都【绝不】写 viewport\.scrollTop/.test(html));
 check('r184 停止修复：发声态外推上限放宽到会话级常量',
   /const VOICE_CLOUD_SESSION_MAX_SEC = 180/.test(html) &&
   /const stillSpeaking = voiceVadOn \|\|/.test(html) &&
@@ -2352,6 +2352,26 @@ check('r185 换稿入口自我保护：voiceFollowing 中 loadActiveIntoEditor �
   /function loadActiveIntoEditor\(\)\{[\s\S]{0,400}if \(voiceFollowing && typeof stopVoiceFollow === 'function'\) stopVoiceFollow\(\);/.test(html));
 check('r185 换稿后位移归零：清阅读头同时清 offset/scrollTop/transform',
   /function loadActiveIntoEditor\(\)\{[\s\S]{0,1800}resetReadHighlight\(\);[\s\S]{0,320}offset = 0;[\s\S]{0,160}viewport\.scrollTop = 0;[\s\S]{0,120}applyPrompterStyle\(\);/.test(html));
+
+// --- r187：关机重启后语音跟随八类症状（位移双写 / VAD 卡死 / 末尾抖动）---
+check('r187 位移单一来源：语音跟随态 transform 恒为 -offset（与 playing 无关）',
+  /const y = \(playing \|\| voiceFollowing\) \? -offset : 0;/.test(html) &&
+  /语音跟随态位移【永远】由 transform\(-offset\) 承担/.test(html));
+check('r187 setPlaying 会话内不写 scrollTop：播放/暂停两分支都跳过',
+  (function(){
+    const m = html.match(/function setPlaying\(on, keepMark\)\{[\s\S]{0,3000}?\n\}/);
+    return !!m && /if \(voiceFollowing\)\{\s*programmaticScrollTarget = null;\s*if \(playing\) lastTs = null;\s*\} else if \(playing\)\{/.test(m[0]);
+  })());
+check('r187 VAD 关断门限高于噪声底（恒定噪声不再卡住发声状态）',
+  /function voiceVadGateOffFor\(gateOn, floor\)\{\s*return Math\.max\(0\.0012, gateOn \* 0\.6, \(Number\(floor\) > 0 \? Number\(floor\) : 0\) \* 1\.8\);\s*\}/.test(html) &&
+  (html.match(/voiceVadGateOff = voiceVadGateOffFor\(voiceVadGateOn, voiceNoiseFloor\);/g) || []).length === 2 &&
+  /if \(rms > Math\.max\(voiceVadGateOff \* 1\.5, voiceNoiseFloor \* 1\.6\)\) voiceAudioLoudAt = t;/.test(html));
+check('r187 VAD 卡死兜底：ASR 停更 8s 强制关断 + 集中判据函数',
+  /function voiceVadAsrStuck\(now\)\{\s*return voiceVadOn && voiceAsrAt !== 0 && \(now - voiceAsrAt\) > VOICE_ASR_STALE_MS;\s*\}/.test(html) &&
+  /if \(voiceVadAsrStuck\(t\)\)\{\s*voiceVadOn = false; voiceVadOffAt = t;\s*\}/.test(html));
+check('r187 末尾回退同步水位：阅读头与 voiceHeadFloor 一起放低',
+  /function rollbackVoiceHeadAtEnd\(endY\)\{[\s\S]{0,300}if \(voiceHeadFloor > readHeadContentY\) voiceHeadFloor = readHeadContentY;/.test(html) &&
+  /rollbackVoiceHeadAtEnd\(endY\);/.test(html));
 
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);

@@ -441,3 +441,12 @@ E2E 一直 abort 真 SDK，所以从没覆盖过「SDK 脚本加载失败/阻塞
 - **修法**：只改 E2E。直接调用 `refreshEditorAfterCloudSync()` 驱动被测契约；`syncScripts()` 是否正确调用该 helper 交给 `verify-ios-editor.mjs` 的 r185 静态守卫。保留 `waitSyncIdle()` 作为启动跟随前的稳定性保护。
 - **验证与复用**：本地针对性 6/6、全量门禁通过（守卫 524/524、E2E 222/222、Node 223/223、Worker smoke 18/18、i18n 65/65）；提交 `9e9f7ba` 双推后 GitHub Actions run `50599873243` 已 success，本地/GitHub/Gitee HEAD 三端一致。之后文档提交 `ee7e50f` 又遇 run `50601781758` 假红：同一用例的 `floor` 断言实得 0，因夹具依赖 rAF 抬高水位而未显式设置；提交 `2ca07d5` 显式 `voiceHeadFloor = readHeadContentY` 后 run `50604373751` success。跨项目判据见手册 §8.149：行为测试只驱动被测契约本身，夹具必须显式建立全部被测状态，网络、账号、并发锁等外部环节分别用静态守卫或独立用例覆盖。
 - **红线**：本轮不改产品代码、不动价格/收银台/Worker/视频导出/Pro 门禁/DOM id/i18n/按钮顺序/Telegram 内测入口；只修测试稳定性与跨项目文档。
+
+### 9.29 r187：关机重启后八类症状——三条独立破坏链，不是 r185 没修干净（2026-12-20）
+
+- **项目线**：r185 修完云同步换稿后，用户又给视频 `1f04b772…mp4`（65.5s、207 字重复稿）。关机重启后首次跟随同时出现加速、光标消失、空白、有字无光标、停读仍前进、排版突变、文字上移无光标、末尾跳位弹卡八类症状。逐帧取证与状态回放后确认是**三条独立链叠加**，不是同一个副作用。
+- **三条链**：①`setPlaying()` 暂停分支仍写 `scrollTop`，`applyPrompterStyle()` 暂停时把 transform 归零；`voiceSilenceCheck` 与 VAD/ASR 反复切播放态 → `scrollTop=offset` 与 `transform=-offset` 同时存在 → 文稿被推离视口。②VAD 关断门限低于重启后 AGC 重收敛的噪声底，VAD 卡在发声态，`voiceVoicedMs` 持续充电，撞上 r184 为重复稿放宽的 95% 外推上限 → 加速与提前弹卡。③末尾残留保护只回退阅读头、不回退单向水位栅栏 → 下一帧被拉回，形成跳位。
+- **修法**：位移改成会话内单一真源（transform 恒为 -offset、setPlaying 两分支都不碰 scrollTop）；VAD 关断门限抽成 `voiceVadGateOffFor()` 并显式高于噪声底，新增 ASR 停更 8s 强制关断；末尾回退抽成 `rollbackVoiceHeadAtEnd()`，阅读头和水位成对更新。
+- **证据链**：Edge 抽帧 + 分段拼图（`output/r187-montage-range.cjs`）、行为回放 `output/r187-replay.cjs`（修复前双写 600+600、噪声下 voicedMs 12000、末尾 1864↔1863 震荡；修复后位移恒 -600、voicedMs 0、水位同步）、静态守卫 529/529、新增 `e2e/r187-voice-stability.spec.mjs` 4 条（`--repeat-each=3` 12/12）；全量门禁 Node 223/223、i18n 65/65、Worker smoke 18/18、E2E 226/226 全绿。
+- **对 Google Play 版的复用提醒**：①同一位移不要两套坐标系都写，尤其播放/暂停这种高频切换入口要集中约束；②VAD 关断门限必须高于噪声底，并为「识别长期无结果」设硬兜底，否则设备重启后 AGC 重收敛会制造无穷外推；③单向水位栅栏与阅读头是成对状态，任何回退都要同步放低水位；④回归矩阵要同时覆盖「播放态反复切换 + 恒定噪声 + 末尾进度未达门槛」，单独测任一项都发现不了本轮 bug。
+- **红线**：只改 `index.html` 位移/播放态切换、VAD 门限与末尾回退，以及守卫/E2E/i18n 契约/文档；价格、收银台、Worker、视频导出、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口均未改。

@@ -6711,6 +6711,27 @@ const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;
    时长是唯一可信的时间轴，不能再用 7s 封顶把光标钉死；放宽到单次跟随上限(180s)，
    仍由 baseY+35% 与文末两道安全网约束，不会跑飞。停读时仍用 7s 上限防噪声顶飞。 */
 const VOICE_CLOUD_SESSION_MAX_SEC = 180;
+/* ★ r187：VAD 关断门限必须高于噪声底。
+   旧版 max(0.0012, gateOn*0.6) 在关机重启后麦克风 AGC 重新收敛时会被恒定噪声
+   （RMS 0.006~0.015）长期越过：VAD 被真人声触发后再也不关，voiceVoicedMs 持续
+   充电，配合 r184 为重复稿放宽的 95% 外推上限，用户停读后光标仍加速、提前弹卡。
+   抽成函数供两处门限计算共用，E2E 也直接调用它验证噪声底语义。 */
+function voiceVadGateOffFor(gateOn, floor){
+  return Math.max(0.0012, gateOn * 0.6, (Number(floor) > 0 ? Number(floor) : 0) * 1.8);
+}
+/* ★ r187：VAD 卡死判据。ASR 连续 8 秒没有任何结果仍报在发声，真人在朗读时
+   Whisper 不会一字不回，只可能是噪声底/AGC 误判，强制关断。 */
+function voiceVadAsrStuck(now){
+  return voiceVadOn && voiceAsrAt !== 0 && (now - voiceAsrAt) > VOICE_ASR_STALE_MS;
+}
+/* ★ r187：末尾残留保护回退阅读头时，必须同步放低会话水位，否则下一帧
+   全局栅栏又把阅读头拉回 endY，形成「末尾附近 ↔ 末尾」抖动。 */
+function rollbackVoiceHeadAtEnd(endY){
+  if (!(endY > 0)) return;
+  readHeadContentY = Math.min(readHeadContentY, endY - 1);
+  if (voiceHeadFloor > readHeadContentY) voiceHeadFloor = readHeadContentY;
+  offset = offsetForHead(readHeadContentY);
+}
 let voiceVadOn = false;           // 当前是否判定为「正在发声」
 let voiceVadOffAt = 0;            // 最近一次由发声转为静音的时刻
 let voiceMeterAlive = false;      // 电平采样是否真的跑起来了（决定走发声模型还是降级）
@@ -7058,8 +7079,13 @@ function applyPrompterStyle(){
   scrollText.style.color = state.color;
   scrollText.style.textAlign = state.align;
   const scale = state.mirror ? -1 : 1;
-  // 非播放态由原生 scrollTop 承担位移，transform 必须归零，否则文字会被推离滚动区
-  const y = playing ? -offset : 0;
+  /* ★ r187：语音跟随态位移【永远】由 transform(-offset) 承担，与 playing 无关。
+     旧版 `playing ? -offset : 0` 在 voiceSilenceCheck 把播放态切成暂停后，把 transform
+     清零；随后 setPlaying(false) 又把同一段位移写进 scrollTop。下一次 ASR/VAD 唤醒
+     setPlaying(true) 时 scrollTop 保留、transform 又变回 -offset —— 两段位移叠加，
+     文稿被推离视口（空白 / 文字上移无光标 / 有字无光标），真机 26~46 秒反复出现。
+     修法：语音会话中 transform 恒为 -offset，scrollTop 只留给用户手指预览。 */
+  const y = (playing || voiceFollowing) ? -offset : 0;
   scrollText.style.transform = 'translateY(' + y + 'px) scaleX(' + scale + ')';
 }
 /* ---------- 逐词跟随高亮（真正的「逐行随词」） ----------
@@ -7672,18 +7698,19 @@ function setPlaying(on, keepMark){
   else if (!playing && wasPlaying) timedWatchPause(); // 暂停/读完/停止一律冻结，不清零
   const ap = document.getElementById('app');
   if (ap) ap.classList.toggle('playing', playing);
-  if (playing){
-    /* ★ r184 语音跟随回跳修复：语音跟随态文稿位移靠 transform（applyVoiceTransform），
-       viewport 保留原生滚动条给手指预览（#app.voice-following #viewport{overflow-y:auto}）。
-       旧版无条件 scrollTop=0：语音跟随时 VAD 开口 / ASR 新文字会反复 setPlaying(true)，
-       每次都把用户手指预览的 scrollTop 清零 → 文稿瞬间弹回顶部；随后暂停分支又设回
-       offset → 文稿在顶部与跟随位置间来回跳（r184 视频 12.8s 回顶、13.6s 又滚下去）。
-       修法：语音跟随态不改 scrollTop，让手指预览位置与 transform 位移各自独立叠加。 */
-    if (!voiceFollowing){
-      programmaticScrollTarget = 0;         // R88：下面赋值会异步触发 scroll，记录期望值
-      viewport.scrollTop = 0;               // 位移交给 transform
-      programmaticScrollTarget = viewport.scrollTop; // 用浏览器实际采用值校准
-    }
+  /* ★ r187：语音跟随会话中，两个分支都【绝不】写 viewport.scrollTop。
+     r184 只修了播放分支，暂停分支仍把 offset 写进 scrollTop；而
+     voiceSilenceCheck 在停读时 setPlaying(false,true)、VAD/ASR 又 setPlaying(true)，
+     一停一起就把同一段位移写进两套坐标系，叠加成「空白 / 文字上移无光标 / 光标消失」。
+     修法：会话内 scrollTop 只属于用户手指预览，自动位移恒由 transform 承担；
+     programmaticScrollTarget 清空，避免把用户真实滚动误判成程序化滚动。 */
+  if (voiceFollowing){
+    programmaticScrollTarget = null;
+    if (playing) lastTs = null;
+  } else if (playing){
+    programmaticScrollTarget = 0;         // R88：下面赋值会异步触发 scroll，记录期望值
+    viewport.scrollTop = 0;               // 位移交给 transform
+    programmaticScrollTarget = viewport.scrollTop; // 用浏览器实际采用值校准
     lastTs = null;
   } else {
     /* R88：把播放位置还原成原生滚动。浏览器会把 scrollTop 取整/钳制，
@@ -8104,7 +8131,11 @@ function loop(ts){
         (Date.now() - voiceLastSpeechAt) > 1200;
       if (!tailOk){
         finished = false;
-        if (endY > 0){ readHeadContentY = Math.min(readHeadContentY, endY - 1); offset = offsetForHead(readHeadContentY); }
+        /* ★ r187：末尾抖动修复。旧版只把阅读头退回 endY-1，却把 voiceHeadFloor
+           留在 endY；下一帧会话级水位栅栏又把阅读头瞬间拉回 endY，于是「末尾附近
+           ↔ 末尾」反复跳，配合双重位移就表现为「跳到附近 → 再跳到最后 → 弹卡」。
+           退回时必须同步放低水位，二者永远同一坐标。 */
+        rollbackVoiceHeadAtEnd(endY);
       }
     }
     if (finished){
@@ -9266,14 +9297,19 @@ function startVoiceAudioMeter(stream){
             voiceNoiseFloor = voiceNoiseFloor > 0 ? voiceNoiseFloor * 0.8 + low * 0.2 : low;
           const adaptiveOn = Math.max(0.004, Math.min(0.02, voiceNoiseFloor * 2.5));
           voiceVadGateOn = Math.max(0.002, adaptiveOn * voiceVadScale);
-          voiceVadGateOff = Math.max(0.0012, voiceVadGateOn * 0.6);
+          /* ★ r187：关断门限必须高于噪声底。
+             关机重启后麦克风 AGC 重新收敛，恒定噪声 RMS 可达 0.006~0.015，
+             旧门限 max(0.0012, gateOn*0.6) 会被噪声长期越过 → VAD 一旦被真人声触发
+             就再也不关，voiceVoicedMs 持续充电，配合 r184 放宽的 95% 外推上限，
+             真机表现就是「不朗读了光标仍加速后退 / 提前弹卡」。 */
+          voiceVadGateOff = voiceVadGateOffFor(voiceVadGateOn, voiceNoiseFloor);
         } else {
           /* ★ 二十八轮：冷启动门限不再硬设 0.02。
              0.02 是降噪后真人声 RMS（0.005~0.01）的 2~4 倍，前 480ms 开口
              必然判不到发声，正是用户说的「读了好几个字才启动」。
              改为直接用已验证的起声门限 0.005，噪声底随安静帧自然建立。 */
           voiceVadGateOn = Math.max(0.002, VOICE_VAD_ON_RMS * voiceVadScale);
-          voiceVadGateOff = Math.max(0.0012, voiceVadGateOn * 0.6);
+          voiceVadGateOff = voiceVadGateOffFor(voiceVadGateOn, voiceNoiseFloor);
         }
         window.__voiceNoiseFloor = voiceNoiseFloor;
         window.__voiceRiseOnset = riseOnset;   // 诊断/测试可读
@@ -9299,7 +9335,16 @@ function startVoiceAudioMeter(stream){
           voiceVadOn = false;
           voiceVadOffAt = t;
         } else if (voiceVadOn){
-          voiceAudioLoudAt = t; // 滞回区：仍算发声，避免换气被判停
+          /* ★ r187：滞回区只在电平明显高于噪声底时才续命。
+             旧版无条件把 loudAt 推到当前时刻，恒定噪声就能让「距上次大声」永远不超阈值，
+             voiceVadStep 里的 speaking 恒真、静音补钉分支永不生效 —— 用户停读后光标仍走。 */
+          if (rms > Math.max(voiceVadGateOff * 1.5, voiceNoiseFloor * 1.6)) voiceAudioLoudAt = t;
+        }
+        /* ★ r187：VAD 卡死兜底。ASR 连续 8 秒没有回任何结果，而 VAD 仍报在发声，
+           真人在朗读时 Whisper 不会一字不回 —— 只可能是噪声底/AGC 误判。强制关断，
+           voicedSec 立即停止增长，外推退回 7s / 35% 安全网。 */
+        if (voiceVadAsrStuck(t)){
+          voiceVadOn = false; voiceVadOffAt = t;
         }
         /* 累计发声时长：云端跟随唯一的「时间轴」。
            静音不累计 → loop 里的目标位置不再随墙钟增长，停顿处自然冻结；

@@ -1189,7 +1189,9 @@ const round24 = (function () {
     const gate = /const VOICE_VAD_ON_RMS = 0\.005;/.test(src) &&
       /const VOICE_VAD_OFF_RMS = 0\.003;/.test(src) &&
       /voiceVadScale = Math\.max\(0\.4, voiceVadScale \* 0\.6\);/.test(src) &&
-      /voiceVadGateOff = Math\.max\(0\.0012, voiceVadGateOn \* 0\.6\);/.test(src);
+      // r187：关断门限改走集中函数，并新增「不低于噪声底 1.8 倍」约束；r24 的 0.0012/0.6 语义保留
+      /function voiceVadGateOffFor\(gateOn, floor\)\{[\s\S]{0,200}Math\.max\(0\.0012, gateOn \* 0\.6,/.test(src) &&
+      /voiceVadGateOff = voiceVadGateOffFor\(voiceVadGateOn, voiceNoiseFloor\);/.test(src);
     const settle = /const settled = \(fresh && voiceAnchorCount > 0\) \? voiceAnchorY : -1;/.test(src) &&
       /if \(settled > readHeadContentY \+ 0\.5\)/.test(src) &&
       /const quietNow = !voiceMeterAlive \|\| atEndNow \|\| asrStaleNow/.test(src) &&
