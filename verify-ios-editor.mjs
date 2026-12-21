@@ -2387,6 +2387,12 @@ check('r188 不弹卡修复：发声时长耗尽安全出口 voiceVoicedMs ≥ �
   /voiceProgressRatio >= 0\.85/.test(html) &&
   /if \(finished && voiceFollowing && voiceProgressRatio < 0\.92 && !vadFinished && !voicedExhausted\)\{/.test(html));
 
+// --- r190：停顿后光标停住（锚点回退时发声时刻成对不推进）---
+check('r190 锚点回退时发声时刻成对不推进：只有位置前进才更新 voiceAnchorVoicedMs',
+  /const yAdvanced = yNew > voiceAnchorY \+ 0\.5;/.test(html) &&
+  /voiceAnchorY = Math\.max\(voiceAnchorY, yNew\);/.test(html) &&
+  /if \(yAdvanced\) voiceAnchorVoicedMs = atVoiced;/.test(html));
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);

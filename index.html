@@ -9016,8 +9016,18 @@ function voiceOnResult(res){
            重复句/同义句可能把 progress 定位到前面，旧版直接赋值 → 目标回退 →
            真机「不读了他反倒往后飞快跑」。位置不动、只推进发声时刻即可：
            外推仍会继续，只是不会往回。 */
+        /* ★ r190：锚点回退时【发声时刻也不得推进】。
+           旧版 `voiceAnchorVoicedMs = atVoiced` 无条件更新——重复稿（如「云同步1」×52）
+           下 Whisper 去重/错字会把 progress 钉在同一位，voiceAnchorY 被 max 保护不动，
+           但 voiceAnchorVoicedMs 仍被推到最新发声时刻 → voicedSec=(voiceVoicedMs
+           -voiceAnchorVoicedMs)/1000 恒为 0 → targetY=baseY 永远钉在锚点，光标停住
+           （本视频：停顿后重新开口，光标停在约第 7 行不再前进）。
+           位置与发声时刻必须成对推进：只有 yNew 真正越过当前锚点（位置前进）才更新
+           voiceAnchorVoicedMs，回退时两者都保持旧值，外推才能按「旧锚点发声时刻」
+           继续正确推进。 */
+        const yAdvanced = yNew > voiceAnchorY + 0.5;
         voiceAnchorY = Math.max(voiceAnchorY, yNew);
-        voiceAnchorVoicedMs = atVoiced;
+        if (yAdvanced) voiceAnchorVoicedMs = atVoiced;
         voiceAnchorCount++;
         voiceAnchorUpdatedAt = now;
         /* ★ 二十四轮：停读后【最后一片 ASR 迟到】的收尾钉位。

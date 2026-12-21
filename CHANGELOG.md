@@ -1,3 +1,13 @@
+## 2026-12-21（r190）fix/voice — 语音跟随停顿后光标停住（约第 7 行）：锚点回退时发声时刻被错误推进
+
+- **问题**：用户给视频 `e5a09905…mp4`（31.2s HEVC，720×1280，重复稿「云同步1」×52），实测朗读中途有一个停顿，重新开口后光标停在约第 7 行不再前进。
+- **根因**：`voiceAnchorVoicedMs = atVoiced` 无条件更新（`voiceOnResult` 锚点登记处）。重复稿下 Whisper 去重/错字把 `progress` 钉在同一位，`voiceAnchorY = Math.max(voiceAnchorY, yNew)` 被 max 保护不后退，但 `voiceAnchorVoicedMs` 仍被推到最新发声时刻 → `voiceVadStep` 里 `voicedSec = (voiceVoicedMs - voiceAnchorVoicedMs)/1000` 恒为 0 → `targetY = baseY + 0×rate = voiceAnchorY`，光标被永久钉在锚点处。行为级回放证实：锚点回退（progress 卡在 0.154）时，`voiceAnchorVoicedMs` 从 8000 被推到 16000，head 永久冻结在 287px；停顿是触发点——停顿前锚点正常前进，停顿后 ASR 去重导致锚点回退，发声时刻错误推进就把外推掐死。
+- **修复**：位置与发声时刻成对推进。只有 `yNew > voiceAnchorY + 0.5`（锚点位置真正前进）才更新 `voiceAnchorVoicedMs`；回退时两者都保持旧值，外推按「旧锚点发声时刻」继续正确推进。回放验证：修复后 head 从 287px 持续 448→610px 推进，不再冻住。
+- **影响范围**：只改 `index.html` 的 `voiceAnchorVoicedMs` 更新条件，及静态守卫、i18n 契约、E2E、文档；价格、收银台、Worker、视频导出、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口均未改。
+- **验证**：静态守卫 533/533（新增 r190 守卫）、新增 `e2e/r190-voice-pause.spec.mjs` 2 条（锚点回退时发声时刻成对不推进、锚点前进时正常推进）；i18n 65/65。
+- **文档**：手册 §8.153、spike §9.32。
+
+
 ## 2026-12-21（r189）fix/voice — 语音跟随中途突然停止（15 行左右）：VAD 卡死兜底误伤真实人声
 
 - **问题**：用户给视频 `b88a18f3…mp4`（33.2s HEVC，720×1280，重复稿「云同步1」×52），实测朗读中途（约 15 行）光标突然停止不再前进，用户仍在朗读。
