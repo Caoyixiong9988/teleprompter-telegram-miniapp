@@ -2397,6 +2397,14 @@ check('r190/r191 锚点回退/微前进时发声时刻按比例成对推进：�
   /voiceAnchorVoicedMs = Math\.min\(atVoiced,/.test(html) &&
   /voiceAnchorVoicedMs \+ voicedAdvance\)/.test(html));
 
+// --- r193：去重判据改为「有发声 OR 文本新」双条件（重复稿下光标停在第 1~2 行）---
+check('r193 去重判据双条件：本片有发声(atVoicedMs>prev+150) OR 文本新(indexOf未命中) 才累计',
+  /if \(addText && \(atVoicedMs > voiceCloudPrevVoicedMs \+ 150 \|\| voiceCloudText\.indexOf\(addText\) < 0\)\)\{/.test(html) &&
+  /voiceCloudPrevVoicedMs = atVoicedMs;/.test(html) &&
+  /let voiceCloudPrevVoicedMs = 0;/.test(html));
+check('r193 去重会话/重置点三处清零 voiceCloudPrevVoicedMs',
+  (html.match(/voiceCloudPrevVoicedMs = 0;/g) || []).length >= 3);
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);

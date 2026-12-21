@@ -6567,6 +6567,7 @@ let voiceCloudBusy = false;       // 当前分片上传中，避免并发打乱�
 let voiceCloudSession = 0;        // 云端会话令牌（与 voiceSessionId 同步，防迟到结果）
 let voiceCloudSoftFail = 0;       // 连续「可恢复失败」计数（429/502/网络抖动）：不打断会话，累计过多才停
 let voiceCloudPendingVoicedMs = 0;// 本片音频结束时的累计发声时长（二十一轮：锚点时间轴）
+let voiceCloudPrevVoicedMs = 0;   // 上一片结束时的累计发声时长（r193：去重判据改用发声时长而非文本 indexOf）
 const VOICE_CLOUD_SOFT_FAIL_MAX = 12; // 连续失败上限（约 1 分钟），防无限静默假活
 const VOICE_CLOUD_SLICE_MS = 4000; // 常规切片：兼顾延迟(<5s)与 Whisper 上下文
 /* ★ 2026-12-02 真机第十七轮（启动慢）：首片固定用 1.2 秒，不再等满 4 秒。
@@ -9608,6 +9609,7 @@ function stopCloudRecorder(){
     voiceCloudPerm = 'unknown'; // 流已释放，下次要重新授权
   }
   voiceCloudText = '';
+  voiceCloudPrevVoicedMs = 0;
   voiceCloudBusy = false;
   voiceCloudAnchorIdx = 0;
   stopVoiceAudioMeter(); // 十八轮：释放音量监测的 AudioContext
@@ -9646,6 +9648,7 @@ async function startCloudVoice(session){
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceSmoothedRate = 0;
   voiceCloudPendingVoicedMs = 0;
+  voiceCloudPrevVoicedMs = 0;
   voiceVadTargetY = 0; voiceHeadFloor = 0;
   startVoiceAudioMeter(stream); // 十八轮：实时音量 → 即时停读（失败自动降级）
 
@@ -9699,13 +9702,26 @@ async function startCloudVoice(session){
       if (session !== voiceSessionId || !voiceFollowing) return;
       voiceCloudSoftFail = 0; // 服务恢复：清掉连续可恢复失败计数
       if (text){
-        /* ★ 十七轮：Whisper 在静音片上偶尔把上一句再输出一遍。旧版无脑累加会让
-           snapshot 一直"变化"，停读计时被反复刷新，且字数比例兜底把光标越推越远。
-           完全重复的文本直接丢弃；只追加真正的新内容。 */
+        /* ★ r193（彻底修复，四次复现 r190/r191/r192 未根治的根因在此）：
+           十七轮旧判据 `voiceCloudText.indexOf(addText) < 0` 用「文本字符串是否已在
+           累计文本里」判定重复——重复稿（如「云同步1」×52）下每片 ASR 识别出的
+           「云同步1」字符串上都已存在，于是被全部丢弃 → snapshot 永远冻结在开头，
+           voiceLocateInScript 尾部 anchor 永远是开头几个字，progress 恒 0.077，
+           voiceAnchorY 永不前进，光标停在第 1~2 行。
+           十七轮真正要防的是「静音片重复输出」——其特征是「本片没有真实发声」
+           （voiceVoicedMs 不增长）【且】文本字符串重复。重复稿的合法新增特征是
+           「本片有真实发声」。因此去重判据改为双条件（OR）：
+             ① 本片有真实发声（atVoicedMs 相对上一片增长 > 150ms）→ 无条件累计，
+                重复稿每片都真实发声，52 个「云同步1」全部正确累计；
+             ② 本片无发声但文本是【新】的（indexOf 未命中）→ 也累计，
+                兼容「VAD 偶发未触发但确实读到新内容」及无电平降级路径。
+           只有「本片无发声 且 文本重复」才丢弃——这正是十七轮防静音片重复输出的
+           本意。150ms 阈值与锚点登记的 atVoiced > voiceAnchorVoicedMs+150 同尺度。 */
         const addText = String(text).trim();
-        if (addText && voiceCloudText.indexOf(addText) < 0){
+        if (addText && (atVoicedMs > voiceCloudPrevVoicedMs + 150 || voiceCloudText.indexOf(addText) < 0)){
           voiceCloudText = (voiceCloudText + ' ' + addText).trim();
         }
+        voiceCloudPrevVoicedMs = atVoicedMs;
         // 云端是整句转写：snapshot 用累计文本，transcript 用本片文本（语速估算取增量）
         voiceOnResult({ transcript: text, snapshot: voiceCloudText, atVoicedMs: atVoicedMs });
         voiceLastEventAt = Date.now();
@@ -9829,6 +9845,7 @@ function startVoiceFollow(){
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceSmoothedRate = 0;
   voiceCloudPendingVoicedMs = 0;
+  voiceCloudPrevVoicedMs = 0;
   voiceVadTargetY = 0; voiceHeadFloor = 0;
   voicePlanTargetY = null;
   voicePlanSpeed = 0;

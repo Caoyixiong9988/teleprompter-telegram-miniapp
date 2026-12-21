@@ -1,4 +1,13 @@
-## 2026-12-21（r192）fix/voice — 语音跟随「停顿 2/3 秒后移动两行停止」：r191 修复只提交未部署
+## 2026-12-21（r193）fix/voice — 语音跟随「停顿 2/3 秒后移动两行停止」四次复现终根治：去重判据按文本 indexOf 误伤重复稿
+
+- **问题**：用户给视频 `268923ebab785f8c1ca4bea596cf3391.mp4`（35.1s HEVC，720×1280，重复稿「云同步1」×52=207字），这是 r190/r191/r192 之后第四次报同一症状：朗读前停顿两三秒后，光标移动两行就停止。逐帧取证：整个 35.1s 光标始终在第 1~2 行徘徊，从未超过第 2 行。
+- **根因（前三次都没摸到的真根因，在去重判据、不在推进方式）**：`index.html` onstop 回调里的十七轮去重判据 `if (addText && voiceCloudText.indexOf(addText) < 0)` 用「文本字符串是否已在累计文本里」判定重复，本意是防「Whisper 在静音片上把上一句再输出一遍」。但重复稿下每片 ASR 识别出的「云同步1」字符串上都已存在 → 被全部丢弃 → `voiceCloudText`（snapshot）永远冻结在开头 → `voiceLocateInScript` 尾部 anchor 永远是开头几个字 → progress 恒 0.077 → `voiceAnchorY≈144px` 永不前进 → `voiceAnchorVoicedMs` 也不推进（r190/r191 的成对/按比例推进因锚点不动而无从生效）→ `leadCap=0.35` 把 `targetY = baseY + 0.35*endY = 796px`（约第 6 行）钉死 → 光标到 796px 后 gap=0 彻底停住。停顿只是让用户更早注意到停滞，真根因是「锚点永不前进」。
+- **修复（彻底、非规避）**：去重判据从「文本字符串重复」改为「本片有真实发声 OR 文本新」的**双条件**。新增模块级变量 `voiceCloudPrevVoicedMs`（上一片结束的累计发声时长），判据改为 `if (addText && (atVoicedMs > voiceCloudPrevVoicedMs + 150 || voiceCloudText.indexOf(addText) < 0))`（与锚点登记 `atVoiced > voiceAnchorVoicedMs + 150` 同尺度），每片结束 `voiceCloudPrevVoicedMs = atVoicedMs`；三处（startCloudVoice / stopVoiceFollow 重置 / 换稿重置）同步清零。双条件语义：①有发声无条件累计——重复稿每片都真实发声，52 个「云同步1」全部正确累计；②无发声但文本新也累计——兼容 VAD 偶发未触发/无电平降级；只有「无发声且文本重复」才丢弃（十七轮防静音片重复输出的本意）。
+- **影响范围**：只改 `index.html` 的 onstop 去重判据 + 新增 `voiceCloudPrevVoicedMs` 变量及三处重置，及静态守卫、E2E、文档；价格、收银台、Worker、视频导出、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口均未改。
+- **验证**：静态守卫 535/535（新增 r193 守卫 2 条：去重双条件判据 + 三处清零）；新增 `e2e/r193-voice-dup.spec.mjs` 2 条（重复稿 voiceCloudText 正确累计 + progress 前进到 1.0；重复稿+停顿 head 持续跟随到文末不停在 796px）；行为级回放 `r193-replay-fixed.cjs` head 单调 39→932（停顿前已远超 796）→ 读完 52 片到 1864px=endY；i18n 65/65；Node 223/223；语音跟随 E2E r184~r193 全绿 40/40；全套门禁含 a-layer 云端 ASR 用例全绿。
+- **文档**：手册 §8.156、spike §9.35。
+
+
 
 - **问题**：用户给视频 `9e1513589e4a8a8f36a977737a768049.mp4`（40.4s HEVC，720×1280，重复稿「云同步1」×52），实测突然停顿 2/3 秒后再次朗读，光标移动两行就停止、不再跟随。整段 40.4s 光标始终在第 1~2 行徘徊，从未超过第 2 行。
 - **根因（非代码 bug，是部署遗漏）**：上一轮 r191 修复提交了 git（7c94965）但**从未执行 `wrangler pages deploy`**，线上 Production/main 一直停在 r190（cdc2329），用户真机测的是 r190 旧版，故「停顿后恢复」的 bug 依旧。铁证：deployment list 里 7c94965 此前不存在；本地 index.html 含 r191 标记 `dPxAdv/rateRef` 但 `output/pages-deploy/dist/index.html`（旧）仍是 r190 的 `if(yAdvanced) voiceAnchorVoicedMs=atVoiced`；行为级回放 r192-verify-short-pause.cjs 证明 r191 代码对「短停顿 2.5s + 恢复」head 持续 615→1309 不停止（aVoiced 始终 ≤ voiced、voicedSec 恒正）。
