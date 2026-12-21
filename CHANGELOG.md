@@ -1,3 +1,11 @@
+## 2026-12-21（r192）fix/voice — 语音跟随「停顿 2/3 秒后移动两行停止」：r191 修复只提交未部署
+
+- **问题**：用户给视频 `9e1513589e4a8a8f36a977737a768049.mp4`（40.4s HEVC，720×1280，重复稿「云同步1」×52），实测突然停顿 2/3 秒后再次朗读，光标移动两行就停止、不再跟随。整段 40.4s 光标始终在第 1~2 行徘徊，从未超过第 2 行。
+- **根因（非代码 bug，是部署遗漏）**：上一轮 r191 修复提交了 git（7c94965）但**从未执行 `wrangler pages deploy`**，线上 Production/main 一直停在 r190（cdc2329），用户真机测的是 r190 旧版，故「停顿后恢复」的 bug 依旧。铁证：deployment list 里 7c94965 此前不存在；本地 index.html 含 r191 标记 `dPxAdv/rateRef` 但 `output/pages-deploy/dist/index.html`（旧）仍是 r190 的 `if(yAdvanced) voiceAnchorVoicedMs=atVoiced`；行为级回放 r192-verify-short-pause.cjs 证明 r191 代码对「短停顿 2.5s + 恢复」head 持续 615→1309 不停止（aVoiced 始终 ≤ voiced、voicedSec 恒正）。
+- **修复**：`cp index.html output/pages-deploy/dist/index.html`（SHA-256 8368b8db… 与本地逐字节一致）→ `wrangler pages deploy dist --project-name teleprompter --branch main` → 专属域 e7dd03a9.teleprompter-49y.pages.dev，deployment list Production/main 首行=7c94965；curl 线上 869271 字节含 `dPxAdv/rateRef`、SHA-256 与本地一致。
+- **影响范围**：无代码改动，仅同步部署 r191 修复到 Pages；Worker/价格/收银台/视频导出/Pro 门禁均未动。
+- **文档**：手册 §8.155、spike §9.34。
+
 ## 2026-12-21（r191）fix/voice — 语音跟随停顿后恢复光标 1/5 速：锚点微前进时发声时刻被全量推进
 
 - **问题**：用户给视频 `1713978b827a9e05808be87e0cb244fb.mp4`（48.9s HEVC，720×1280，重复稿「云同步1」×52），实测两点：①某一处光标停顿；②停顿约 6/7 秒后光标开始移动，但移动速度只有正常语速的五分之一左右。整段 48.9s 里 207 字稿只滚到第 2~3 行。
