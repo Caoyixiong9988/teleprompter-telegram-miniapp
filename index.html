@@ -9025,9 +9025,27 @@ function voiceOnResult(res){
            位置与发声时刻必须成对推进：只有 yNew 真正越过当前锚点（位置前进）才更新
            voiceAnchorVoicedMs，回退时两者都保持旧值，外推才能按「旧锚点发声时刻」
            继续正确推进。 */
+        /* ★ r191：成对推进还要【按比例】—— 锚点「微前进」时发声时刻不得全量跳到
+           atVoiced。r190 只防了「回退」，但重复稿去重会让 progress 每片只前进 1~2px
+           （越过 0.5px 阈值算 yAdvanced=true），此时 `voiceAnchorVoicedMs=atVoiced`
+           把发声时刻推到「切片结束的累计发声时长」，而位置只动了 1px —— 位置与发声
+           严重不成对：voicedSec=(voiceVoicedMs-voiceAnchorVoicedMs)/1000 瞬间归零甚至
+           为负 → 外推被掐死，光标只能靠「每片 1px」的锚点微前进爬行，实际速度只有
+           natural 的约 1/5（本视频：停顿 6/7s 后恢复，光标以 1/5 速移动）。
+           修法：发声时刻只前进「位置前进量对应的发声时长」= dPx / rate，最多到
+           atVoiced。位置真前进（dPx 大）时自然逼近 atVoiced；微前进（dPx 小）时
+           发声时刻也只微前进，voicedSec 不会被清成 0，外推按真实发声继续推进。 */
+        const yPrev = voiceAnchorY;
         const yAdvanced = yNew > voiceAnchorY + 0.5;
         voiceAnchorY = Math.max(voiceAnchorY, yNew);
-        if (yAdvanced) voiceAnchorVoicedMs = atVoiced;
+        if (yAdvanced){
+          const dPxAdv = voiceAnchorY - yPrev;           // 本次实际前进的像素量
+          const rateRef = voiceMeasuredPxPerVs > 0 ? voiceMeasuredPxPerVs
+            : (natural0 > 0 ? natural0 : voiceDefaultRatePx(endY0));
+          const voicedAdvance = rateRef > 0 ? (dPxAdv / rateRef) * 1000 : 0;
+          voiceAnchorVoicedMs = Math.min(atVoiced,
+            Math.max(voiceAnchorVoicedMs, voiceAnchorVoicedMs + voicedAdvance));
+        }
         voiceAnchorCount++;
         voiceAnchorUpdatedAt = now;
         /* ★ 二十四轮：停读后【最后一片 ASR 迟到】的收尾钉位。

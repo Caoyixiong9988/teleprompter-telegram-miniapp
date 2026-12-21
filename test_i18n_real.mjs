@@ -1113,7 +1113,8 @@ const round21 = (function () {
       /let inst = dPx \/ dVoiced;/.test(src) &&
       /inst = Math\.max\(natural0 \* 0\.5, Math\.min\(natural0 \* 2, inst\)\);/.test(src) &&
       /const yAdvanced = yNew > voiceAnchorY \+ 0\.5;/.test(src) &&
-      /if \(yAdvanced\) voiceAnchorVoicedMs = atVoiced;/.test(src);
+      /voiceAnchorVoicedMs = Math\.min\(atVoiced,/.test(src) &&
+      /voiceAnchorVoicedMs \+ voicedAdvance\)/.test(src);
     // ⑤ 锚点时间轴取自「切片结束那一刻」，不能等转写回来再取
     const sliceClock = /voiceCloudPendingVoicedMs = voiceVoicedMs;/.test(src) &&
       /const atVoicedMs = voiceCloudPendingVoicedMs;/.test(src) &&

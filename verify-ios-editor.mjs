@@ -2388,10 +2388,14 @@ check('r188 不弹卡修复：发声时长耗尽安全出口 voiceVoicedMs ≥ �
   /if \(finished && voiceFollowing && voiceProgressRatio < 0\.92 && !vadFinished && !voicedExhausted\)\{/.test(html));
 
 // --- r190：停顿后光标停住（锚点回退时发声时刻成对不推进）---
-check('r190 锚点回退时发声时刻成对不推进：只有位置前进才更新 voiceAnchorVoicedMs',
+// r191：成对推进升级为「按比例推进」——微前进时发声时刻只前进 dPx/rate，不再全量跳 atVoiced
+check('r190/r191 锚点回退/微前进时发声时刻按比例成对推进：位置前进才按 dPx/rate 更新 voiceAnchorVoicedMs',
+  /const yPrev = voiceAnchorY;/.test(html) &&
   /const yAdvanced = yNew > voiceAnchorY \+ 0\.5;/.test(html) &&
   /voiceAnchorY = Math\.max\(voiceAnchorY, yNew\);/.test(html) &&
-  /if \(yAdvanced\) voiceAnchorVoicedMs = atVoiced;/.test(html));
+  /const dPxAdv = voiceAnchorY - yPrev;/.test(html) &&
+  /voiceAnchorVoicedMs = Math\.min\(atVoiced,/.test(html) &&
+  /voiceAnchorVoicedMs \+ voicedAdvance\)/.test(html));
 
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
