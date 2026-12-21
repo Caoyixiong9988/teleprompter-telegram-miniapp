@@ -1,3 +1,13 @@
+## 2026-12-21（r189）fix/voice — 语音跟随中途突然停止（15 行左右）：VAD 卡死兜底误伤真实人声
+
+- **问题**：用户给视频 `b88a18f3…mp4`（33.2s HEVC，720×1280，重复稿「云同步1」×52），实测朗读中途（约 15 行）光标突然停止不再前进，用户仍在朗读。
+- **根因**：r187 新增的 `voiceVadAsrStuck()` 用「ASR 停更 8 秒」当作 VAD 卡死判据，强制 `voiceVadOn=false`。但 ASR 停更也可能只是网络抖动 / Whisper 去重 / 服务端限流——此时用户声带仍在振动、电平是真实人声。VAD 被误关断 → `stillSpeaking=false` → 外推封顶 7s（`VOICE_CLOUD_EXTRAP_MAX_SEC`）→ `voicedSec` 封顶 → `targetY = baseY + 7×rate` 冻住 → 光标停在 progress≈0.3（约 15 行）不再前进。行为级回放证实：ASR 停更后 voiceVadAsrStuck 触发关断，head 从 batch7 起冻结在 856px。
+- **修复**：`voiceVadAsrStuck()` 增加「真实人声豁免」——只有 ASR 停更【且】最近 900ms（`VOICE_AUDIO_QUIET_MS`）内没有「明显高于噪声底」的电平（`voiceAudioLoudAt` 陈旧）才判卡死关断。真噪声卡死时电平≈噪声底、`voiceAudioLoudAt` 必然陈旧；真人声时它每帧刷新、永不触发。回放验证：修复后 head 从 batch5 起持续 574→1219px 推进，不再冻住。
+- **影响范围**：只改 `index.html` 的 `voiceVadAsrStuck` 判据，及静态守卫（r187 VAD 卡死守卫语义更新）、E2E、文档；价格、收银台、Worker、视频导出、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口均未改。
+- **验证**：静态守卫 532/532（r187 VAD 卡死守卫更新为「停更 8s 且无真实人声才关断」）、新增 `e2e/r189-voice-stop.spec.mjs` 3 条（真人声豁免不关断、电平静默仍关断、ASR 正常不触发）；i18n 65/65；Node 门禁与 Playwright E2E 待全量复核。
+- **文档**：手册 §8.152、spike §9.31。
+
+
 ## 2026-12-20（r188）fix/voice — 重复稿语音跟随四类症状：光标加速/减速、读完不弹卡、重新排版
 
 - **问题**：用户给视频 `fac9ccf17…mp4`（89.4s HEVC，720×1280，207 字重复稿「云同步1」×52），实测四类症状：①朗读中间光标突然加速；②朗读中间光标突然减速；③朗读到最后没有弹出完成卡片；④中途提词区域重新排版。

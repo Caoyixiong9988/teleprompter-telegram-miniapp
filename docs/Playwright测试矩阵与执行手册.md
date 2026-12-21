@@ -3346,3 +3346,13 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 npx playwright test --project=webkit
 - **验证方法**：静态守卫 532/532（新增 3 条 r188 契约：rate 平滑限 ±20%、voiceSmoothedRate 两处会话重置清零、发声耗尽安全出口）；新增 `e2e/r188-voice-pacing.spec.mjs` 4 条（rate 逐帧限幅 ≤20%、发声耗尽判定 true、未耗尽不误伤 false、会话重置重新建立平滑速率）；i18n 65/65（round25 完成判定断言随 `!voicedExhausted` 语义更新）。本地全量门禁 Node 223/223、Worker smoke、Playwright E2E 待全量复核。
 - **预防检查项（Google Play APP 必查）**：①驱动光标位置的速率若来自「实测语速 EMA」，重复稿/同义反复文本会让锚点位移 `dPx` 在 0 与大步之间交替，EMA 摆动叠加追赶倍率必然忽快忽慢——要给速率加会话级平滑（限相邻帧变化幅度），或直接以自然语速为锚、实测只做有界微调；②「读完了」的完成判定不能只依赖 ASR 文字进度（progress）或光标像素位置（head≥endY），重复稿下两者都会卡住，必须有一条基于「发声时长耗尽」的时间轴出口，且门限要 >1.0（留朗读尾音/停顿余量）防止误判；③「重新排版/排版突变」要分清是「真布局参数变了（字号/行高/换行）」还是「位移/滚动速度变了导致视觉密度变化」——前者查字号/测量/补白，后者查驱动位移的速率是否抖动；④回归矩阵必须包含「重复稿（或同义反复文本）+ 实测语速 EMA + 读到末尾」场景，单测正常文本漏掉本轮 bug。
 
+### 8.152 r189 语音跟随中途突然停止：VAD 卡死兜底误伤真实人声（2026-12-21）
+
+- **问题现象与复现**：用户提供 `b88a18f30d7e6f5a3ac83e770a0c4c88.mp4`（33.2s、hvc1、720×1280，重复稿「云同步1」×52）。朗读中途（约 15 行）光标突然停止不再前进，用户仍在朗读。抽帧时间线：6s 第 1 行「云」→10s 第 1 行尾「1」→12~22s 第 2 行「云」→24~33s 光标彻底停在「云」字不再前进。
+- **取证**：MP4 box 解析（timescale 1000 / duration 33200ms）；Edge 抽帧 `output/r189-extract-frames.cjs`（前 30s 每 2s 一帧 + 末尾每 1s 一帧）；放大关键帧确认停止点；行为级回放 `output/r189-replay3.cjs` 用真实 DOM + `voiceVadStep` 复现：ASR 停更后 `voiceVadAsrStuck` 触发关断 VAD → `stillSpeaking=false` → 外推封顶 7s → `head` 从 batch7（28s）起冻结在 856px。
+- **根因**：r187 为防「噪声把 VAD 卡死在发声态」新增 `voiceVadAsrStuck()`，判据是「ASR 停更 8 秒仍报在发声」。这个兜底把「ASR 停更」等同于「VAD 卡死」，但两者不是一回事：ASR 停更也可能是网络抖动 / Whisper 去重 / 服务端限流，此时用户声带仍在振动、电平是真实人声。误关断的连锁：`voiceVadOn=false` → `stillSpeaking=false` → `extrapCapSec=VOICE_CLOUD_EXTRAP_MAX_SEC(7)` 而非会话级 180 → `voicedSec` 封顶 7s → `targetY=baseY+7×rate` 冻住 → 光标中途停止。
+- **修复**：`voiceVadAsrStuck()` 增加「真实人声豁免」——只有 ASR 停更【且】最近 900ms（`VOICE_AUDIO_QUIET_MS`）内没有「明显高于噪声底」的电平（`voiceAudioLoudAt` 陈旧）才判卡死关断。真噪声卡死时电平≈噪声底、`voiceAudioLoudAt` 必然陈旧；真人声时它每帧刷新（r187 已在 9383 行保证只在高电平刷新）、永不触发。回放验证修复后 head 持续 574→1219px 推进、不再冻住。
+- **影响范围**：只改 `index.html` 的 `voiceVadAsrStuck` 判据与守卫/E2E/文档；未动价格、收银台、Worker、视频导出、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口。
+- **验证方法**：静态守卫 532/532（r187 VAD 卡死守卫从「停更 8s 强制关断」更新为「停更 8s 且无真实人声才关断」）；新增 `e2e/r189-voice-stop.spec.mjs` 3 条（真人声豁免不关断、电平静默仍关断、ASR 正常不触发）；i18n 65/65；Node 门禁与 Playwright E2E 待全量复核。
+- **预防检查项（Google Play APP 必查）**：①任何「兜底/看门狗」都必须在误杀和漏杀之间权衡——用「A 停更」当「B 卡死」的判据时，A 停更必须能排除「B 仍在正常工作的证据」（本例：ASR 停更不能排除 VAD 仍靠真实人声电平工作），否则网络抖动就会误关 B；②「卡死」判据要双条件：主信号（ASR）停更 + 备信号（电平）也静默，二者同时成立才是真的卡死；③单条件兜底看似安全，实则在真实网络环境下必然误伤——回归矩阵必须包含「ASR 断流但用户仍在发声」的场景，不能只测「噪声卡死」这一侧；④中途停止/冻结类 bug 优先查「外推封顶/栅栏」这一层，看是不是某个安全网把推进钳住了（本例是 `extrapCapSec` 从会话级 180 退回 7s），而不是直接怀疑语速公式。
+

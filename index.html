@@ -6720,9 +6720,20 @@ function voiceVadGateOffFor(gateOn, floor){
   return Math.max(0.0012, gateOn * 0.6, (Number(floor) > 0 ? Number(floor) : 0) * 1.8);
 }
 /* ★ r187：VAD 卡死判据。ASR 连续 8 秒没有任何结果仍报在发声，真人在朗读时
-   Whisper 不会一字不回，只可能是噪声底/AGC 误判，强制关断。 */
+   Whisper 不会一字不回，只可能是噪声底/AGC 误判，强制关断。
+   ★ r189：这个兜底必须豁免「最近仍在真实发声」的情况。r187 用「ASR 停更」当
+   卡死判据，但 ASR 停更也可能只是网络抖动 / Whisper 去重 / 服务端限流——此时用户
+   声带仍在振动，电平是真实人声（voiceAudioLoudAt 持续刷新），不该关断。否则
+   voiceVadOn 被误关 → stillSpeaking=false → 外推封顶 7s → 光标中途冻住（本视频
+   「15 行左右突然停止」的根因）。修法：只有 ASR 停更【且】最近 900ms 内没有
+   「明显高于噪声底」的电平（voiceAudioLoudAt 陈旧）才判卡死关断——真噪声卡死时
+   电平≈噪声底、voiceAudioLoudAt 必然陈旧；真人声时它每帧刷新、永不触发。 */
 function voiceVadAsrStuck(now){
-  return voiceVadOn && voiceAsrAt !== 0 && (now - voiceAsrAt) > VOICE_ASR_STALE_MS;
+  if (!voiceVadOn || voiceAsrAt === 0 || (now - voiceAsrAt) <= VOICE_ASR_STALE_MS) return false;
+  // 最近 900ms 内仍有「明显高于噪声底」的真实人声电平 → 用户确实在朗读，只是 ASR 断流，
+  // 不是 VAD 卡死，绝不关断（否则光标中途停止）。
+  const loudFresh = voiceAudioLoudAt > 0 && (now - voiceAudioLoudAt) < VOICE_AUDIO_QUIET_MS;
+  return !loudFresh;
 }
 /* ★ r187：末尾残留保护回退阅读头时，必须同步放低会话水位，否则下一帧
    全局栅栏又把阅读头拉回 endY，形成「末尾附近 ↔ 末尾」抖动。 */

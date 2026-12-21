@@ -2366,8 +2366,8 @@ check('r187 VAD 关断门限高于噪声底（恒定噪声不再卡住发声状�
   /function voiceVadGateOffFor\(gateOn, floor\)\{\s*return Math\.max\(0\.0012, gateOn \* 0\.6, \(Number\(floor\) > 0 \? Number\(floor\) : 0\) \* 1\.8\);\s*\}/.test(html) &&
   (html.match(/voiceVadGateOff = voiceVadGateOffFor\(voiceVadGateOn, voiceNoiseFloor\);/g) || []).length === 2 &&
   /if \(rms > Math\.max\(voiceVadGateOff \* 1\.5, voiceNoiseFloor \* 1\.6\)\) voiceAudioLoudAt = t;/.test(html));
-check('r187 VAD 卡死兜底：ASR 停更 8s 强制关断 + 集中判据函数',
-  /function voiceVadAsrStuck\(now\)\{\s*return voiceVadOn && voiceAsrAt !== 0 && \(now - voiceAsrAt\) > VOICE_ASR_STALE_MS;\s*\}/.test(html) &&
+check('r187 VAD 卡死兜底：ASR 停更 8s 且无真实人声才强制关断 + 集中判据函数',
+  /function voiceVadAsrStuck\(now\)\{[\s\S]{0,300}return !loudFresh;/.test(html) &&
   /if \(voiceVadAsrStuck\(t\)\)\{\s*voiceVadOn = false; voiceVadOffAt = t;\s*\}/.test(html));
 check('r187 末尾回退同步水位：阅读头与 voiceHeadFloor 一起放低',
   /function rollbackVoiceHeadAtEnd\(endY\)\{[\s\S]{0,300}if \(voiceHeadFloor > readHeadContentY\) voiceHeadFloor = readHeadContentY;/.test(html) &&
