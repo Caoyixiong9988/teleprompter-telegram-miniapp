@@ -8504,8 +8504,29 @@ function voiceVadStep(dt, vEnd){
      修法：静音态只保留最后一次发声确认的栅栏值，不外推、不写高；
      发声态才照旧只增推进。这与下面静音补钉分支「只消费静音后新锚点」同源：
      静音期任何按速度模型的目标推进都不可信，只有真实锚点是证据。 */
-  if (!speaking || sinceLoud > VOICE_AUDIO_QUIET_MS){
-    targetY = voiceVadTargetY;
+  /* ★ r194：停读后继续移动约 1~2 秒的根因之一。
+     旧版这里只看 `speaking`，而 speaking 包含 voiceVadOffAt<320ms 的 hold 尾音窗口：
+     用户停读后 320ms 内仍判 speaking=true → 走 else 分支，把外推的虚高 targetY
+     （voicedSec 随 inHold 充电继续增长）写进只增栅栏 voiceVadTargetY，光标继续外推。
+     叠加迟到 ASR 的 evidence 窗口，实测停读后 head 仍多走约 1~2 秒。
+     修法：一旦「距最后一次真实人声电平」超过静音阈值（明确停读），无论 hold 窗口
+     是否还在，都冻结目标、绝不写高栅栏——与第三十轮「静音态不外推」的意图一致，
+     只是把判据从 speaking 收紧到 sinceLoud（hold 是字间补断档，不该让停读后继续走）。 */
+  /* ★ r194 收紧：写高栅栏只认「真实电平发声」——voiceVadOn 为 true，或 VAD 从未响过
+     （voiceVadEverOn=false，增益偏低的降级路径）时靠 ASR evidence 兜底。
+     绝不再用 speaking（它含 voiceVadOffAt<320ms 的 hold 尾音）：hold 是为「字间短停顿
+     不累计断档」设计的，只该作用于 voiceVoicedMs 累计，不该让 targetY 外推写高栅栏。
+     否则用户停读后仅凭尾音就多走约 1~2 秒（回放实测 hold 320ms 内 head 多走 1.5 字）。 */
+  const confirmingVoice = voiceVadOn || (!voiceVadEverOn && evidence);
+  const audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS;
+  if (!confirmingVoice || audioQuiet){
+    /* ★ r194 保留二十六轮/r184 的「ASR 陈旧 + 静音退回锚点」兜底：
+       噪声把 voiceVoicedMs 充飞、ASR 又 8s 没结果时，锚点是唯一可信证据，
+       栅栏要钉到锚点而不是继续留着噪声外推出来的虚高值。这只朝【只增】方向写
+       （栅栏已高于锚点就保持），所以不会重新引入停读后回跳/继续走。 */
+    const staleSilent = asrStale && !stillSpeaking;
+    targetY = staleSilent ? Math.max(voiceVadTargetY, baseY) : voiceVadTargetY;
+    if (staleSilent && targetY > voiceVadTargetY) voiceVadTargetY = targetY;
   } else {
     if (targetY < voiceVadTargetY) targetY = voiceVadTargetY;
     voiceVadTargetY = targetY;
@@ -8517,13 +8538,21 @@ function voiceVadStep(dt, vEnd){
      仍 return 0，光标再也不动 → 停在错处。现在：静音后若 ASR 锚点【向前更新】了
      （voiceAnchorY > readHeadContentY），允许一次性把它钉到位。
      只向前、不越过锚点、不受发声时长影响；阅读头已领先锚点时仍返回 0。 */
+  /* ★ r194：速度硬上限——光标速度绝不超过自然语速的 VOICE_RATE_ADJ_MAX(1.25) 倍。
+     旧版发声分支 `rate * mul` 相乘：rate 已被实测语速顶到 natural×1.25，
+     一旦 ASR 突发一批积压文字使 anchorAhead 成立，mul 再乘 1.5 → 1.875×natural，
+     真机体感「光标明显快于语速」；停读后迟到锚点的静音补钉也按 rate×1.15 追，
+     同样会超速。实测语速与追赶倍率来自同一段发声、本就该共用同一上限，不能相乘。
+     这里把两处返回的步长都夹到 natural×1.25，无论 rate/mul 多大都不越界。 */
+  const dtClamped = Math.max(0, Math.min(0.1, dt));
+  const stepCap = natural > 0 ? natural * VOICE_RATE_ADJ_MAX * dtClamped : Infinity;
   if (!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS){
     /* 只消费【静音判定之后才回来】的锚点：朗读中 ASR 滞后返回的旧锚点不补钉，
        否则静止时会被旧位置牵着走（A13 就是这个场景）。 */
     const fresh = voiceAnchorUpdatedAt > voiceAudioLoudAt + VOICE_AUDIO_QUIET_MS;
     const settled = (fresh && voiceAnchorCount > 0) ? voiceAnchorY : -1;
     if (settled > readHeadContentY + 0.5)
-      return Math.min(settled - readHeadContentY, Math.max(0, Math.min(0.1, dt)) * rate * VOICE_VAD_CATCHUP);
+      return Math.min(settled - readHeadContentY, rate * VOICE_VAD_CATCHUP * dtClamped, stepCap);
     return 0;
   }
   const gap = targetY - readHeadContentY;
@@ -8539,7 +8568,7 @@ function voiceVadStep(dt, vEnd){
   const mul = speaking
     ? (gap <= rate * 2 ? VOICE_VAD_CATCHUP : (anchorAhead ? VOICE_ANCHOR_CATCHUP : 1.0))
     : 1.0;
-  return Math.min(gap, rate * mul * Math.max(0, Math.min(0.1, dt)));
+  return Math.min(gap, rate * mul * dtClamped, stepCap); // r194：速度硬上限，杜绝 rate×mul 叠加超速
 }
 function voiceStepToward(targetY, rate0, dt, sec, mul){
   const d = targetY - readHeadContentY;

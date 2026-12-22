@@ -2405,6 +2405,24 @@ check('r193 去重判据双条件：本片有发声(atVoicedMs>prev+150) OR 文�
 check('r193 去重会话/重置点三处清零 voiceCloudPrevVoicedMs',
   (html.match(/voiceCloudPrevVoicedMs = 0;/g) || []).length >= 3);
 
+// --- r194：光标快于语速 + 停读后继续移动 1~2 秒 ---
+check('r194 速度硬上限：dt 夹到 0.1s，stepCap = natural×VOICE_RATE_ADJ_MAX，两处返回都夹 stepCap',
+  /const dtClamped = Math\.max\(0, Math\.min\(0\.1, dt\)\);/.test(html) &&
+  /const stepCap = natural > 0 \? natural \* VOICE_RATE_ADJ_MAX \* dtClamped : Infinity;/.test(html) &&
+  /return Math\.min\(settled - readHeadContentY, rate \* VOICE_VAD_CATCHUP \* dtClamped, stepCap\);/.test(html) &&
+  /return Math\.min\(gap, rate \* mul \* dtClamped, stepCap\);/.test(html));
+check('r194 不得再用 rate*mul 相乘无上限 / 静音补钉不得再裸乘 dt',
+  !/return Math\.min\(gap, rate \* mul \* Math\.max\(0, Math\.min\(0\.1, dt\)\)\);/.test(html) &&
+  !/rate \* VOICE_VAD_CATCHUP \* Math\.max\(0, Math\.min\(0\.1, dt\)\)/.test(html));
+check('r194 写高只增栅栏只认真实电平发声（voiceVadOn 或 VAD 从未响过+evidence），静音即冻结',
+  /const confirmingVoice = voiceVadOn \|\| \(!voiceVadEverOn && evidence\);/.test(html) &&
+  /const audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(html) &&
+  /if \(!confirmingVoice \|\| audioQuiet\)\{/.test(html) &&
+  /targetY = staleSilent \? Math\.max\(voiceVadTargetY, baseY\) : voiceVadTargetY;/.test(html) &&
+  /const staleSilent = asrStale && !stillSpeaking;/.test(html) &&
+  /if \(staleSilent && targetY > voiceVadTargetY\) voiceVadTargetY = targetY;/.test(html) &&
+  !/if \(!speaking \|\| sinceLoud > VOICE_AUDIO_QUIET_MS\)\{/.test(html));
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);

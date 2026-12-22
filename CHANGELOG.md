@@ -1,3 +1,16 @@
+## 2026-12-21（r194）fix/voice — 光标快于语速 + 停读后继续移动 1~2 秒：rate×mul 相乘超速 + hold 尾音写高只增栅栏
+
+- **问题**：用户给视频 `9b262ca4e89b3135fb6a44a5055051fa.mp4`（86.6s、avc1、12.32MB、佛经长稿），反馈 r193 上线后「停顿后再朗读光标停止」已基本解决，但新发现两点：①有时光标移动明显快于语速；②朗读人停止后光标仍继续快速移动约 1~2 秒。
+- **根因一（快于语速）**：`voiceVadStep` 发声分支返回 `rate * mul * dt`。`rate` 已被实测语速 `voiceMeasuredPxPerVs` 顶到 `natural × VOICE_RATE_ADJ_MAX(1.25)`；当 ASR 突发一批积压文字使 `anchorAhead` 成立，`mul` 再取 `VOICE_ANCHOR_CATCHUP(1.5)`，二者相乘达 **1.875×natural**。静音补钉分支同样按 `rate × VOICE_VAD_CATCHUP(1.15)` 裸追。实测倍率与追赶倍率来自同一段发声，本该共用同一上限，不能相乘。行为级回放（60fps + 120ms 电平累计）复现突发大锚点后瞬时速度 87.2px/s，而 natural 仅 46.5px/s（1.87×）。
+- **根因二（停后继续走）**：写高只增栅栏 `voiceVadTargetY` 的判据是 `speaking`，而 `speaking` 包含 `voiceVadOffAt < VOICE_VAD_HOLD_MS(320)` 的 hold 尾音窗口。用户停读后 320ms 内仍判 `speaking=true`，`inHold` 还在给 `voiceVoicedMs` 充电 → `voicedSec` 继续增长 → 外推的虚高 `targetY` 被写进只增栅栏，之后静音也回退不了；叠加迟到 ASR 的 `evidence` 窗口，实测停读后 head 仍多走约 1~2 秒。hold 的本意只是「字间短停顿不累计断档」，不该参与外推目标写栅栏。
+- **修复（一次修掉两个现象，非规避）**：
+  1. 速度硬上限：`dtClamped = clamp(dt, 0, 0.1)`，`stepCap = natural × VOICE_RATE_ADJ_MAX × dtClamped`；发声追赶与静音补钉两处返回都夹 `stepCap`。这样无论 `rate`、`mul`、`evidence` 多大，光标速度都不超过自然语速的 1.25 倍。
+  2. 停读冻结：写高栅栏改认 `confirmingVoice = voiceVadOn || (!voiceVadEverOn && evidence)`（真实电平发声；VAD 从未响过时靠 ASR 兜底），并叠加 `audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS`；任一条件不成立就 `targetY = voiceVadTargetY` 冻结、绝不写高。hold 仍只作用于 `voiceVoicedMs` 累计，不再驱动外推写栅栏。
+- **影响范围**：只改 `index.html` 的 `voiceVadStep` 两段判据 + 静态守卫、i18n 契约、E2E、文档；价格、收银台、Worker、视频导出、Pro 门禁、DOM id/i18n/按钮顺序、Telegram 内测入口均未改。
+- **验证**：行为级回放 `output/r194-verify.cjs` 三项全绿——突发大锚点速度 58.1px/s / natural 46.5px/s = **1.25×**（修复前 1.87×）；停读 2 秒 head 只走 0.4 字（修复前 1.5 字）且只增栅栏不再增长；恢复朗读 head 继续前进 569px（r193 不回归）。静态守卫 538/538（新增 r194 守卫 3 条）；新增 `e2e/r194-voice-speed.spec.mjs` 2 条，连同 r190/r191/r193 共 7 条全绿；i18n 65/65（第三十轮断言随 r194 收紧条件同步更新）；Node 223/223。**全套 Chromium E2E 门禁首次跑出 3 个 A16 旧断言失败**：两个仍按「1.2×实测×1.15=1.38×」「锚点追赶 1.5×」写死期望（与 r194 硬上限冲突，按新语义改为 1.25×），第三个暴露真实交互回归——r194 冻结分支把二十六轮/r184「ASR 陈旧 + 静音退回锚点」兜底一并吃掉了；补回 `staleSilent` 分支（只朝只增方向把栅栏钉到锚点）后，全套 240/240 全绿。
+- **昨晚自动任务写入确认**：已核实 r193 自动任务（23:15）确实完成跨项目文档写入——`CHANGELOG.md` r193 条目、`docs/Playwright测试矩阵与执行手册.md` §8.156、`docs/Telegram_MiniApp_spike与跨项目复用.md` §9.35 均存在，且包含在提交 `7aafcf4` 中；线上 Production/main 首行也是 `7aafcf4`。
+- **文档**：手册 §8.157、spike §9.36。
+
 ## 2026-12-21（r193）fix/voice — 语音跟随「停顿 2/3 秒后移动两行停止」四次复现终根治：去重判据按文本 indexOf 误伤重复稿
 
 - **问题**：用户给视频 `268923ebab785f8c1ca4bea596cf3391.mp4`（35.1s HEVC，720×1280，重复稿「云同步1」×52=207字），这是 r190/r191/r192 之后第四次报同一症状：朗读前停顿两三秒后，光标移动两行就停止。逐帧取证：整个 35.1s 光标始终在第 1~2 行徘徊，从未超过第 2 行。

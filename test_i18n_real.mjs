@@ -1367,8 +1367,16 @@ console.log('57) 真机第二十九轮(起声基线去prev解死锁/顶部常驻
 const round30 = (function () {
   try {
     const src = html;
-    // 静音期不外推写栅栏：if (!speaking || sinceLoud > QUIET) targetY = voiceVadTargetY; 在栅栏更新之前
-    const freeze = /if \(!speaking \|\| sinceLoud > VOICE_AUDIO_QUIET_MS\)\{\s*targetY = voiceVadTargetY;/.test(src) &&
+    // 静音期不外推写栅栏：第三十轮原判据是 !speaking || sinceLoud > QUIET；
+    // r194 收紧为 !confirmingVoice || audioQuiet——写高栅栏只认真实电平发声
+    // （voiceVadOn，或 VAD 从未响过时靠 ASR evidence 兜底），speaking 含 320ms hold
+    // 尾音会让停读后继续外推写高栅栏，因此不再用它。语义是第三十轮的超集。
+    // r194 补齐：静音冻结时仍保留「ASR 陈旧 + 静音退回锚点」兜底（只增方向写栅栏），
+    // 否则二十六轮/r184 的噪声防护会被冻结分支一并吃掉。
+    const freeze = /if \(!confirmingVoice \|\| audioQuiet\)\{/.test(src) &&
+      /targetY = staleSilent \? Math\.max\(voiceVadTargetY, baseY\) : voiceVadTargetY;/.test(src) &&
+      /const confirmingVoice = voiceVadOn \|\| \(!voiceVadEverOn && evidence\);/.test(src) &&
+      /const audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(src) &&
       /把外推目标写进只增栅栏/.test(src);
     // 发声态仍照旧只增推进（保护 26 轮以来的既有行为）
     const monotonic = /if \(targetY < voiceVadTargetY\) targetY = voiceVadTargetY;/.test(src) &&

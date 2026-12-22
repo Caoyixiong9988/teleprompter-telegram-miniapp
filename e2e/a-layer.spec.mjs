@@ -2175,14 +2175,15 @@ test('A16 二十三轮：实测语速只在自然语速 1.0~1.25 倍内生效，
     return { natural: natural, fast: fast, clamped: clamped };
   });
   expect(r.natural).toBeGreaterThan(0);
-  // 每帧位移 / 自然语速：窗口内 1.2× 应 ≈ 1.2×1.15×0.1 = 0.138；
-  // 离谱 5× 被夹回 1.25× 后应 ≈ 1.25×1.15×0.1 = 0.144，若夹紧失效会是 0.575。
+  // r194：实测倍率与追赶倍率来自同一段发声，统一受 natural×1.25 硬上限约束，禁止相乘。
+  // ① 实测 1.2× 本在窗口内，但再乘 1.15 catchup 会到 1.38× → 被硬上限夹回 1.25×；
+  // ② 离谱 5× 同样夹回 1.25×。两者每帧位移 / natural 都应 ≈ 0.125（若夹紧失效会是 0.575）。
   const f = r.fast / r.natural;
   const c = r.clamped / r.natural;
-  expect(f, '1.2× 实测应基本按 1.2× 走').toBeGreaterThan(0.13);
-  expect(f, '不得按 150px/s 之类的绝对值走').toBeLessThan(0.18);
-  expect(c, '离谱实测必须被夹回 1.25×').toBeLessThan(0.18);
-  expect(c, '夹紧后仍应照常推进').toBeGreaterThan(0.13);
+  expect(f, '1.2× 实测仍应正常推进').toBeGreaterThan(0.12);
+  expect(f, 'r194 硬上限：不得超过 natural×1.25').toBeLessThan(0.13);
+  expect(c, '离谱实测必须被夹回 1.25×').toBeLessThan(0.13);
+  expect(c, '夹紧后仍应照常推进').toBeGreaterThan(0.12);
   await context.close();
 });
 
@@ -2257,9 +2258,11 @@ test('A16 二十五轮：落后锚点有界加速，外推领先不盲追', asyn
     return { natural, behind, extrap };
   });
   expect(r.natural).toBeGreaterThan(0);
+  // r194：1.5× 锚点追赶与实测倍率同源，统一受 1.25× 硬上限约束；
+  // 仍是「有界加速」（>1.0×），只是上界从 1.5× 收紧到自然语速的 1.25×。
   const bf = r.behind / (r.natural * 0.1);
-  expect(bf, '落后已确认锚点应 1.5 倍有界加速').toBeGreaterThan(1.45);
-  expect(bf, '不得无限加速').toBeLessThan(1.55);
+  expect(bf, '落后已确认锚点应加速但不超 1.25× 硬上限').toBeGreaterThan(1.2);
+  expect(bf, '不得无限加速').toBeLessThan(1.3);
   const ef = r.extrap / (r.natural * 0.1);
   expect(ef, '外推领先时不得盲追').toBeLessThan(1.05);
   await context.close();
