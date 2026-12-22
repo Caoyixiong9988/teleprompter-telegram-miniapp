@@ -2435,11 +2435,16 @@ check('r195/r196 rate 仍由 natural×MIN/MAX 双向夹住（下限可调但夹�
   /rate = Math\.max\(natural \* VOICE_RATE_ADJ_MIN,\s*\n\s*Math\.min\(natural \* VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs\)\);/.test(html));
 
 // --- r197：重复句稿锚点跳跃 + 完成按钮出视口 + 录制关闭无效 ---
-check('r197 重复句稿用「累计识别字数进度」兜底模糊匹配误锚（偏离>24字即采信字数进度）',
+check('r197 重复句稿用「累计识别字数进度」兜底模糊匹配误锚（r198 改为单边：仅定位超前时才采信字数进度）',
   /const charProg = Math\.min\(1, normNow\.length \/ srcLenGuard\);/.test(html) &&
-  /const jumpChars = Math\.abs\(loc\.progress - charProg\) \* srcLenGuard;/.test(html) &&
+  /const jumpChars = \(loc\.progress - charProg\) \* srcLenGuard;/.test(html) &&
   /if \(jumpChars > 24\)\{/.test(html) &&
   /loc = \{ progress: charProg, srcLen: srcLenGuard, idx: Math\.floor\(charProg \* srcLenGuard\), usedLen: 0 \};/.test(html));
+// --- r198：Whisper 重复输出撑高累计文本 → 字数基准虚高，双边判据误把正确定位覆盖 ---
+check('r198 误锚兜底改为单边判据（不采信虚高的字数进度；禁回退 Math.abs 双边）',
+  /const jumpChars = \(loc\.progress - charProg\) \* srcLenGuard; \/\/ r198：单边，只拦「定位超前误锚」/.test(html) &&
+  !/const jumpChars = Math\.abs\(loc\.progress - charProg\)/.test(html) &&
+  /r198 根因修复/.test(html));
 check('r197 编辑条完成按钮 sticky 钉在右端（窄屏不再被挤出视口）',
   /\.edit-bar #btnQuickDone\{[\s\S]{0,160}position:sticky; right:0/.test(css));
 check('r197 录制面板关闭按钮加大热区（36px/加粗/主色），且不因 sticky header 遮挡录制控件',

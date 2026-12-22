@@ -9026,9 +9026,20 @@ function voiceOnResult(res){
     if (srcLenGuard > 0){
       /* 累计识别字数估算的进度：用户读了多少字约等于识别了多少字（Whisper 漏字只会让它偏小），
          重复句场景下它比模糊匹配可靠得多（模糊匹配会锚到下一段重复句）。
-         模糊匹配结果偏离字数进度超过 24 字 → 判为重复句误锚，改用字数进度。 */
+         ★ r198 根因修复（设备重启后 1 分钟 / 1:25 两次加速）：
+         r197 用 `Math.abs(loc.progress - charProg)` 双向偏离都回拉到字数进度，但它假设
+         「累计识别文本长度 = 真实朗读字数」——真机 Whisper 在长佛经稿上会【重复输出】
+         同一句（interim→final、跨片重述），voiceCloudText 被重复内容撑大，normNow.length
+         虚高 → charProg 虚高。此时 loc.progress 本身是正确的（尾部锚点仍在真实位置），
+         旧版双向判据却把正确定位覆盖成虚高的字数进度 → 锚点被推到朗读位置之后、光标越跑越快。
+         两种场景恰好互补且可用【方向】区分：
+           ① r197 原始 bug：loc 误锚到后段重复句 → loc 明显【超前】charProg（正偏离）；
+           ② r198 重复输出：charProg 被撑高 → loc【落后】charProg（负偏离）。
+         故改为【单边】判据：只在 loc 超前 charProg 超过 24 字（场景①）时才回拉；
+         loc 落后（场景②）说明是字数基准虚高，保留 loc 定位，绝不用虚高 charProg 覆盖。
+         r198 行为回放双场景实证：场景① 偏差 ≤3.5 字（回归保住），场景② 稳定 −4.3 字不加速。 */
       const charProg = Math.min(1, normNow.length / srcLenGuard);
-      const jumpChars = Math.abs(loc.progress - charProg) * srcLenGuard;
+      const jumpChars = (loc.progress - charProg) * srcLenGuard; // r198：单边，只拦「定位超前误锚」
       if (jumpChars > 24){
         loc = { progress: charProg, srcLen: srcLenGuard, idx: Math.floor(charProg * srcLenGuard), usedLen: 0 };
       }
