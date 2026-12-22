@@ -6678,6 +6678,7 @@ const VOICE_VAD_HOLD_MS = 320;    // 停声后仍朝「已冻结目标」收敛�
 const VOICE_VAD_RISE_RATIO = 2.2;   // 起声跳变：rms > 基线（上一帧与噪声底取大）× 此倍率即判开口
 const VOICE_VAD_RISE_FLOOR = 0.004; // 跳变判据的绝对地板；同时是「安静帧」的电平上限（降噪后人声 ≥0.005）
 const VOICE_VAD_CATCHUP = 1.15;   // 目标接近时的轻微补账倍率（gap 小时用，绝不「飞过去」）
+const VOICE_GAP_CONVERGE_SEC = 3.0; // r200：欠账指数收敛时间常数（秒）；欠账按 gap/TAU 追，受 stepCap 硬上限约束
 /* ★ 2026-12-03 真机第二十五轮：落后【已确认锚点】时的有界加速倍率。
    二十二轮为了防「停一阵突然飞一段」，把 gap > rate*2 的倍率从 1.6 压到 1.0，
    代价是：ASR 锚点已明确读到前面，光标却仍按基础语速爬，永远追不上 —— 用户体感
@@ -8623,7 +8624,19 @@ function voiceVadStep(dt, vEnd){
   const mul = speaking
     ? (gap <= rate * 2 ? VOICE_VAD_CATCHUP : (anchorAhead ? VOICE_ANCHOR_CATCHUP : 1.0))
     : 1.0;
-  return Math.min(gap, rate * mul * dtClamped, stepCap); // r194：速度硬上限，杜绝 rate×mul 叠加超速
+  /* ★ r200：欠账收敛。旧版 gap > 2 秒行程且光标已在锚点之前（正常外推态）时 mul=1.0：
+     步长 = rate×dt，而目标 targetY 同样按 rate 增长 → 两者同速，gap 永远不收敛。
+     任何一次目标跳变（迟到锚点落回真实位置、外推降速后回升）留下的欠账都会永久保留
+     （回放实测 52-96s 恒定落后 30~45 字、105-163s 恒定落后 20~30 字）。
+     现在在 rate 之外【叠加】按 gap/TAU 的指数收敛项（必须相加，不能取 max：
+     取 max 时只有 gap>rate×TAU≈11 字才开始生效，而收敛速度恰好等于 rate 时永远追不上
+     —— 真机回放 52-62s/64-76s 恒定欠 12/24 字就是这个原因）；
+     仍受 stepCap（natural×1.25，r194）硬上限约束，且 gap≤2 秒行程时保持原 1.15× 语义。 */
+  const convSpeed = gap / VOICE_GAP_CONVERGE_SEC;
+  /* r200 门控：仅「已稳定起锚（≥3 个可信锚点）」后才叠加收敛项——首锚点早期口径未定，
+     此时叠加会把目标/栅栏写高、随后回退造成启动段停顿；稳定后叠加才只是收敛欠账。 */
+  const stepPx = (rate * mul + (speaking && voiceAnchorCount >= 3 ? convSpeed : 0)) * dtClamped;
+  return Math.min(gap, stepPx, stepCap); // r194：速度硬上限，杜绝 rate×mul 叠加超速
 }
 function voiceStepToward(targetY, rate0, dt, sec, mul){
   const d = targetY - readHeadContentY;
@@ -8934,47 +8947,90 @@ function voiceNorm(s){
 /* 把口述快照锚定到讲稿，返回 { progress:0..1 }。
    取快照尾部逐字缩短做锚点（容忍识别错字/口语），在讲稿里找第一次出现的位置。
    找不到（如snapshot全是错字）返回 null，调用方退回不定位、仅靠语速，绝不误跳末尾。 */
-function voiceLocateInScript(snapshot){
+function voiceLocateInScript(snapshot, hintText){
   try {
     const src = voiceNorm(getActiveContent());
-    const said = voiceNorm(snapshot);
-    if (!src || !said) return null;
-    /* ★ 2026-12-02 真机第十七轮（逐字跟随不准 / 停读位置错误）：
-       旧版 src.indexOf 从全文开头找尾部 16 字锚点。云端 Whisper 的转写会把同一句
-       重复输出，讲稿里也可能有重复短语 —— indexOf 永远返回【第一次】出现的位置，
-       于是光标锚在错误位置，用户越读偏得越多，停读时自然停在错的那个词。
-       云端模式改为「从上一次确认的下标向后找」，并对漏字/错字做模糊匹配。 */
     const cloud = voiceIsCloud();
+    /* ★ r200（d87d2b4c 视频：55s/61s 突快、92-104s 冻住、105s 后落后 20 字）：
+       云端定位改用【本片转写 hintText】而不是累计快照的尾巴，并把搜索限制在
+       「上次确认位置附近的前向窗口」内、按尾部长度分级容忍、不再退到 2~3 字短后缀。
+       根因链：累计快照尾巴混着历史切片与 Whisper 幻觉串（「请不吝点赞订阅转发…」），
+       16 字尾锚模糊匹配失败后退回 2 字后缀 → 经文里「菩萨」「善男子」反复出现，
+       indexOf 命中几十字之前的重复词 → 锚点没前进/退回，r199 探针据此测出
+       0.2×natural 的假低速 → rate 塌到 0.45× → 光标近乎冻住；下一片好锚点迟到时
+       又一次性跳 +80 字 → 光标猛追 = 「突然变快 / 快到几乎最快」。
+       判据：① 位置证据只认「本片文本在预期窗口内」的匹配；② 容忍度可以降，
+       但最短锚长不得 <8 字（低于 8 字的命中在重复经文里没有区分度）；
+       ③ 找不到就返回 null，让「发声时长 × 语速」的外推继续驱动，绝不拿错位置充数。 */
+    const hinted = (hintText != null && String(hintText).trim()) ? String(hintText) : snapshot;
+    const said = voiceNorm(hinted);
+    if (!src || !said) return null;
     const anchor = said.slice(-Math.min(16, said.length));
-    /* ★ 二十七轮（80d6 视频）：读到末句时 voiceCloudAnchorIdx 已被前几片推到
-       src.length-1 附近，而模糊匹配的循环上界是 src.length-win（win≈16）→
-       下界 > 上界，循环一次都不执行 → idx=-1 → 兜底精确匹配也从越界位置找，
-       结果是「最后一句明明读了，ASR 却认不出是最后一个字」，progress 卡在 0.9x，
-       完成卡一直不弹（真机 31.8s 读完、49s 才弹，末段就是这个）。
-       修法：搜索起点必须给尾部锚点留出窗口，且末段允许从更早位置重扫（配合
-       voiceAnchorY 只增不减的栅栏，重复扫不会让光标后退）。 */
-    const win0 = Math.min(16, said.length);
-    const from = cloud
-      ? Math.max(0, Math.min(src.length - win0, Math.floor(voiceCloudAnchorIdx)))
-      : 0;
     let idx = -1, used = anchor;
-    // ① 模糊锚定：尾部 16 字里允许 25% 不一致（Whisper 中文常漏一个字）
+    if (cloud){
+      const base = Math.max(0, Math.floor(voiceCloudAnchorIdx));
+      const voicedAhead = Math.max(0, voiceVoicedMs - voiceAnchorVoicedMs) / 1000;
+      const spanChars = Math.min(220, Math.ceil(voicedAhead * 9) + 36);
+      const from = Math.max(0, base - 8);
+      const to = Math.min(src.length - 1, base + spanChars + anchor.length);
+      /* ★ r200：LCS 局部对齐代替逐位比较——Whisper 常「漏字」（如「文殊师利菩萨」→
+         「文书失利」，缺 2 字后逐位比对全部错位 → 8/16 都够不到）；LCS 允许跳过缺字，
+         得分 = 公共子序列长度，终点 = 公共子序列最后一个字符在讲稿中的位置。 */
+      const lcsAlign = function (tail, seg){
+        const n = tail.length, m = seg.length;
+        let prev = new Array(m + 1).fill(0), cur = new Array(m + 1).fill(0);
+        for (let ii = 1; ii <= n; ii++){
+          cur[0] = 0;
+          const ac = tail.charCodeAt(ii - 1);
+          for (let jj = 1; jj <= m; jj++){
+            cur[jj] = ac === seg.charCodeAt(jj - 1) ? prev[jj - 1] + 1 : (prev[jj] > cur[jj - 1] ? prev[jj] : cur[jj - 1]);
+          }
+          const tmp = prev; prev = cur; cur = tmp;
+        }
+        const len = prev[m];
+        let end = 0;
+        if (len > 0){ end = 1; while (end <= m && prev[end] < len) end++; }
+        return { len: len, end: end };
+      };
+      let best = -1, bestScore = 0, bestUsed = '';
+      for (const kTry of [16, 12, 8]){
+        const k = Math.min(kTry, anchor.length);
+        if (k < 5) continue;
+        const tail = anchor.slice(-k);
+        const need = Math.max(4, Math.ceil(k * 0.5));
+        const segLen = k + 6;
+        for (let i = from; i <= to - 1; i++){
+          if (i < 0) continue;
+          const seg = src.slice(i, Math.min(src.length, i + segLen));
+          const al = lcsAlign(tail, seg);
+          if (al.len >= need && al.len > bestScore){
+            best = i + al.end; bestScore = al.len; bestUsed = tail;
+          }
+        }
+        if (best >= 0) break; // 长尾锚已命中，不再降级到更短后缀（短后缀在重复经文里没有区分度）
+      }
+      if (best < 0 || best > src.length) return null;
+      const progress = Math.max(0, Math.min(1, best / src.length));
+      return { progress: progress, srcLen: src.length, idx: best - bestUsed.length, usedLen: bestUsed.length };
+    }
+    /* 非云端（Web Speech / 本地）：保持原「全文找尾锚 + 短后缀兜底」行为 */
+    const win0 = Math.min(16, said.length);
+    const from0 = 0;
     if (anchor.length >= 4){
-      let best = -1, bestScore = -1;
+      let best2 = -1, bestScore2 = -1;
       const win = anchor.length;
       const need = Math.ceil(win * 0.75);
-      for (let i = from; i <= src.length - win; i++){
+      for (let i = from0; i <= src.length - win; i++){
         let same = 0;
         for (let j = 0; j < win; j++) if (src.charCodeAt(i + j) === anchor.charCodeAt(j)) same++;
-        if (same >= need && same > bestScore){ bestScore = same; best = i; }
+        if (same >= need && same > bestScore2){ bestScore2 = same; best2 = i; }
       }
-      if (best >= 0){ idx = best; used = anchor; }
+      if (best2 >= 0){ idx = best2; used = anchor; }
     }
-    // ② 精确尾锚兜底：逐字缩短到 2 字；本地模式行为与旧版一致（from=0）
     if (idx < 0){
       for (let len = anchor.length; len >= 2; len--){
         used = anchor.slice(-len);
-        const found = src.indexOf(used, from);
+        const found = src.indexOf(used, from0);
         if (found >= 0){ idx = found; break; }
       }
     }
@@ -9044,7 +9100,12 @@ function voiceOnResult(res){
 
   // ★ 进度匹配：把口述快照锚定到讲稿 → 直接把阅读头定位到"读到的位置"。
   //   这是"跟随读到的文字"的核心；旧版只靠语速盲滚，永远对不上位置。
-  let loc = voiceLocateInScript(snapshot);
+  let loc = voiceLocateInScript(snapshot, finalText);
+  /* ★ r200：locTrusted = 定位来自「本片文本在预期窗口内的 ≥8 字匹配」，可作位置证据；
+     被 r197/r198 字数进度覆盖（usedLen:0）或短后缀兜底的定位只用于推进目标，
+     不参与语速探针（探针样本必须位置与发声时刻同源可信，否则 0.2×/2× 假样本把
+     rate 带塌或顶满 → 光标冻住 / 猛追）。 */
+  let locTrusted = !!loc && (loc.usedLen || 0) >= 8;
   /* ★ r197 根因修复：重复句稿（佛经「善哉善哉」「文殊师利菩萨」反复出现）下，
      voiceLocateInScript 的尾部 16 字模糊匹配会把【本片只新增 8 字】的快照锚到
      【下一段重复句开头 idx=88】——实测用户读 12 字被定位到第 88 字。
@@ -9072,9 +9133,21 @@ function voiceOnResult(res){
          loc 落后（场景②）说明是字数基准虚高，保留 loc 定位，绝不用虚高 charProg 覆盖。
          r198 行为回放双场景实证：场景① 偏差 ≤3.5 字（回归保住），场景② 稳定 −4.3 字不加速。 */
       const charProg = Math.min(1, normNow.length / srcLenGuard);
-      const jumpChars = (loc.progress - charProg) * srcLenGuard; // r198：单边，只拦「定位超前误锚」
-      if (jumpChars > 24){
+      const jumpChars = (loc.progress - charProg) * srcLenGuard; // r200：单边，只拦「定位超前误锚」
+      /* ★ r200：字数基准 charProg 来自累计 ASR 文本，Whisper 漏字/错字/幻觉串会让它
+         系统性低于真实进度（本视频 110s：真实位置 398 字、累计文本仅 362 字，差 36 字）
+         → 旧阈值 24 把 r200 新定位器的【正确】锚点也覆盖成缩水的 charProg，
+         目标被钉在朗读位置之后 20~30 字（回放 110-140s 持续落后）。改为只在
+         「定位超出可信前向窗口」时才回拉：上限 = max(累计字数, 当前锚点 + 已发声时长×9字/秒 + 24)。
+         r197 的重复句误锚（快照只多 8 字却锚到下一段 +88 字）仍落在窗口外被拦。 */
+      const locCharsNow = loc.progress * srcLenGuard;
+      const endYNow = readEndContentY();
+      const anchorCharsNow = (endYNow > 0 ? voiceAnchorY / endYNow : 0) * srcLenGuard;
+      const plausibleChars = Math.max(charProg * srcLenGuard,
+        anchorCharsNow + Math.max(0, voiceVoicedMs - voiceAnchorVoicedMs) / 1000 * 9 + 24);
+      if (jumpChars > 24 && locCharsNow > plausibleChars){
         loc = { progress: charProg, srcLen: srcLenGuard, idx: Math.floor(charProg * srcLenGuard), usedLen: 0 };
+        locTrusted = false;
       }
     }
   }
@@ -9108,19 +9181,24 @@ function voiceOnResult(res){
              分母由上一轮 rateRef 合成，跨停顿片会把 inst 打到 0.28×natural。 */
           const dVoiced = (atVoiced - voiceRateProbeVoicedMs) / 1000;
           const dPx = yNew - voiceRateProbeY;
-          if (dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0){
-            /* ★ 二十二轮：实测值先夹在自然语速的 0.2~2 倍内。
-               批处理 ASR 的 dVoiced 是「VAD 认可的发声时长」，某片只认到一半、
-               文字却整段识别出来时，比值会翻两三倍；直接喂给速率就是「飞快」。
-               ★ r196 根因：旧下限 0.5 会把慢稿朗读（1.5~2 字/秒）的实测语速
-               强行抬到 ≥2.25 字/秒。下面锚点发声时刻按 dPx/rateRef 推进，
-               rateRef 偏大就推进不足，voiceVoicedMs 与 voiceAnchorVoicedMs
-               的差值（voicedSec）每片残留一点、越积越多 → 外推目标持续领先，
-               60 秒后肉眼可见「快于语速」。降到 0.2 让实测如实反映慢速，
-               闭环自然把 voicedSec 收回 2~5 秒的正常滞后。 */
+          /* ★ r200：只采信「可信定位 + 探针真正前进」的样本，夹限由 [0.2×, 2×] 收成
+             [loX×, 1.35×]×natural。根因：d87d2b4c 真机回放（真实 Whisper 逐片 +
+             真实音频 RMS）里锚点位移 dPx 有两次失真——① 重复词短后缀误锚，位置
+             只前进几字而 dVoiced 跨了 6 秒 → inst 掉到 0.2×natural；② 探针在
+             「定位回退片」上被无条件推进到 yNew<anchorY，下一片好锚点一次性跨回 →
+             inst 顶到 2×natural。rate 因而在 0.45×~1.25×natural 间摆动：
+             掉下去光标冻住/爬行（92-104s 冻在「大陀罗尼门」、105s 后落后 20 字），
+             顶上去就猛追（55s/61s 突快、89s 几乎最快）。
+             loX：正常读者 0.6×（单样本失真不再能把 rate 打塌）；只有会话累计均速
+             avgX 本身 <0.6×（真慢读者）时下限才跟着均速走、且永远保留 r196 的
+             0.2× 地板（1.5 字/秒慢读者 avgX≈0.33 不被抬到 0.35）。 */
+          if (locTrusted && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0 && yNew > voiceRateProbeY + 0.5){
             let inst = dPx / dVoiced;
             if (natural0 > 0){
-              inst = Math.max(natural0 * 0.2, Math.min(natural0 * 2, inst));
+              const avgX = atVoiced >= 8000 && yNew > 0
+                ? (yNew / (atVoiced / 1000)) / natural0 : 1;
+              const loX = Math.max(0.2, Math.min(0.6, avgX));
+              inst = Math.max(natural0 * loX, Math.min(natural0 * 1.35, inst));
             } else {
               inst = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, inst));
             }
@@ -9135,7 +9213,7 @@ function voiceOnResult(res){
           if (dVoiced >= 0.6 && yNew > 0){
             let inst = yNew / dVoiced;
             const prior = natural0 > 0 ? natural0 : voiceDefaultRatePx(endY0);
-            inst = Math.max(prior * 0.5, Math.min(prior * 2, inst));
+            inst = Math.max(prior * 0.6, Math.min(prior * 1.35, inst));
             voiceMeasuredPxPerVs = inst * 0.5 + prior * 0.5;
           }
         }
@@ -9165,7 +9243,13 @@ function voiceOnResult(res){
         /* ★ r199：探针只在跨满一个有效样本跨度时推进。被拒的碎片片不重置基准，
            会并入下一个样本，保证分子分母覆盖同一段真实朗读（含中间的停顿）。 */
         const probeSpanMs = atVoiced - voiceRateProbeVoicedMs;
-        if (probeSpanMs >= VOICE_RATE_SAMPLE_MIN_SEC * 1000){
+        /* ★ r200：探针只被「可信定位且位置真的前进」推进——旧版无条件写入 yNew，
+           定位回退片（yNew < 当前锚点）会把探针基线拉低到锚点之后，下一片正常锚点
+           跨回时 dPx 多出一整个倒退量 → inst 顶到 2×natural（回放 124.96s→133.8s：
+           pY 415→400 后一步测出 1.44→1.57×）。跳过不可信片时探针不重置，
+           下一可信样本的分子分母仍覆盖同一段真实朗读。 */
+        if (locTrusted && probeSpanMs >= VOICE_RATE_SAMPLE_MIN_SEC * 1000 &&
+            atVoiced > voiceRateProbeVoicedMs && yNew > voiceRateProbeY + 0.5){
           voiceRateProbeY = yNew;
           voiceRateProbeVoicedMs = atVoiced;
         }
@@ -9213,7 +9297,14 @@ function voiceOnResult(res){
         const atEndNow = !!(loc && loc.progress >= 0.985);
         const quietNow = !voiceMeterAlive || atEndNow || asrStaleNow ||
           (Date.now() - voiceAudioLoudAt) > VOICE_AUDIO_QUIET_MS;
-        if (quietNow && voiceAnchorY > readHeadContentY + 0.5){
+        /* ★ r200：播放中（loop 仍在跑）一律交给 voiceVadStep 平滑追（欠账收敛项 +
+           stepCap），不再瞬移。旧版只要 quietNow（换气 900ms 声音变小就成立）且锚点在前，
+           直接 readHeadContentY = voiceAnchorY —— 真机回放 80.46s/89.43s 各出现一次
+           单帧 +6~9 字的瞬跳，肉眼就是「光标突然变快往前窜一下」。
+           只有播放态已退出（暂停/静音结算后 loop 不再步进）才允许一次性钉位，
+           否则 r190「停读后最后一片迟到 ASR 把光标钉回真实停顿处」会失效。 */
+        const loopDriving = playing && voiceFollowing;
+        if (quietNow && !loopDriving && voiceAnchorY > readHeadContentY + 0.5){
           readHeadContentY = voiceAnchorY;
           voicePlanTargetY = null;
           offset = offsetForHead(readHeadContentY);

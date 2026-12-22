@@ -941,11 +941,20 @@ const cloudTiming = (function () {
       /voicePlanTargetY = null;/.test(src);
     // ③ 逐字不同步：局部模糊锚定 + 单调锚点下标；重复短语不再锚到全文第一次出现
     /* 二十七轮：from 上界从 src.length-1 改成 src.length-win0（给尾部锚点留窗口），
-       否则读到末句时下界>上界，搜索空转 → 末句认不出。 */
-    const fuzzyAnchor = /const from = cloud[\s\S]{0,120}Math\.min\(src\.length - win0, Math\.floor\(voiceCloudAnchorIdx\)\)/.test(src) &&
-      /Math\.ceil\(win \* 0\.75\)/.test(src) &&
+       否则读到末句时下界>上界，搜索空转 → 末句认不出。
+       r200：云端分支持本片转写 hint + 前向窗口 + LCS 局部对齐（最短 8 字、找不到返回 null），
+       非云端保留全文尾锚窗（win0）。 */
+    const fuzzyAnchor = /const hinted = \(hintText != null && String\(hintText\)\.trim\(\)\) \? String\(hintText\) : snapshot;/.test(src) &&
+      /const base = Math\.max\(0, Math\.floor\(voiceCloudAnchorIdx\)\);/.test(src) &&
+      /const from = Math\.max\(0, base - 8\);/.test(src) &&
+      /const to = Math\.min\(src\.length - 1, base \+ spanChars \+ anchor\.length\);/.test(src) &&
+      /const lcsAlign = function \(tail, seg\)\{/.test(src) &&
+      /for \(const kTry of \[16, 12, 8\]\)\{/.test(src) &&
+      /const need = Math\.max\(4, Math\.ceil\(k \* 0\.5\)\);/.test(src) &&
+      /if \(best < 0 \|\| best > src\.length\) return null;/.test(src) &&
+      /const win0 = Math\.min\(16, said\.length\);/.test(src) &&
       /voiceCloudAnchorIdx = Math\.max\(voiceCloudAnchorIdx, loc\.idx \+ \(loc\.usedLen \|\| 0\)\);/.test(src) &&
-      /src\.indexOf\(used, from\)/.test(src);
+      /src\.indexOf\(used, from0\)/.test(src);
     // 分片 busy 时排队而不是丢弃（最后一句正好在被丢的片里 → 光标停在错位置）
     const noChunkDrop = /while \(voiceCloudBusy && session === voiceSessionId && voiceFollowing && waited < 5000\)/.test(src) &&
       !/if \(voiceCloudBusy\) return;/.test(src);
@@ -1115,7 +1124,10 @@ const round21 = (function () {
       /const dPx = yNew - voiceRateProbeY;/.test(src) &&
       /const dVoiced = \(atVoiced - voiceRateProbeVoicedMs\) \/ 1000;/.test(src) &&
       /let inst = dPx \/ dVoiced;/.test(src) &&
-      /inst = Math\.max\(natural0 \* 0\.2, Math\.min\(natural0 \* 2, inst\)\);/.test(src) &&
+      // r200：可信定位门控 + 夹限 [loX, 1.35]（真慢读者跟均速下探到 0.2× 地板）
+      /if \(locTrusted && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0 && yNew > voiceRateProbeY \+ 0\.5\)\{/.test(src) &&
+      /const loX = Math\.max\(0\.2, Math\.min\(0\.6, avgX\)\);/.test(src) &&
+      /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* 1\.35, inst\)\);/.test(src) &&
       /const yAdvanced = yNew > voiceAnchorY \+ 0\.5;/.test(src) &&
       // r190/r191 语义仍在：微前进按比例推进 + min/max 夹取（r199 多了足额对齐分支）
       /Math\.min\(atVoiced,\s*Math\.max\(voiceAnchorVoicedMs, voiceAnchorVoicedMs \+ voicedAdvance\)\)/.test(src);
@@ -1153,7 +1165,9 @@ const round22 = (function () {
       /const VOICE_CPS_LATIN = 12\.5;/.test(src) &&
       /const VOICE_RATE_ADJ_MIN = 0\.2;/.test(src) &&
       /const VOICE_RATE_ADJ_MAX = 1\.25;/.test(src) &&
-      /inst = Math\.max\(natural0 \* 0\.2, Math\.min\(natural0 \* 2, inst\)\);/.test(src) &&
+      // r200：语速实测夹限由 [0.2×, 2×] 收成 [loX×, 1.35×]（loX 跟会话均速、地板 0.2×）
+      /const loX = Math\.max\(0\.2, Math\.min\(0\.6, avgX\)\);/.test(src) &&
+      /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* 1\.35, inst\)\);/.test(src) &&
       /function voiceNaturalRatePx\(vEnd\)\{/.test(src) &&
       /return cps \* \(vEnd \/ n\);/.test(src) &&
       /rate = Math\.max\(natural \* VOICE_RATE_ADJ_MIN,\s*\n\s*Math\.min\(natural \* VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs\)\);/.test(src);
@@ -1202,7 +1216,9 @@ const round24 = (function () {
     const settle = /const settled = \(fresh && voiceAnchorCount > 0\) \? voiceAnchorY : -1;/.test(src) &&
       /if \(settled > readHeadContentY \+ 0\.5\)/.test(src) &&
       /const quietNow = !voiceMeterAlive \|\| atEndNow \|\| asrStaleNow/.test(src) &&
-      /if \(quietNow && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(src) &&
+      // r200：播放中（loop 驱动）不再单帧瞬移钉位，只有 loop 不驱动才一次性钉位
+      /const loopDriving = playing && voiceFollowing;/.test(src) &&
+      /if \(quietNow && !loopDriving && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(src) &&
       /readHeadContentY = voiceAnchorY;/.test(src) &&
       // 只消费「静音判定之后才回来」的锚点：朗读中 ASR 滞后的旧锚点不补钉
       /const fresh = voiceAnchorUpdatedAt > voiceAudioLoudAt \+ VOICE_AUDIO_QUIET_MS;/.test(src) &&
@@ -1274,7 +1290,10 @@ const round27 = (function () {
     const holdAxis = /const inHold = voiceVadOffAt > 0 && \(t - voiceVadOffAt\) < VOICE_VAD_HOLD_MS;/.test(src) &&
       /if \(voiceVadOn \|\| evidence \|\| inHold\) voiceVoicedMs \+= dtMs;/.test(src);
     const tailWindow = /const win0 = Math\.min\(16, said\.length\);/.test(src) &&
-      /Math\.min\(src\.length - win0, Math\.floor\(voiceCloudAnchorIdx\)\)/.test(src);
+      // r200：云端末句窗口 = 前向窗口 to 覆盖到末尾（to-1 循环，不因 to-k 漏末尾）
+      /const base = Math\.max\(0, Math\.floor\(voiceCloudAnchorIdx\)\);/.test(src) &&
+      /const to = Math\.min\(src\.length - 1, base \+ spanChars \+ anchor\.length\);/.test(src) &&
+      /for \(let i = from; i <= to - 1; i\+\+\)\{/.test(src);
     const asrEnd = /const asrReadEnd = voiceFollowing && voiceIsCloud\(\) && voiceMeterAlive &&/.test(src) &&
       /voiceProgressRatio >= 0\.92 && endY > 0;/.test(src) &&
       /if \(asrReadEnd && readHeadContentY < endY\)/.test(src);

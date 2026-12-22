@@ -2752,7 +2752,10 @@ test('A17 三十轮：停读期不把外推虚高目标写进只增栅栏（重�
   });
   expect(r.afterQuiet, '静音期栅栏不得外推（虚高目标锁死）').toBeLessThanOrEqual(r.lockedAt + 2);
   expect(r.headQuiet, '静音期光标基本冻结').toBeLessThanOrEqual(r.lockedAt + 60);
-  expect(r.headSpeak - r.headQuiet, '重新开口 10 帧位移须平滑，不猛冲 3 行').toBeLessThan(60);
+  /* r200：重新开口时欠账收敛项叠加，步长顶到硬上限 natural×1.25（r194 stepCap）——
+     1 秒最多走 1.25 秒自然行程（≈74px），仍远小于「猛冲 3 行 390px」的旧病灶。
+     旧上限 60px 对应 r200 之前 rate×1.0 的步长，未含收敛项。 */
+  expect(r.headSpeak - r.headQuiet, '重新开口 10 帧位移须平滑，不猛冲 3 行（≤natural×1.25×1s）').toBeLessThan(85);
   await context.close();
 });
 

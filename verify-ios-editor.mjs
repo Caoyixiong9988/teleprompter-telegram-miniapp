@@ -2411,7 +2411,9 @@ check('r194 速度硬上限：dt 夹到 0.1s，stepCap = natural×VOICE_RATE_ADJ
   /const dtClamped = Math\.max\(0, Math\.min\(0\.1, dt\)\);/.test(html) &&
   /const stepCap = natural > 0 \? natural \* VOICE_RATE_ADJ_MAX \* dtClamped : Infinity;/.test(html) &&
   /return Math\.min\(settled - readHeadContentY, rate \* VOICE_VAD_CATCHUP \* dtClamped, stepCap\);/.test(html) &&
-  /return Math\.min\(gap, rate \* mul \* dtClamped, stepCap\);/.test(html));
+  /* r200：stepPx 由 rate×mul + 欠账收敛项合成（≥3 锚点才叠加），最终仍夹 stepCap（r194 语义不变） */
+  /const stepPx = \(rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\)\) \* dtClamped;/.test(html) &&
+  /return Math\.min\(gap, stepPx, stepCap\); \/\/ r194/.test(html));
 check('r194 不得再用 rate*mul 相乘无上限 / 静音补钉不得再裸乘 dt',
   !/return Math\.min\(gap, rate \* mul \* Math\.max\(0, Math\.min\(0\.1, dt\)\)\);/.test(html) &&
   !/rate \* VOICE_VAD_CATCHUP \* Math\.max\(0, Math\.min\(0\.1, dt\)\)/.test(html));
@@ -2429,21 +2431,22 @@ check('r196 实测语速下限降到 0.2×natural（54 字/分），不再硬钉
   /const VOICE_RATE_ADJ_MIN = 0\.2;/.test(html) &&
   /VOICE_RATE_ADJ_MIN = 0\.2;   \/\/ r196/.test(html) &&
   /NORMAL_PACE_FACTOR×PACE_CJK_PER_MIN/.test(html));
-check('r196 实测语速夹限下沿同步降到 0.2×natural（根治 voicedSec 信用累积）',
-  /inst = Math\.max\(natural0 \* 0\.2, Math\.min\(natural0 \* 2, inst\)\);/.test(html) &&
-  /r196 根因：旧下限 0\.5 会把慢稿朗读/.test(html));
+check('r196 实测语速夹限下沿随均速自适应、保留 0.2×natural 地板（根治 voicedSec 信用累积）',
+  /const loX = Math\.max\(0\.2, Math\.min\(0\.6, avgX\)\);/.test(html) &&
+  /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* 1\.35, inst\)\);/.test(html) &&
+  /r196：实测语速下限|慢读者 avgX≈0\.33 不被抬到 0\.35/.test(html));
 check('r195/r196 rate 仍由 natural×MIN/MAX 双向夹住（下限可调但夹紧结构不变）',
   /rate = Math\.max\(natural \* VOICE_RATE_ADJ_MIN,\s*\n\s*Math\.min\(natural \* VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs\)\);/.test(html));
 
 // --- r197：重复句稿锚点跳跃 + 完成按钮出视口 + 录制关闭无效 ---
-check('r197 重复句稿用「累计识别字数进度」兜底模糊匹配误锚（r198 改为单边：仅定位超前时才采信字数进度）',
+check('r197 重复句稿用「累计识别字数进度」兜底模糊匹配误锚（r198 单边，r200 加可信前向窗口）',
   /const charProg = Math\.min\(1, normNow\.length \/ srcLenGuard\);/.test(html) &&
   /const jumpChars = \(loc\.progress - charProg\) \* srcLenGuard;/.test(html) &&
-  /if \(jumpChars > 24\)\{/.test(html) &&
+  /if \(jumpChars > 24 && locCharsNow > plausibleChars\)\{/.test(html) &&
   /loc = \{ progress: charProg, srcLen: srcLenGuard, idx: Math\.floor\(charProg \* srcLenGuard\), usedLen: 0 \};/.test(html));
 // --- r198：Whisper 重复输出撑高累计文本 → 字数基准虚高，双边判据误把正确定位覆盖 ---
 check('r198 误锚兜底改为单边判据（不采信虚高的字数进度；禁回退 Math.abs 双边）',
-  /const jumpChars = \(loc\.progress - charProg\) \* srcLenGuard; \/\/ r198：单边，只拦「定位超前误锚」/.test(html) &&
+  /const jumpChars = \(loc\.progress - charProg\) \* srcLenGuard; \/\/ r(198|200)：单边，只拦「定位超前误锚」/.test(html) &&
   !/const jumpChars = Math\.abs\(loc\.progress - charProg\)/.test(html) &&
   /r198 根因修复/.test(html));
 // --- r199：速率测量自引用 + 跨停顿碎片样本 → 语速估计崩塌/顶上限，光标忽快忽慢 ---
@@ -2453,13 +2456,13 @@ check('r199 速率测量用独立原始探针（禁回退到被估计合成推�
   /const dVoiced = \(atVoiced - voiceRateProbeVoicedMs\) \/ 1000;/.test(html) &&
   /const dPx = yNew - voiceRateProbeY;/.test(html) &&
   !/const dVoiced = \(atVoiced - voiceAnchorVoicedMs\) \/ 1000;/.test(html));
-check('r199 最小样本跨度拒收跨停顿碎片片（阈值 1.5s，禁回退 0.6s）',
+check('r199 最小样本跨度拒收跨停顿碎片片（阈值 1.5s，禁回退 0.6s；r200 只采信可信定位）',
   /const VOICE_RATE_SAMPLE_MIN_SEC = 1\.5;/.test(html) &&
-  /if \(dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0\)\{/.test(html) &&
+  /if \(locTrusted && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0 && yNew > voiceRateProbeY \+ 0\.5\)\{/.test(html) &&
   !/if \(dVoiced >= 0\.6 && dPx > 0\)\{/.test(html));
-check('r199 探针只在跨满样本跨度时推进（碎片并入下一样本，分子分母同源）',
+check('r199 探针只在跨满样本跨度时推进（碎片并入下一样本；r200 仅可信定位且位置真前进才推进）',
   /const probeSpanMs = atVoiced - voiceRateProbeVoicedMs;/.test(html) &&
-  /if \(probeSpanMs >= VOICE_RATE_SAMPLE_MIN_SEC \* 1000\)\{[\s\S]{0,120}voiceRateProbeY = yNew;[\s\S]{0,80}voiceRateProbeVoicedMs = atVoiced;/.test(html));
+  /if \(locTrusted && probeSpanMs >= VOICE_RATE_SAMPLE_MIN_SEC \* 1000 &&[\s\S]{0,120}voiceRateProbeY = yNew;[\s\S]{0,80}voiceRateProbeVoicedMs = atVoiced;/.test(html));
 check('r199 新会话（重启/重开跟随）必须清零速率探针（两处重置点）',
   (html.match(/voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0;/g) || []).length >= 2);
 check('r199 锚点足额前进时发声时刻直接对齐 atVoiced（冲刷 r191 比例推进的恒定残差）',
@@ -2471,6 +2474,39 @@ check('r199 首锚点前外推另设 3 秒上限（自然语速先验不得把�
   /const VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC = 3;/.test(html) &&
   /const extrapCapNow = voiceAnchorCount === 0 \? VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC : extrapCapSec;/.test(html) &&
   /const voicedSec = Math\.min\(extrapCapNow,/.test(html));
+// --- r200：真机视频 d87d2b4c（55s/61s 突快、~1min 停顿 4~5s、1:29 最快、1:45 后落后）---
+// ① 定位：本片转写 + 前向窗口 + LCS 容错 + 最短 8 字锚；云端找不到就 null，不退 2~3 字短后缀
+check('r200 云端定位用本片转写 hintText + 前向窗口 + LCS 局部对齐 + 最短 8 字锚（禁退短后缀误锚）',
+  /const hinted = \(hintText != null && String\(hintText\)\.trim\(\)\) \? String\(hintText\) : snapshot;/.test(html) &&
+  /const lcsAlign = function \(tail, seg\)\{/.test(html) &&
+  /for \(const kTry of \[16, 12, 8\]\)\{/.test(html) &&
+  /if \(k < 5\) continue;/.test(html) &&
+  /if \(best < 0 \|\| best > src\.length\) return null;/.test(html) &&
+  /const said = voiceNorm\(hinted\);/.test(html));
+// ② 可信门：只有 ≥8 字匹配才可作位置证据 / 语速样本 / 探针推进
+check('r200 locTrusted 门控：≥8 字匹配才采信为位置证据（语速样本与探针只认可信定位）',
+  /let locTrusted = !!loc && \(loc\.usedLen \|\| 0\) >= 8;/.test(html) &&
+  /if \(locTrusted && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC/.test(html) &&
+  /if \(locTrusted && probeSpanMs >= VOICE_RATE_SAMPLE_MIN_SEC \* 1000/.test(html));
+// ③ 误锚护栏改为「超出可信前向窗口才回拉」（累计字数因 Whisper 漏字系统性偏小）
+check('r200 误锚护栏=超出可信前向窗口才回拉（plausibleChars 基准，不再把正确锚点覆盖成缩水字数）',
+  /const plausibleChars = Math\.max\(charProg \* srcLenGuard,\s*anchorCharsNow \+ Math\.max\(0, voiceVoicedMs - voiceAnchorVoicedMs\) \/ 1000 \* 9 \+ 24\);/.test(html) &&
+  /if \(jumpChars > 24 && locCharsNow > plausibleChars\)\{/.test(html) &&
+  /locTrusted = false;/.test(html));
+// ④ 欠账收敛：叠加 gap/TAU（非 max），受 stepCap 硬上限约束
+check('r200 欠账收敛项与 rate×mul 相加（TAU=3s；禁回退 max 语义——取 max 时 gap≤rate×TAU 永不收敛）',
+  /const VOICE_GAP_CONVERGE_SEC = 3\.0;/.test(html) &&
+  /const convSpeed = gap \/ VOICE_GAP_CONVERGE_SEC;/.test(html) &&
+  /const stepPx = \(rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\)\) \* dtClamped;/.test(html) &&
+  !/const stepPx = Math\.max\(rate \* mul, speaking \? convSpeed : 0\) \* dtClamped;/.test(html));
+// ④b 收敛项门控：首锚点稳定（≥3 个可信锚点）前不叠加——早期口径未定，叠加会把栅栏写高再回退，启动段停 2s
+check('r200 欠账收敛项仅在 voiceAnchorCount>=3 后叠加（首锚点早期禁叠加，防启动段停顿）',
+  /speaking && voiceAnchorCount >= 3 \? convSpeed : 0/.test(html));
+// ⑤ 播放中不再瞬移钉锚点（交给 stepCap+收敛项平滑追），只有 loop 不驱动时保留一次性钉位
+check('r200 播放中 quietNow 不得单帧瞬移阅读头到锚点（只有 loop 不驱动才钉位，防 +6~9 字跳变）',
+  /const loopDriving = playing && voiceFollowing;/.test(html) &&
+  /if \(quietNow && !loopDriving && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(html) &&
+  !/if \(quietNow && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(html));
 check('r197 编辑条完成按钮 sticky 钉在右端（窄屏不再被挤出视口）',
   /\.edit-bar #btnQuickDone\{[\s\S]{0,160}position:sticky; right:0/.test(css));
 check('r197 录制面板关闭按钮加大热区（36px/加粗/主色），且不因 sticky header 遮挡录制控件',
