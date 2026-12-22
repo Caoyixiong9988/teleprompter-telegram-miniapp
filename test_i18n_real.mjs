@@ -1147,7 +1147,7 @@ const round22 = (function () {
     // ① 自然语速：按讲稿内容判语言，几何换算每字垂直像素；实测只小幅微调
     const natural = /const VOICE_CPS_CJK = 4\.5;/.test(src) &&
       /const VOICE_CPS_LATIN = 12\.5;/.test(src) &&
-      /const VOICE_RATE_ADJ_MIN = 1\.0;/.test(src) &&
+      /const VOICE_RATE_ADJ_MIN = 0\.6;/.test(src) &&
       /const VOICE_RATE_ADJ_MAX = 1\.25;/.test(src) &&
       /function voiceNaturalRatePx\(vEnd\)\{/.test(src) &&
       /return cps \* \(vEnd \/ n\);/.test(src) &&
@@ -1220,12 +1220,13 @@ const round25 = (function () {
     const src = html;
     const finish = /const vadFinished = voiceFollowing && voiceIsCloud\(\) && voiceMeterAlive &&\s*\n\s*voiceAnchorCount > 0 && endY > 0 && readHeadContentY >= endY - 0\.5;/.test(src) &&
       /if \(finished && voiceFollowing && voiceProgressRatio < 0\.92 && !vadFinished && !voicedExhausted\)\{/.test(src);
+    // r195：下限由 1.0 下调到 0.6（慢速朗读光标系统性快于语速），追赶倍率不变。
     const speed = /const VOICE_ANCHOR_CATCHUP = 1\.5;/.test(src) &&
-      /const VOICE_RATE_ADJ_MIN = 1\.0;/.test(src);
+      /const VOICE_RATE_ADJ_MIN = 0\.6;/.test(src);
     return finish && speed;
   } catch (e) { return false; }
 })();
-console.log('53) 真机第二十五轮(到末尾即弹卡/落后锚点有界加速/语速下限1.0):', round25 ? '\u2705' : '\u274c');
+console.log('53) 真机第二十五轮(到末尾即弹卡/落后锚点有界加速/语速下限 r195 改 0.6):', round25 ? '\u2705' : '\u274c');
 
 /* 54) 2026-12-03 真机第二十六轮：音轨转录实证后的三项根因修复。
    证据：用户 80.9s 停读后光标仍从第 1 行走到第 5 行（95s 到末尾，97s 弹卡），

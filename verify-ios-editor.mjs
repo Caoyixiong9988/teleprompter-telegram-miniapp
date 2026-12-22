@@ -2423,6 +2423,14 @@ check('r194 写高只增栅栏只认真实电平发声（voiceVadOn 或 VAD 从�
   /if \(staleSilent && targetY > voiceVadTargetY\) voiceVadTargetY = targetY;/.test(html) &&
   !/if \(!speaking \|\| sinceLoud > VOICE_AUDIO_QUIET_MS\)\{/.test(html));
 
+// --- r195：慢速朗读光标系统性快于语速（下限 1.0×natural 硬钉 270 字/分）---
+check('r195 实测语速下限降到 0.6×natural（162 字/分），不再硬钉 270 字/分',
+  /const VOICE_RATE_ADJ_MIN = 0\.6;/.test(html) &&
+  /VOICE_RATE_ADJ_MIN = 0\.6;   \/\/ r195/.test(html) &&
+  /NORMAL_PACE_FACTOR×PACE_CJK_PER_MIN/.test(html));
+check('r195 rate 仍由 natural×MIN/MAX 双向夹住（下限可调但夹紧结构不变）',
+  /rate = Math\.max\(natural \* VOICE_RATE_ADJ_MIN,\s*\n\s*Math\.min\(natural \* VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs\)\);/.test(html));
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);
