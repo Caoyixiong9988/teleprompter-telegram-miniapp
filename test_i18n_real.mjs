@@ -1101,7 +1101,9 @@ const round21 = (function () {
     const model = /function voiceVadStep\(dt, vEnd\)\{/.test(src) &&
       // r184：停读仍用 7s 上限；持续发声时改用会话级上限，避免重复稿去重停更后冻结
       /const extrapCapSec = stillSpeaking \? VOICE_CLOUD_SESSION_MAX_SEC : VOICE_CLOUD_EXTRAP_MAX_SEC;/.test(src) &&
-      /const voicedSec = Math\.min\(extrapCapSec,\s*\n?\s*Math\.max\(0, voiceVoicedMs - voiceAnchorVoicedMs\) \/ 1000\);/.test(src) &&
+      // r199：首锚点前另用 3s 上限（extrapCapNow），其余场景仍取 extrapCapSec
+      /const extrapCapNow = voiceAnchorCount === 0 \? VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC : extrapCapSec;/.test(src) &&
+      /const voicedSec = Math\.min\(extrapCapNow,\s*\n?\s*Math\.max\(0, voiceVoicedMs - voiceAnchorVoicedMs\) \/ 1000\);/.test(src) &&
       /const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;/.test(src) &&
       /const baseY = voiceAnchorCount > 0 \? voiceAnchorY : 0;/.test(src) &&
       /let targetY = baseY \+ voicedSec \* rate;/.test(src) &&
@@ -1109,12 +1111,14 @@ const round21 = (function () {
       /step = voiceVadStep\(safeDt, vEnd\);/.test(src);
     // ④ 速度实测：锚点位移 / 锚点间发声时长（不是墙钟、不是用户设定值）
     const measured = /voiceMeasuredPxPerVs = voiceMeasuredPxPerVs > 0/.test(src) &&
-      /const dPx = yNew - voiceAnchorY;/.test(src) &&
+      // r199：位移/时长都取独立原始探针，不再用被估计合成推进的锚点（自引用环）
+      /const dPx = yNew - voiceRateProbeY;/.test(src) &&
+      /const dVoiced = \(atVoiced - voiceRateProbeVoicedMs\) \/ 1000;/.test(src) &&
       /let inst = dPx \/ dVoiced;/.test(src) &&
       /inst = Math\.max\(natural0 \* 0\.2, Math\.min\(natural0 \* 2, inst\)\);/.test(src) &&
       /const yAdvanced = yNew > voiceAnchorY \+ 0\.5;/.test(src) &&
-      /voiceAnchorVoicedMs = Math\.min\(atVoiced,/.test(src) &&
-      /voiceAnchorVoicedMs \+ voicedAdvance\)/.test(src);
+      // r190/r191 语义仍在：微前进按比例推进 + min/max 夹取（r199 多了足额对齐分支）
+      /Math\.min\(atVoiced,\s*Math\.max\(voiceAnchorVoicedMs, voiceAnchorVoicedMs \+ voicedAdvance\)\)/.test(src);
     // ⑤ 锚点时间轴取自「切片结束那一刻」，不能等转写回来再取
     const sliceClock = /voiceCloudPendingVoicedMs = voiceVoicedMs;/.test(src) &&
       /const atVoicedMs = voiceCloudPendingVoicedMs;/.test(src) &&

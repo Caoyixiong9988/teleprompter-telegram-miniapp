@@ -2394,8 +2394,9 @@ check('r190/r191 锚点回退/微前进时发声时刻按比例成对推进：�
   /const yAdvanced = yNew > voiceAnchorY \+ 0\.5;/.test(html) &&
   /voiceAnchorY = Math\.max\(voiceAnchorY, yNew\);/.test(html) &&
   /const dPxAdv = voiceAnchorY - yPrev;/.test(html) &&
-  /voiceAnchorVoicedMs = Math\.min\(atVoiced,/.test(html) &&
-  /voiceAnchorVoicedMs \+ voicedAdvance\)/.test(html));
+  /* r199 起赋值前缀多了 fullAdvance 分支（足额前进直接对齐），这里只断言
+     「比例推进 + min/max 夹取」这条 r190/r191 语义仍在，不绑定赋值前缀。 */
+  /Math\.min\(atVoiced,\s*Math\.max\(voiceAnchorVoicedMs, voiceAnchorVoicedMs \+ voicedAdvance\)\)/.test(html));
 
 // --- r193：去重判据改为「有发声 OR 文本新」双条件（重复稿下光标停在第 1~2 行）---
 check('r193 去重判据双条件：本片有发声(atVoicedMs>prev+150) OR 文本新(indexOf未命中) 才累计',
@@ -2445,6 +2446,31 @@ check('r198 误锚兜底改为单边判据（不采信虚高的字数进度；�
   /const jumpChars = \(loc\.progress - charProg\) \* srcLenGuard; \/\/ r198：单边，只拦「定位超前误锚」/.test(html) &&
   !/const jumpChars = Math\.abs\(loc\.progress - charProg\)/.test(html) &&
   /r198 根因修复/.test(html));
+// --- r199：速率测量自引用 + 跨停顿碎片样本 → 语速估计崩塌/顶上限，光标忽快忽慢 ---
+check('r199 速率测量用独立原始探针（禁回退到被估计合成推进的 voiceAnchorVoicedMs 当分母）',
+  /let voiceRateProbeY = 0;/.test(html) &&
+  /let voiceRateProbeVoicedMs = 0;/.test(html) &&
+  /const dVoiced = \(atVoiced - voiceRateProbeVoicedMs\) \/ 1000;/.test(html) &&
+  /const dPx = yNew - voiceRateProbeY;/.test(html) &&
+  !/const dVoiced = \(atVoiced - voiceAnchorVoicedMs\) \/ 1000;/.test(html));
+check('r199 最小样本跨度拒收跨停顿碎片片（阈值 1.5s，禁回退 0.6s）',
+  /const VOICE_RATE_SAMPLE_MIN_SEC = 1\.5;/.test(html) &&
+  /if \(dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0\)\{/.test(html) &&
+  !/if \(dVoiced >= 0\.6 && dPx > 0\)\{/.test(html));
+check('r199 探针只在跨满样本跨度时推进（碎片并入下一样本，分子分母同源）',
+  /const probeSpanMs = atVoiced - voiceRateProbeVoicedMs;/.test(html) &&
+  /if \(probeSpanMs >= VOICE_RATE_SAMPLE_MIN_SEC \* 1000\)\{[\s\S]{0,120}voiceRateProbeY = yNew;[\s\S]{0,80}voiceRateProbeVoicedMs = atVoiced;/.test(html));
+check('r199 新会话（重启/重开跟随）必须清零速率探针（两处重置点）',
+  (html.match(/voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0;/g) || []).length >= 2);
+check('r199 锚点足额前进时发声时刻直接对齐 atVoiced（冲刷 r191 比例推进的恒定残差）',
+  /const fullAdvance = probeSpanMs > 0 && voicedAdvance >= probeSpanMs \* 0\.6;/.test(html) &&
+  /voiceAnchorVoicedMs = fullAdvance \? atVoiced/.test(html) &&
+  // dedup 微前进仍须保留比例推进，否则 r190/r191「停顿后 1/5 速爬行」回归
+  /: Math\.min\(atVoiced,\s*Math\.max\(voiceAnchorVoicedMs, voiceAnchorVoicedMs \+ voicedAdvance\)\);/.test(html));
+check('r199 首锚点前外推另设 3 秒上限（自然语速先验不得把光标顶飞后被栅栏钉死）',
+  /const VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC = 3;/.test(html) &&
+  /const extrapCapNow = voiceAnchorCount === 0 \? VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC : extrapCapSec;/.test(html) &&
+  /const voicedSec = Math\.min\(extrapCapNow,/.test(html));
 check('r197 编辑条完成按钮 sticky 钉在右端（窄屏不再被挤出视口）',
   /\.edit-bar #btnQuickDone\{[\s\S]{0,160}position:sticky; right:0/.test(css));
 check('r197 录制面板关闭按钮加大热区（36px/加粗/主色），且不因 sticky header 遮挡录制控件',

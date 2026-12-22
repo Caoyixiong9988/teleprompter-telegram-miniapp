@@ -6734,6 +6734,17 @@ const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;
    时长是唯一可信的时间轴，不能再用 7s 封顶把光标钉死；放宽到单次跟随上限(180s)，
    仍由 baseY+35% 与文末两道安全网约束，不会跑飞。停读时仍用 7s 上限防噪声顶飞。 */
 const VOICE_CLOUD_SESSION_MAX_SEC = 180;
+/* ★ r199：首锚点到达【之前】的外推上限（秒）。
+   此时 voiceAnchorCount===0 → baseY=0，targetY = 0 + voicedSec × natural，
+   光标完全按【自然语速先验】自由奔跑，没有任何真实语速校正。真机朗读常慢于
+   natural（本例圆觉经 2.2 字/秒 vs natural 4.5 字/秒），于是开口 6 秒就冲到
+   +20 字；等首个 ASR 锚点落回来（切片 4s + 往返 2s，本例因起声晚到 14s），
+   锚点远在光标身后，而只增栅栏 voiceVadTargetY 已把虚高位置锁死 →
+   光标被钉住 3~5 秒不动，用户体感正是「开始 35 秒内光标明显慢于朗读」。
+   修法：首锚点前只允许外推 3 秒（≈13 字），把先验误差的绝对量压到一行以内；
+   首个锚点一落地立刻交回正常上限，真实语速接管。不用「降低先验速率」方案：
+   那会让快读者（≈natural）在启动段反而落后 8 字以上，实测更差。 */
+const VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC = 3;
 /* ★ r187：VAD 关断门限必须高于噪声底。
    旧版 max(0.0012, gateOn*0.6) 在关机重启后麦克风 AGC 重新收敛时会被恒定噪声
    （RMS 0.006~0.015）长期越过：VAD 被真人声触发后再也不关，voiceVoicedMs 持续
@@ -6781,6 +6792,25 @@ let voiceAnchorUpdatedAt = 0;
 let voiceAnchorCount = 0;         // 本会话已生效的锚点数
 let voiceMeasuredPxPerVs = 0;     // 实测语速：px / 发声秒（0 = 尚未测出，用自然语速当前验）
 let voiceSmoothedRate = 0;        // r188：会话级平滑速率，消除实测语速 EMA 抖动导致的忽快忽慢
+/* ★ r199：速率测量的「独立原始探针」。
+   根因：旧版 inst = dPx / dVoiced 的分母用 `atVoiced - voiceAnchorVoicedMs`，
+   而 voiceAnchorVoicedMs 是【上一轮估计合成推进】出来的（见下方 r191 比例推进
+   voicedAdvance = dPxAdv / rateRef）——测量基准由估计自身产生，构成自引用环。
+   更致命的是跨停顿的 ASR 片：真机转录实测用户在 68.3~72.9s 停顿 4.7s，
+   覆盖该停顿的那一片只新增 1 个字，却带着约 0.8s 的 dVoiced（合成时刻滞后于
+   真实音频时刻）→ inst 算出 0.28×natural → EMA 从 0.88 崩到 0.55，光标掉到
+   2.5 字/秒，而此时用户恢复快读 7.2 字/秒 → 欠账迅速积到 28 字；随后积压锚点
+   整批到达，inst 冲高把 EMA 顶到 1.25 上限，停读时把 28 字欠账一次性倾泻
+   → 用户体感「先慢 → 突然加速 → 又慢 → 再加速」。
+   修法：探针只记录相邻两片 ASR 的【原始】位置与原始音频发声时刻，
+   与外推用的 anchorVoicedMs 彻底解耦，测量不再受估计污染。 */
+let voiceRateProbeY = 0;          // 上一个速率样本的原始讲稿位置（px）
+let voiceRateProbeVoicedMs = 0;   // 上一个速率样本的原始音频发声时刻（ms）
+/* ★ r199：最小样本跨度。跨停顿/积压的碎片片（只新增 1~2 字、发声不足 1.5s）
+   不是有效的语速样本，直接拒收——估计保持上一个好值（没有新信息就不该改估计）。
+   探针也只在跨满一个样本跨度时才推进，被拒的碎片会并入下一个样本，
+   保证分子（位置增量）与分母（发声增量）始终覆盖同一段真实朗读。 */
+const VOICE_RATE_SAMPLE_MIN_SEC = 1.5;
 /* ★ 二十二轮：两条「只前进」的栅栏。
    - voiceVadTargetY：发声模型算出的目标位置只增不减。锚点被 ASR 噪声定位到前面时，
      目标不回退，否则会凭空产生一段「往后跑」的需求。
@@ -8486,7 +8516,10 @@ function voiceVadStep(dt, vEnd){
      跟随会话长度，只保留文末/35% 安全网；停读时才回到 7s 上限（防噪声把光标顶飞）。 */
   const stillSpeaking = voiceVadOn || (voiceVadEvidenceAt > 0 && (now - voiceVadEvidenceAt) < 900);
   const extrapCapSec = stillSpeaking ? VOICE_CLOUD_SESSION_MAX_SEC : VOICE_CLOUD_EXTRAP_MAX_SEC;
-  const voicedSec = Math.min(extrapCapSec,
+  /* ★ r199：首锚点前另用更紧的 3 秒上限，防自然语速先验把光标顶到 +20 字后
+     被只增栅栏钉死（详见 VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC 注释）。 */
+  const extrapCapNow = voiceAnchorCount === 0 ? VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC : extrapCapSec;
+  const voicedSec = Math.min(extrapCapNow,
     Math.max(0, voiceVoicedMs - voiceAnchorVoicedMs) / 1000);
   const baseY = voiceAnchorCount > 0 ? voiceAnchorY : 0;
   /* ★ 二十八轮（1b1d 视频）：用户原话「启动之后是按设定语速 × 这一段朗读时间把
@@ -9070,9 +9103,12 @@ function voiceOnResult(res){
       if (endY0 > 0 && (voiceAnchorCount === 0 || atVoiced > voiceAnchorVoicedMs + 150)){
         const natural0 = voiceNaturalRatePx(endY0);
         if (voiceAnchorCount > 0){
-          const dVoiced = (atVoiced - voiceAnchorVoicedMs) / 1000;
-          const dPx = yNew - voiceAnchorY;
-          if (dVoiced >= 0.6 && dPx > 0){
+          /* ★ r199：分子分母都取原始探针，不再用被估计合成推进的 voiceAnchorVoicedMs。
+             旧版 `atVoiced - voiceAnchorVoicedMs` / `yNew - voiceAnchorY` 是自引用：
+             分母由上一轮 rateRef 合成，跨停顿片会把 inst 打到 0.28×natural。 */
+          const dVoiced = (atVoiced - voiceRateProbeVoicedMs) / 1000;
+          const dPx = yNew - voiceRateProbeY;
+          if (dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0){
             /* ★ 二十二轮：实测值先夹在自然语速的 0.2~2 倍内。
                批处理 ASR 的 dVoiced 是「VAD 认可的发声时长」，某片只认到一半、
                文字却整段识别出来时，比值会翻两三倍；直接喂给速率就是「飞快」。
@@ -9126,6 +9162,13 @@ function voiceOnResult(res){
            修法：发声时刻只前进「位置前进量对应的发声时长」= dPx / rate，最多到
            atVoiced。位置真前进（dPx 大）时自然逼近 atVoiced；微前进（dPx 小）时
            发声时刻也只微前进，voicedSec 不会被清成 0，外推按真实发声继续推进。 */
+        /* ★ r199：探针只在跨满一个有效样本跨度时推进。被拒的碎片片不重置基准，
+           会并入下一个样本，保证分子分母覆盖同一段真实朗读（含中间的停顿）。 */
+        const probeSpanMs = atVoiced - voiceRateProbeVoicedMs;
+        if (probeSpanMs >= VOICE_RATE_SAMPLE_MIN_SEC * 1000){
+          voiceRateProbeY = yNew;
+          voiceRateProbeVoicedMs = atVoiced;
+        }
         const yPrev = voiceAnchorY;
         const yAdvanced = yNew > voiceAnchorY + 0.5;
         voiceAnchorY = Math.max(voiceAnchorY, yNew);
@@ -9134,8 +9177,22 @@ function voiceOnResult(res){
           const rateRef = voiceMeasuredPxPerVs > 0 ? voiceMeasuredPxPerVs
             : (natural0 > 0 ? natural0 : voiceDefaultRatePx(endY0));
           const voicedAdvance = rateRef > 0 ? (dPxAdv / rateRef) * 1000 : 0;
-          voiceAnchorVoicedMs = Math.min(atVoiced,
-            Math.max(voiceAnchorVoicedMs, voiceAnchorVoicedMs + voicedAdvance));
+          /* ★ r199：位置【足额前进】时，(voiceAnchorY, atVoiced) 就是一对可信的
+             「位置↔发声时刻」，发声时刻必须直接对齐 atVoiced，把 r191 比例推进
+             留下的残差一次性冲刷干净。
+             根因：r191 的 voicedAdvance = dPxAdv / rateRef 用的是【估计速率】。
+             启动期估计偏高 → 推进不足 → 每片残留一点 voicedSec；旧版测量分母
+             恰好是同一个 voiceAnchorVoicedMs，估计偏低时会意外把残差冲掉，
+             所以残差看不出来。r199 把测量改成独立探针后，稳态下
+             voicedAdvance == probeSpan，残差既不增长也【永不冲刷】→ 外推恒定
+             多走 rate×残差，实测 r196 恒定超前 5.1 字（2 字/秒）、6 字（1.5 字/秒）。
+             判据：比例推进只是【定位不可信】时的兜底，不是常态。足额前进
+             （达到应有量的 60%）即认定定位可信 → 对齐；只有 dedup 微前进
+             （dPxAdv 远小于应有量）才保留比例推进，r190/r191 的病灶不受影响。 */
+          const fullAdvance = probeSpanMs > 0 && voicedAdvance >= probeSpanMs * 0.6;
+          voiceAnchorVoicedMs = fullAdvance ? atVoiced
+            : Math.min(atVoiced,
+              Math.max(voiceAnchorVoicedMs, voiceAnchorVoicedMs + voicedAdvance));
         }
         voiceAnchorCount++;
         voiceAnchorUpdatedAt = now;
@@ -9736,6 +9793,7 @@ async function startCloudVoice(session){
   voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
   voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0; voiceRmsPrev = 0;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
+  voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; // r199：重启/重开跟随时探针必须清零
   voiceSmoothedRate = 0;
   voiceCloudPendingVoicedMs = 0;
   voiceCloudPrevVoicedMs = 0;
@@ -9933,6 +9991,7 @@ function startVoiceFollow(){
   voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
   voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0; voiceRmsPrev = 0;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
+  voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; // r199：重启/重开跟随时探针必须清零
   voiceSmoothedRate = 0;
   voiceCloudPendingVoicedMs = 0;
   voiceCloudPrevVoicedMs = 0;
