@@ -6700,10 +6700,16 @@ const VOICE_ANCHOR_CATCHUP = 1.5;
    肉眼可见的 2~3 行超前（真机 9b262ca4 视频）。r194 只加了上限 1.25× 没动下限，
    所以「快于语速」依旧。实测语速 EMA 会收敛到真实语速（回放 3 字/秒时稳定在
    0.67×natural），下限只需兜底防异常低；0.6×natural=162 字/分低于用户 1× 基准，
-   不再制造系统性超前。 */
+   不再制造系统性超前。
+   ★ r196 关键修正：下限再降到 0.2。r195 的 0.6 仍高于真机 845a73ad 视频里
+   1.5~2 字/秒的慢稿朗读，光标被硬钉在 2.7 字/秒（1.35~1.8 倍）；同时下方
+   voiceMeasuredPxPerVs 的 natural*0.5 上夹限把实测语速抬到 2.25 字/秒以上，
+   使「锚点发声时刻」按比例推进时永远追不上真实音频时刻，产生不断累积的
+   voicedSec 信用（85 秒回放累积 12.7 秒）→ 外推目标越跑越前，正是
+   「35 秒还好、1 分钟后明显快」的根因。两个夹限必须同时下调。 */
 const VOICE_CPS_CJK = 4.5;        // 中日文：字/秒（270 字/分，真人朗读实测中位偏上）
 const VOICE_CPS_LATIN = 12.5;     // 拉丁/西里尔：字符/秒（≈2.4 词/秒，145 wpm）
-const VOICE_RATE_ADJ_MIN = 0.6;   // r195：实测语速下限（相对自然语速），162 字/分，跟随慢速朗读
+const VOICE_RATE_ADJ_MIN = 0.2;   // r196：实测语速下限，0.9 字/秒（54 字/分），仅兜底异常低
 const VOICE_RATE_ADJ_MAX = 1.25;  // 实测语速上限（相对自然语速）：5.625 字/秒
 /* ★ 二十六轮：ASR 陈旧兜底。用户停读后若环境噪声持续把 RMS 顶在门限上方，
    voiceVoicedMs 会被噪声一路充电。此时若 ASR 已超过这个时间没有新结果，
@@ -9025,12 +9031,18 @@ function voiceOnResult(res){
           const dVoiced = (atVoiced - voiceAnchorVoicedMs) / 1000;
           const dPx = yNew - voiceAnchorY;
           if (dVoiced >= 0.6 && dPx > 0){
-            /* ★ 二十二轮：实测值先夹在自然语速的 0.5~2 倍内。
+            /* ★ 二十二轮：实测值先夹在自然语速的 0.2~2 倍内。
                批处理 ASR 的 dVoiced 是「VAD 认可的发声时长」，某片只认到一半、
-               文字却整段识别出来时，比值会翻两三倍；直接喂给速率就是「飞快」。 */
+               文字却整段识别出来时，比值会翻两三倍；直接喂给速率就是「飞快」。
+               ★ r196 根因：旧下限 0.5 会把慢稿朗读（1.5~2 字/秒）的实测语速
+               强行抬到 ≥2.25 字/秒。下面锚点发声时刻按 dPx/rateRef 推进，
+               rateRef 偏大就推进不足，voiceVoicedMs 与 voiceAnchorVoicedMs
+               的差值（voicedSec）每片残留一点、越积越多 → 外推目标持续领先，
+               60 秒后肉眼可见「快于语速」。降到 0.2 让实测如实反映慢速，
+               闭环自然把 voicedSec 收回 2~5 秒的正常滞后。 */
             let inst = dPx / dVoiced;
             if (natural0 > 0){
-              inst = Math.max(natural0 * 0.5, Math.min(natural0 * 2, inst));
+              inst = Math.max(natural0 * 0.2, Math.min(natural0 * 2, inst));
             } else {
               inst = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, inst));
             }
