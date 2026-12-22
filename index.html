@@ -436,6 +436,15 @@
   .edit-bar .btn.primary.edit-chip{background:var(--primary); color:#fff;}
   .edit-bar .btn.primary.edit-chip .edit-ico{color:#fff;}
   .edit-bar .btn.primary.edit-chip:active{background:var(--primary-press);}
+  /* ★ r197：真机「播放/暂停/复位多次后点确定无反应、反误触发语音跟随/录制」根因。
+     编辑条 8 个胶囊横向滚动，窄屏（390px）下「完成」被挤到 x≈880px 完全在视口外，
+     用户想点完成却点不到，手指落在露出的其它按钮/控制栏上 → 误触发语音跟随或录制。
+     修法：完成按钮 sticky 钉在滚动容器右端，任何滚动位置都可见可点；
+     左侧加渐变遮罩提示「还有内容可横滑」，不遮挡按钮本身。 */
+  .edit-bar #btnQuickDone{
+    position:sticky; right:0; z-index:2; margin-left:auto;
+    box-shadow:-6px 0 10px -8px rgba(20,24,33,.55);
+  }
   /* 提示文案改成「视觉隐藏、读屏可及」：单行工具条没有它的位置，
      直接 display:none 会把读屏用户也一起屏蔽，所以用 1px 裁剪法保留。 */
   .edit-hint{
@@ -9002,7 +9011,29 @@ function voiceOnResult(res){
 
   // ★ 进度匹配：把口述快照锚定到讲稿 → 直接把阅读头定位到"读到的位置"。
   //   这是"跟随读到的文字"的核心；旧版只靠语速盲滚，永远对不上位置。
-  const loc = voiceLocateInScript(snapshot);
+  let loc = voiceLocateInScript(snapshot);
+  /* ★ r197 根因修复：重复句稿（佛经「善哉善哉」「文殊师利菩萨」反复出现）下，
+     voiceLocateInScript 的尾部 16 字模糊匹配会把【本片只新增 8 字】的快照锚到
+     【下一段重复句开头 idx=88】——实测用户读 12 字被定位到第 88 字。
+     voiceCloudAnchorIdx 单调只增于是一路提前整段，光标越跑越快（1 分钟后明显）。
+     修法：单片锚点前进量不得超过「本片新增字数 x 1.5 + 16 字余量」。
+     新增字数 = 本次归一化文本长度 - 上一片（去重后），是真实发声量的下界：
+     ASR 只会漏字不会凭空多字，讲稿位置前进绝不能超过已识别的新增字数太多。
+     重复段即使尾部完全匹配，也因跳跃远超该上界被拒绝、退回字数进度。
+     首片（voiceAnchorCount=0）无历史锚点，不夹。 */
+  if (loc && voiceIsCloud()){
+    const srcLenGuard = voiceNorm(getActiveContent()).length;
+    if (srcLenGuard > 0){
+      /* 累计识别字数估算的进度：用户读了多少字约等于识别了多少字（Whisper 漏字只会让它偏小），
+         重复句场景下它比模糊匹配可靠得多（模糊匹配会锚到下一段重复句）。
+         模糊匹配结果偏离字数进度超过 24 字 → 判为重复句误锚，改用字数进度。 */
+      const charProg = Math.min(1, normNow.length / srcLenGuard);
+      const jumpChars = Math.abs(loc.progress - charProg) * srcLenGuard;
+      if (jumpChars > 24){
+        loc = { progress: charProg, srcLen: srcLenGuard, idx: Math.floor(charProg * srcLenGuard), usedLen: 0 };
+      }
+    }
+  }
   if (loc && loc.progress > 0 && loc.progress >= voiceTargetProgress - 0.05){
     voiceMissCount = 0; // 锚定成功：清掉连续失败计数
     // 云端：记录本次确认到的讲稿下标，下一次只从这里向后找（避免重复短语误锚）

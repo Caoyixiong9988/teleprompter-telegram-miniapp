@@ -2434,6 +2434,24 @@ check('r196 实测语速夹限下沿同步降到 0.2×natural（根治 voicedSec
 check('r195/r196 rate 仍由 natural×MIN/MAX 双向夹住（下限可调但夹紧结构不变）',
   /rate = Math\.max\(natural \* VOICE_RATE_ADJ_MIN,\s*\n\s*Math\.min\(natural \* VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs\)\);/.test(html));
 
+// --- r197：重复句稿锚点跳跃 + 完成按钮出视口 + 录制关闭无效 ---
+check('r197 重复句稿用「累计识别字数进度」兜底模糊匹配误锚（偏离>24字即采信字数进度）',
+  /const charProg = Math\.min\(1, normNow\.length \/ srcLenGuard\);/.test(html) &&
+  /const jumpChars = Math\.abs\(loc\.progress - charProg\) \* srcLenGuard;/.test(html) &&
+  /if \(jumpChars > 24\)\{/.test(html) &&
+  /loc = \{ progress: charProg, srcLen: srcLenGuard, idx: Math\.floor\(charProg \* srcLenGuard\), usedLen: 0 \};/.test(html));
+check('r197 编辑条完成按钮 sticky 钉在右端（窄屏不再被挤出视口）',
+  /\.edit-bar #btnQuickDone\{[\s\S]{0,160}position:sticky; right:0/.test(css));
+check('r197 录制面板关闭按钮加大热区（36px/加粗/主色），且不因 sticky header 遮挡录制控件',
+  /id = 'sd-video-export-close'/.test(veClient) &&
+  /min-height:36px/.test(veClient) &&
+  /font-weight:700;flex:0 0 auto/.test(veClient) &&
+  !/position:sticky;top:0;z-index:8/.test(veClient));
+check('r197 录制中关闭面板真正中止录制（不是只隐藏面板）',
+  /if \(D\.state === 'recording' \|\| D\.state === 'requesting' \|\| D\.state === 'saving'\)\{[\s\S]{0,120}abort\('user_cancelled'\)/.test(veClient));
+check('r197 点遮罩空白处关闭录制面板',
+  /detailEl\.addEventListener\('click', function \(e\)\{ if \(e\.target === detailEl\) closeDetail\(\); \}\)/.test(veClient));
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);

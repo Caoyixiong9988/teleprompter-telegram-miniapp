@@ -953,6 +953,13 @@
 
   function closeDetail() {
     if (!detailEl) return;
+    /* ★ r197：真机「录制视频被启动后点关闭关不掉」——旧版 closeDetail 只隐藏面板，
+       正在进行的录制/上传完全不受影响，用户看到摄像头还在亮、状态还在走，
+       反复点关闭没用。关闭 = 用户要退出这个功能，录制中必须真正中止（走 abort
+       统一停流 + 作废会话代号 + 掐断在飞 fetch），idle 时只隐藏面板。 */
+    if (D.state === 'recording' || D.state === 'requesting' || D.state === 'saving'){
+      try { abort('user_cancelled'); } catch (e) {}
+    }
     detailEl.style.display = 'none';
     try { document.body.style.overflow = ''; } catch (e) {}
   }
@@ -1005,15 +1012,20 @@
       'padding:10px 12px 14px;box-shadow:0 -6px 24px rgba(0,0,0,.5)';
 
     var header = document.createElement('div');
-    header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px';
+    /* ★ r197：真机「录制面板打开后点关闭关不掉」——关闭按钮加大热区 + 关闭即中止录制
+       + 点遮罩空白处关闭（见 closeDetail / detailEl click）。
+       注意：header 不能做 sticky——card 是滚动容器，sticky header 会与同样 sticky 的
+       controlsEl（top:0）重叠，盖住「开始录制/停止」按钮（V-E2E-17 实测被遮挡）。 */
+    header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;' +
+      'padding:2px 0 6px';
     detailTitleEl = document.createElement('div');
     detailTitleEl.id = 'sd-video-export-detail-title';
     detailTitleEl.style.cssText = 'font-weight:700;font-size:15px';
     closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.id = 'sd-video-export-close';
-    closeBtn.style.cssText = 'padding:4px 10px;border:1px solid #5b8def;border-radius:8px;' +
-      'background:#12213a;color:#cfe0ff;cursor:pointer;font-size:12px';
+    closeBtn.style.cssText = 'padding:8px 14px;min-height:36px;border:1px solid #5b8def;border-radius:8px;' +
+      'background:#1b3b6f;color:#fff;cursor:pointer;font-size:13px;font-weight:700;flex:0 0 auto';
     closeBtn.addEventListener('click', closeDetail);
     header.appendChild(detailTitleEl);
     header.appendChild(closeBtn);
@@ -1190,6 +1202,9 @@
     card.appendChild(previewEl);
 
     detailEl.appendChild(card);
+    /* ★ r197：点遮罩空白处关闭面板（含录制中止），给「关闭」多一条可达路径。
+       只在 e.target === detailEl 时触发，点卡片内部任何控件都不误关。 */
+    detailEl.addEventListener('click', function (e){ if (e.target === detailEl) closeDetail(); });
     // r166：入口挂进速度行右端（#speedWrap 内部），不是 #controlBar 的直接子元素，
     // 因此守卫锁死的「6 按钮 + speedWrap」DOM 顺序完全不变。speedWrap 缺失时回退 body。
     var speedHost = document.getElementById('speedWrap');
