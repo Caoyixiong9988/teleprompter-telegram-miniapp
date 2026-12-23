@@ -8,7 +8,7 @@
   2. **断点跳段污染语速**：用户每次在断点后从光标位置续读会跳过被光标越过的一段（6 次断点各 15~17 字），锚点一次跨过没读的字而 `dVoiced` 只计发声时间 → `inst = dPx/dVoiced` 顶到上限 → EMA 把语速钉高 → 断点越来越密。
   3. **首锚点与语速夹限不一致**：首锚点仍用 1.35×natural，实测语速用 1.25×。
 - **修法（4 处 + 1 条撤回）**：
-  1. 首锚点前「连续人声墙钟」兜底：`voiceLoudSince` 记录连续人声起点，距最近人声电平 < 静音阈值时 `voicedSec = max(voicedSec, min(extrapCapNow, (now-voiceLoudSince)/1000))`，仍受 3s 上限（最多 ≈13 字）；静音分支在 `voiceAnchorCount===0` 时保留该外推（旧版在这里恒等于 0）。
+  1. 首锚点前「连续人声墙钟」兜底：`voiceLoudSince` 记录连续人声起点，距最近人声电平 < 静音阈值且该电感在会话开始后被刷新过（`voiceAudioLoudAt > voiceStartAt+100`，否则启动瞬间的初始时间戳会让「安静未开口」的前 900ms 被当成有人声——pre-push 门禁 A16「未开口光标完全不动」实测被推 52px）时 `voicedSec = max(voicedSec, min(extrapCapNow, (now-voiceLoudSince)/1000))`，仍受 3s 上限（最多 ≈13 字）；静音分支在 `voiceAnchorCount===0` 时保留该外推（旧版在这里恒等于 0）。
   2. 静音/未确认发声分支 `targetY = Math.max(voiceVadTargetY, baseY)`：锚点一前进目标至少跟到锚点（不外推、不写高栅栏），光标按 stepCap(1.25×natural) 平滑追平。
   3. 跳段样本拒收：`maxPlausPx = natural×1.25×dVoiced + 8字×perChar`，`dPx > maxPlausPx` 只推探针基线、不更新 `voiceMeasuredPxPerVs`。
   4. 首锚点夹限与实测夹限统一 `VOICE_RATE_ADJ_MAX(1.25×natural)`。
@@ -23,7 +23,7 @@
   | rateX 区间 | 0.70~1.25 | 0.70~1.16 | 0.72~1.25 | 0.72~1.17 |
   | \|误差\| p50/p90 | 6.5/19.1 | **6.0/18.7** | — | — |
   实测延迟档 +1.4 字的成本来自跳段样本拒收（`jumpReject`）：真实探针片 9/10 的 28s/47.8s 长延迟下，正常样本偶被误拒、语速偏旧；已在两档都验证无冻结、无超前扩大，保留它守「断点续读不再把语速顶高」。残留：片 9/10 长延迟造成 105~128s 落后 −26~−31 字，属 ASR 结构性延迟。
-- **验证**：静态守卫 **564/0**（增加 2 条 r201：首锚点前连续人声墙钟兜底 + 栅栏收回不得回退启用；更新 r199 首锚点 3s 断言）；新增 `e2e/r201-voice-overshoot.spec.mjs` **2 条**（断点续读跳 20 字：语速样本被拒收只推探针；启动：VAD 漏检 + 首锚点 13.4s 落 28 字，10s≥8 字、16s≥22 字、20s≥26 字且不越锚点），**在 r200 基线文件上两条均实测失败**；r184~r201 语音链 **80/80**（两浏览器，33.2 分钟）；i18n 65/65；Node 223/223；a-layer / core-flows / accessibility / video-export 合计 **410 passed**（两浏览器，18.2 分钟）。
+- **验证**：静态守卫 **564/0**（增加 2 条 r201：首锚点前连续人声墙钟兜底 + 栅栏收回不得回退启用；更新 r199 首锚点 3s 断言）；新增 `e2e/r201-voice-overshoot.spec.mjs` **2 条**（断点续读跳 20 字：语速样本被拒收只推探针；启动：VAD 漏检 + 首锚点 13.4s 落 28 字，10s≥8 字、16s≥22 字、20s≥26 字且不越锚点），**在 r200 基线文件上两条均实测失败**；r184~r201 语音链 **80/80**（两浏览器，33.2 分钟）；i18n 65/65；Node 223/223；a-layer / core-flows / accessibility / video-export 合计 **410 passed**（两浏览器，18.2 分钟）；pre-push 门禁（chromium 全量 258 条）首轮抓到 A16 未开口位移回归 → 修 `voiceAudioLoudAt > voiceStartAt+100` 后 A16 复跑通过。
 - **文档**：手册 §8.164、spike §9.43。
 
 ## 2026-12-22（r200）fix/voice — 重启后 55s/61s 突快、60s 停顿 4~5 秒、105s 后变慢落后：云端定位误锚（快照尾部混 Whisper 幻觉串→短后缀误锚）+ 欠账永不收敛

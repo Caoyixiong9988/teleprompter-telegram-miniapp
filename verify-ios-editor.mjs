@@ -2522,7 +2522,7 @@ check('r201 静音/未确认发声时目标不得低于已确认锚点（锚点�
   !/targetY = staleSilent \? Math\.max\(voiceVadTargetY, baseY\) : voiceVadTargetY;/.test(html));
 check('r201 首锚点前 VAD 漏计兜底：连续人声墙钟补 voicedSec（仍受 3s 上限）+ 静音分支不得丢掉该外推',
   /let voiceLoudSince = 0;/.test(html) &&
-  /if \(voiceAnchorCount === 0 && voiceAudioLoudAt > 0 &&/.test(html) &&
+  /if \(voiceAnchorCount === 0 && voiceAudioLoudAt > \(voiceStartAt \|\| 0\) \+ 100 &&/.test(html) &&
   /voicedSec = Math\.max\(voicedSec, Math\.min\(extrapCapNow, \(now - voiceLoudSince\) \/ 1000\)\);/.test(html) &&
   /if \(voiceAnchorCount === 0\) targetY = Math\.max\(targetY, voicedSec \* rate\);/.test(html) &&
   (html.match(/voiceLoudSince = 0; \/\/ r201/g) || []).length >= 2);

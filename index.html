@@ -8543,8 +8543,11 @@ function voiceVadStep(dt, vEnd){
   /* ★ r201 启动段兜底：首锚点前 VAD 可能整段漏计（AGC 未稳），此时 voicedSec≈0 →
      光标停在开头直到首锚点落地（真机 2~10s 高亮一直是第 3 字，真值已读到 28 字）。
      若「距最近一次人声电平 < 静音阈值」说明用户确实在出声，用连续人声墙钟兜底，
-     并仍被 extrapCapNow(3s) 限制：最多先走 ≈13 字，等锚点落地再由 stepCap 追平。 */
-  if (voiceAnchorCount === 0 && voiceAudioLoudAt > 0 &&
+     并仍被 extrapCapNow(3s) 限制：最多先走 ≈13 字，等锚点落地再由 stepCap 追平。
+     ★ 必须要求 voiceAudioLoudAt 在会话开始之后【被刷新过】（> voiceStartAt+100）：
+     会话启动瞬间 voiceAudioLoudAt=now 会让「安静未开口」的前 900ms 看起来像有人声，
+     A16「未开口光标完全不动」实测被推 52px。 */
+  if (voiceAnchorCount === 0 && voiceAudioLoudAt > (voiceStartAt || 0) + 100 &&
       (now - voiceAudioLoudAt) < VOICE_AUDIO_QUIET_MS){
     if (!voiceLoudSince) voiceLoudSince = now;
     voicedSec = Math.max(voicedSec, Math.min(extrapCapNow, (now - voiceLoudSince) / 1000));
