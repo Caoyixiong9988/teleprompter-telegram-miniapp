@@ -2327,10 +2327,10 @@ check('r183 E2E：未授权点高清断言 Pro 弹窗回调被触发',
 check('r184 回跳修复：setPlaying 播放态在 voiceFollowing 时不重置 scrollTop（r187 扩展到暂停态）',
   /if \(voiceFollowing\)\{\s*programmaticScrollTarget = null;/.test(html) &&
   /语音跟随会话中，两个分支都【绝不】写 viewport\.scrollTop/.test(html));
-check('r184 停止修复：发声态外推上限放宽到会话级常量',
+check('r184 停止修复：发声态外推上限放宽到会话级常量（r201 保留：rate 修正后外推不超前）',
   /const VOICE_CLOUD_SESSION_MAX_SEC = 180/.test(html) &&
   /const stillSpeaking = voiceVadOn \|\|/.test(html) &&
-  /const extrapCapSec = stillSpeaking \? VOICE_CLOUD_SESSION_MAX_SEC : VOICE_CLOUD_EXTRAP_MAX_SEC/.test(html));
+  /const extrapCapSec = stillSpeaking \? VOICE_CLOUD_SESSION_MAX_SEC : VOICE_CLOUD_EXTRAP_MAX_SEC;/.test(html));
 check('r184 停止修复：ASR 停更时发声态不回退 baseY、35% 网放宽到 95%',
   /if \(asrStale && !stillSpeaking\) targetY = baseY/.test(html) &&
   /const leadCap = \(asrStale && stillSpeaking\) \? 0\.95 : VOICE_CLOUD_MAX_LEAD_RATIO/.test(html));
@@ -2421,7 +2421,8 @@ check('r194 写高只增栅栏只认真实电平发声（voiceVadOn 或 VAD 从�
   /const confirmingVoice = voiceVadOn \|\| \(!voiceVadEverOn && evidence\);/.test(html) &&
   /const audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(html) &&
   /if \(!confirmingVoice \|\| audioQuiet\)\{/.test(html) &&
-  /targetY = staleSilent \? Math\.max\(voiceVadTargetY, baseY\) : voiceVadTargetY;/.test(html) &&
+  /targetY = Math\.max\(voiceVadTargetY, baseY\);/.test(html) &&
+  !/targetY = staleSilent \? Math\.max\(voiceVadTargetY, baseY\) : voiceVadTargetY;/.test(html) &&
   /const staleSilent = asrStale && !stillSpeaking;/.test(html) &&
   /if \(staleSilent && targetY > voiceVadTargetY\) voiceVadTargetY = targetY;/.test(html) &&
   !/if \(!speaking \|\| sinceLoud > VOICE_AUDIO_QUIET_MS\)\{/.test(html));
@@ -2433,7 +2434,7 @@ check('r196 实测语速下限降到 0.2×natural（54 字/分），不再硬钉
   /NORMAL_PACE_FACTOR×PACE_CJK_PER_MIN/.test(html));
 check('r196 实测语速夹限下沿随均速自适应、保留 0.2×natural 地板（根治 voicedSec 信用累积）',
   /const loX = Math\.max\(0\.2, Math\.min\(0\.6, avgX\)\);/.test(html) &&
-  /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* 1\.35, inst\)\);/.test(html) &&
+  /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* VOICE_RATE_ADJ_MAX, inst\)\);/.test(html) &&
   /r196：实测语速下限|慢读者 avgX≈0\.33 不被抬到 0\.35/.test(html));
 check('r195/r196 rate 仍由 natural×MIN/MAX 双向夹住（下限可调但夹紧结构不变）',
   /rate = Math\.max\(natural \* VOICE_RATE_ADJ_MIN,\s*\n\s*Math\.min\(natural \* VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs\)\);/.test(html));
@@ -2470,10 +2471,10 @@ check('r199 锚点足额前进时发声时刻直接对齐 atVoiced（冲刷 r191
   /voiceAnchorVoicedMs = fullAdvance \? atVoiced/.test(html) &&
   // dedup 微前进仍须保留比例推进，否则 r190/r191「停顿后 1/5 速爬行」回归
   /: Math\.min\(atVoiced,\s*Math\.max\(voiceAnchorVoicedMs, voiceAnchorVoicedMs \+ voicedAdvance\)\);/.test(html));
-check('r199 首锚点前外推另设 3 秒上限（自然语速先验不得把光标顶飞后被栅栏钉死）',
+check('r201 首锚点前外推上限保持 3s（r199 原值；启动慢根因在锚点拉动不在放宽上限，5s 回放 14~20s 超前 +7~+9 字）',
   /const VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC = 3;/.test(html) &&
   /const extrapCapNow = voiceAnchorCount === 0 \? VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC : extrapCapSec;/.test(html) &&
-  /const voicedSec = Math\.min\(extrapCapNow,/.test(html));
+  /let voicedSec = Math\.min\(extrapCapNow,/.test(html));
 // --- r200：真机视频 d87d2b4c（55s/61s 突快、~1min 停顿 4~5s、1:29 最快、1:45 后落后）---
 // ① 定位：本片转写 + 前向窗口 + LCS 容错 + 最短 8 字锚；云端找不到就 null，不退 2~3 字短后缀
 check('r200 云端定位用本片转写 hintText + 前向窗口 + LCS 局部对齐 + 最短 8 字锚（禁退短后缀误锚）',
@@ -2507,6 +2508,28 @@ check('r200 播放中 quietNow 不得单帧瞬移阅读头到锚点（只有 loo
   /const loopDriving = playing && voiceFollowing;/.test(html) &&
   /if \(quietNow && !loopDriving && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(html) &&
   !/if \(quietNow && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(html));
+// --- r201：be26e419 视频（启动慢 20s、45s 起变快、1 分钟后五六个断点、断点续读光标更快）---
+check('r201 跳段样本拒收：锚点位移超过物理上限（natural×1.25×dVoiced+8字）只推探针不更新语速',
+  /const maxPlausPx = \(natural0 > 0 \? natural0 : voiceDefaultRatePx\(endY0\)\)\s*\n?\s*\* VOICE_RATE_ADJ_MAX \* dVoiced \+ 8 \* perChar0;/.test(html) &&
+  /if \(perChar0 > 0 && dPx > maxPlausPx\)\{/.test(html) &&
+  /voiceRateProbeY = yNew;\s*\n\s*voiceRateProbeVoicedMs = atVoiced;\s*\n\s*\} else \{/.test(html));
+check('r201 栅栏收回方案不得回退启用（回放证伪：实测延迟 meanAbs 9.5→11.5、锚点落地丢合法外推停等下一片）',
+  !/if \(voiceVadTargetY > voiceAnchorY \+ 0\.5\) voiceVadTargetY = voiceAnchorY;/.test(html) &&
+  !/voiceVadTargetY = voiceAnchorY \+ legitLead;/.test(html) &&
+  /r201 撤回记录/.test(html));
+check('r201 静音/未确认发声时目标不得低于已确认锚点（锚点前进即拉动光标，禁冻在开头）',
+  /targetY = Math\.max\(voiceVadTargetY, baseY\);/.test(html) &&
+  !/targetY = staleSilent \? Math\.max\(voiceVadTargetY, baseY\) : voiceVadTargetY;/.test(html));
+check('r201 首锚点前 VAD 漏计兜底：连续人声墙钟补 voicedSec（仍受 3s 上限）+ 静音分支不得丢掉该外推',
+  /let voiceLoudSince = 0;/.test(html) &&
+  /if \(voiceAnchorCount === 0 && voiceAudioLoudAt > 0 &&/.test(html) &&
+  /voicedSec = Math\.max\(voicedSec, Math\.min\(extrapCapNow, \(now - voiceLoudSince\) \/ 1000\)\);/.test(html) &&
+  /if \(voiceAnchorCount === 0\) targetY = Math\.max\(targetY, voicedSec \* rate\);/.test(html) &&
+  (html.match(/voiceLoudSince = 0; \/\/ r201/g) || []).length >= 2);
+check('r201 首锚点与实测语速上夹限都统一为 VOICE_RATE_ADJ_MAX(1.25×natural)（禁回退 1.35）',
+  /inst = Math\.max\(prior \* 0\.6, Math\.min\(prior \* VOICE_RATE_ADJ_MAX, inst\)\);/.test(html) &&
+  !/Math\.min\(prior \* 1\.35, inst\)/.test(html) &&
+  !/Math\.min\(natural0 \* 1\.35, inst\)/.test(html));
 check('r197 编辑条完成按钮 sticky 钉在右端（窄屏不再被挤出视口）',
   /\.edit-bar #btnQuickDone\{[\s\S]{0,160}position:sticky; right:0/.test(css));
 check('r197 录制面板关闭按钮加大热区（36px/加粗/主色），且不因 sticky header 遮挡录制控件',

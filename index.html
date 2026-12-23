@@ -6553,6 +6553,11 @@ let voiceLastResultAt = 0;
    还在回结果就不算陈旧。 */
 let voiceAsrAt = 0;
 let voiceStartAt = 0;
+/* ★ r201：首锚点前「连续有人声电平」的起点（墙钟）。重启后 AGC 未稳/VAD 漏检时
+   voiceVoicedMs 几乎不涨（真机 9s 朗读只计到 0.7s）→ 首锚点前光标只能靠 3s 外推上限，
+   实际停在开头 3 字直到 13.4s 锚点到达（用户：「启动慢，20 秒后才跟上」）。
+   首锚点前用这段墙钟兜底，仍受同一个 3s 外推上限约束（最多 ≈13 字）。 */
+let voiceLoudSince = 0;
 /* 十二轮追修：识别武装（arm）定时器与看门狗。
    - voiceArmTimer：所有「稍后重启识别」的定时器共用一个句柄，防止 onend/onerror
      双路径各排一个定时器导致双重 start。
@@ -6744,7 +6749,14 @@ const VOICE_CLOUD_SESSION_MAX_SEC = 180;
    光标被钉住 3~5 秒不动，用户体感正是「开始 35 秒内光标明显慢于朗读」。
    修法：首锚点前只允许外推 3 秒（≈13 字），把先验误差的绝对量压到一行以内；
    首个锚点一落地立刻交回正常上限，真实语速接管。不用「降低先验速率」方案：
-   那会让快读者（≈natural）在启动段反而落后 8 字以上，实测更差。 */
+   那会让快读者（≈natural）在启动段反而落后 8 字以上，实测更差。
+   ★ r201（be26e419 视频「启动慢、20 秒后才跟上」）结论：真机 2~10s 高亮停在「原文」
+   （3 字）而首锚点 13.4s 落到 28 字——启动慢的根因不是这个上限太小（真机 AGC 未稳、
+   VAD 发声时长严重少计，3s 都攒不满，放宽到 5s 也攒不满），而是首锚点落下后被
+   静音分支的只增栅栏钉住不放（见 voiceVadStep「目标不得低于已确认锚点」）。
+   所以上限维持 3s（≈13 字），防先验速率在首锚点前自由奔跑把栅栏写高；追平交给
+   锚点拉动 + stepCap 的 1.25× 自然语速。回放对照：5s 在 14~20s 超前 +7~+9 字，
+   3s 在 16s 误差 +0.5 字、20s +1.8 字。 */
 const VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC = 3;
 /* ★ r187：VAD 关断门限必须高于噪声底。
    旧版 max(0.0012, gateOn*0.6) 在关机重启后麦克风 AGC 重新收敛时会被恒定噪声
@@ -8516,12 +8528,29 @@ function voiceVadStep(dt, vEnd){
      14s 后高亮与文稿都不再动）。修法：仍在发声（VAD 判 on）时放宽外推上限到一整个
      跟随会话长度，只保留文末/35% 安全网；停读时才回到 7s 上限（防噪声把光标顶飞）。 */
   const stillSpeaking = voiceVadOn || (voiceVadEvidenceAt > 0 && (now - voiceVadEvidenceAt) < 900);
+  /* ★ r201：外推上限仍区分发声/停读（r184 语义保留）。本轮真机「越跑越前」的根因是
+     语速估计被跳段样本顶高 + 超额被只增栅栏锁死，不是外推窗口本身——只要 rate 等于
+     真实语速，外推恰好补回 ASR 往返滞后而不会超前；把窗口硬压回 7s 反而在慢片/排队
+     时把光标冻住（r201 回放实测冻结 12s、avg|err| 恶化到 11.4）。真正的闸门是
+     ① 跳段样本不更新语速（见 voiceOnResult maxPlausPx）；② 语速上夹 1.25×natural。
+     （栅栏收回方案已回放证伪并撤回，见 voiceOnResult 内 r201 撤回记录。） */
   const extrapCapSec = stillSpeaking ? VOICE_CLOUD_SESSION_MAX_SEC : VOICE_CLOUD_EXTRAP_MAX_SEC;
-  /* ★ r199：首锚点前另用更紧的 3 秒上限，防自然语速先验把光标顶到 +20 字后
+  /* ★ r199：首锚点前另用更紧的上限，防自然语速先验把光标顶到 +20 字后
      被只增栅栏钉死（详见 VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC 注释）。 */
   const extrapCapNow = voiceAnchorCount === 0 ? VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC : extrapCapSec;
-  const voicedSec = Math.min(extrapCapNow,
+  let voicedSec = Math.min(extrapCapNow,
     Math.max(0, voiceVoicedMs - voiceAnchorVoicedMs) / 1000);
+  /* ★ r201 启动段兜底：首锚点前 VAD 可能整段漏计（AGC 未稳），此时 voicedSec≈0 →
+     光标停在开头直到首锚点落地（真机 2~10s 高亮一直是第 3 字，真值已读到 28 字）。
+     若「距最近一次人声电平 < 静音阈值」说明用户确实在出声，用连续人声墙钟兜底，
+     并仍被 extrapCapNow(3s) 限制：最多先走 ≈13 字，等锚点落地再由 stepCap 追平。 */
+  if (voiceAnchorCount === 0 && voiceAudioLoudAt > 0 &&
+      (now - voiceAudioLoudAt) < VOICE_AUDIO_QUIET_MS){
+    if (!voiceLoudSince) voiceLoudSince = now;
+    voicedSec = Math.max(voicedSec, Math.min(extrapCapNow, (now - voiceLoudSince) / 1000));
+  } else if (voiceAnchorCount === 0){
+    voiceLoudSince = 0;
+  }
   const baseY = voiceAnchorCount > 0 ? voiceAnchorY : 0;
   /* ★ 二十八轮（1b1d 视频）：用户原话「启动之后是按设定语速 × 这一段朗读时间把
      光标驱动到算出来的位置，而不是朗读者停下来的地方」。这不是 rate 公式的错：
@@ -8581,7 +8610,15 @@ function voiceVadStep(dt, vEnd){
        栅栏要钉到锚点而不是继续留着噪声外推出来的虚高值。这只朝【只增】方向写
        （栅栏已高于锚点就保持），所以不会重新引入停读后回跳/继续走。 */
     const staleSilent = asrStale && !stillSpeaking;
-    targetY = staleSilent ? Math.max(voiceVadTargetY, baseY) : voiceVadTargetY;
+    /* ★ r201（be26e419 启动段落后 20 秒）：VAD 未确认发声时目标不得低于已确认锚点
+       baseY——旧版静音分支只认 voiceVadTargetY（只在 confirmingVoice 时写），重启后
+       AGC 未稳/VAD 漏检时锚点已经由 ASR 确认到 28 字，栅栏还停在 0~4 字，光标被钉死
+       在开头十几秒不动（帧 2~10s 高亮一直停在「原文」）。现在锚点一前进，目标至少
+       跟到锚点（不外推、不写高栅栏），光标按 stepCap 平滑追平。 */
+    targetY = Math.max(voiceVadTargetY, baseY);
+    /* ★ r201：首锚点前没有任何锚点可拉，静音分支不能把「连续人声 + 3s 上限」的先验外推
+       丢掉（旧版这里恒等于 voiceVadTargetY=0 → 光标冻在开头，见 voiceLoudSince）。 */
+    if (voiceAnchorCount === 0) targetY = Math.max(targetY, voicedSec * rate);
     if (staleSilent && targetY > voiceVadTargetY) voiceVadTargetY = targetY;
   } else {
     if (targetY < voiceVadTargetY) targetY = voiceVadTargetY;
@@ -9193,18 +9230,34 @@ function voiceOnResult(res){
              avgX 本身 <0.6×（真慢读者）时下限才跟着均速走、且永远保留 r196 的
              0.2× 地板（1.5 字/秒慢读者 avgX≈0.33 不被抬到 0.35）。 */
           if (locTrusted && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0 && yNew > voiceRateProbeY + 0.5){
-            let inst = dPx / dVoiced;
-            if (natural0 > 0){
-              const avgX = atVoiced >= 8000 && yNew > 0
-                ? (yNew / (atVoiced / 1000)) / natural0 : 1;
-              const loX = Math.max(0.2, Math.min(0.6, avgX));
-              inst = Math.max(natural0 * loX, Math.min(natural0 * 1.35, inst));
+            /* ★ r201（be26e419「断点后续读光标比朗读快很多」）：跳段样本不参与语速估计。
+               用户每次在断点后从光标位置续读，会跳过被光标越过的那十几字（真实转写证
+               实 6 次断点各跳 15~17 字）；锚点一次性跨过这些没读的字，而 dVoiced 只算
+               发声时间（不含断点停顿）→ inst = dPx/dVoiced 被顶到上限 → EMA 把语速
+               钉在高位 → 之后的断点越来越密。判据：单个样本的锚点位移超过物理上限
+               （natural×1.25×dVoiced + 8 字余量）即视为跳段：只推进探针基线（跳过
+               这段，不让它污染下一段），不更新 voiceMeasuredPxPerVs。 */
+            const nChars0 = voiceNorm(getActiveContent()).length;
+            const perChar0 = nChars0 > 0 ? endY0 / nChars0 : 0;
+            const maxPlausPx = (natural0 > 0 ? natural0 : voiceDefaultRatePx(endY0))
+              * VOICE_RATE_ADJ_MAX * dVoiced + 8 * perChar0;
+            if (perChar0 > 0 && dPx > maxPlausPx){
+              voiceRateProbeY = yNew;
+              voiceRateProbeVoicedMs = atVoiced;
             } else {
-              inst = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, inst));
+              let inst = dPx / dVoiced;
+              if (natural0 > 0){
+                const avgX = atVoiced >= 8000 && yNew > 0
+                  ? (yNew / (atVoiced / 1000)) / natural0 : 1;
+                const loX = Math.max(0.2, Math.min(0.6, avgX));
+                inst = Math.max(natural0 * loX, Math.min(natural0 * VOICE_RATE_ADJ_MAX, inst));
+              } else {
+                inst = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, inst));
+              }
+              voiceMeasuredPxPerVs = voiceMeasuredPxPerVs > 0
+                ? voiceMeasuredPxPerVs * 0.45 + inst * 0.55
+                : inst;
             }
-            voiceMeasuredPxPerVs = voiceMeasuredPxPerVs > 0
-              ? voiceMeasuredPxPerVs * 0.45 + inst * 0.55
-              : inst;
           }
         } else {
           // 首锚点：用「已读位移 / 已发声时长」定初值，与自然语速半权混合，
@@ -9213,7 +9266,7 @@ function voiceOnResult(res){
           if (dVoiced >= 0.6 && yNew > 0){
             let inst = yNew / dVoiced;
             const prior = natural0 > 0 ? natural0 : voiceDefaultRatePx(endY0);
-            inst = Math.max(prior * 0.6, Math.min(prior * 1.35, inst));
+            inst = Math.max(prior * 0.6, Math.min(prior * VOICE_RATE_ADJ_MAX, inst));
             voiceMeasuredPxPerVs = inst * 0.5 + prior * 0.5;
           }
         }
@@ -9256,6 +9309,11 @@ function voiceOnResult(res){
         const yPrev = voiceAnchorY;
         const yAdvanced = yNew > voiceAnchorY + 0.5;
         voiceAnchorY = Math.max(voiceAnchorY, yNew);
+        /* ★ r201 撤回记录：曾在此把只增栅栏收回锚点（后改为收回「锚点+合法外推量」）。
+           回放证明两者都让光标停等下一片——实测延迟配置下 meanAbs 9.5→11.5、maxErr
+           29→36@107s（锚点常落在阅读头之后，收栅栏=丢合法外推）。真机「越跑越前」
+           的外推超额不靠这里收，靠①跳段样本不入语速（见上 maxPlausPx）②上夹 1.25。
+           别再往回调栅栏：这是被回放证伪的方案。 */
         if (yAdvanced){
           const dPxAdv = voiceAnchorY - yPrev;           // 本次实际前进的像素量
           const rateRef = voiceMeasuredPxPerVs > 0 ? voiceMeasuredPxPerVs
@@ -9885,6 +9943,7 @@ async function startCloudVoice(session){
   voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0; voiceRmsPrev = 0;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; // r199：重启/重开跟随时探针必须清零
+  voiceLoudSince = 0; // r201：首锚点前墙钟兜底同样清零
   voiceSmoothedRate = 0;
   voiceCloudPendingVoicedMs = 0;
   voiceCloudPrevVoicedMs = 0;
@@ -10083,6 +10142,7 @@ function startVoiceFollow(){
   voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0; voiceRmsPrev = 0;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; // r199：重启/重开跟随时探针必须清零
+  voiceLoudSince = 0; // r201：首锚点前墙钟兜底同样清零
   voiceSmoothedRate = 0;
   voiceCloudPendingVoicedMs = 0;
   voiceCloudPrevVoicedMs = 0;

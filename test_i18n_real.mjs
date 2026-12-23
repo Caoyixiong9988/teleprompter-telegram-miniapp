@@ -1109,10 +1109,11 @@ const round21 = (function () {
     // ③ 运动模型：锚点 + 发声时长 × 实测语速；静音归零
     const model = /function voiceVadStep\(dt, vEnd\)\{/.test(src) &&
       // r184：停读仍用 7s 上限；持续发声时改用会话级上限，避免重复稿去重停更后冻结
+      // r184：停读用 7s 上限；持续发声时用会话级上限（r201 保留——rate 修正后外推不再超前）
       /const extrapCapSec = stillSpeaking \? VOICE_CLOUD_SESSION_MAX_SEC : VOICE_CLOUD_EXTRAP_MAX_SEC;/.test(src) &&
       // r199：首锚点前另用 3s 上限（extrapCapNow），其余场景仍取 extrapCapSec
       /const extrapCapNow = voiceAnchorCount === 0 \? VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC : extrapCapSec;/.test(src) &&
-      /const voicedSec = Math\.min\(extrapCapNow,\s*\n?\s*Math\.max\(0, voiceVoicedMs - voiceAnchorVoicedMs\) \/ 1000\);/.test(src) &&
+      /let voicedSec = Math\.min\(extrapCapNow,\s*\n?\s*Math\.max\(0, voiceVoicedMs - voiceAnchorVoicedMs\) \/ 1000\);/.test(src) &&
       /const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;/.test(src) &&
       /const baseY = voiceAnchorCount > 0 \? voiceAnchorY : 0;/.test(src) &&
       /let targetY = baseY \+ voicedSec \* rate;/.test(src) &&
@@ -1127,7 +1128,7 @@ const round21 = (function () {
       // r200：可信定位门控 + 夹限 [loX, 1.35]（真慢读者跟均速下探到 0.2× 地板）
       /if \(locTrusted && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0 && yNew > voiceRateProbeY \+ 0\.5\)\{/.test(src) &&
       /const loX = Math\.max\(0\.2, Math\.min\(0\.6, avgX\)\);/.test(src) &&
-      /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* 1\.35, inst\)\);/.test(src) &&
+      /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* VOICE_RATE_ADJ_MAX, inst\)\);/.test(src) &&
       /const yAdvanced = yNew > voiceAnchorY \+ 0\.5;/.test(src) &&
       // r190/r191 语义仍在：微前进按比例推进 + min/max 夹取（r199 多了足额对齐分支）
       /Math\.min\(atVoiced,\s*Math\.max\(voiceAnchorVoicedMs, voiceAnchorVoicedMs \+ voicedAdvance\)\)/.test(src);
@@ -1167,7 +1168,7 @@ const round22 = (function () {
       /const VOICE_RATE_ADJ_MAX = 1\.25;/.test(src) &&
       // r200：语速实测夹限由 [0.2×, 2×] 收成 [loX×, 1.35×]（loX 跟会话均速、地板 0.2×）
       /const loX = Math\.max\(0\.2, Math\.min\(0\.6, avgX\)\);/.test(src) &&
-      /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* 1\.35, inst\)\);/.test(src) &&
+      /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* VOICE_RATE_ADJ_MAX, inst\)\);/.test(src) &&
       /function voiceNaturalRatePx\(vEnd\)\{/.test(src) &&
       /return cps \* \(vEnd \/ n\);/.test(src) &&
       /rate = Math\.max\(natural \* VOICE_RATE_ADJ_MIN,\s*\n\s*Math\.min\(natural \* VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs\)\);/.test(src);
@@ -1399,7 +1400,7 @@ const round30 = (function () {
     // r194 补齐：静音冻结时仍保留「ASR 陈旧 + 静音退回锚点」兜底（只增方向写栅栏），
     // 否则二十六轮/r184 的噪声防护会被冻结分支一并吃掉。
     const freeze = /if \(!confirmingVoice \|\| audioQuiet\)\{/.test(src) &&
-      /targetY = staleSilent \? Math\.max\(voiceVadTargetY, baseY\) : voiceVadTargetY;/.test(src) &&
+      /targetY = Math\.max\(voiceVadTargetY, baseY\);/.test(src) &&
       /const confirmingVoice = voiceVadOn \|\| \(!voiceVadEverOn && evidence\);/.test(src) &&
       /const audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(src) &&
       /把外推目标写进只增栅栏/.test(src);
