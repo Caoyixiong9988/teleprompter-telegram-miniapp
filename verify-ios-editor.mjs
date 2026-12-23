@@ -2329,7 +2329,7 @@ check('r184 回跳修复：setPlaying 播放态在 voiceFollowing 时不重置 s
   /语音跟随会话中，两个分支都【绝不】写 viewport\.scrollTop/.test(html));
 check('r184 停止修复：发声态外推上限放宽到会话级常量（r201 保留：rate 修正后外推不超前）',
   /const VOICE_CLOUD_SESSION_MAX_SEC = 180/.test(html) &&
-  /const stillSpeaking = voiceVadOn \|\|/.test(html) &&
+  /const stillSpeaking = !asrBlind &&/.test(html) &&
   /const extrapCapSec = stillSpeaking \? VOICE_CLOUD_SESSION_MAX_SEC : VOICE_CLOUD_EXTRAP_MAX_SEC;/.test(html));
 check('r184 停止修复：ASR 停更时发声态不回退 baseY、35% 网放宽到 95%',
   /if \(asrStale && !stillSpeaking\) targetY = baseY/.test(html) &&
@@ -2365,7 +2365,7 @@ check('r187 setPlaying 会话内不写 scrollTop：播放/暂停两分支都跳�
 check('r187 VAD 关断门限高于噪声底（恒定噪声不再卡住发声状态）',
   /function voiceVadGateOffFor\(gateOn, floor\)\{\s*return Math\.max\(0\.0012, gateOn \* 0\.6, \(Number\(floor\) > 0 \? Number\(floor\) : 0\) \* 1\.8\);\s*\}/.test(html) &&
   (html.match(/voiceVadGateOff = voiceVadGateOffFor\(voiceVadGateOn, voiceNoiseFloor\);/g) || []).length === 2 &&
-  /if \(rms > Math\.max\(voiceVadGateOff \* 1\.5, voiceNoiseFloor \* 1\.6\)\) voiceAudioLoudAt = t;/.test(html));
+  /if \(sustained && rms > Math\.max\(voiceVadGateOff \* 1\.5, voiceNoiseFloor \* 1\.6\)\) voiceAudioLoudAt = t;/.test(html));
 check('r187 VAD 卡死兜底：ASR 停更 8s 且无真实人声才强制关断 + 集中判据函数',
   /function voiceVadAsrStuck\(now\)\{[\s\S]{0,300}return !loudFresh;/.test(html) &&
   /if \(voiceVadAsrStuck\(t\)\)\{\s*voiceVadOn = false; voiceVadOffAt = t;\s*\}/.test(html));
@@ -2420,7 +2420,7 @@ check('r194 不得再用 rate*mul 相乘无上限 / 静音补钉不得再裸乘 
 check('r194 写高只增栅栏只认真实电平发声（voiceVadOn 或 VAD 从未响过+evidence），静音即冻结',
   /const confirmingVoice = voiceVadOn \|\| \(!voiceVadEverOn && evidence\);/.test(html) &&
   /const audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(html) &&
-  /if \(!confirmingVoice \|\| audioQuiet\)\{/.test(html) &&
+  /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind\)\{/.test(html) &&
   /targetY = Math\.max\(voiceVadTargetY, baseY\);/.test(html) &&
   !/targetY = staleSilent \? Math\.max\(voiceVadTargetY, baseY\) : voiceVadTargetY;/.test(html) &&
   /const staleSilent = asrStale && !stillSpeaking;/.test(html) &&
@@ -2509,8 +2509,9 @@ check('r200 播放中 quietNow 不得单帧瞬移阅读头到锚点（只有 loo
   /if \(quietNow && !loopDriving && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(html) &&
   !/if \(quietNow && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(html));
 // --- r201：be26e419 视频（启动慢 20s、45s 起变快、1 分钟后五六个断点、断点续读光标更快）---
-check('r201 跳段样本拒收：锚点位移超过物理上限（natural×1.25×dVoiced+8字）只推探针不更新语速',
-  /const maxPlausPx = \(natural0 > 0 \? natural0 : voiceDefaultRatePx\(endY0\)\)\s*\n?\s*\* VOICE_RATE_ADJ_MAX \* dVoiced \+ 8 \* perChar0;/.test(html) &&
+check('r201 跳段样本拒收：锚点位移超过物理上限只推探针不更新语速（r202 收紧为 natural×1.1×dVoiced+2字）',
+  /const maxPlausPx = \(natural0 > 0 \? natural0 : voiceDefaultRatePx\(endY0\)\)\s*\n?\s*\* VOICE_RATE_TRACK_MAX \* dVoiced \+ 2 \* perChar0;/.test(html) &&
+  /const VOICE_RATE_TRACK_MAX = 1\.1;/.test(html) &&
   /if \(perChar0 > 0 && dPx > maxPlausPx\)\{/.test(html) &&
   /voiceRateProbeY = yNew;\s*\n\s*voiceRateProbeVoicedMs = atVoiced;\s*\n\s*\} else \{/.test(html));
 check('r201 栅栏收回方案不得回退启用（回放证伪：实测延迟 meanAbs 9.5→11.5、锚点落地丢合法外推停等下一片）',
@@ -2522,7 +2523,7 @@ check('r201 静音/未确认发声时目标不得低于已确认锚点（锚点�
   !/targetY = staleSilent \? Math\.max\(voiceVadTargetY, baseY\) : voiceVadTargetY;/.test(html));
 check('r201 首锚点前 VAD 漏计兜底：连续人声墙钟补 voicedSec（仍受 3s 上限）+ 静音分支不得丢掉该外推',
   /let voiceLoudSince = 0;/.test(html) &&
-  /if \(voiceAnchorCount === 0 && voiceAudioLoudAt > \(voiceStartAt \|\| 0\) \+ 100 &&/.test(html) &&
+  /if \(voiceAnchorCount === 0 && loudRef > 0 && \(now - loudRef\) < VOICE_AUDIO_QUIET_MS\)\{/.test(html) &&
   /voicedSec = Math\.max\(voicedSec, Math\.min\(extrapCapNow, \(now - voiceLoudSince\) \/ 1000\)\);/.test(html) &&
   /if \(voiceAnchorCount === 0\) targetY = Math\.max\(targetY, voicedSec \* rate\);/.test(html) &&
   (html.match(/voiceLoudSince = 0; \/\/ r201/g) || []).length >= 2);
@@ -2545,3 +2546,30 @@ check('r197 点遮罩空白处关闭录制面板',
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);
+
+/* ================= r202（348dc2ca 视频：呼吸声/键盘声让光标在停读时继续跑） ================= */
+check('r202 瞬态去抖：连续 ≥2 帧高于关断门限才算发声（单帧键盘敲击不充电、不续命静音判据）',
+  /if \(rms > voiceVadGateOff\) voiceVadSustain = Math\.min\(99, voiceVadSustain \+ 1\);/.test(html) &&
+  /const sustained = voiceVadSustain >= 2;/.test(html) &&
+  /if \(sustained\) voiceVadConfirmed = true;/.test(html) &&
+  /if \(sustained\) voiceAudioLoudAt = t;/.test(html) &&
+  /if \(\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(html) &&
+  /if \(!voiceVadOn && !inHold && !evidence\) voiceVadConfirmed = false;/.test(html));
+check('r202 外推必须有可信定位佐证：asrBlind 判据 + 与静音同等处理（目标退回锚点/不写栅栏/只向新锚点收敛）',
+  /const asrBlind = voiceAnchorCount > 0 && \(voiceAsrBlindNow \|\|/.test(html) &&
+  /\(now - voiceAsrNewAt\) > VOICE_ASR_NOLOC_MS;/.test(html) &&
+  /if \(finalText\.trim\(\) && loc && \(locTrusted \|\| changed\)\)\{/.test(html) &&
+  /voiceAsrBlindNow = !finalText\.trim\(\) \|\| voiceAsrNoEvCount >= 2;/.test(html) &&
+  /const VOICE_ASR_NOLOC_MS = 9000;/.test(html) &&
+  /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind\)\{/.test(html) &&
+  /if \(asrBlind \|\| \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\)\{/.test(html) &&
+  !/voiceAsrLocAt/.test(html));
+check('r202 独立电平时刻：启动兜底不再依赖「只在 VAD 起声时刷新」的 voiceAudioLoudAt',
+  /let voiceRmsLoudAt = 0;/.test(html) &&
+  /voiceRmsLoudAt = t;/.test(html) &&
+  /const loudRef = Math\.max\(/.test(html) &&
+  /voiceRmsLoudAt > \(voiceStartAt \|\| 0\) \+ 100 \? voiceRmsLoudAt : 0\);/.test(html) &&
+  /if \(voiceAnchorCount === 0 && loudRef > 0 && \(now - loudRef\) < VOICE_AUDIO_QUIET_MS\)\{/.test(html));
+check('r202 电平判定抽成独立函数 voiceMeterTick（回放/E2E 与真机共用同一份真源）',
+  /function voiceMeterTick\(rms, t, dtMs\)\{/.test(html) &&
+  /voiceMeterTick\(rms, t, dtMs\);/.test(html));

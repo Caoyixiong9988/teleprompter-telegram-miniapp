@@ -6631,7 +6631,16 @@ const VOICE_CLOUD_MAX_SEC = 180;   // 单次跟随上限 3 分钟（成本/额�
 let voiceAudioCtx = null, voiceAudioAnalyser = null, voiceAudioMeterTimer = null;
 let voiceAudioMuteNode = null;   // ★ 三十二轮：analyser → gain(0) → destination 的静音中继
 let voiceAudioMeterReady = false;  // 读到过有效人声 → 才允许用音频判定停读
-let voiceAudioLoudAt = 0;          // 最近一次检测到人声的时刻
+let voiceAudioLoudAt = 0;          // 最近一次检测到人声的时刻（r202：需连续 ≥2 帧确认，单帧瞬态不刷新）
+/* ★ r202：与 VAD 状态解耦的「最近一次有声音电平」时刻。r201 的首锚点前启动兜底原本
+   依赖 voiceAudioLoudAt，而它只在 VAD 起声时才刷新 —— VAD 漏检（重启后 AGC 未稳）时
+   恰恰不刷新，兜底自我否定（真机 10~12s 仍冻在「如」）。 */
+let voiceRmsLoudAt = 0;
+let voiceVadSustain = 0;          // r202：连续高于关断门限的采样帧数（瞬态去抖）
+let voiceVadConfirmed = false;    // r202：本次起声是否已被持续性确认（≥2 帧 ≈240ms）
+let voiceAsrNewAt = 0;            // r202：最近一次「本片转写构成证据」的时刻
+let voiceAsrNoEvCount = 0;        // r202：连续多少片转写不构成证据
+let voiceAsrBlindNow = false;     // r202：最近一片是否已判定「没在朗读」（空转写，或连续 2 片无法定位）
 const VOICE_AUDIO_QUIET_MS = 900;  // 音频静音多久判停读（远快于 ASR 的 7 秒）
 /* ★ 二十二轮：把「光标停住」和「退出播放态」拆成两个阈值。
    旧版两者都用 900ms：用户读中文时每句之间换气 1~1.5 秒是常态，于是光标刚停就被
@@ -6726,6 +6735,14 @@ const VOICE_CPS_CJK = 4.5;        // 中日文：字/秒（270 字/分，真人�
 const VOICE_CPS_LATIN = 12.5;     // 拉丁/西里尔：字符/秒（≈2.4 词/秒，145 wpm）
 const VOICE_RATE_ADJ_MIN = 0.2;   // r196：实测语速下限，0.9 字/秒（54 字/分），仅兜底异常低
 const VOICE_RATE_ADJ_MAX = 1.25;  // 实测语速上限（相对自然语速）：5.625 字/秒
+/* ★ r202：跳段样本的物理上限倍率。比跟随上限更严——真实读者不会超过自然语速太多，
+   而断点续读会让锚点一次性跨过没读的那十几字（真值排程实测 7 处各 11~19 字）。
+   r201 用 1.25 + 8 字余量，2 秒发声跨 19 字（上限 19.2）刚好漏过 → 语速被钉到上限。 */
+const VOICE_RATE_TRACK_MAX = 1.1;
+/* ★ r202：连续多久没有【可信定位】就认定「没在朗读」。约 2 个切片周期 + 往返。
+   停读时 Whisper 对呼吸/键盘声返回空或幻觉串（r201 探针实测 3 片幻觉），定位失败 →
+   外推失去佐证必须停；重复稿（r184）Whisper 仍能定位到讲稿，不受影响。 */
+const VOICE_ASR_NOLOC_MS = 9000;
 /* ★ 二十六轮：ASR 陈旧兜底。用户停读后若环境噪声持续把 RMS 顶在门限上方，
    voiceVoicedMs 会被噪声一路充电。此时若 ASR 已超过这个时间没有新结果，
    就认定「没有在朗读」，冻结外推并允许迟到锚点钉位。常规切片 4s + 推理 2~3s，
@@ -8527,7 +8544,19 @@ function voiceVadStep(dt, vEnd){
      增长），外推却在 7s 处封顶、再被 baseY+35% 上限锁死 → 光标彻底停止（r184 视频
      14s 后高亮与文稿都不再动）。修法：仍在发声（VAD 判 on）时放宽外推上限到一整个
      跟随会话长度，只保留文末/35% 安全网；停读时才回到 7s 上限（防噪声把光标顶飞）。 */
-  const stillSpeaking = voiceVadOn || (voiceVadEvidenceAt > 0 && (now - voiceVadEvidenceAt) < 900);
+  /* ★ r202：外推必须有【可信定位】佐证。停读时 Whisper 对呼吸/键盘声返回空串或幻觉，
+     定位失败；连续 VOICE_ASR_NOLOC_MS 没有可信定位即认定没在朗读 —— 与「静音」同等
+     处理：目标退回锚点、不写高栅栏、只允许向新锚点收敛。r184 重复稿仍能定位，不受影响。 */
+  /* ★ r202：外推必须有【本片转写】佐证。
+     两次试错：① 用「能否定位」不行 —— 停读时累计快照不变，定位器照样能在旧位置匹配上，
+     等于永远有佐证（回放实测停读后光标仍走 20 字）；② 再叠「电平已被持续确认」豁免
+     也不行 —— 呼吸/键盘声同样能通过持续性确认（回放 132→138s 仍超前 24.7 字）。
+     现在只看本片：转写非空且【可信定位】或【带来了新文字】才算证据；空转写、幻觉串、
+     与讲稿无关的噪声转写都不算。重复稿（r184）Whisper 仍输出可定位的同一句，不受影响。 */
+  const asrBlind = voiceAnchorCount > 0 && (voiceAsrBlindNow ||
+      (voiceAsrNewAt > 0 && (now - voiceAsrNewAt) > VOICE_ASR_NOLOC_MS));
+  const stillSpeaking = !asrBlind &&
+      (voiceVadOn || (voiceVadEvidenceAt > 0 && (now - voiceVadEvidenceAt) < 900));
   /* ★ r201：外推上限仍区分发声/停读（r184 语义保留）。本轮真机「越跑越前」的根因是
      语速估计被跳段样本顶高 + 超额被只增栅栏锁死，不是外推窗口本身——只要 rate 等于
      真实语速，外推恰好补回 ASR 往返滞后而不会超前；把窗口硬压回 7s 反而在慢片/排队
@@ -8547,8 +8576,13 @@ function voiceVadStep(dt, vEnd){
      ★ 必须要求 voiceAudioLoudAt 在会话开始之后【被刷新过】（> voiceStartAt+100）：
      会话启动瞬间 voiceAudioLoudAt=now 会让「安静未开口」的前 900ms 看起来像有人声，
      A16「未开口光标完全不动」实测被推 52px。 */
-  if (voiceAnchorCount === 0 && voiceAudioLoudAt > (voiceStartAt || 0) + 100 &&
-      (now - voiceAudioLoudAt) < VOICE_AUDIO_QUIET_MS){
+  /* 两个信号取较新的一个：voiceAudioLoudAt（r201 原判据，VAD 起声/滞回时刷新）与
+     voiceRmsLoudAt（r202，与 VAD 状态解耦）。取并集而不是替换 —— r201 的启动段改善
+     在「AGC 底噪高于 loud 门限但低于 VAD 门限」时靠前者，不能因为换信号而丢掉。 */
+  const loudRef = Math.max(
+    voiceAudioLoudAt > (voiceStartAt || 0) + 100 ? voiceAudioLoudAt : 0,
+    voiceRmsLoudAt > (voiceStartAt || 0) + 100 ? voiceRmsLoudAt : 0);
+  if (voiceAnchorCount === 0 && loudRef > 0 && (now - loudRef) < VOICE_AUDIO_QUIET_MS){
     if (!voiceLoudSince) voiceLoudSince = now;
     voicedSec = Math.max(voicedSec, Math.min(extrapCapNow, (now - voiceLoudSince) / 1000));
   } else if (voiceAnchorCount === 0){
@@ -8607,7 +8641,7 @@ function voiceVadStep(dt, vEnd){
      否则用户停读后仅凭尾音就多走约 1~2 秒（回放实测 hold 320ms 内 head 多走 1.5 字）。 */
   const confirmingVoice = voiceVadOn || (!voiceVadEverOn && evidence);
   const audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS;
-  if (!confirmingVoice || audioQuiet){
+  if (!confirmingVoice || audioQuiet || asrBlind){
     /* ★ r194 保留二十六轮/r184 的「ASR 陈旧 + 静音退回锚点」兜底：
        噪声把 voiceVoicedMs 充飞、ASR 又 8s 没结果时，锚点是唯一可信证据，
        栅栏要钉到锚点而不是继续留着噪声外推出来的虚高值。这只朝【只增】方向写
@@ -8642,7 +8676,7 @@ function voiceVadStep(dt, vEnd){
      这里把两处返回的步长都夹到 natural×1.25，无论 rate/mul 多大都不越界。 */
   const dtClamped = Math.max(0, Math.min(0.1, dt));
   const stepCap = natural > 0 ? natural * VOICE_RATE_ADJ_MAX * dtClamped : Infinity;
-  if (!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS){
+  if (asrBlind || (!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS)){
     /* 只消费【静音判定之后才回来】的锚点：朗读中 ASR 滞后返回的旧锚点不补钉，
        否则静止时会被旧位置牵着走（A13 就是这个场景）。 */
     const fresh = voiceAnchorUpdatedAt > voiceAudioLoudAt + VOICE_AUDIO_QUIET_MS;
@@ -9242,8 +9276,11 @@ function voiceOnResult(res){
                这段，不让它污染下一段），不更新 voiceMeasuredPxPerVs。 */
             const nChars0 = voiceNorm(getActiveContent()).length;
             const perChar0 = nChars0 > 0 ? endY0 / nChars0 : 0;
+            /* ★ r202：上限从 1.25×+8 字收紧为 1.1×+2 字。真值排程实测 7 处断点各跳
+               11~19 字，r201 的阈值在 2 秒发声跨度下恰好放行 19 字（上限 19.2），
+               语速被钉到上限 → 「光标每次都比语速快很多」。 */
             const maxPlausPx = (natural0 > 0 ? natural0 : voiceDefaultRatePx(endY0))
-              * VOICE_RATE_ADJ_MAX * dVoiced + 8 * perChar0;
+              * VOICE_RATE_TRACK_MAX * dVoiced + 2 * perChar0;
             if (perChar0 > 0 && dPx > maxPlausPx){
               voiceRateProbeY = yNew;
               voiceRateProbeVoicedMs = atVoiced;
@@ -9418,6 +9455,21 @@ function voiceOnResult(res){
     voiceLastResultAt = now;
   }
   voiceLastNorm = normNow;
+  /* ★ r202：本片转写是否构成「还在朗读」的证据 —— 非空且（可信定位 或 带来了新文字）。
+     停读时 Whisper 对呼吸/键盘声返回空串或幻觉串（r201 探针实测 3 片幻觉）→ 无证据。
+     实测：停读后那几段「其他声音」电平 0.13~0.15，比朗读本身 0.09~0.13 还响，
+     电平完全无法区分，只有 ASR 内容能判 —— 所以判据必须按片立即生效：
+       · 本片转写为空（Whisper 什么都没听到）→ 立刻认定没在朗读；
+       · 非空但定位不到讲稿（幻觉/无关内容）→ 连续 2 片才认定（单片幻觉在朗读中
+         也会出现，r201 探针 36 片里 3 片幻觉，不能一票否决）；
+       · 有证据 → 计数清零，外推恢复。
+     另留 9s 时间兜底（网络/限流导致整片不来）。 */
+  if (finalText.trim() && loc && (locTrusted || changed)){
+    voiceAsrNewAt = now; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false;
+  } else {
+    voiceAsrNoEvCount = (voiceAsrNoEvCount || 0) + 1;
+    voiceAsrBlindNow = !finalText.trim() || voiceAsrNoEvCount >= 2;
+  }
   voiceLastEventAt = now;
   voiceAsrAt = now; // ★ r184：识别心跳（含去重片），供 stale 判定用，文本变化语义仍归 voiceLastResultAt
 
@@ -9583,6 +9635,161 @@ function voiceCloudAvailable(){ return voiceMicCapable() && voiceRecorderCapable
    MediaRecorder 只给切片，拿不到实时电平；这里额外挂一个 AnalyserNode 到同一条 stream，
    不影响录音。读不到（无 AudioContext / 静音设备 / WKWebView 限制）时保持 meterReady=false，
    voiceSilenceCheck 自动回退到 ASR 文字判停——不引入任何新的失败模式。 */
+/* ★ r202（348dc2ca 视频）：把「每 120ms 一次电平采样」的判定抽成独立函数。
+   原来整块逻辑闭包在 startVoiceAudioMeter 的 setInterval 里，离线回放只能【复制】
+   一份——r201 就因为回放副本与真机不一致，把「启动段落后 14.5 字」误当成复现了
+   真机症状。现在回放/E2E 直接调用同一个函数，判定逻辑只有一份真源。 */
+function voiceMeterTick(rms, t, dtMs){
+  window.__voiceAudioRms = rms; // 测试/诊断可读
+  voiceMeterAlive = true; // 采样链路通了：即使此刻还没开口，也走发声驱动模型（不动）
+  /* ★ 二十六轮：自适应噪声底 → 动态门限。
+     固定门限 0.005 会被环境噪声持续越过：用户停读后 VAD 不关，
+     voiceVoicedMs 被噪声充电，光标一路走飞（真机音轨转录实证）。
+     噪声底取最近 ~5 秒 RMS 的 20% 分位数；门限 = 噪声底 × 2.5。 */
+  voiceRmsHistory.push(rms);
+  if (voiceRmsHistory.length > 42) voiceRmsHistory.shift();
+  /* ★ 二十九轮（34893 视频）：riseOnset 基线绝不能用「上一帧电平」。
+     二十八轮写成 `max(钳位噪声底, voiceRmsPrev)`，本意测「相对上一帧的跳变」；
+     但持续人声/持续 AGC 噪声里【上一帧≈当前帧】，跳变恒为 0，基线被信号自己
+     填满 → riseOnset 从第二帧起永久 false。叠加自适应门限被噪声底顶到
+     0.017 > 人声 0.011 → 两条起声路径同时失效，VAD 一次都不响（对照实验
+     diag-r29-onset-b.mjs：FIRST_ON=never），这就是「比上午改善但仍慢」的残余。
+     修法：基线只用【长期噪声底的钳位值】(≤0.004)，与瞬时电平、与 VAD 状态
+     全部解耦。于是：① 开口当帧 rms 远高于噪声底×2.2 → 120ms 内触发；
+     ② 恒定噪声（含 AGC 抬高到 0.008）rms≈floor，永远达不到 floor×2.2，
+     不误触发、不给 voiceVoicedMs 充电（第 26 轮不回归）；
+     ③ 停读再起：噪声底回落后再次跳变，同样即时。 */
+  const riseBase = Math.min(
+    voiceNoiseFloor > 0 ? voiceNoiseFloor : VOICE_VAD_RISE_FLOOR,
+    VOICE_VAD_RISE_FLOOR
+  );
+  const riseOnset = rms >= VOICE_VAD_RISE_FLOOR && rms > riseBase * VOICE_VAD_RISE_RATIO;
+  if (voiceRmsHistory.length >= 4){
+    const sorted = voiceRmsHistory.slice().sort((a, b) => a - b);
+    const low = sorted[Math.floor(sorted.length * 0.1)];
+    /* ★ 二十八轮：噪声帧判据修正，切断自举死锁（且不推翻二十六轮）。
+       旧判据 `if (!voiceVadOn)` 把「VAD 没响」当成「这一帧是静音」——
+       但 VAD 没响完全可能是门限太高造成的。于是开口后的人声帧被当成
+       安静样本喂进噪声底，adaptiveOn=底噪×2.5 顶到 0.02，门限反过来
+       高过人声 → 更不可能触发 → 正反馈闭环（1b1d 视频：开口 7 秒光标
+       钉在第一行的根因）。
+       判据改成【非起声跳变帧】：与 VAD 状态完全解耦，只排除「电平相对
+       上一帧/噪声底突然抬高」的开口帧。这样：
+         ① 人声开口帧 riseOnset=true → 绝不喂进噪声底，死锁被切断；
+         ② 恒定环境噪声（空调/风扇 rms 0.006~0.01）帧间无跳变 → 仍会
+            进噪声底把门限抬到 0.02，二十六轮「噪声不充电」不回归；
+         ③ 喂进 EMA 的是窗口 10% 低分位 low（不是当前帧 rms），持续说话
+            时取到的是换气低谷，不会把噪声底顶到人声峰值之上。
+       绝不能用「rms<0.004 绝对安静帧」——那会让恒定噪声环境永远建不起
+       噪声底，门限卡在 0.004 反被噪声持续越过，正好是二十六轮的老 bug。 */
+    if (!riseOnset)
+      voiceNoiseFloor = voiceNoiseFloor > 0 ? voiceNoiseFloor * 0.8 + low * 0.2 : low;
+    const adaptiveOn = Math.max(0.004, Math.min(0.02, voiceNoiseFloor * 2.5));
+    voiceVadGateOn = Math.max(0.002, adaptiveOn * voiceVadScale);
+    /* ★ r187：关断门限必须高于噪声底。
+       关机重启后麦克风 AGC 重新收敛，恒定噪声 RMS 可达 0.006~0.015，
+       旧门限 max(0.0012, gateOn*0.6) 会被噪声长期越过 → VAD 一旦被真人声触发
+       就再也不关，voiceVoicedMs 持续充电，配合 r184 放宽的 95% 外推上限，
+       真机表现就是「不朗读了光标仍加速后退 / 提前弹卡」。 */
+    voiceVadGateOff = voiceVadGateOffFor(voiceVadGateOn, voiceNoiseFloor);
+  } else {
+    /* ★ 二十八轮：冷启动门限不再硬设 0.02。
+       0.02 是降噪后真人声 RMS（0.005~0.01）的 2~4 倍，前 480ms 开口
+       必然判不到发声，正是用户说的「读了好几个字才启动」。
+       改为直接用已验证的起声门限 0.005，噪声底随安静帧自然建立。 */
+    voiceVadGateOn = Math.max(0.002, VOICE_VAD_ON_RMS * voiceVadScale);
+    voiceVadGateOff = voiceVadGateOffFor(voiceVadGateOn, voiceNoiseFloor);
+  }
+  window.__voiceNoiseFloor = voiceNoiseFloor;
+  window.__voiceRiseOnset = riseOnset;   // 诊断/测试可读
+  window.__voiceRmsPrev = voiceRmsPrev;  // 诊断/测试可读
+  /* ★ r202（348dc2ca 视频；用户确认「停止朗读但有呼吸声/敲键盘声时光标仍快速移动，
+     停读 1~2 秒后才停」）：单帧电平尖峰不是朗读。键盘敲击、桌面磕碰会让 riseOnset
+     单帧成立 → 旧版立刻 voiceVadOn=true、刷新 voiceAudioLoudAt、给 voiceVoicedMs 充电；
+     于是「距上次人声电平」永远不超 900ms，静音补钉分支永不生效，stillSpeaking 把外推
+     上限放宽到 180s —— 没人朗读时光标照跑。回放实测：15 个静音窗口合计前进 89.9 字
+     （78.6~81.9s 前进 13 字，真机实测 14 字）；停读后真值停在 509 字，光标仍 512→561。
+     修法：起声仍即时（不回归「启动慢」），但【充电与刷新人声电平】要求连续 ≥2 帧
+     （约 240ms）高于关断门限；单帧瞬态既不充电也不给静音判据续命。 */
+  if (rms > voiceVadGateOff) voiceVadSustain = Math.min(99, voiceVadSustain + 1);
+  else voiceVadSustain = 0;
+  const sustained = voiceVadSustain >= 2;
+  if (sustained) voiceVadConfirmed = true;
+  if (rms > Math.max(voiceVadGateOff * 1.5, voiceNoiseFloor * 1.6)) voiceRmsLoudAt = t;
+  /* 滞回 VAD：起声用高门限、保持用低门限。
+     字与字之间、换气瞬间电平会掉到门限下方几十毫秒，单门限会让阅读头
+     一顿一顿；滞回区的采样仍算「在发声」，只是为了累计时长不断档。
+     ★ 二十八轮：起声条件并入「相对跳变」——绝对门限万一被自适应抬到人声之上，
+     仍能靠开口那一帧的电平跳变即时启动，不再死锁在 !voiceVadOn。 */
+  if (rms > voiceVadGateOn || riseOnset){
+    if (!voiceVadOn){
+      voiceVadOn = true;
+      voiceVadEverOn = true;
+      voiceVadEvidenceAt = 0; // 电平能听见人声：兜底证据作废
+      voiceAudioMeterReady = true;
+      // ★ 二十一轮：开口即启动。旧版靠 setInterval/预滚定时器决定起跑时刻，
+      //   与人何时开口无关；现在唯一能让阅读头动起来的入口是「检测到人声」。
+      if (!playing && voiceFollowing) setPlaying(true);
+    }
+    if (sustained) voiceAudioLoudAt = t; // r202：单帧瞬态不刷新静音判据
+    voiceVadEvidenceAt = 0; // 电平自己听到了：兜底证据不再需要
+  } else if (voiceVadOn && rms < voiceVadGateOff){
+    voiceVadOn = false;
+    voiceVadOffAt = t;
+  } else if (voiceVadOn){
+    /* ★ r187：滞回区只在电平明显高于噪声底时才续命。
+       旧版无条件把 loudAt 推到当前时刻，恒定噪声就能让「距上次大声」永远不超阈值，
+       voiceVadStep 里的 speaking 恒真、静音补钉分支永不生效 —— 用户停读后光标仍走。 */
+    if (sustained && rms > Math.max(voiceVadGateOff * 1.5, voiceNoiseFloor * 1.6)) voiceAudioLoudAt = t;
+  }
+  /* ★ r187：VAD 卡死兜底。ASR 连续 8 秒没有回任何结果，而 VAD 仍报在发声，
+     真人在朗读时 Whisper 不会一字不回 —— 只可能是噪声底/AGC 误判。强制关断，
+     voicedSec 立即停止增长，外推退回 7s / 35% 安全网。 */
+  if (voiceVadAsrStuck(t)){
+    voiceVadOn = false; voiceVadOffAt = t;
+  }
+  /* 累计发声时长：云端跟随唯一的「时间轴」。
+     静音不累计 → loop 里的目标位置不再随墙钟增长，停顿处自然冻结；
+     同时它也是实测语速的分母，换气/思考不会把语速算低。
+     兜底：VAD 因增益偏低没响、但 ASR 刚证明说过话 → 这 900ms 也计入发声。 */
+  /* ★ 二十二轮：证据窗口不再限定「VAD 从未响过」。
+     理由与 voiceOnResult 里同处一致：VAD 会因音量变小而漏检，而 ASR 的新文字
+     是确凿的「刚说过话」证据。窗口 900ms 后自然失效，停读时不会拖尾。 */
+  /* ★ 二十六轮真机复测（80d6 视频）第二十七轮修：发声时长累计漏掉字间短停顿。
+     症状：用户 18.3~31.8s 读完 67 字（5 字/秒），光标 40s 才到末尾，慢约 1.6 倍。
+     根因：本行旧版只在 voiceVadOn（rms>门限）时才累计 dtMs，而人声在字与字之间、
+     换气瞬间会自然掉到门限下 100~300ms；loop 的 speaking 判定早就用了
+     VOICE_VAD_HOLD_MS=320 的滞回窗口（见 voiceVadStep），但时间轴累计没有 ——
+     两套判据不一致，让 voiceVoicedMs 只累计了约 60% 的真实发声时长，光标按
+     4.5 字/秒 × 0.6 ≈ 2.7 字/秒推进，正好是实测的 1.6 倍慢。
+     修法：累计也用同一滞回窗口（延后 320ms 关账），停读后 320ms 内不再累计，
+     不会给噪声充电机会；停读的硬判据仍是 voiceAudioLoudAt + 900ms。 */
+  const evidence = voiceVadEvidenceAt > 0 && (t - voiceVadEvidenceAt) < 900;
+  const inHold = voiceVadOffAt > 0 && (t - voiceVadOffAt) < VOICE_VAD_HOLD_MS;
+  /* ★ r202：只有【被持续性确认的起声】或【ASR 文字证据】才给发声时长充电。
+     未确认的瞬态（键盘敲击）即便让 VAD 短暂为真也不充电，hold 尾音同理不充电 ——
+     hold 是为「字间短停顿不断档」设计的，前提是这次起声确实是人声。 */
+  /* ★ r202：已被 ASR 判定「没在朗读」（空转写/连续两片无法定位）时同样不充电。
+     否则停读期间 voiceVoicedMs 会被环境响声一路充上去，等用户重新开口、锚点却没前进时
+     voicedSec = voiceVoicedMs - voiceAnchorVoicedMs 瞬间变成十几秒，目标直接冲到 35% 领先
+     上限 —— 从「停读时跑」变成「一开口就飞」。 */
+  if (!voiceAsrBlindNow &&
+      (voiceVadConfirmed || evidence) && (voiceVadOn || evidence || inHold)) voiceVoicedMs += dtMs;
+  if (!voiceVadOn && !inHold && !evidence) voiceVadConfirmed = false;
+  voiceRmsPrev = rms; // ★ 二十八轮：起声跳变基线只在帧末推进，保证判的是「这一帧相对上一帧」
+  /* ★ 第三十一轮诊断：记录首次采样时刻（说明采样链路是否真跑起来）、
+     当前 rms（恒 0 说明 AudioContext 没出数据）、AudioContext 实时状态、
+     VAD 首次起声时刻。只读，不改判定。 */
+  if (CONFIG.VOICE_DIAG){
+    const d0 = voiceDiag.t0 || t;
+    if (!voiceDiag.sampleMs) voiceDiag.sampleMs = t - d0;
+    voiceDiag.rms = rms;
+    voiceDiag.acState = (voiceAudioCtx && voiceAudioCtx.state) || '?';
+    if (voiceVadOn && !voiceDiag.vadOn){ voiceDiag.vadOn = true; voiceDiag.vadMs = t - d0; }
+    renderVoiceDiag();
+  }
+}
+
 function startVoiceAudioMeter(stream){
   try {
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -9629,135 +9836,10 @@ function startVoiceAudioMeter(stream){
         let sum = 0;
         for (let i = 0; i < buf.length; i++){ const v = (buf[i] - 128) / 128; sum += v * v; }
         const rms = Math.sqrt(sum / buf.length);
-        window.__voiceAudioRms = rms; // 测试/诊断可读
         const t = Date.now();
         const dtMs = Math.max(0, Math.min(300, t - (voiceMeterLastAt || t)));
         voiceMeterLastAt = t;
-        voiceMeterAlive = true; // 采样链路通了：即使此刻还没开口，也走发声驱动模型（不动）
-        /* ★ 二十六轮：自适应噪声底 → 动态门限。
-           固定门限 0.005 会被环境噪声持续越过：用户停读后 VAD 不关，
-           voiceVoicedMs 被噪声充电，光标一路走飞（真机音轨转录实证）。
-           噪声底取最近 ~5 秒 RMS 的 20% 分位数；门限 = 噪声底 × 2.5。 */
-        voiceRmsHistory.push(rms);
-        if (voiceRmsHistory.length > 42) voiceRmsHistory.shift();
-        /* ★ 二十九轮（34893 视频）：riseOnset 基线绝不能用「上一帧电平」。
-           二十八轮写成 `max(钳位噪声底, voiceRmsPrev)`，本意测「相对上一帧的跳变」；
-           但持续人声/持续 AGC 噪声里【上一帧≈当前帧】，跳变恒为 0，基线被信号自己
-           填满 → riseOnset 从第二帧起永久 false。叠加自适应门限被噪声底顶到
-           0.017 > 人声 0.011 → 两条起声路径同时失效，VAD 一次都不响（对照实验
-           diag-r29-onset-b.mjs：FIRST_ON=never），这就是「比上午改善但仍慢」的残余。
-           修法：基线只用【长期噪声底的钳位值】(≤0.004)，与瞬时电平、与 VAD 状态
-           全部解耦。于是：① 开口当帧 rms 远高于噪声底×2.2 → 120ms 内触发；
-           ② 恒定噪声（含 AGC 抬高到 0.008）rms≈floor，永远达不到 floor×2.2，
-           不误触发、不给 voiceVoicedMs 充电（第 26 轮不回归）；
-           ③ 停读再起：噪声底回落后再次跳变，同样即时。 */
-        const riseBase = Math.min(
-          voiceNoiseFloor > 0 ? voiceNoiseFloor : VOICE_VAD_RISE_FLOOR,
-          VOICE_VAD_RISE_FLOOR
-        );
-        const riseOnset = rms >= VOICE_VAD_RISE_FLOOR && rms > riseBase * VOICE_VAD_RISE_RATIO;
-        if (voiceRmsHistory.length >= 4){
-          const sorted = voiceRmsHistory.slice().sort((a, b) => a - b);
-          const low = sorted[Math.floor(sorted.length * 0.1)];
-          /* ★ 二十八轮：噪声帧判据修正，切断自举死锁（且不推翻二十六轮）。
-             旧判据 `if (!voiceVadOn)` 把「VAD 没响」当成「这一帧是静音」——
-             但 VAD 没响完全可能是门限太高造成的。于是开口后的人声帧被当成
-             安静样本喂进噪声底，adaptiveOn=底噪×2.5 顶到 0.02，门限反过来
-             高过人声 → 更不可能触发 → 正反馈闭环（1b1d 视频：开口 7 秒光标
-             钉在第一行的根因）。
-             判据改成【非起声跳变帧】：与 VAD 状态完全解耦，只排除「电平相对
-             上一帧/噪声底突然抬高」的开口帧。这样：
-               ① 人声开口帧 riseOnset=true → 绝不喂进噪声底，死锁被切断；
-               ② 恒定环境噪声（空调/风扇 rms 0.006~0.01）帧间无跳变 → 仍会
-                  进噪声底把门限抬到 0.02，二十六轮「噪声不充电」不回归；
-               ③ 喂进 EMA 的是窗口 10% 低分位 low（不是当前帧 rms），持续说话
-                  时取到的是换气低谷，不会把噪声底顶到人声峰值之上。
-             绝不能用「rms<0.004 绝对安静帧」——那会让恒定噪声环境永远建不起
-             噪声底，门限卡在 0.004 反被噪声持续越过，正好是二十六轮的老 bug。 */
-          if (!riseOnset)
-            voiceNoiseFloor = voiceNoiseFloor > 0 ? voiceNoiseFloor * 0.8 + low * 0.2 : low;
-          const adaptiveOn = Math.max(0.004, Math.min(0.02, voiceNoiseFloor * 2.5));
-          voiceVadGateOn = Math.max(0.002, adaptiveOn * voiceVadScale);
-          /* ★ r187：关断门限必须高于噪声底。
-             关机重启后麦克风 AGC 重新收敛，恒定噪声 RMS 可达 0.006~0.015，
-             旧门限 max(0.0012, gateOn*0.6) 会被噪声长期越过 → VAD 一旦被真人声触发
-             就再也不关，voiceVoicedMs 持续充电，配合 r184 放宽的 95% 外推上限，
-             真机表现就是「不朗读了光标仍加速后退 / 提前弹卡」。 */
-          voiceVadGateOff = voiceVadGateOffFor(voiceVadGateOn, voiceNoiseFloor);
-        } else {
-          /* ★ 二十八轮：冷启动门限不再硬设 0.02。
-             0.02 是降噪后真人声 RMS（0.005~0.01）的 2~4 倍，前 480ms 开口
-             必然判不到发声，正是用户说的「读了好几个字才启动」。
-             改为直接用已验证的起声门限 0.005，噪声底随安静帧自然建立。 */
-          voiceVadGateOn = Math.max(0.002, VOICE_VAD_ON_RMS * voiceVadScale);
-          voiceVadGateOff = voiceVadGateOffFor(voiceVadGateOn, voiceNoiseFloor);
-        }
-        window.__voiceNoiseFloor = voiceNoiseFloor;
-        window.__voiceRiseOnset = riseOnset;   // 诊断/测试可读
-        window.__voiceRmsPrev = voiceRmsPrev;  // 诊断/测试可读
-        /* 滞回 VAD：起声用高门限、保持用低门限。
-           字与字之间、换气瞬间电平会掉到门限下方几十毫秒，单门限会让阅读头
-           一顿一顿；滞回区的采样仍算「在发声」，只是为了累计时长不断档。
-           ★ 二十八轮：起声条件并入「相对跳变」——绝对门限万一被自适应抬到人声之上，
-           仍能靠开口那一帧的电平跳变即时启动，不再死锁在 !voiceVadOn。 */
-        if (rms > voiceVadGateOn || riseOnset){
-          if (!voiceVadOn){
-            voiceVadOn = true;
-            voiceVadEverOn = true;
-            voiceVadEvidenceAt = 0; // 电平能听见人声：兜底证据作废
-            voiceAudioMeterReady = true;
-            // ★ 二十一轮：开口即启动。旧版靠 setInterval/预滚定时器决定起跑时刻，
-            //   与人何时开口无关；现在唯一能让阅读头动起来的入口是「检测到人声」。
-            if (!playing && voiceFollowing) setPlaying(true);
-          }
-          voiceAudioLoudAt = t;
-          voiceVadEvidenceAt = 0; // 电平自己听到了：兜底证据不再需要
-        } else if (voiceVadOn && rms < voiceVadGateOff){
-          voiceVadOn = false;
-          voiceVadOffAt = t;
-        } else if (voiceVadOn){
-          /* ★ r187：滞回区只在电平明显高于噪声底时才续命。
-             旧版无条件把 loudAt 推到当前时刻，恒定噪声就能让「距上次大声」永远不超阈值，
-             voiceVadStep 里的 speaking 恒真、静音补钉分支永不生效 —— 用户停读后光标仍走。 */
-          if (rms > Math.max(voiceVadGateOff * 1.5, voiceNoiseFloor * 1.6)) voiceAudioLoudAt = t;
-        }
-        /* ★ r187：VAD 卡死兜底。ASR 连续 8 秒没有回任何结果，而 VAD 仍报在发声，
-           真人在朗读时 Whisper 不会一字不回 —— 只可能是噪声底/AGC 误判。强制关断，
-           voicedSec 立即停止增长，外推退回 7s / 35% 安全网。 */
-        if (voiceVadAsrStuck(t)){
-          voiceVadOn = false; voiceVadOffAt = t;
-        }
-        /* 累计发声时长：云端跟随唯一的「时间轴」。
-           静音不累计 → loop 里的目标位置不再随墙钟增长，停顿处自然冻结；
-           同时它也是实测语速的分母，换气/思考不会把语速算低。
-           兜底：VAD 因增益偏低没响、但 ASR 刚证明说过话 → 这 900ms 也计入发声。 */
-        /* ★ 二十二轮：证据窗口不再限定「VAD 从未响过」。
-           理由与 voiceOnResult 里同处一致：VAD 会因音量变小而漏检，而 ASR 的新文字
-           是确凿的「刚说过话」证据。窗口 900ms 后自然失效，停读时不会拖尾。 */
-        /* ★ 二十六轮真机复测（80d6 视频）第二十七轮修：发声时长累计漏掉字间短停顿。
-           症状：用户 18.3~31.8s 读完 67 字（5 字/秒），光标 40s 才到末尾，慢约 1.6 倍。
-           根因：本行旧版只在 voiceVadOn（rms>门限）时才累计 dtMs，而人声在字与字之间、
-           换气瞬间会自然掉到门限下 100~300ms；loop 的 speaking 判定早就用了
-           VOICE_VAD_HOLD_MS=320 的滞回窗口（见 voiceVadStep），但时间轴累计没有 ——
-           两套判据不一致，让 voiceVoicedMs 只累计了约 60% 的真实发声时长，光标按
-           4.5 字/秒 × 0.6 ≈ 2.7 字/秒推进，正好是实测的 1.6 倍慢。
-           修法：累计也用同一滞回窗口（延后 320ms 关账），停读后 320ms 内不再累计，
-           不会给噪声充电机会；停读的硬判据仍是 voiceAudioLoudAt + 900ms。 */
-        const evidence = voiceVadEvidenceAt > 0 && (t - voiceVadEvidenceAt) < 900;
-        const inHold = voiceVadOffAt > 0 && (t - voiceVadOffAt) < VOICE_VAD_HOLD_MS;
-        if (voiceVadOn || evidence || inHold) voiceVoicedMs += dtMs;
-        voiceRmsPrev = rms; // ★ 二十八轮：起声跳变基线只在帧末推进，保证判的是「这一帧相对上一帧」
-        /* ★ 第三十一轮诊断：记录首次采样时刻（说明采样链路是否真跑起来）、
-           当前 rms（恒 0 说明 AudioContext 没出数据）、AudioContext 实时状态、
-           VAD 首次起声时刻。只读，不改判定。 */
-        if (CONFIG.VOICE_DIAG){
-          const d0 = voiceDiag.t0 || t;
-          if (!voiceDiag.sampleMs) voiceDiag.sampleMs = t - d0;
-          voiceDiag.rms = rms;
-          voiceDiag.acState = (voiceAudioCtx && voiceAudioCtx.state) || '?';
-          if (voiceVadOn && !voiceDiag.vadOn){ voiceDiag.vadOn = true; voiceDiag.vadMs = t - d0; }
-          renderVoiceDiag();
-        }
+        voiceMeterTick(rms, t, dtMs);
       } catch (e){ /* 读失败：保持上一状态，靠 lookback 兜底 */ }
     }, 120);
     if (voiceAudioCtx.resume) { try { voiceAudioCtx.resume(); } catch(e){} }
@@ -9770,6 +9852,7 @@ function stopVoiceAudioMeter(){
   voiceAudioMeterReady = false;
   voiceMeterAlive = false;
   voiceVadOn = false;
+  voiceVadSustain = 0; voiceVadConfirmed = false; // r202
 }
 
 /* ★ 十七轮：显式麦克风授权。把 getUserMedia 放进用户直接点击的回调里（不再深埋在
@@ -9947,6 +10030,8 @@ async function startCloudVoice(session){
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; // r199：重启/重开跟随时探针必须清零
   voiceLoudSince = 0; // r201：首锚点前墙钟兜底同样清零
+  voiceRmsLoudAt = 0; voiceVadSustain = 0; voiceVadConfirmed = false; // r202
+  voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false; // r202
   voiceSmoothedRate = 0;
   voiceCloudPendingVoicedMs = 0;
   voiceCloudPrevVoicedMs = 0;
@@ -10121,6 +10206,7 @@ function startVoiceFollow(){
   voiceLastUnits = 0;
   voiceLastResultAt = 0;
   voiceAsrAt = 0; // ★ r184：新会话清空 ASR 心跳
+  voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false; // r202：ASR 佐证同步清零
   voiceStartAt = Date.now();
   voiceDiagReset(); // ★ 第三十一轮：每次会话重新计时（仅诊断）
   voiceLastEventAt = 0;
@@ -10146,6 +10232,8 @@ function startVoiceFollow(){
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; // r199：重启/重开跟随时探针必须清零
   voiceLoudSince = 0; // r201：首锚点前墙钟兜底同样清零
+  voiceRmsLoudAt = 0; voiceVadSustain = 0; voiceVadConfirmed = false; // r202
+  voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false; // r202
   voiceSmoothedRate = 0;
   voiceCloudPendingVoicedMs = 0;
   voiceCloudPrevVoicedMs = 0;
@@ -10296,6 +10384,8 @@ function stopVoiceFollow(keepStatus){
   voiceScrollPx = null; voiceWindow = [];
   voiceTargetProgress = 0;
   voiceRatePx = 0; voiceLastUnits = 0; voiceLastResultAt = 0; voiceStartAt = 0; voiceLastEventAt = 0; voiceAsrAt = 0;
+  voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false;
+  voiceRmsLoudAt = 0; voiceVadSustain = 0; voiceVadConfirmed = false; // r202
   voiceMicStartAt = 0; voiceLastNorm = ''; voiceBatchSec = 0.6; voiceSnapToProg = null;
   voiceSpeakActive = false; voiceSpeakStartAt = 0; voiceSpeakBaseY = 0;
   voiceSpeakSeen = false; voiceMissCount = 0; voiceNoResultShown = false;

@@ -1102,7 +1102,7 @@ const round21 = (function () {
       /const VOICE_VAD_OFF_RMS = 0\.003;/.test(src) &&
       // 二十八轮：起声条件并入「相对底噪跳变」，绝对门限不再是唯一入口
       /if \(rms > voiceVadGateOn \|\| riseOnset\)\{/.test(src) &&
-      /if \(voiceVadOn \|\| evidence \|\| inHold\) voiceVoicedMs \+= dtMs;/.test(src) &&
+      /if \(!voiceAsrBlindNow &&\s*\n?\s*\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(src) &&
       /let voiceVoicedMs = 0;/.test(src);
     // ② 开口即启动（唯一入口是人声，不是定时器）
     const onset = /if \(!playing && voiceFollowing\) setPlaying\(true\);/.test(src);
@@ -1117,7 +1117,7 @@ const round21 = (function () {
       /const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;/.test(src) &&
       /const baseY = voiceAnchorCount > 0 \? voiceAnchorY : 0;/.test(src) &&
       /let targetY = baseY \+ voicedSec \* rate;/.test(src) &&
-      /if \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\{/.test(src) &&
+      /if \(asrBlind \|\| \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\)\{/.test(src) &&
       /step = voiceVadStep\(safeDt, vEnd\);/.test(src);
     // ④ 速度实测：锚点位移 / 锚点间发声时长（不是墙钟、不是用户设定值）
     const measured = /voiceMeasuredPxPerVs = voiceMeasuredPxPerVs > 0/.test(src) &&
@@ -1186,7 +1186,7 @@ const round22 = (function () {
     const splitSilence = /const VOICE_AUDIO_QUIET_MS = 900;/.test(src) &&
       /const VOICE_PAUSE_QUIET_MS = 2600;/.test(src) &&
       /const audioSilent = cloud && voiceMeterAlive &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
-      /if \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\{/.test(src);
+      /if \(asrBlind \|\| \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\)\{/.test(src);
     // ⑤ 目标接近时轻微补账；锚点确凿在前方时有界加速（二十五轮）
     const smoothCatch = /const VOICE_VAD_CATCHUP = 1\.15;/.test(src) &&
       /const VOICE_ANCHOR_CATCHUP = 1\.5;/.test(src) &&
@@ -1289,7 +1289,7 @@ const round27 = (function () {
   try {
     const src = html;
     const holdAxis = /const inHold = voiceVadOffAt > 0 && \(t - voiceVadOffAt\) < VOICE_VAD_HOLD_MS;/.test(src) &&
-      /if \(voiceVadOn \|\| evidence \|\| inHold\) voiceVoicedMs \+= dtMs;/.test(src);
+      /if \(!voiceAsrBlindNow &&\s*\n?\s*\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(src);
     const tailWindow = /const win0 = Math\.min\(16, said\.length\);/.test(src) &&
       // r200：云端末句窗口 = 前向窗口 to 覆盖到末尾（to-1 循环，不因 to-k 漏末尾）
       /const base = Math\.max\(0, Math\.floor\(voiceCloudAnchorIdx\)\);/.test(src) &&
@@ -1399,7 +1399,7 @@ const round30 = (function () {
     // 尾音会让停读后继续外推写高栅栏，因此不再用它。语义是第三十轮的超集。
     // r194 补齐：静音冻结时仍保留「ASR 陈旧 + 静音退回锚点」兜底（只增方向写栅栏），
     // 否则二十六轮/r184 的噪声防护会被冻结分支一并吃掉。
-    const freeze = /if \(!confirmingVoice \|\| audioQuiet\)\{/.test(src) &&
+    const freeze = /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind\)\{/.test(src) &&
       /targetY = Math\.max\(voiceVadTargetY, baseY\);/.test(src) &&
       /const confirmingVoice = voiceVadOn \|\| \(!voiceVadEverOn && evidence\);/.test(src) &&
       /const audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(src) &&
