@@ -3534,3 +3534,24 @@ r201 因为回放里复制了一份电平判定逻辑，与真机不一致，把
 `convSpeed=gap/3` 无死区使 `gap` 稍大即长期贴 1.25× 全速平台；`maxPlausPx` 拒收跳段样本后不拉回已顶高的 `voiceMeasuredPxPerVs`。修法：`convSpeed` 加 1 秒行程死区、近锚点线性收窄 `nearCap`、连续 2 片顶上限/跳段后 EMA ×0.85 回落（地板 0.6×）。
 
 **用例**：`e2e/r204-voice-bounded.spec.mjs` 4 条（连续朗读 24s 领先 ≤12 字 / 停读呼吸声+在途旧片停住 / 读完静音续走 / 停顿后续读不先冲再冻结）；同步更新 A16 二十一轮「7s 封顶」断言为 r204 2.5s/12 字有界封顶；静态守卫新增 4 条 r204 断言（568/0）。
+
+### 8.167 r205（2026-12-24）停顿后 4~7s 才启动 + 一次跳 2~4 行 + 连续朗读渐快 + 换气滚出可视区
+
+**真机**：`a6688f15c4054ba8826afdfc0379147d.mp4`（170.60s，r204 版本）。逐秒 171 帧 + 20ms RMS（TH=0.0282）检出 30 段 ≥0.6s 静音，其中 5 段 ≥3s（62.48~71.06 / 87.92~91.22 / 116.40~119.44 / 125.16~128.96 / 153.80~160.36）。5 段长停顿后全部出现「续读延迟 4~5s + 一次跳 34~62 字（2~4 行）」；跳点均为段首锚点（253「起」/351「询」/572「此」/739「知」）；连续朗读段单秒位移从 12 字/s 升到 17 字/s；153.80~160.36s 静音内仍走 +20 字。
+
+**教训一：r204 的停读闭锁把「真声电平」一并挡在门外，续读只能等 ASR 解冻。**
+`voiceMeterTick` 的 `!voiceAsrBlindNow` 门控使盲态下 `voiceAudioLoudAt/voiceRmsLoudAt/voiceVadConfirmed/voiceVoicedMs` 全部停更，而 `voiceQuietSinceAt` 只由「采集时刻晚于停读的 ASR 证据」解除 → 续读后要等 4s 切片 + 2~5s 推理才解冻，光标冻结 4~7s。修法不是放宽闭锁（呼吸/键盘声会回潮），而是引入**朗读式语音调制判据**：最近 6 帧 120ms RMS（≈720ms）算 `duty`（>gateOff 占比）、`fluxRel`（相邻相对起伏）、`turns`（方向反转次数），`duty>=0.35 && fluxRel>=0.3 && turns>=1` 且必须凑满 6 帧。真机音轨：朗读段 flux 0.54~0.76 / duty 0.79~1.0；恒定呼吸 0.14 flux=0；键盘稀疏脉冲 6 帧窗口 0/47 通过；「静音→恒定电平」单次阶跃 flux 大但 `turns=0` 必须排除。2 帧 `speechLikeStable` 恢复电平与充电，3 帧 `speechLikeClear` 清盲态/闭锁。
+
+**教训二：播放态被静音检查关掉后，锚点到达会走「静音瞬移钉位」一帧跳 2~4 行。**
+`voiceSilenceCheck` 在续读前就 `setPlaying(false)` → `loop` 整块不执行；下一片锚点回来走 `voiceOnResult` 的 `quietNow && !loopDriving` 分支直接 `readHeadContentY = voiceAnchorY`。修法：`speechNow`（700ms 内）豁免 `audioSilent`，并在 `speechLikeClear` 时 `if (!playing && voiceFollowing) setPlaying(true)` 重新起播。
+
+**教训三：自适应噪声底被朗读低谷抬高，`gateOff` 升到人声谷值之上。**
+合成朗读波形（4.2Hz 音节调制）回放实证：`gateOff` 0.0024 → 0.023，`sustained` 掉到 1，连续朗读中段 `audioQuiet` 误判 → targetY 钉旧栅栏 → 等锚点再追（体感「越来越快」）。修法：`speechLikeStable` 直接参与 `voiceVadConfirmed`/`voiceRmsLoudAt`/`voiceAudioLoudAt` 刷新与 `voiceVoicedMs` 充电，`voiceVadStep` 的 `asrBlind`/`stillSpeaking`/`speaking`/`confirmingVoice`/`audioQuiet` 全部对 `speechNow` 豁免。
+
+**教训四：键盘瞬态去抖窗口不能太短。**
+5 帧窗口里「每 0.45s 一个 120ms 尖峰」占比 2/5=0.4 > duty 0.35 会被误判为朗读（r202 键盘用例实测充电 5528ms）；必须凑满 6 帧（6 帧窗口占比 2/6=0.33）才判定。
+
+**教训五：阅读线 20% 留白不足，换气时刚读过的 1~2 行会被顶出视口。**
+`READ_HEAD_RATIO` 0.2 → 0.32，高亮行上方留白由约 1 行提升到约 2~3 行。
+
+**用例**：新增 `e2e/r205-voice-sync.spec.mjs` 4 条（真声停顿 6s 后续读 1.5s 内恢复不跳行 / 停顿期恒定呼吸 0.14 + 空转写必须冻结 / 呼吸停顿后真声续读立即解除盲态 / 连续朗读中连续两片空转写不得置盲态冻结）；静态守卫新增 5 条 r205 断言并修复 r202 断言块误置于 `process.exit` 之后的死代码（577/0）；`test_i18n_real.mjs` 同步 6 处 r205 形态断言（65/65）。

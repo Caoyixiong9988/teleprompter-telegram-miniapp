@@ -1,3 +1,40 @@
+## 2026-12-24（r205）fix/voice — 停顿后 4~7s 才启动、一次跳 2~4 行、连续朗读渐快、换气滚出可视区：朗读式调制解除停读闭锁 + 续读即时起播 + 滚动留白 32%
+
+真机视频 `a6688f15c4054ba8826afdfc0379147d.mp4`（170.60s，544×960，关机重启后进入小程序，r204 线上版本）。取证报告见 `output/r205-问题清单-光标跟随时间线分析.md`。
+
+**取证**：逐秒 171 帧 + 高亮光条字位对齐讲稿 867 字（`output/r205-read.json` / `r205-read2.json`）+ 16k mono 音轨 20ms RMS（TH=0.0282，`output/r205-rms.json`）检出 **30 段 ≥0.6s 静音，其中 5 段 ≥3s**（62.48~71.06 / 87.92~91.22 / 116.40~119.44 / 125.16~128.96 / 153.80~160.36）。
+
+| 节点 | 客观证据 | 分类 |
+|---|---|---|
+| 5~11s | 光标钉在标题末尾「圆/文」约 6s，12s 才继续 | 启动卡顿 |
+| 19s → 46s | 单秒位移 12 字/s → 17 字/s（自然语速 4.5） | 连续朗读渐快 |
+| 58~62s | 单次位移偏大，换气后高亮行上方 1~2 行被顶出视口 | 过度滚动 |
+| 62.5~76s | 8.58s 静音钉在「起@253」；续读 71.06s，光标 76s 才动，一次 +34 字 | 延迟恢复 + 跳行 |
+| 87.9~96s | 3.3s 静音后钉「询@351」，96s 一次 +43 字 | 延迟恢复 + 跳行 |
+| 116.4~126s | 3.04s 静音后续读，126s 一次 +52 字 | 延迟恢复 + 跳行 |
+| 125.2~137s | 3.8s 静音后钉「此@572」约 8s，137s 一次 +62 字（≈4 行） | 延迟恢复 + 跳行 |
+| 140~148s | 单秒位移 +2/+4/+8/+7/+1/+23/+2 | 光标抖动 |
+| 153.8~160.4s | 6.56s 静音内仍走 +20 字，161s 停在「知@739」 | 静音续走 |
+
+**根因（r204 之上的 4 处）**：
+1. **停读闭锁挡住真声电平**：r204 在 `voiceMeterTick` 加的 `!voiceAsrBlindNow` 门控使盲态下 `voiceAudioLoudAt/voiceRmsLoudAt/voiceVadConfirmed/voiceVoicedMs` 全部停更，而 `voiceQuietSinceAt` 只由「采集时刻晚于停读的 ASR 证据」解除 → 续读后要等 4s 切片 + 2~5s 推理才解冻，光标冻结 4~7s。
+2. **播放态被静音检查关掉 → 锚点到达走「静音瞬移钉位」**：`voiceSilenceCheck` 的 `audioSilent` 在续读前就 `setPlaying(false)`，`loop` 整块不执行；下一片锚点回来走 `voiceOnResult` 的 `quietNow && !loopDriving` 分支直接 `readHeadContentY = voiceAnchorY` 一帧瞬移 → 单秒跳 30~62 字（2~4 行）。跳点均为段首锚点（253/351/572/739），即用户体感的「每次进入新自然段都加速」。
+3. **自适应噪声底被朗读低谷抬高**：合成朗读波形回放实证 `gateOff` 0.0024 → 0.023、`sustained` 掉到 1 → 连续朗读中段 `audioQuiet` 误判、targetY 钉旧栅栏、等锚点再追（体感「越来越快」）。
+4. **滚动留白不足**：`READ_HEAD_RATIO = 0.2` 时高亮行上方仅约 1 行留白。
+
+**修法（index.html）**：
+1. 新增 `voiceSpeechLikeUpdate(gate)`：最近 6 帧 120ms RMS（≈720ms）算 `duty`（>gateOff 占比）/`fluxRel`（相邻相对起伏）/`turns`（方向反转），`duty>=0.35 && fluxRel>=0.3 && turns>=1` 且必须凑满 6 帧（`if (n < 6) return false;`）。真机音轨：朗读段 flux 0.54~0.76 / duty 0.79~1.0；恒定呼吸 0.14 flux=0；键盘脉冲 6 帧窗口 0/47 通过；单次阶跃 `turns=0` 排除。
+2. 两级去抖：2 帧 `speechLikeStable` 恢复电平刷新与 `voiceVoicedMs` 充电；3 帧（`VOICE_SPEECH_LIKE_FRAMES = 3`）`speechLikeClear` 清 `voiceAsrBlindNow` / `voiceQuietSinceAt`，并在 `!playing && voiceFollowing` 时 `setPlaying(true)` 重新起播。
+3. 全链路豁免 `speechNow`（700ms 内）：`voiceMeterTick` 电平/充电/清闭锁、`voiceOnResult` 不置盲不丢片、`voiceVadStep` 的 `asrBlind`/`stillSpeaking`/`speaking`/`confirmingVoice`/`audioQuiet`、`voiceSilenceCheck` 的 `audioSilent`。
+4. 会话重置点（开始/停止跟随、云端起播、`resetVoiceSession`）清零调制判据状态。
+5. `READ_HEAD_RATIO` 0.2 → **0.32**，高亮行上方留白 1 行 → 2~3 行。
+
+**验证**：新增 `e2e/r205-voice-sync.spec.mjs` 4 条（真声停顿 6s 后续读 1.5s 内恢复不跳行 / 停顿期恒定呼吸 0.14 + 空转写必须冻结 / 呼吸停顿后真声续读立即解除盲态 / 连续朗读中连续两片空转写不得置盲态冻结）；r202 3/3、r204 4/4、A16 19/19；静态守卫 **577/0**（新增 5 条 r205 断言；同时修复 r202 断言块误置于 `process.exit` 之后从未执行的死代码，并把硬编码 0.2 阅读线改为动态读取 `readHeadScreenY()`）；i18n 65/65；Node 223/223。
+
+**真机复测重点**：① 停顿 ≥3s 后续读，验收 0.5s 内重新移动、单秒位移 ≤1 行；② 呼吸/键盘声停顿光标不得移动、续读不得跳 2 行以上；③ 换气后高亮行仍留在视口上半部；④ 连续朗读 10s+ 单秒位移稳定 4~6 字；⑤ `window.__voiceSpeechLike` 朗读 true / 呼吸与静音 false。
+
+**文档**：手册 §8.167、spike §9.46。
+
 ## 2026-12-24（r204）fix/voice — 停顿后延迟恢复、呼吸声误触发、连续朗读后加速：有界外推 + 采集时刻盲态 + 空转写置盲态
 
 真机视频 `c29bf1192d0e3cc393256b2d42e1738e.mp4`（148.07s，544×960，关机重启后进入小程序，r202 线上版本）。用户给出完整时间线并要求结构化问题清单；取证结论见 `output/r204-问题清单-光标跟随时间线分析.md`。
