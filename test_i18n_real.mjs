@@ -882,7 +882,7 @@ const cloudVoice = (function () {
       /const VOICE_CLOUD_SLICE_MS = 4000;/.test(src) &&
       /fetch\('\/api\/asr'/.test(src) &&
       // 二十一轮：转写结果额外携带「本片结束时的累计发声时长」作为锚点时间轴
-      /voiceOnResult\(\{ transcript: text, snapshot: voiceCloudText, atVoicedMs: atVoicedMs \}\)/.test(src);
+      /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atWallMs: atWallMs \}\)/.test(src);
     // 失败不留假活：权限/网络/无 API 三处都 stopVoiceFollow
     const noFakeAlive = /showVoiceError\('audio-capture'\);\s*stopVoiceFollow\(true\)/.test(src) &&
       /showVoiceError\('not-allowed'\);\s*stopVoiceFollow\(true\)/.test(src) &&
@@ -1399,7 +1399,7 @@ const round30 = (function () {
     // 尾音会让停读后继续外推写高栅栏，因此不再用它。语义是第三十轮的超集。
     // r194 补齐：静音冻结时仍保留「ASR 陈旧 + 静音退回锚点」兜底（只增方向写栅栏），
     // 否则二十六轮/r184 的噪声防护会被冻结分支一并吃掉。
-    const freeze = /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind\)\{/.test(src) &&
+    const freeze = /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind \|\| voiceQuietSinceAt > 0\)\{/.test(src) &&
       /targetY = Math\.max\(voiceVadTargetY, baseY\);/.test(src) &&
       /const confirmingVoice = voiceVadOn \|\| \(!voiceVadEverOn && evidence\);/.test(src) &&
       /const audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(src) &&

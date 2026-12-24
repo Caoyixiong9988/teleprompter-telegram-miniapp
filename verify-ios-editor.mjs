@@ -2365,7 +2365,7 @@ check('r187 setPlaying 会话内不写 scrollTop：播放/暂停两分支都跳�
 check('r187 VAD 关断门限高于噪声底（恒定噪声不再卡住发声状态）',
   /function voiceVadGateOffFor\(gateOn, floor\)\{\s*return Math\.max\(0\.0012, gateOn \* 0\.6, \(Number\(floor\) > 0 \? Number\(floor\) : 0\) \* 1\.8\);\s*\}/.test(html) &&
   (html.match(/voiceVadGateOff = voiceVadGateOffFor\(voiceVadGateOn, voiceNoiseFloor\);/g) || []).length === 2 &&
-  /if \(sustained && rms > Math\.max\(voiceVadGateOff \* 1\.5, voiceNoiseFloor \* 1\.6\)\) voiceAudioLoudAt = t;/.test(html));
+  /if \(sustained && rms > Math\.max\(voiceVadGateOff \* 1\.5, voiceNoiseFloor \* 1\.6\) && !voiceAsrBlindNow\) voiceAudioLoudAt = t;/.test(html));
 check('r187 VAD 卡死兜底：ASR 停更 8s 且无真实人声才强制关断 + 集中判据函数',
   /function voiceVadAsrStuck\(now\)\{[\s\S]{0,300}return !loudFresh;/.test(html) &&
   /if \(voiceVadAsrStuck\(t\)\)\{\s*voiceVadOn = false; voiceVadOffAt = t;\s*\}/.test(html));
@@ -2413,14 +2413,14 @@ check('r194 速度硬上限：dt 夹到 0.1s，stepCap = natural×VOICE_RATE_ADJ
   /return Math\.min\(settled - readHeadContentY, rate \* VOICE_VAD_CATCHUP \* dtClamped, stepCap\);/.test(html) &&
   /* r200：stepPx 由 rate×mul + 欠账收敛项合成（≥3 锚点才叠加），最终仍夹 stepCap（r194 语义不变） */
   /const stepPx = \(rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\)\) \* dtClamped;/.test(html) &&
-  /return Math\.min\(gap, stepPx, stepCap\); \/\/ r194/.test(html));
+  /return Math\.min\(gap, stepPx, stepCap, nearCap\); \/\/ r194/.test(html));
 check('r194 不得再用 rate*mul 相乘无上限 / 静音补钉不得再裸乘 dt',
   !/return Math\.min\(gap, rate \* mul \* Math\.max\(0, Math\.min\(0\.1, dt\)\)\);/.test(html) &&
   !/rate \* VOICE_VAD_CATCHUP \* Math\.max\(0, Math\.min\(0\.1, dt\)\)/.test(html));
 check('r194 写高只增栅栏只认真实电平发声（voiceVadOn 或 VAD 从未响过+evidence），静音即冻结',
   /const confirmingVoice = voiceVadOn \|\| \(!voiceVadEverOn && evidence\);/.test(html) &&
   /const audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(html) &&
-  /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind\)\{/.test(html) &&
+  /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind \|\| voiceQuietSinceAt > 0\)\{/.test(html) &&
   /targetY = Math\.max\(voiceVadTargetY, baseY\);/.test(html) &&
   !/targetY = staleSilent \? Math\.max\(voiceVadTargetY, baseY\) : voiceVadTargetY;/.test(html) &&
   /const staleSilent = asrStale && !stillSpeaking;/.test(html) &&
@@ -2497,7 +2497,7 @@ check('r200 误锚护栏=超出可信前向窗口才回拉（plausibleChars 基�
 // ④ 欠账收敛：叠加 gap/TAU（非 max），受 stepCap 硬上限约束
 check('r200 欠账收敛项与 rate×mul 相加（TAU=3s；禁回退 max 语义——取 max 时 gap≤rate×TAU 永不收敛）',
   /const VOICE_GAP_CONVERGE_SEC = 3\.0;/.test(html) &&
-  /const convSpeed = gap \/ VOICE_GAP_CONVERGE_SEC;/.test(html) &&
+  /const convSpeed = gap > rate \* 0\.5 \? \(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC : 0;/.test(html) &&
   /const stepPx = \(rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\)\) \* dtClamped;/.test(html) &&
   !/const stepPx = Math\.max\(rate \* mul, speaking \? convSpeed : 0\) \* dtClamped;/.test(html));
 // ④b 收敛项门控：首锚点稳定（≥3 个可信锚点）前不叠加——早期口径未定，叠加会把栅栏写高再回退，启动段停 2s
@@ -2513,7 +2513,7 @@ check('r201 跳段样本拒收：锚点位移超过物理上限只推探针不�
   /const maxPlausPx = \(natural0 > 0 \? natural0 : voiceDefaultRatePx\(endY0\)\)\s*\n?\s*\* VOICE_RATE_TRACK_MAX \* dVoiced \+ 2 \* perChar0;/.test(html) &&
   /const VOICE_RATE_TRACK_MAX = 1\.1;/.test(html) &&
   /if \(perChar0 > 0 && dPx > maxPlausPx\)\{/.test(html) &&
-  /voiceRateProbeY = yNew;\s*\n\s*voiceRateProbeVoicedMs = atVoiced;\s*\n\s*\} else \{/.test(html));
+  /voiceRateProbeY = yNew;\s*\n\s*voiceRateProbeVoicedMs = atVoiced;\s*\n\s*topHit = true;/.test(html));
 check('r201 栅栏收回方案不得回退启用（回放证伪：实测延迟 meanAbs 9.5→11.5、锚点落地丢合法外推停等下一片）',
   !/if \(voiceVadTargetY > voiceAnchorY \+ 0\.5\) voiceVadTargetY = voiceAnchorY;/.test(html) &&
   !/voiceVadTargetY = voiceAnchorY \+ legitLead;/.test(html) &&
@@ -2543,6 +2543,33 @@ check('r197 录制中关闭面板真正中止录制（不是只隐藏面板）',
 check('r197 点遮罩空白处关闭录制面板',
   /detailEl\.addEventListener\('click', function \(e\)\{ if \(e\.target === detailEl\) closeDetail\(\); \}\)/.test(veClient));
 
+/* ================= r204（c29bf1192d0 视频：停顿后延迟恢复 / 呼吸声误触发 / 连续朗读后加速） ================= */
+check('r204 自适应有界外推：盲态/停读/证据陈旧收紧为 ≤2.5s 且 ≤12 字，新鲜朗读仍用 7s 吸收 ASR 滞后',
+  /const VOICE_EXTRAP_MAX_SEC = 2\.5;/.test(html) &&
+  /const VOICE_EXTRAP_MAX_CHARS = 12;/.test(html) &&
+  /const r204Tight = asrBlind \|\| captureBlind \|\| voiceQuietSinceAt > 0/.test(html) &&
+  /const r204BoundPx = voiceAnchorCount > 0 && r204Tight/.test(html) &&
+  /if \(voiceAnchorCount > 0\) voicedSec = Math\.min\(voicedSec, r204BoundPx \/ Math\.max\(1e-6, rate\)\);/.test(html) &&
+  /if \(voiceAnchorCount > 0\) targetY = Math\.min\(targetY, baseY \+ r204BoundPx\);/.test(html));
+check('r204 采集时刻盲态：停读前录进去的在途旧片不得刷新非盲态/推进锚点',
+  /const VOICE_QUIET_LATCH_MS = 2600;/.test(html) &&
+  /const captureBlind = voiceQuietSinceAt > 0 && voiceAsrNewAt < voiceQuietSinceAt;/.test(html) &&
+  /const sliceStale = voiceIsCloud\(\) && voiceQuietSinceAt > 0 && atWallMs > 0 && atWallMs < voiceQuietSinceAt;/.test(html) &&
+  /if \(sliceStale\)\{\s*voiceLastEventAt = now;/.test(html) &&
+  /voiceCloudSliceWallAt = Date\.now\(\);/.test(html) &&
+  /atWallMs: atWallMs/.test(html));
+check('r204 空转写必须送进 voiceOnResult 置盲态，盲态下呼吸/键盘声不得刷新人声电平与充电',
+  /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atWallMs: atWallMs \}\)/.test(html) &&
+  /if \(sustained && !voiceAsrBlindNow\) voiceVadConfirmed = true;/.test(html) &&
+  /if \(voiceAsrBlindNow\) voiceVadConfirmed = false;/.test(html) &&
+  /if \(sustained && !voiceAsrBlindNow\) voiceAudioLoudAt = t;/.test(html));
+check('r204 补账收敛死区 + 近锚点收窄 + 语速 EMA 顶上限主动回落',
+  /const convSpeed = gap > rate \* 0\.5 \? \(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC : 0;/.test(html) &&
+  /const nearCap = stepCap \* \(gap < rate \* 0\.25/.test(html) &&
+  /const VOICE_RATE_TOP_STREAK = 2;/.test(html) &&
+  /voiceRateTopStreak = topHit \? voiceRateTopStreak \+ 1 : 0;/.test(html) &&
+  /voiceMeasuredPxPerVs = Math\.max\(natural0 \* 0\.6, \(voiceMeasuredPxPerVs \|\| natural0\) \* 0\.85\);/.test(html));
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);
@@ -2561,7 +2588,7 @@ check('r202 外推必须有可信定位佐证：asrBlind 判据 + 与静音同�
   /if \(finalText\.trim\(\) && loc && \(locTrusted \|\| changed\)\)\{/.test(html) &&
   /voiceAsrBlindNow = !finalText\.trim\(\) \|\| voiceAsrNoEvCount >= 2;/.test(html) &&
   /const VOICE_ASR_NOLOC_MS = 9000;/.test(html) &&
-  /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind\)\{/.test(html) &&
+  /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind \|\| voiceQuietSinceAt > 0\)\{/.test(html) &&
   /if \(asrBlind \|\| \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\)\{/.test(html) &&
   !/voiceAsrLocAt/.test(html));
 check('r202 独立电平时刻：启动兜底不再依赖「只在 VAD 起声时刷新」的 voiceAudioLoudAt',

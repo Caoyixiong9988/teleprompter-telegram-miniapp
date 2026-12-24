@@ -2362,27 +2362,44 @@ test('A16 二十一轮：静音时 voiceVadStep 恒为 0（目标冻结，不随
   await context.close();
 });
 
-test('A16 二十一轮：锚点 7 秒不更新即封顶外推（脱稿发挥不会一路跑飞）', async ({ browser }) => {
-  /* 直接读 voiceVadStep 算出的目标位置，避免和「阅读头当前位置」互相干扰：
-     目标必须是 anchor + 7 秒语速，而不是 anchor + 20 秒语速。 */
+test('A16 二十一轮+r204：自适应有界外推（新鲜朗读不硬压，盲态/陈旧退回锚点）', async ({ browser }) => {
+  /* 直接读 voiceVadStep 算出的目标位置，避免和「阅读头当前位置」互相干扰。
+     r204 全量回放证伪「硬压 2.5s」：快速朗读落后 18 字、补账速度比 4.76。
+     因此改为自适应：主动朗读且 ASR 证据新鲜时保留长外推吸收往返滞后；
+     盲态/停读/证据陈旧时收紧为 ≤2.5s 且 ≤12 字，并退回最新锚点。 */
   const { context, page } = await bootCloudScript(browser, { asrTexts: [] });
   const r = await page.evaluate(() => {
     const endY = readEndContentY() || Math.max(2000, scrollText.offsetHeight || 0);
-    voiceMeterAlive = true;
-    voiceVadOn = true; voiceAudioLoudAt = Date.now(); voiceVadOffAt = 0;
     const natural = voiceNaturalRatePx(endY);
-    voiceAnchorCount = 1; voiceAnchorY = 100; voiceAnchorVoicedMs = 1000;
-    voiceVoicedMs = 21000;            // 20 秒都在说话，但锚点一直没更新
-    voiceMeasuredPxPerVs = natural;   // 二十二轮：实测被夹在自然语速附近
-    voiceVadTargetY = 0;
-    readHeadContentY = 0;
-    voiceVadStep(0.1, endY);
-    return { target: voiceVadTargetY, natural: natural, endY: endY };
+    const run = (mutate) => {
+      voiceMeterAlive = true;
+      voiceVadOn = true; voiceAudioLoudAt = Date.now(); voiceVadOffAt = 0;
+      voiceSmoothedRate = natural;
+      voiceAnchorCount = 1; voiceAnchorY = 100; voiceAnchorVoicedMs = 1000;
+      voiceVoicedMs = 21000;            // 20 秒都在说话，但锚点一直没更新
+      voiceMeasuredPxPerVs = natural;   // 二十二轮：实测被夹在自然语速附近
+      voiceVadTargetY = 0;
+      readHeadContentY = 0;
+      voiceAsrBlindNow = false; voiceQuietSinceAt = 0;
+      voiceAsrNewAt = Date.now(); voiceAsrAt = Date.now();
+      mutate();
+      voiceVadStep(0.1, endY);
+      return { target: voiceVadTargetY, natural: natural, endY: endY };
+    };
+    const fresh = run(() => {});        // 主动朗读 + ASR 证据新鲜
+    const stale = run(() => {           // 锚点 20s 停更、ASR 已判盲态
+      voiceAsrNewAt = Date.now() - 20000;
+      voiceAsrAt = Date.now() - 20000;
+      voiceAsrBlindNow = true;
+    });
+    return { fresh: fresh, stale: stale };
   });
-  // 期望封顶 = min(文末, 锚点 + 7 秒语速, 锚点 + 全文 35% 安全网)
-  const want = Math.min(r.endY, 100 + 7 * r.natural, 100 + r.endY * 0.35);
-  expect(Math.abs(r.target - want), '目标应停在 7 秒外推封顶处').toBeLessThan(1);
-  expect(r.target, '不得按 20 秒外推一路跑飞').toBeLessThan(100 + 20 * r.natural - 1);
+  expect(r.fresh.target, '新鲜朗读不得硬压 2.5s（会误伤快速朗读）')
+    .toBeGreaterThan(100 + 2.5 * r.fresh.natural);
+  expect(r.fresh.target, '新鲜朗读仍须受安全网约束')
+    .toBeLessThanOrEqual(Math.min(r.fresh.endY, 100 + r.fresh.endY * 0.95) + 0.01);
+  expect(r.stale.target, '盲态/证据陈旧时目标应退回最新锚点，不得按 20s 外推一路跑飞')
+    .toBeLessThanOrEqual(100 + 0.01);
   await context.close();
 });
 
