@@ -891,7 +891,7 @@ const cloudVoice = (function () {
     // 云端静音阈值放宽（4s 切片不能被 2s 判停顿）+ 十八轮音频能量即时停读
     const silenceRelax = /Math\.max\(7000, VOICE_CLOUD_SLICE_MS \+ 3000\)/.test(src) &&
       /const noResultMs = voiceIsCloud\(\) \? 18000 : 6000;/.test(src) &&
-      /const audioSilent = cloud && voiceMeterAlive &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
+      /const audioSilent = cloud && voiceMeterAlive && !speechNow &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
       /if \(playing && \(audioSilent \|\| asrSilent\)\)/.test(src) &&
       /function startVoiceAudioMeter\(stream\)/.test(src) &&
       /function stopVoiceAudioMeter\(\)/.test(src);
@@ -1001,7 +1001,7 @@ const round18 = (function () {
       /getByteTimeDomainData\(buf\)/.test(src) &&
       /const VOICE_AUDIO_QUIET_MS = 900;/.test(src) &&
       /const VOICE_PAUSE_QUIET_MS = 2600;/.test(src) &&
-      /const audioSilent = cloud && voiceMeterAlive &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\);/.test(src) &&
+      /const audioSilent = cloud && voiceMeterAlive && !speechNow &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\);/.test(src) &&
       /if \(playing && \(audioSilent \|\| asrSilent\)\)/.test(src) &&
       /stopVoiceAudioMeter\(\); \/\/ 十八轮：释放音量监测的 AudioContext/.test(src) &&
       /startVoiceAudioMeter\(stream\); \/\/ 十八轮/.test(src);
@@ -1102,7 +1102,7 @@ const round21 = (function () {
       /const VOICE_VAD_OFF_RMS = 0\.003;/.test(src) &&
       // 二十八轮：起声条件并入「相对底噪跳变」，绝对门限不再是唯一入口
       /if \(rms > voiceVadGateOn \|\| riseOnset\)\{/.test(src) &&
-      /if \(!voiceAsrBlindNow &&\s*\n?\s*\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(src) &&
+      /if \(\(!voiceAsrBlindNow \|\| speechLikeStable\) &&\s*\n?\s*\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| speechLikeStable \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(src) &&
       /let voiceVoicedMs = 0;/.test(src);
     // ② 开口即启动（唯一入口是人声，不是定时器）
     const onset = /if \(!playing && voiceFollowing\) setPlaying\(true\);/.test(src);
@@ -1185,7 +1185,7 @@ const round22 = (function () {
     // ④ 停读 ≠ 暂停：900ms 冻结光标，2.6s 才退出播放
     const splitSilence = /const VOICE_AUDIO_QUIET_MS = 900;/.test(src) &&
       /const VOICE_PAUSE_QUIET_MS = 2600;/.test(src) &&
-      /const audioSilent = cloud && voiceMeterAlive &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
+      /const audioSilent = cloud && voiceMeterAlive && !speechNow &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
       /if \(asrBlind \|\| \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\)\{/.test(src);
     // ⑤ 目标接近时轻微补账；锚点确凿在前方时有界加速（二十五轮）
     const smoothCatch = /const VOICE_VAD_CATCHUP = 1\.15;/.test(src) &&
@@ -1289,7 +1289,7 @@ const round27 = (function () {
   try {
     const src = html;
     const holdAxis = /const inHold = voiceVadOffAt > 0 && \(t - voiceVadOffAt\) < VOICE_VAD_HOLD_MS;/.test(src) &&
-      /if \(!voiceAsrBlindNow &&\s*\n?\s*\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(src);
+      /if \(\(!voiceAsrBlindNow \|\| speechLikeStable\) &&\s*\n?\s*\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| speechLikeStable \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(src);
     const tailWindow = /const win0 = Math\.min\(16, said\.length\);/.test(src) &&
       // r200：云端末句窗口 = 前向窗口 to 覆盖到末尾（to-1 循环，不因 to-k 漏末尾）
       /const base = Math\.max\(0, Math\.floor\(voiceCloudAnchorIdx\)\);/.test(src) &&
@@ -1401,8 +1401,8 @@ const round30 = (function () {
     // 否则二十六轮/r184 的噪声防护会被冻结分支一并吃掉。
     const freeze = /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind \|\| voiceQuietSinceAt > 0\)\{/.test(src) &&
       /targetY = Math\.max\(voiceVadTargetY, baseY\);/.test(src) &&
-      /const confirmingVoice = voiceVadOn \|\| \(!voiceVadEverOn && evidence\);/.test(src) &&
-      /const audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(src) &&
+      /const confirmingVoice = voiceVadOn \|\| speechNow \|\| \(!voiceVadEverOn && evidence\);/.test(src) &&
+      /const audioQuiet = !speechNow && sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(src) &&
       /把外推目标写进只增栅栏/.test(src);
     // 发声态仍照旧只增推进（保护 26 轮以来的既有行为）
     const monotonic = /if \(targetY < voiceVadTargetY\) targetY = voiceVadTargetY;/.test(src) &&

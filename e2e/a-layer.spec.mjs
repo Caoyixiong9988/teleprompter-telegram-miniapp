@@ -2543,8 +2543,9 @@ test('A16 二十七轮：字间短停顿仍计入发声时长（滞回窗口补�
     const src = document.documentElement.outerHTML;
     const hasHold = /const inHold = voiceVadOffAt > 0 && \(t - voiceVadOffAt\) < VOICE_VAD_HOLD_MS;/.test(src) &&
       /* r202：充电仍走滞回窗口，但要求起声已被持续性确认（≥2 帧）或有 ASR 文字证据，
-         且 ASR 未判定「没在朗读」—— 滞回语义不变，单帧瞬态（键盘敲击）不再充电。 */
-      /if \(!voiceAsrBlindNow &&\s*\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(src);
+         且 ASR 未判定「没在朗读」—— 滞回语义不变，单帧瞬态（键盘敲击）不再充电。
+         r205：朗读式调制（speechLikeStable）可在盲态下恢复充电，滞回窗口 inHold 仍在判据内。 */
+      /if \(\(!voiceAsrBlindNow \|\| speechLikeStable\) &&\s*\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| speechLikeStable \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(src);
     voiceVadOn = false;
     voiceVadOffAt = Date.now() - 100;
     const speaking = voiceVadOn || (voiceVadOffAt > 0 && Date.now() - voiceVadOffAt < VOICE_VAD_HOLD_MS);

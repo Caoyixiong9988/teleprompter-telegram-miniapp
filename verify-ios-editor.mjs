@@ -273,16 +273,18 @@ vpEl.dispatchEvent(new window.Event('scroll'));
 check('手动滚动会同步阅读位置', ev('offset') === 360, 'offset=' + ev('offset'));
 
 // 浏览态点击定位
+// 浏览态点击定位（阅读线位置由页面常量决定：r205 起为 32%，不再写死 0.2）
+const _rhY = ev('readHeadScreenY()');
 Object.defineProperty(st, 'getBoundingClientRect', { value: () => ({ top: 100, left: 0, width: 300, height: 1000, bottom: 1100, right: 300 }), configurable: true });
 st.dispatchEvent(new window.MouseEvent('click', { bubbles: true, clientY: 400 }));
-check('点击文字定位到对应行', ev('offset') === 240, 'offset=' + ev('offset')); // 400-100-300*0.2
+check('点击文字定位到对应行', ev('offset') === 400 - 100 - _rhY, 'offset=' + ev('offset') + ' rh=' + _rhY);
 check('点击定位给出提示', doc.getElementById('toast').textContent === ev('t("seekDone")'));
-check('定位后容器滚动位置同步', vpEl.scrollTop === 240, 'scrollTop=' + vpEl.scrollTop);
+check('定位后容器滚动位置同步', vpEl.scrollTop === 400 - 100 - _rhY, 'scrollTop=' + vpEl.scrollTop);
 
 // 播放中点击定位：继续播放、不中断
 ev('offset=100; setPlaying(true);');
 st.dispatchEvent(new window.MouseEvent('click', { bubbles: true, clientY: 500 }));
-check('播放中点击可从该行继续播放', ev('playing') === true && ev('offset') === 340, 'offset=' + ev('offset'));
+check('播放中点击可从该行继续播放', ev('playing') === true && ev('offset') === 500 - 100 - _rhY, 'offset=' + ev('offset'));
 check('播放中定位提示正确', doc.getElementById('toast').textContent === ev('t("seekPlaying")'));
 
 // 刷新：阅读位置 / 滚动条 / 输入光标全部回开头 → 「刷新 + ▶」从头播放
@@ -305,7 +307,7 @@ check('速度滑块下限已降到 5px/s（原 20 对跟读偏快）', doc.getEl
 check('pxPerSec 精确等于设置值，无单位换算 bug', ev('pxPerSec()') === 20, 'pxPerSec=' + ev('pxPerSec()'));
 // 手动推进 1 秒（60 帧 ×1/60s），位移应恰为 20px
 // 第三十二轮改口径：offset 由阅读点反推（offset = head - 视口20%），所以先把两者摆成一致再推进
-ev('readTokens=null; readLines=null; readTokensDirty=true; offset=200; readHeadContentY=260; setPlaying(true); lastTs=0;');
+ev('readTokens=null; readLines=null; readTokensDirty=true; offset=200; readHeadContentY=offset+readHeadScreenY(); setPlaying(true); lastTs=0;');
 const _offPre = ev('offset');
 let _t = 0; for (let i = 0; i < 60; i++) { _t += 1000/60; ev('loop(' + _t + ')'); }
 check('推进 1 秒位移恰好 20px（20px/s 真实生效）', Math.abs(ev('offset') - _offPre - 20) < 0.001,
@@ -319,7 +321,7 @@ const _hl = ev(`(function(){
   readTokens=toks; readLines=[];
   for(let L=0;L<3;L++)readLines.push({start:L*8,end:L*8+7,top:L*68,height:68});
   const pick=(off)=>{
-    const hy=off+viewport.clientHeight*0.2;
+    const hy=off+readHeadScreenY();
     let li=0; while(li<readLines.length-1 && hy>readLines[li].top+readLines[li].height) li++;
     const cur=readLines[li], n=cur.end-cur.start+1;
     if(n<=1)return cur.start;
@@ -393,8 +395,8 @@ ev('setPlaying(false);');
   check('行内低位置点击不再跳到行尾（仍落在所点词）', pick() === 2*8+2, 'idx='+pick()+' 期望='+(2*8+2));
   // 兼容：未传 clientX 时回退按 Y 定位
   ev('offset=200; setPlaying(false); playing=false; readTokens=null; readLines=null; readTokensDirty=true;');
-  ev(`seekAtClientY(${100+300});`); // contentY=300 → target=300-300*0.2=240
-  check('无 clientX 时回退按 Y 定位', Math.abs(ev('offset')-240)<0.01, 'offset='+ev('offset'));
+  ev(`seekAtClientY(${100+300});`); // contentY=300 → target=300-readHeadScreenY()
+  check('无 clientX 时回退按 Y 定位', Math.abs(ev('offset')-(300 - _rhY))<0.01, 'offset='+ev('offset'));
   // 事件层：click 必须把 clientX 传给 seek（源码守卫）
   check('click 事件传递 clientX', /seekAtClientY\(e\.clientY,\s*e\.clientX\)/.test(html));
   ev('setPlaying(false); readTokens=null; readLines=null; readTokensDirty=true;');
@@ -2365,7 +2367,7 @@ check('r187 setPlaying 会话内不写 scrollTop：播放/暂停两分支都跳�
 check('r187 VAD 关断门限高于噪声底（恒定噪声不再卡住发声状态）',
   /function voiceVadGateOffFor\(gateOn, floor\)\{\s*return Math\.max\(0\.0012, gateOn \* 0\.6, \(Number\(floor\) > 0 \? Number\(floor\) : 0\) \* 1\.8\);\s*\}/.test(html) &&
   (html.match(/voiceVadGateOff = voiceVadGateOffFor\(voiceVadGateOn, voiceNoiseFloor\);/g) || []).length === 2 &&
-  /if \(sustained && rms > Math\.max\(voiceVadGateOff \* 1\.5, voiceNoiseFloor \* 1\.6\) && !voiceAsrBlindNow\) voiceAudioLoudAt = t;/.test(html));
+  /\(speechLikeStable \|\| \(sustained && rms > Math\.max\(voiceVadGateOff \* 1\.5, voiceNoiseFloor \* 1\.6\)\)\) &&\s*\n\s*\(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceAudioLoudAt = t;/.test(html));
 check('r187 VAD 卡死兜底：ASR 停更 8s 且无真实人声才强制关断 + 集中判据函数',
   /function voiceVadAsrStuck\(now\)\{[\s\S]{0,300}return !loudFresh;/.test(html) &&
   /if \(voiceVadAsrStuck\(t\)\)\{\s*voiceVadOn = false; voiceVadOffAt = t;\s*\}/.test(html));
@@ -2418,8 +2420,8 @@ check('r194 不得再用 rate*mul 相乘无上限 / 静音补钉不得再裸乘 
   !/return Math\.min\(gap, rate \* mul \* Math\.max\(0, Math\.min\(0\.1, dt\)\)\);/.test(html) &&
   !/rate \* VOICE_VAD_CATCHUP \* Math\.max\(0, Math\.min\(0\.1, dt\)\)/.test(html));
 check('r194 写高只增栅栏只认真实电平发声（voiceVadOn 或 VAD 从未响过+evidence），静音即冻结',
-  /const confirmingVoice = voiceVadOn \|\| \(!voiceVadEverOn && evidence\);/.test(html) &&
-  /const audioQuiet = sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(html) &&
+  /const confirmingVoice = voiceVadOn \|\| speechNow \|\| \(!voiceVadEverOn && evidence\);/.test(html) &&
+  /const audioQuiet = !speechNow && sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(html) &&
   /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind \|\| voiceQuietSinceAt > 0\)\{/.test(html) &&
   /targetY = Math\.max\(voiceVadTargetY, baseY\);/.test(html) &&
   !/targetY = staleSilent \? Math\.max\(voiceVadTargetY, baseY\) : voiceVadTargetY;/.test(html) &&
@@ -2553,16 +2555,16 @@ check('r204 自适应有界外推：盲态/停读/证据陈旧收紧为 ≤2.5s 
   /if \(voiceAnchorCount > 0\) targetY = Math\.min\(targetY, baseY \+ r204BoundPx\);/.test(html));
 check('r204 采集时刻盲态：停读前录进去的在途旧片不得刷新非盲态/推进锚点',
   /const VOICE_QUIET_LATCH_MS = 2600;/.test(html) &&
-  /const captureBlind = voiceQuietSinceAt > 0 && voiceAsrNewAt < voiceQuietSinceAt;/.test(html) &&
+  /const captureBlind = !speechNow && voiceQuietSinceAt > 0 && voiceAsrNewAt < voiceQuietSinceAt;/.test(html) &&
   /const sliceStale = voiceIsCloud\(\) && voiceQuietSinceAt > 0 && atWallMs > 0 && atWallMs < voiceQuietSinceAt;/.test(html) &&
   /if \(sliceStale\)\{\s*voiceLastEventAt = now;/.test(html) &&
   /voiceCloudSliceWallAt = Date\.now\(\);/.test(html) &&
   /atWallMs: atWallMs/.test(html));
 check('r204 空转写必须送进 voiceOnResult 置盲态，盲态下呼吸/键盘声不得刷新人声电平与充电',
   /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atWallMs: atWallMs \}\)/.test(html) &&
-  /if \(sustained && !voiceAsrBlindNow\) voiceVadConfirmed = true;/.test(html) &&
-  /if \(voiceAsrBlindNow\) voiceVadConfirmed = false;/.test(html) &&
-  /if \(sustained && !voiceAsrBlindNow\) voiceAudioLoudAt = t;/.test(html));
+  /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceVadConfirmed = true;/.test(html) &&
+  /if \(voiceAsrBlindNow && !speechLikeStable\) voiceVadConfirmed = false;/.test(html) &&
+  /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceAudioLoudAt = t;/.test(html));
 check('r204 补账收敛死区 + 近锚点收窄 + 语速 EMA 顶上限主动回落',
   /const convSpeed = gap > rate \* 0\.5 \? \(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC : 0;/.test(html) &&
   /const nearCap = stepCap \* \(gap < rate \* 0\.25/.test(html) &&
@@ -2570,22 +2572,52 @@ check('r204 补账收敛死区 + 近锚点收窄 + 语速 EMA 顶上限主动回
   /voiceRateTopStreak = topHit \? voiceRateTopStreak \+ 1 : 0;/.test(html) &&
   /voiceMeasuredPxPerVs = Math\.max\(natural0 \* 0\.6, \(voiceMeasuredPxPerVs \|\| natural0\) \* 0\.85\);/.test(html));
 
+/* ================= r205（a6688f15 视频：停顿后 4~7s 才启动 + 一次跳 2~4 行 + 连续朗读渐快 + 换气滚出可视区） ================= */
+check('r205 朗读式调制判据：6 帧 RMS 窗口按 duty/flux/turns 判定朗读（恒定呼吸/键盘脉冲/单次阶跃全部排除）',
+  /function voiceSpeechLikeUpdate\(gate\)\{/.test(html) &&
+  /const n = Math\.min\(6, h\.length\);/.test(html) &&
+  /if \(n < 6\) return false;/.test(html) &&
+  /return duty >= 0\.35 && fluxRel >= 0\.3 && turns >= 1;/.test(html) &&
+  /let voiceSpeechLike = false;/.test(html) &&
+  /let voiceSpeechLikeAt = 0;/.test(html) &&
+  /let voiceSpeechLikeCount = 0;/.test(html));
+check('r205 去抖与解除：2 帧稳定即恢复人声电平，3 帧清盲态/停读闭锁并重新起播',
+  /const VOICE_SPEECH_LIKE_FRAMES = 3;/.test(html) &&
+  /voiceSpeechLike = voiceSpeechLikeUpdate\(voiceVadGateOff\);/.test(html) &&
+  /const speechLikeStable = voiceSpeechLike && voiceSpeechLikeCount >= 2;/.test(html) &&
+  /const speechLikeClear = voiceSpeechLike && voiceSpeechLikeCount >= VOICE_SPEECH_LIKE_FRAMES;/.test(html) &&
+  /if \(speechLikeClear && \(voiceAsrBlindNow \|\| voiceQuietSinceAt > 0\)\)\{/.test(html) &&
+  /if \(speechLikeClear && !playing && voiceFollowing\) setPlaying\(true\);/.test(html));
+check('r205 全链路豁免：盲态下朗读式调制可刷新电平/充电，ASR 空片不置盲、VAD 不判静音、静音检查不关播放',
+  /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceVadConfirmed = true;/.test(html) &&
+  /if \(voiceAsrBlindNow && !speechLikeStable\) voiceVadConfirmed = false;/.test(html) &&
+  /\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| speechLikeStable \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(html) &&
+  /const speechNow = voiceSpeechLike && voiceSpeechLikeAt > 0 && \(now - voiceSpeechLikeAt\) < 700;/.test(html) &&
+  /const asrBlind = voiceAnchorCount > 0 && !speechNow && \(voiceAsrBlindNow \|\| captureBlind \|\|/.test(html) &&
+  /const stillSpeaking = !asrBlind &&\s*\(voiceVadOn \|\| speechNow \|\|/.test(html) &&
+  /const confirmingVoice = voiceVadOn \|\| speechNow \|\| \(!voiceVadEverOn && evidence\);/.test(html) &&
+  /const audioQuiet = !speechNow && sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(html) &&
+  /const audioSilent = cloud && voiceMeterAlive && !speechNow &&/.test(html) &&
+  /else if \(!sliceStale && speechNow\)\{\s*voiceAsrNoEvCount = 0;\s*voiceAsrBlindNow = false;/.test(html));
+check('r205 滚动留白 32%：换气/停顿不再把刚读过的 1~2 行顶出可视区上方',
+  /const READ_HEAD_RATIO = 0\.32;/.test(html));
+check('r205 会话重置点清零调制判据（4 处：开始/停止跟随、云端起播、resetVoiceSession）',
+  (html.match(/voiceSpeechLike = false; voiceSpeechLikeAt = 0; voiceSpeechLikeCount = 0;/g) || []).length >= 4);
+
 check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
-console.log(`\n=== ${pass} 通过 / ${fail} 失败 ===`);
-process.exit(fail ? 1 : 0);
 
 /* ================= r202（348dc2ca 视频：呼吸声/键盘声让光标在停读时继续跑） ================= */
 check('r202 瞬态去抖：连续 ≥2 帧高于关断门限才算发声（单帧键盘敲击不充电、不续命静音判据）',
   /if \(rms > voiceVadGateOff\) voiceVadSustain = Math\.min\(99, voiceVadSustain \+ 1\);/.test(html) &&
   /const sustained = voiceVadSustain >= 2;/.test(html) &&
-  /if \(sustained\) voiceVadConfirmed = true;/.test(html) &&
-  /if \(sustained\) voiceAudioLoudAt = t;/.test(html) &&
-  /if \(\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(html) &&
+  /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceVadConfirmed = true;/.test(html) &&
+  /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceAudioLoudAt = t;/.test(html) &&
+  /\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| speechLikeStable \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(html) &&
   /if \(!voiceVadOn && !inHold && !evidence\) voiceVadConfirmed = false;/.test(html));
 check('r202 外推必须有可信定位佐证：asrBlind 判据 + 与静音同等处理（目标退回锚点/不写栅栏/只向新锚点收敛）',
-  /const asrBlind = voiceAnchorCount > 0 && \(voiceAsrBlindNow \|\|/.test(html) &&
-  /\(now - voiceAsrNewAt\) > VOICE_ASR_NOLOC_MS;/.test(html) &&
-  /if \(finalText\.trim\(\) && loc && \(locTrusted \|\| changed\)\)\{/.test(html) &&
+  /const asrBlind = voiceAnchorCount > 0 && !speechNow && \(voiceAsrBlindNow \|\|/.test(html) &&
+  /\(now - voiceAsrNewAt\) > VOICE_ASR_NOLOC_MS/.test(html) &&
+  /const asrEvidence = !!finalText\.trim\(\) && !!loc && \(!!locTrusted \|\| changed\);/.test(html) &&
   /voiceAsrBlindNow = !finalText\.trim\(\) \|\| voiceAsrNoEvCount >= 2;/.test(html) &&
   /const VOICE_ASR_NOLOC_MS = 9000;/.test(html) &&
   /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind \|\| voiceQuietSinceAt > 0\)\{/.test(html) &&
@@ -2600,3 +2632,7 @@ check('r202 独立电平时刻：启动兜底不再依赖「只在 VAD 起声时
 check('r202 电平判定抽成独立函数 voiceMeterTick（回放/E2E 与真机共用同一份真源）',
   /function voiceMeterTick\(rms, t, dtMs\)\{/.test(html) &&
   /voiceMeterTick\(rms, t, dtMs\);/.test(html));
+
+console.log(`
+=== ${pass} 通过 / ${fail} 失败 ===`);
+process.exit(fail ? 1 : 0);
