@@ -6767,6 +6767,22 @@ const VOICE_ASR_NOLOC_MS = 9000;
    一旦盲态/停读/证据陈旧立即收紧到 2.5s/12 字，配合盲态冻结把光标钉在停读处。 */
 const VOICE_EXTRAP_MAX_SEC = 2.5;
 const VOICE_EXTRAP_MAX_CHARS = 12;
+/* ★ r206：稳态外推速率上夹【撤回】。曾把 1.25× 收到 1.0×，理由是「实测语速被顶到
+   1.25× 说明系统性偏高」；但 r206 的噪声底/滞回修复已经让 voiceVoicedMs 不再少计
+   （音节间低谷重新被 hold 计入），回放里实测语速回落到 0.8~1.0×natural、根本不再顶上限。
+   而 1.0× 上夹会把「快读者」（5 字/秒 = 1.11×natural）与 A16 二十三轮的 1.2× 实测一并卡死
+   （r195 快速朗读偏差 -3.6 字 > 3、A16 二十三 0.115 < 0.12）。故恢复 r194 的 1.25× 上夹，
+   稳态过快改由「噪声底不污染 → voicedMs 计全 → 实测语速自然回落」+ r204 的顶上限回落
+   （voiceRateTopStreak）治理，不再用速率硬夹。 */
+/* ★ r206：自适应噪声底上夹（结构性修复）。r26 只夹了 adaptiveOn（0.004~0.02），
+   没夹 noiseFloor 本身：连续朗读时 5s 窗口的 10% 低分位就是字间谷值（0.01~0.05），
+   noiseFloor 可被顶到 0.02+；而 gateOff = floor×1.8 在 floor > 0.011 时会【高于】
+   gateOn（滞回倒挂），起声即关断、sustained 与调制判据双双失效。
+   ★ 用 r206 真机音轨（output/r206-rms.json）离线复算旧算法：本片 floor 最高 0.0031、
+   gateOn 0.004~0.0078，**没有**发生倒挂 —— 所以 r206 起始冻结不能归因于它（原假设已
+   被数据证伪，正解是下面的相对 dutyGate）。这两条只防「更吵的环境 / 更低的增益」。
+   noiseFloor 上夹 0.02、下降优先（见 voiceMeterTick）。 */
+const VOICE_NOISE_FLOOR_MAX = 0.02;
 /* ★ r204：确认停读的墙钟阈值（与 VOICE_PAUSE_QUIET_MS 同尺度）：
    短于 2.6s 的字间/句间停顿不闭锁，续读靠 VAD 即时恢复；
    超过 2.6s 才记 voiceQuietSinceAt，此后仅【采集时刻晚于该时刻】的 ASR 证据可解除盲态。 */
@@ -6810,7 +6826,13 @@ const VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC = 3;
    充电，配合 r184 为重复稿放宽的 95% 外推上限，用户停读后光标仍加速、提前弹卡。
    抽成函数供两处门限计算共用，E2E 也直接调用它验证噪声底语义。 */
 function voiceVadGateOffFor(gateOn, floor){
-  return Math.max(0.0012, gateOn * 0.6, (Number(floor) > 0 ? Number(floor) : 0) * 1.8);
+  const base = Math.max(0.0012, gateOn * 0.6, (Number(floor) > 0 ? Number(floor) : 0) * 1.8);
+  /* ★ r206：滞回环不得倒挂。floor×1.8 在 floor > 0.011 时会高于 gateOn(≤0.02) ——
+   关断门限比起声门限还高：电平刚越过 gateOn 起声，下一帧就因为 < gateOff 立刻关断，
+   sustained（连续 2 帧 > gateOff）与朗读式调制（duty 以 gateOff 计）双双失效。
+   （r206 真机音轨实测 floor ≤ 0.0031，本片未触发；这是「更吵环境/更低增益」的潜在缺陷。）
+   关断门限一律夹在 gateOn 的 90% 以下，保证「起声门限 ≥ 关断门限」的滞回语义。 */
+  return Math.min(base, gateOn * 0.9);
 }
 /* ★ r205：朗读式语音调制判据（见 voiceSpeechLike 注释）。
    输入最近 6 个 120ms RMS 采样（≈720ms）：
@@ -6827,10 +6849,9 @@ function voiceSpeechLikeUpdate(gate){
      2/5=0.4 的占比，被误判成朗读（r202 键盘用例实测充电 5.5s）。6 帧窗口里只有 2/6=0.33。 */
   if (n < 6) return false;
   const seg = h.slice(h.length - n);
-  let sum = 0, flux = 0, above = 0, turns = 0, lastSign = 0;
+  let sum = 0, flux = 0, turns = 0, lastSign = 0;
   for (let i = 0; i < n; i++){
     sum += seg[i];
-    if (seg[i] > gate) above++;
     if (i > 0){
       const dd = seg[i] - seg[i - 1];
       if (Math.abs(dd) > 1e-5){
@@ -6843,6 +6864,17 @@ function voiceSpeechLikeUpdate(gate){
   }
   const mean = sum / n;
   if (!(mean > 0)) return false;
+  /* ★ r206：duty 改用「相对门限」而不是绝对 gateOff。
+     根因：gateOff = max(0.0012, gateOn*0.6, noiseFloor*1.8) 是绝对值；关机重启 AGC 未稳时
+     人声常只有 0.01~0.03（而噪声底被谷值抬高时 gateOff 可达 0.02~0.036），于是 duty 掉到
+     0.35 以下，r205 的「朗读式调制解冻」在最需要它的时候恰恰不成立（r206 视频 6~13s：
+     用户 7.8~10s 一直在读（rms 0.11~0.13）、ASR 两片是幻觉串，光标却钉在题尾不动）。
+     现在 duty 门限取 min(绝对门限, 噪声底×1.5, 均值×0.6)：只要电平明显高于噪声底
+     且占空足够就算在发声；恒定噪声仍然 fluxRel≈0 被拒，键盘稀疏脉冲仍然 duty 不足。 */
+  const dutyGate = Math.max(0.0012,
+    Math.min(gate, Math.max((voiceNoiseFloor > 0 ? voiceNoiseFloor : 0.0008) * 1.5, 0.0012), mean * 0.6));
+  let above = 0;
+  for (let i = 0; i < n; i++) if (seg[i] > dutyGate) above++;
   const fluxRel = flux / ((n - 1) * mean);
   const duty = above / n;
   /* turns（方向反转次数）≥1 是必须的：从静音到恒定电平的【单次阶跃】flux 也很大
@@ -8634,6 +8666,12 @@ function voiceVadStep(dt, vEnd){
   const captureBlind = !speechNow && voiceQuietSinceAt > 0 && voiceAsrNewAt < voiceQuietSinceAt;
   const asrBlind = voiceAnchorCount > 0 && !speechNow && (voiceAsrBlindNow || captureBlind ||
       (voiceAsrNewAt > 0 && (now - voiceAsrNewAt) > VOICE_ASR_NOLOC_MS));
+  /* ★ r206：ASR 盲态与声学证据的关系【已确认无需改动】。
+     试过 `blindBlocked = asrBlind && !(voiceVadOn || speechNow)`（让 VAD 起声也能解除盲态），
+     但 asrBlind 的判据本身就带 `!speechNow`（朗读式调制成立即非盲），多放行 voiceVadOn
+     等于「只要环境够响就不算停读」—— A16 二十一轮「盲态/证据陈旧时目标必须退回锚点」
+     直接红（target 100 → 568）。r206 起始冻结的正解是让调制判据在低增益下也判真
+     （见 voiceSpeechLikeUpdate 的相对 dutyGate），而不是放宽盲态。 */
   const stillSpeaking = !asrBlind &&
       (voiceVadOn || speechNow || (voiceVadEvidenceAt > 0 && (now - voiceVadEvidenceAt) < 900));
   /* ★ r204：自适应有界外推——盲态/停读/ASR 证据陈旧时收紧为 ≤2.5s 发声且 ≤12 字，
@@ -9817,8 +9855,22 @@ function voiceMeterTick(rms, t, dtMs){
             时取到的是换气低谷，不会把噪声底顶到人声峰值之上。
        绝不能用「rms<0.004 绝对安静帧」——那会让恒定噪声环境永远建不起
        噪声底，门限卡在 0.004 反被噪声持续越过，正好是二十六轮的老 bug。 */
-    if (!riseOnset)
-      voiceNoiseFloor = voiceNoiseFloor > 0 ? voiceNoiseFloor * 0.8 + low * 0.2 : low;
+    /* ★ r206：噪声底改为「下降快、上升慢」的非对称包络，并上夹 VOICE_NOISE_FLOOR_MAX。
+       旧版 0.8/0.2 的对称 EMA 在连续朗读时会把 5s 窗口的 10% 低分位（字间谷值 0.01~0.05）
+       当成噪声底，几步就顶到 0.02 以上 → gateOn 钉死 0.02×scale、gateOff 甚至倒挂。
+       （r206 真机音轨实测本片未倒挂，floor ≤ 0.0031；这是结构性加固。）
+       现在：低分位低于当前底时半衰期 ~1 帧（快速跟随真实底噪回落），高于时只按 5%/帧
+       缓慢抬升并夹在 0.02 以内 —— 真实底噪升高（关机重启 AGC、环境变吵）仍能在
+       约 10~15 秒内追上，但朗读谷值不会把门限顶到人声之上。 */
+    if (!riseOnset){
+      if (voiceNoiseFloor <= 0) voiceNoiseFloor = Math.min(VOICE_NOISE_FLOOR_MAX, low);
+      else if (low < voiceNoiseFloor) voiceNoiseFloor = voiceNoiseFloor * 0.5 + low * 0.5;
+      else {
+        const cap = Math.min(low, voiceNoiseFloor * 1.5);
+        voiceNoiseFloor += (cap - voiceNoiseFloor) * 0.05;
+      }
+      voiceNoiseFloor = Math.min(VOICE_NOISE_FLOOR_MAX, voiceNoiseFloor);
+    }
     const adaptiveOn = Math.max(0.004, Math.min(0.02, voiceNoiseFloor * 2.5));
     voiceVadGateOn = Math.max(0.002, adaptiveOn * voiceVadScale);
     /* ★ r187：关断门限必须高于噪声底。
@@ -9835,6 +9887,27 @@ function voiceMeterTick(rms, t, dtMs){
     voiceVadGateOn = Math.max(0.002, VOICE_VAD_ON_RMS * voiceVadScale);
     voiceVadGateOff = voiceVadGateOffFor(voiceVadGateOn, voiceNoiseFloor);
   }
+  /* ★ r206：平稳高电平不是朗读（呼吸/风扇/空调/桌面噪声）。
+     r26 的自适应门限本来靠「噪声底 × 2.5（上限 0.02）」和 gateOff = floor×1.8 挡住恒定噪声；
+     r206 把噪声底上夹 0.02、又把 gateOff 夹到 gateOn×0.9 之后，0.06 以上的恒定电平就再也
+     挡不住了：r205 呼吸用例里恒定 0.14 的呼吸声被 sustained 当成朗读，停读期间连续充电
+     3.5s、光标按自然语速多走 15 字，直到 ASR 空转写置盲态才停（旧版靠 floor 涨到 0.14 才停，
+     但 floor 被朗读谷值污染正是本轮要防的病，不能再靠它）。
+     判据：最近 8 个采样（≈960ms）电平平稳（极差 ≤ 均值×12%）且明显高于门限带
+     （VOICE_NOISE_FLOOR_MAX×3 = 0.06：门限带（≤0.02）与中低电平恒定声（0.02~0.06）
+     仍由自适应门限/滞回处理，保持既有语义；0.06 以上的平稳电平（实测呼吸 0.13~0.15、
+     近场空调/桌面噪声）才只能靠「有没有起伏」来分辨）。
+     真实朗读是 3~5Hz 音节起伏，960ms 内极差必然远大于均值；恒定呼吸/噪声没有起伏。
+     命中即认定「不是人声」：不起声、不续命人声电平、不给发声时长充电。 */
+  let voicePlateau = false;
+  if (voiceRmsHistory.length >= 8){
+    const w8 = voiceRmsHistory.slice(-8);
+    let mn = w8[0], mx = w8[0], sm = 0;
+    for (let i = 0; i < w8.length; i++){ const v = w8[i]; if (v < mn) mn = v; if (v > mx) mx = v; sm += v; }
+    const wm = sm / w8.length;
+    voicePlateau = wm > 0 && (mx - mn) <= wm * 0.12 && wm > VOICE_NOISE_FLOOR_MAX * 3;
+  }
+  window.__voicePlateau = voicePlateau;
   /* ★ r205：朗读式调制判定（见 voiceSpeechLike 注释）。stable 需连续 2 帧（≈240ms），
      用于刷新电平/恢复发声时长；clear 需连续 3 帧（≈360ms），才解除 r204 盲态闭锁。 */
   voiceSpeechLike = voiceSpeechLikeUpdate(voiceVadGateOff);
@@ -9858,7 +9931,7 @@ function voiceMeterTick(rms, t, dtMs){
      （78.6~81.9s 前进 13 字，真机实测 14 字）；停读后真值停在 509 字，光标仍 512→561。
      修法：起声仍即时（不回归「启动慢」），但【充电与刷新人声电平】要求连续 ≥2 帧
      （约 240ms）高于关断门限；单帧瞬态既不充电也不给静音判据续命。 */
-  if (rms > voiceVadGateOff) voiceVadSustain = Math.min(99, voiceVadSustain + 1);
+  if (rms > voiceVadGateOff && !voicePlateau) voiceVadSustain = Math.min(99, voiceVadSustain + 1);
   else voiceVadSustain = 0;
   const sustained = voiceVadSustain >= 2;
   /* ★ r204：一旦本片 ASR 判「没在朗读」（空转写/连续无证据），呼吸与敲键盘声
@@ -9870,14 +9943,14 @@ function voiceMeterTick(rms, t, dtMs){
      audioQuiet 分支把目标钉在旧栅栏上（连续朗读中段突然停住、等下一片锚点再追）。
      朗读式调制（音节级起伏）是比 2 帧电平持续性更强的「正在朗读」证据，直接参与确认与电平刷新。 */
   if ((sustained || speechLikeStable) && (!voiceAsrBlindNow || speechLikeStable)) voiceVadConfirmed = true;
-  if ((rms > Math.max(voiceVadGateOff * 1.5, voiceNoiseFloor * 1.6) || speechLikeStable) &&
+  if (!voicePlateau && (rms > Math.max(voiceVadGateOff * 1.5, voiceNoiseFloor * 1.6) || speechLikeStable) &&
       (!voiceAsrBlindNow || speechLikeStable)) voiceRmsLoudAt = t;
   /* 滞回 VAD：起声用高门限、保持用低门限。
      字与字之间、换气瞬间电平会掉到门限下方几十毫秒，单门限会让阅读头
      一顿一顿；滞回区的采样仍算「在发声」，只是为了累计时长不断档。
      ★ 二十八轮：起声条件并入「相对跳变」——绝对门限万一被自适应抬到人声之上，
      仍能靠开口那一帧的电平跳变即时启动，不再死锁在 !voiceVadOn。 */
-  if (rms > voiceVadGateOn || riseOnset){
+  if (!voicePlateau && (rms > voiceVadGateOn || riseOnset)){
     if (!voiceVadOn){
       voiceVadOn = true;
       voiceVadEverOn = true;
@@ -9889,7 +9962,7 @@ function voiceMeterTick(rms, t, dtMs){
     }
     if ((sustained || speechLikeStable) && (!voiceAsrBlindNow || speechLikeStable)) voiceAudioLoudAt = t; // r202：单帧瞬态不刷新；r204：盲态下呼吸不刷新；r205：朗读式调制可恢复
     voiceVadEvidenceAt = 0; // 电平自己听到了：兜底证据不再需要
-  } else if (voiceVadOn && rms < voiceVadGateOff){
+  } else if (voiceVadOn && (rms < voiceVadGateOff || voicePlateau)){
     voiceVadOn = false;
     voiceVadOffAt = t;
   } else if (voiceVadOn){
