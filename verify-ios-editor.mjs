@@ -2365,7 +2365,7 @@ check('r187 setPlaying 会话内不写 scrollTop：播放/暂停两分支都跳�
     return !!m && /if \(voiceFollowing\)\{\s*programmaticScrollTarget = null;\s*if \(playing\) lastTs = null;\s*\} else if \(playing\)\{/.test(m[0]);
   })());
 check('r187 VAD 关断门限高于噪声底（恒定噪声不再卡住发声状态）',
-  /function voiceVadGateOffFor\(gateOn, floor\)\{\s*return Math\.max\(0\.0012, gateOn \* 0\.6, \(Number\(floor\) > 0 \? Number\(floor\) : 0\) \* 1\.8\);\s*\}/.test(html) &&
+  /function voiceVadGateOffFor\(gateOn, floor\)\{[\s\S]{0,400}Math\.max\(0\.0012, gateOn \* 0\.6,[\s\S]{0,800}return Math\.min\(base, gateOn \* 0\.9\);\s*\}/.test(html) &&
   (html.match(/voiceVadGateOff = voiceVadGateOffFor\(voiceVadGateOn, voiceNoiseFloor\);/g) || []).length === 2 &&
   /\(speechLikeStable \|\| \(sustained && rms > Math\.max\(voiceVadGateOff \* 1\.5, voiceNoiseFloor \* 1\.6\)\)\) &&\s*\n\s*\(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceAudioLoudAt = t;/.test(html));
 check('r187 VAD 卡死兜底：ASR 停更 8s 且无真实人声才强制关断 + 集中判据函数',
@@ -2423,6 +2423,7 @@ check('r194 写高只增栅栏只认真实电平发声（voiceVadOn 或 VAD 从�
   /const confirmingVoice = voiceVadOn \|\| speechNow \|\| \(!voiceVadEverOn && evidence\);/.test(html) &&
   /const audioQuiet = !speechNow && sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(html) &&
   /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind \|\| voiceQuietSinceAt > 0\)\{/.test(html) &&
+  
   /targetY = Math\.max\(voiceVadTargetY, baseY\);/.test(html) &&
   !/targetY = staleSilent \? Math\.max\(voiceVadTargetY, baseY\) : voiceVadTargetY;/.test(html) &&
   /const staleSilent = asrStale && !stillSpeaking;/.test(html) &&
@@ -2608,7 +2609,7 @@ check('页面脚本无运行时错误', errors.length === 0, errors.join('; '));
 
 /* ================= r202（348dc2ca 视频：呼吸声/键盘声让光标在停读时继续跑） ================= */
 check('r202 瞬态去抖：连续 ≥2 帧高于关断门限才算发声（单帧键盘敲击不充电、不续命静音判据）',
-  /if \(rms > voiceVadGateOff\) voiceVadSustain = Math\.min\(99, voiceVadSustain \+ 1\);/.test(html) &&
+  /if \(rms > voiceVadGateOff && !voicePlateau\) voiceVadSustain = Math\.min\(99, voiceVadSustain \+ 1\);/.test(html) &&
   /const sustained = voiceVadSustain >= 2;/.test(html) &&
   /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceVadConfirmed = true;/.test(html) &&
   /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceAudioLoudAt = t;/.test(html) &&

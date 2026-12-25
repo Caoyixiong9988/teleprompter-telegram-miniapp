@@ -227,6 +227,7 @@ test.describe('r205 停顿/续读光标同步', () => {
       latency: 2.2,
     });
     const m = out.marks;
+    if (process.env.R205_DEBUG) console.log(JSON.stringify(m));
     // 呼吸段中后段：光标不得走
     expect(m[14].h - m[11].h, `呼吸段光标从 ${m[11].h} 走到 ${m[14].h}`).toBeLessThanOrEqual(2);
     // 真声续读后 1.5s 内恢复推进

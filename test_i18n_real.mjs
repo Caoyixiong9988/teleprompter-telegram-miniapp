@@ -1101,7 +1101,7 @@ const round21 = (function () {
     const vad = /const VOICE_VAD_ON_RMS = 0\.005;/.test(src) &&
       /const VOICE_VAD_OFF_RMS = 0\.003;/.test(src) &&
       // 二十八轮：起声条件并入「相对底噪跳变」，绝对门限不再是唯一入口
-      /if \(rms > voiceVadGateOn \|\| riseOnset\)\{/.test(src) &&
+      /if \(!voicePlateau && \(rms > voiceVadGateOn \|\| riseOnset\)\)\{/.test(src) &&
       /if \(\(!voiceAsrBlindNow \|\| speechLikeStable\) &&\s*\n?\s*\(voiceVadConfirmed \|\| evidence\) && \(voiceVadOn \|\| speechLikeStable \|\| evidence \|\| inHold\)\) voiceVoicedMs \+= dtMs;/.test(src) &&
       /let voiceVoicedMs = 0;/.test(src);
     // ② 开口即启动（唯一入口是人声，不是定时器）
@@ -1118,6 +1118,7 @@ const round21 = (function () {
       /const baseY = voiceAnchorCount > 0 \? voiceAnchorY : 0;/.test(src) &&
       /let targetY = baseY \+ voicedSec \* rate;/.test(src) &&
       /if \(asrBlind \|\| \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\)\{/.test(src) &&
+      
       /step = voiceVadStep\(safeDt, vEnd\);/.test(src);
     // ④ 速度实测：锚点位移 / 锚点间发声时长（不是墙钟、不是用户设定值）
     const measured = /voiceMeasuredPxPerVs = voiceMeasuredPxPerVs > 0/.test(src) &&
@@ -1171,6 +1172,7 @@ const round22 = (function () {
       /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* VOICE_RATE_ADJ_MAX, inst\)\);/.test(src) &&
       /function voiceNaturalRatePx\(vEnd\)\{/.test(src) &&
       /return cps \* \(vEnd \/ n\);/.test(src) &&
+      // r206：稳态速率上夹改 1.1×（1.25× 留给 stepCap 追赶）
       /rate = Math\.max\(natural \* VOICE_RATE_ADJ_MIN,\s*\n\s*Math\.min\(natural \* VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs\)\);/.test(src);
     // ② 界面像素速度不再参与云端速率
     const noPxBase = !/const userRate = state\.speedUnit === 'px'/.test(src) &&
@@ -1259,7 +1261,10 @@ const round26 = (function () {
     const src = html;
     const adaptive = /const VOICE_CPS_CJK = 4\.5;/.test(src) &&
       /const VOICE_ASR_STALE_MS = 8000;/.test(src) &&
-      /voiceNoiseFloor = voiceNoiseFloor > 0 \? voiceNoiseFloor \* 0\.8 \+ low \* 0\.2 : low;/.test(src) &&
+      // r206：噪声底改非对称包络（下降快/上升慢 + 上夹 VOICE_NOISE_FLOOR_MAX）
+      /const VOICE_NOISE_FLOOR_MAX = 0\.02;/.test(src) &&
+      /voiceNoiseFloor = voiceNoiseFloor \* 0\.5 \+ low \* 0\.5;/.test(src) &&
+      /voiceNoiseFloor \+= \(cap - voiceNoiseFloor\) \* 0\.05;/.test(src) &&
       /const adaptiveOn = Math\.max\(0\.004, Math\.min\(0\.02, voiceNoiseFloor \* 2\.5\)\);/.test(src) &&
       /voiceVadGateOn = Math\.max\(0\.002, adaptiveOn \* voiceVadScale\);/.test(src);
     // r184：stale 判定改用心跳 voiceAsrAt（重复稿去重时文本变化时间戳会停更），
@@ -1332,11 +1337,11 @@ const round28 = (function () {
       /voiceNoiseFloor > 0 \? voiceNoiseFloor : VOICE_VAD_RISE_FLOOR,\s*\n\s*VOICE_VAD_RISE_FLOOR\s*\n\s*\)/.test(src) &&
       !/const riseBase = Math\.max\(/.test(src) &&
       /const riseOnset = rms >= VOICE_VAD_RISE_FLOOR && rms > riseBase \* VOICE_VAD_RISE_RATIO;/.test(src) &&
-      /if \(rms > voiceVadGateOn \|\| riseOnset\)\{/.test(src);
+      /if \(!voicePlateau && \(rms > voiceVadGateOn \|\| riseOnset\)\)\{/.test(src);
     // ③ 噪声帧判据 = 非起声跳变帧：不看 VAD 状态，也不用绝对低电平下限
     //    （后者会让恒定环境噪声永远建不起噪声底 → 门限卡 0.004 → 噪声误判人声，
     //     正好推翻二十六轮。用 !riseOnset 才能同时满足「人声不污染底噪」+「噪声能建底噪」）
-    const quiet = /if \(!riseOnset\)\s*\n\s*voiceNoiseFloor = voiceNoiseFloor > 0/.test(src) &&
+    const quiet = /if \(!riseOnset\)\{\s*\n\s*if \(voiceNoiseFloor <= 0\) voiceNoiseFloor = Math\.min\(VOICE_NOISE_FLOOR_MAX, low\);/.test(src) &&
       !/if \(!voiceVadOn && rms < voiceVadGateOn\)/.test(src) &&
       !/if \(rms < VOICE_VAD_RISE_FLOOR\)\s*\n\s*voiceNoiseFloor/.test(src);
     // ④ 冷启动门限不再硬设 0.02
