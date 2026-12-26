@@ -1,3 +1,35 @@
+## 2026-12-27（r207）fix/voice — 起始停题尾偏长（建词元阻塞 + 空白带空扫）+ 约 30s 后「一旦变快就一直快」（语速棘轮）
+
+真机视频 `45a78bb474fb262638bf94992a1ac237.mp4`（118.83s，544×960，关机重启后复测 r206 线上版）。取证报告见 `output/r207-问题清单-光标跟随时间线分析.md`。
+
+**取证**：119 帧逐帧页面滚动位移（灰度轮廓互相关，拟合 11.95px/字）+ 20ms RMS（`output/r207-rms.json`）+ 2s 窗口 Whisper（`output/r207-w2.json`）+ pypinyin 拼音对齐逐秒真值（`output/r207-truth-curve.json`）+ 真机切片回放（`output/r207-replay*.json`）+ 长稿性能探针（`output/r207-perf-16*.json`）+ 空白带探针（`output/r207-blank.json`）。
+
+| 节点 | 客观证据 | 分类 |
+|---|---|---|
+| 1.6~4s | 人声已起，页面 0px（开口 2.4s 光标不动） | 题尾停留 |
+| 4~13s | 标题空白带按像素空扫，累计 275px | 空白带未跳过 |
+| 31~38s | 菩萨名单开始，真机 62~82px/s（5.2~6.9 字/s） | 首次变快窗口 |
+| 41~50s | 70~94px/s（**5.9~7.9 字/s**），48.6s 起静音仍续走 | 超 stepCap(5.625 字/s) ~40% |
+| 66~82s | 反复贴上限追赶，66~82s 真值 3.9~5.35 字/s | 追赶 |
+| 83.3~92.9s | 静音 9.5s，0px | 冻结正确 |
+
+**根因（三条独立链，互为闭环）**：
+1. **首屏建词元阻塞**：`buildReadTokens()` 对 13872 个 token 逐个 `createRange()+getClientRects()+getBoundingClientRect()`（≈2.8 万次同步几何测量）；13887 字桌面 **1584.2ms**（tokenize 仅 5.3ms），iPhone WKWebView 推算 4.8~7.9s，同步卡住 RAF / 120ms 电平采样 / 1.2s 首片切片。
+2. **语音分支不跳空白带**：`blankGapAhead()` 只在手动播放分支被调用；语音跟随按像素空扫 93px 标题空白带（1.7~4s）。且空白行只压 `height` 不改 `top` → 高亮提前切下一行、文字还在下方。
+3. **语速棘轮**：`voiceMeasuredPxPerVs = 旧×0.45 + 新×0.55`；菩萨名单相似短语让定位器单片多跨 1~2 个名字（+13~18 字），落在 `maxPlausPx=1.1×natural×dVoiced+2字` 内被放行 → 回放 meas 3.35→4.02→4.24→4.57 一路抬高并长期保持；回落要连续 2 片顶 1.25×natural，整段 streak 最高 1 从未触发；`voiceSmoothedRate` 只跟随不纠偏，只增栅栏 `voiceVadTargetY/voiceHeadFloor` 锁死领先。
+4. **每帧全文归一化**：`voiceNaturalRatePx()` 每帧 `voiceNorm(13958 字)`，1.89ms/次桌面（每帧 2~4 次）。
+
+**修法（index.html）**：
+1. `readTokensFastPath()`：整段 Range 一次取全部视觉行盒 → 全角等宽行按「行宽÷字宽」定字数、每行末字 1 次 probe 校验 → 行内线性插值构造 token；含半角/emoji 行退逐 token 精测；任何不确定（多文本节点/行盒缺失/校验失败/剩余 token）返回 null 整段退老路。**build 1584.2ms→147.5ms（10.7×），tokenCount/lineCount/endY 与旧版完全一致**。
+2. `voiceRateParams()` 按讲稿文本+界面语言缓存 `normLen/cps`：**1.89ms→0.056ms/次（33×）**。
+3. 语音跟随分支 `step>0` 时 `blankGapAhead()` 一步跨到 `nextTop`（静音不走）。
+4. `voiceRatePushSample()` 滑窗中位数 `VOICE_RATE_WINDOW=3` 取代 EMA：单离群只与种子取中位（动一半），连续两片一致才采纳；首锚点重设窗口、回落 ×0.85 同步缩放窗口、会话开始清空。
+5. **撤回**「`rateRef = natural0`」：慢读者（1.5~2 字/s，r196）下 `dPx/natural` 远小于真实发声跨度（<60%），fullAdvance 恒假 → voicedSec 每片 +2s 累积，35s 领先 30.6 字（实测证伪）。锚点时间轴仍按当前实测语速推进。
+
+**验证**：新增 `e2e/r207-fastpath-blankgap-rate.spec.mjs` 4 条（长稿快路径 <600ms 且几何与逐字一致 / 语音跨空白带一帧完成 / 单离群样本不抬速>10% 且两片一致才采纳 / 自然语速参数缓存 <0.2ms 且讲稿变化即失效）；全量 chromium E2E **277/277**；静态守卫 **581/0**；i18n 65/65；Node 223/223。真机回放：MAE 6.5→6.6、maxlead 10.2 持平、frozen 66→65，速率峰值 4.42 在 98.7s 回落 3.65。
+
+**残余风险**：① 菩萨名单「连续 2 片」相似误跨仍可抬高语速（`maxPlausPx` 1.1×+2 字放行 +13~18 字）；② 静音期 ASR 幻觉片前推锚点（r206 遗留）；③ 空白行只压 height、语义坐标未统一（本轮只做「跳过空白带」，高亮提前切下一行仍在）；④ 停读钉位/静音瞬移仍是单帧跳变来源。
+
 ## 2026-12-25（r206）fix/voice — 开始朗读停题尾 4~5 秒 + 朗读 1 分钟后多次超速领先 3~4 行：低增益调制判假 + 恒定高电平当朗读（三种硬夹被证伪撤回）
 
 真机视频 `43ecb267968a9a1cac930e6f72f3025d.mp4`（141.07s，544×960，关机重启后进入小程序，r205 线上版本）。取证报告见 `output/r206-问题清单-光标跟随时间线分析.md`。

@@ -6788,6 +6788,12 @@ const VOICE_NOISE_FLOOR_MAX = 0.02;
    超过 2.6s 才记 voiceQuietSinceAt，此后仅【采集时刻晚于该时刻】的 ASR 证据可解除盲态。 */
 const VOICE_QUIET_LATCH_MS = 2600;
 const VOICE_RATE_TOP_STREAK = 2;
+/* ★ r207：实测语速滑窗长度（中位数，见 voiceRatePushSample）。旧版 EMA(0.45/0.55) 单个偏快
+   样本（菩萨名单相似短语让 Whisper 定位器在单片内多跨 1~2 个名字，+13~18 字，仍落在
+   1.1×natural 容差内被放行）就能把速率一次抬高 15~20%，而回落要连续 2 片顶到 1.25×
+   （r207 回放整段只到过 streak=1）→ 速率棘轮只升不降，真机 30~50s 首次变快后一直保持。
+   改滑窗中位数后：单个离群样本不改变结果，连续 2 片一致的新语速才被采纳。 */
+const VOICE_RATE_WINDOW = 3;
 /* ★ 二十六轮：ASR 陈旧兜底。用户停读后若环境噪声持续把 RMS 顶在门限上方，
    voiceVoicedMs 会被噪声一路充电。此时若 ASR 已超过这个时间没有新结果，
    就认定「没有在朗读」，冻结外推并允许迟到锚点钉位。常规切片 4s + 推理 2~3s，
@@ -6921,6 +6927,7 @@ let voiceAnchorUpdatedAt = 0;
 let voiceAnchorCount = 0;         // 本会话已生效的锚点数
 let voiceMeasuredPxPerVs = 0;     // 实测语速：px / 发声秒（0 = 尚未测出，用自然语速当前验）
 let voiceSmoothedRate = 0;        // r188：会话级平滑速率，消除实测语速 EMA 抖动导致的忽快忽慢
+let voiceRateWindow = [];         // r207：实测语速滑窗（见 voiceRatePushSample / VOICE_RATE_WINDOW）
 /* ★ r199：速率测量的「独立原始探针」。
    根因：旧版 inst = dPx / dVoiced 的分母用 `atVoiced - voiceAnchorVoicedMs`，
    而 voiceAnchorVoicedMs 是【上一轮估计合成推进】出来的（见下方 r191 比例推进
@@ -7652,6 +7659,124 @@ function tokenRectsForDisplay(tk, stRect){
     };
   });
 }
+/* ★ r207：词元几何的「行盒快路径」（治题尾停留 4~8s 的换行阻塞）。
+   旧版 buildReadTokens 对全文逐词调 tokenRectsForDisplay（每词一次 Range + getClientRects +
+   getBoundingClientRect）：真机同款 13958 字圆觉经 = 13872 个词元 ≈ 2.8 万次同步几何查询，
+   桌面 1584ms（output/r207-perf-16.json），iPhone WKWebView 4.8~7.9s。播放起点
+   setPlaying(true) → updateReadMark → buildReadTokens 同步建全量，直接卡死 RAF / 120ms
+   电平采样 / 1.2s 首片切片 —— 就是「开口后题尾停 4~5 秒」的第一大原因。
+   快路径（实测桌面 1584.2ms → 147.5ms，13887 字，output/r207-perf-16-new.json；
+   tokenCount/lineCount/endY 与旧版完全一致，逐 token 几何 max|Δ| 全 0）：
+     ① 整段文本一次 Range.getClientRects()（~1~2ms）拿到全部视觉行盒（top/left/right/height）；
+     ② 全角等宽行（CJK/假名/谚文/全角标点/中文引号破折号）：行宽 ÷ 全角字宽得字符数，
+        每行只用 1 次查询校验「末字 top 落在该行」；
+     ③ 行内字符位置按行盒 left/right 线性插值（全角等宽，与逐字测量一致），词元一次构造；
+     ④ 含半角/拉丁/emoji 的行（非等宽）退回逐词 tokenRectsForDisplay 精测（保持跨行词拆分语义）；
+     ⑤ 任何不确定（多文本节点 / 拿不到行盒 / 探测对不上 / 有剩余词元）→ 返回 null，
+        整段退回旧版逐词精测，行为与改动前完全一致（jsdom/mock 环境也走这条）。
+   限制：纯拉丁/纯半角长稿没有全角字符可测字宽时不走快路径（仍逐词精测）。 */
+function readTokensFastPath(list, stRect){
+  if (!scrollText || scrollText.childNodes.length !== 1) return null;
+  const node = scrollText.firstChild;
+  if (!node || node.nodeType !== 3) return null;
+  const s = node.nodeValue || '';
+  const n = s.length;
+  if (!n) return null;
+  /* 等宽全角字符：CJK 统一表意/扩展A、假名、谚文音节、全角标点/字母、CJK 标点、中文引号破折号省略号、间隔号 */
+  const isWide = function (cc){
+    return (cc >= 0x3000 && cc <= 0x30ff) || (cc >= 0x3400 && cc <= 0x4dbf) ||
+      (cc >= 0x4e00 && cc <= 0x9fff) || (cc >= 0xac00 && cc <= 0xd7af) ||
+      (cc >= 0xff00 && cc <= 0xffef) || (cc >= 0x2010 && cc <= 0x2027) || cc === 0x00b7;
+  };
+  let whole;
+  try {
+    whole = document.createRange();
+    if (!whole.getClientRects || !whole.setStart) return null;
+    whole.setStart(node, 0); whole.setEnd(node, n);
+  } catch (e){ return null; }
+  let raw;
+  try { raw = whole.getClientRects(); } catch (e){ return null; }
+  if (!raw || !raw.length) return null;
+  // ① 整段行盒：按 top 容差 3px（与下方按 top 分行的口径一致）归并成视觉行
+  const boxes = [];
+  for (let i = 0; i < raw.length; i++){
+    const rc = raw[i];
+    if (!(rc.width > 0.1 && rc.height > 0.1)) continue;
+    const top = rc.top - stRect.top;
+    const lb = boxes.length ? boxes[boxes.length - 1] : null;
+    if (lb && Math.abs(lb.top - top) <= 3){
+      const l = rc.left - stRect.left, r = rc.right - stRect.left;
+      if (l < lb.left) lb.left = l;
+      if (r > lb.right) lb.right = r;
+      if (rc.height > lb.height) lb.height = rc.height;
+    } else {
+      boxes.push({ top: top, left: rc.left - stRect.left, right: rc.right - stRect.left, height: rc.height });
+    }
+  }
+  if (!boxes.length) return null;
+  const probeRange = document.createRange();
+  const probe = function (i){
+    probeRange.setStart(node, i); probeRange.setEnd(node, i + 1);
+    const r = probeRange.getBoundingClientRect();
+    return { top: r.top - stRect.top, h: r.height, w: r.width };
+  };
+  // ② 一个全角字符的实际字宽（字号/字距变化自动跟着变）
+  let advRef = 0;
+  for (let i = 0; i < n; i++){
+    if (isWide(s.charCodeAt(i))){ advRef = probe(i).w; break; }
+  }
+  if (!(advRef > 0.5)) return null;
+  const measured = [];
+  let c = 0, ti = 0, qi = 0;
+  while (qi < boxes.length){
+    const box = boxes[qi];
+    while (c < n && s.charCodeAt(c) === 10) c++; // 换行符无行盒、不占宽度
+    if (c >= n) break;
+    const bw = box.right - box.left;
+    if (!(bw > 0.5)) return null;
+    const nl = s.indexOf('\n', c);
+    const maxK = (nl >= 0 ? nl : n) - c;   // 同一段内的字符上限（不跨换行）
+    if (maxK < 1) return null;
+    let k = Math.max(1, Math.min(maxK, Math.round(bw / advRef)));
+    let p = null, ok = false, guard = 0;
+    while (guard++ < 64){
+      p = probe(c + k - 1);
+      if (Math.abs(p.top - box.top) <= 3){ ok = true; break; }
+      if (p.top > box.top + 3) k--; else k++;
+      if (k < 1 || k > maxK) break;
+    }
+    if (!ok) return null;
+    const adv = bw / k;
+    let wideRun = true;
+    for (let i = c; i < c + k; i++){ if (!isWide(s.charCodeAt(i))){ wideRun = false; break; } }
+    if (wideRun && Math.abs(bw - k * advRef) <= Math.max(2, advRef * 0.08)){
+      if (ti < list.length && list[ti].charStart < c) return null;
+      while (ti < list.length && list[ti].charStart < c + k){
+        const tk = list[ti];
+        if (tk.charEnd > c + k) return null; // 半角词跨出行外：不在等宽行里，交回老路
+        measured.push({ node: tk.node, start: tk.start, end: tk.end, charStart: tk.charStart, charEnd: tk.charEnd, rw: tk.rw,
+          left: box.left + (tk.charStart - c) * adv, top: box.top, w: adv * (tk.charEnd - tk.charStart), h: p.h });
+        ti++;
+      }
+    } else {
+      if (ti < list.length && list[ti].charStart < c) return null;
+      while (ti < list.length && list[ti].charStart < c + k){
+        const tk = list[ti];
+        try {
+          const parts = tokenRectsForDisplay(tk, stRect);
+          for (let q = 0; q < parts.length; q++) measured.push(parts[q]);
+        } catch (e){ /* 与老路一致：该词几何测量失败，跳过 */ }
+        ti++;
+      }
+    }
+    c += k;
+    qi++;
+  }
+  if (qi < boxes.length) return null;
+  while (c < n && /\s/.test(s.charAt(c))) c++;
+  if (c < n || ti < list.length) return null;
+  return measured;
+}
 function buildReadTokens(){
   const list = tokenizeForRead();
   // 无词（空稿）时清掉旧的高亮结构与尾部补白，避免残留上一次文稿的布局
@@ -7662,14 +7787,19 @@ function buildReadTokens(){
   }
   let stRect;
   try { stRect = scrollText.getBoundingClientRect(); } catch (e){ readTokens = []; readLines = null; if (scrollText) scrollText.style.paddingBottom = ''; return; }
-  const measured = [];
-  for (let i = 0; i < list.length; i++){
-    const tk = list[i];
-    try {
-      // 跨行词按显示行拆成多个子 token：避免无空格长串的包围盒跨多行导致黄块盖两行
-      const parts = tokenRectsForDisplay(tk, stRect);
-      for (let k = 0; k < parts.length; k++) measured.push(parts[k]);
-    } catch (e){ /* 该词几何测量失败，跳过 */ }
+  /* ★ r207：先走行盒快路径（见上方注释）；null = 不适用/不确定 → 退回逐词精测老路 */
+  let measured = null;
+  try { measured = readTokensFastPath(list, stRect); } catch (e){ measured = null; }
+  if (!measured){
+    measured = [];
+    for (let i = 0; i < list.length; i++){
+      const tk = list[i];
+      try {
+        // 跨行词按显示行拆成多个子 token：避免无空格长串的包围盒跨多行导致黄块盖两行
+        const parts = tokenRectsForDisplay(tk, stRect);
+        for (let k = 0; k < parts.length; k++) measured.push(parts[k]);
+      } catch (e){ /* 该词几何测量失败，跳过 */ }
+    }
   }
   readTokens = measured.filter(function(tk){ return tk.w > 0 && tk.h > 0; });
   // 按视觉行分组：top 相同（同一行）的词归入一组，行内按阅读顺序（DOM 顺序 = 从左到右）。
@@ -8265,6 +8395,16 @@ function loop(ts){
         // ★ 十五轮硬约束：语音跟随的阅读头只前进。任何「目标低于当前位置」的分支
         //   （预滚超调、前瞻回落、首结果校准）都不许产生负步长。
         if (step < 0) step = 0;
+        /* ★ r207：语音跟随也一步跨过空白带（r154 只给手动播放接了 blankGapAhead）。
+           标题/段落间的空白带实测 93~200px（output/r207-blank.json：标题行行高被钳到
+           normalGap 而下一行 top 仍在 186px 之后），旧版语音分支按像素匀速扫过，每处白等
+           1.7~4s；高亮却早已切到下一行首词（文字还在下方）—— 正是「题尾停留偏长」。
+           现在只要本帧确实在前进（step>0，静音不走），进入空白带即一次跨到下一行真实
+           top，与手动播放同口径（空白带无字，跳过无感）。 */
+        if (step > 0){
+          const bg = blankGapAhead(readHeadContentY);
+          if (bg) step = Math.max(step, bg.nextTop - readHeadContentY);
+        }
       }
     } else {
       // 手动播放：按字符匀速，步速随当前行权重缩放；空白带再按像素一步跨完
@@ -8581,23 +8721,40 @@ function voiceDefaultCps(){
   if (curLang === 'ko') return 5;
   return 11;
 }
+/* ★ r207：自然语速参数缓存（治逐帧全文归一化）。
+   voiceNaturalRatePx 每帧被 loop/voiceVadStep 调用 2~4 次，旧版每次都 voiceNorm(全文)
+   （13958 字正则桌面 1.89ms/次、iPhone 约 6~10ms/帧，白占 40~60% 帧预算）。
+   归一化字数与语言判定只随【讲稿文本 / 界面语言】变化，按文本内容缓存即可。 */
+let voiceRateParamCache = { txt: null, lang: '', normLen: 0, cps: 0, defCps: 0 };
+function voiceRateParams(){
+  const txt = String(getActiveContent() || '');
+  if (voiceRateParamCache.txt !== txt || voiceRateParamCache.lang !== curLang){
+    const s = txt.slice(0, 400);
+    const cjk = (s.match(/[一-鿿぀-ヿ]/g) || []).length;
+    const latin = (s.match(/[A-Za-zЀ-ӿ]/g) || []).length;
+    const isCjk = cjk > 0 && cjk >= latin;
+    voiceRateParamCache = {
+      txt: txt, lang: curLang,
+      normLen: voiceNorm(txt).length,
+      cps: isCjk ? VOICE_CPS_CJK : VOICE_CPS_LATIN,
+      defCps: isCjk ? 4.5 : ((curLang === 'ko') ? 5 : 11),
+    };
+  }
+  return voiceRateParamCache;
+}
 function voiceDefaultRatePx(vEnd){
-  const srcLen = voiceNorm(getActiveContent()).length;
-  const perChar = vEnd / Math.max(1, srcLen); // 平均每归一化字符占的内容像素
-  return Math.max(6, Math.min(80, voiceDefaultCps() * perChar));
+  const p = voiceRateParams();
+  const perChar = vEnd / Math.max(1, p.normLen); // 平均每归一化字符占的内容像素
+  return Math.max(6, Math.min(80, p.defCps * perChar));
 }
 /* ★ 二十二轮：自然朗读语速 → 内容 px/秒。
    每字垂直像素 = 全文内容高 ÷ 全文有效字符数（排版变了速度自动跟着变）；
    旧版用 state.speedPx 这个与排版无关的裸像素值，短稿小字号下就成了 18 字/秒。
    语言按【讲稿内容】判定（界面语言可能是英文而稿子是中文，十五轮踩过）。 */
 function voiceNaturalRatePx(vEnd){
-  const n = voiceNorm(getActiveContent()).length;
-  if (!(vEnd > 0) || !(n > 0)) return 0;
-  const s = String(getActiveContent() || '').slice(0, 400);
-  const cjk = (s.match(/[一-鿿぀-ヿ]/g) || []).length;
-  const latin = (s.match(/[A-Za-zЀ-ӿ]/g) || []).length;
-  const cps = (cjk > 0 && cjk >= latin) ? VOICE_CPS_CJK : VOICE_CPS_LATIN;
-  return cps * (vEnd / n);
+  const p = voiceRateParams(); // r207：缓存（见 voiceRateParams），不再每帧归一化全文
+  if (!(vEnd > 0) || !(p.normLen > 0)) return 0;
+  return p.cps * (vEnd / p.normLen);
 }
 /* 2026-12-02 十四轮：语音模式阅读头的线性收敛步进。
    旧版每帧用「剩余距离 / 收敛时间」定速 = 指数逼近（越近越慢）：读到最后一句后光标
@@ -9256,6 +9413,20 @@ function applyVoiceTransform(){
   scrollText.style.transform = 'translateY(' + (-offset) + 'px) scaleX(' + scale + ')';
 }
 
+/* ★ r207：实测语速滑窗中位数（见 voiceOnResult 内注释）。
+   窗口为空且已有当前值（首锚点半权混合值）时先把它当种子，于是首片离群样本只与
+   种子取中位（2 元素取均值 → 只动一半），第 2 片一致的新语速才完全生效。 */
+function voiceRatePushSample(inst){
+  if (!(inst > 0)) return voiceMeasuredPxPerVs;
+  if (!voiceRateWindow.length && voiceMeasuredPxPerVs > 0) voiceRateWindow.push(voiceMeasuredPxPerVs);
+  voiceRateWindow.push(inst);
+  while (voiceRateWindow.length > VOICE_RATE_WINDOW) voiceRateWindow.shift();
+  const sorted = voiceRateWindow.slice().sort(function (a, b){ return a - b; });
+  const mid = sorted.length >> 1;
+  voiceMeasuredPxPerVs = (sorted.length % 2)
+    ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  return voiceMeasuredPxPerVs;
+}
 function voiceOnResult(res){
   const now = Date.now();
   // 兼容纯逻辑测试只传 transcript：snapshot 缺失时退回 transcript
@@ -9434,9 +9605,11 @@ function voiceOnResult(res){
               } else {
                 inst = Math.max(VOICE_MIN_PX, Math.min(VOICE_CLOUD_RATE_MAX_PX, inst));
               }
-              voiceMeasuredPxPerVs = voiceMeasuredPxPerVs > 0
-                ? voiceMeasuredPxPerVs * 0.45 + inst * 0.55
-                : inst;
+              /* ★ r207：语速更新改「滑窗中位数」（去棘轮，见 VOICE_RATE_WINDOW 注释）。
+               旧版 EMA(0.45/0.55) 单样本权重 0.55：r207 真机 44.39s「清净慧菩萨 威德自在
+               菩萨」那片 +20%（3.35→4.02 字/秒）就来自相似名单的 1~2 个名字误跨，被放行
+               进 EMA 后长期保持。现在单个离群样本不改变中位数，连续 2 片一致才采纳。 */
+              voiceMeasuredPxPerVs = voiceRatePushSample(inst);
             }
             /* ★ r204：语速 EMA 顶高后主动回落。旧版 maxPlausPx 只推进探针、不拉回已顶到
                1.25× 的速率，正常样本需多片才慢慢降，期间光标一直偏快（127s 后不减速）。
@@ -9444,6 +9617,7 @@ function voiceOnResult(res){
             voiceRateTopStreak = topHit ? voiceRateTopStreak + 1 : 0;
             if (voiceRateTopStreak >= VOICE_RATE_TOP_STREAK && natural0 > 0){
               voiceMeasuredPxPerVs = Math.max(natural0 * 0.6, (voiceMeasuredPxPerVs || natural0) * 0.85);
+              for (let wi = 0; wi < voiceRateWindow.length; wi++) voiceRateWindow[wi] *= 0.85; // r207：滑窗同步回落，否则中位数立刻弹回
               voiceRateTopStreak = 0;
             }
           }
@@ -9456,6 +9630,7 @@ function voiceOnResult(res){
             const prior = natural0 > 0 ? natural0 : voiceDefaultRatePx(endY0);
             inst = Math.max(prior * 0.6, Math.min(prior * VOICE_RATE_ADJ_MAX, inst));
             voiceMeasuredPxPerVs = inst * 0.5 + prior * 0.5;
+            voiceRateWindow = []; // r207：首锚点重设语速滑窗（旧样本作废）
           }
         }
         /* ★ 二十二轮：锚点位置只增不减。
@@ -9504,6 +9679,11 @@ function voiceOnResult(res){
            别再往回调栅栏：这是被回放证伪的方案。 */
         if (yAdvanced){
           const dPxAdv = voiceAnchorY - yPrev;           // 本次实际前进的像素量
+          /* ★ r207 撤回记录：曾把 rateRef 从实测语速改成 natural0，想切断「历史语速→
+             锚点时间轴→残差→外推」的自引用。实测证伪：慢读者（1.5~2 字/秒，r196）下
+             dPx/natural 远小于真实发声跨度（<60%），fullAdvance 恒假 → voicedSec
+             每片 +2s 累积、35s 领先 30 字。棘轮要治的是「语速估计被抬高」，交给滑窗
+             中位数（voiceRatePushSample）即可，锚点时间轴仍须按【当前实测语速】推进。 */
           const rateRef = voiceMeasuredPxPerVs > 0 ? voiceMeasuredPxPerVs
             : (natural0 > 0 ? natural0 : voiceDefaultRatePx(endY0));
           const voicedAdvance = rateRef > 0 ? (dPxAdv / rateRef) * 1000 : 0;
@@ -10284,6 +10464,7 @@ async function startCloudVoice(session){
   voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false; // r202
   voiceQuietSinceAt = 0; voiceRateTopStreak = 0; voiceCloudSliceWallAt = 0; voiceSpeechLike = false; voiceSpeechLikeAt = 0; voiceSpeechLikeCount = 0; // r204
   voiceSmoothedRate = 0;
+  voiceRateWindow = []; // r207：语速滑窗随会话清零，避免上次会话污染
   voiceCloudPendingVoicedMs = 0;
   voiceCloudPrevVoicedMs = 0;
   voiceVadTargetY = 0; voiceHeadFloor = 0;
@@ -10495,6 +10676,7 @@ function startVoiceFollow(){
   voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false; // r202
   voiceQuietSinceAt = 0; voiceRateTopStreak = 0; voiceCloudSliceWallAt = 0; voiceSpeechLike = false; voiceSpeechLikeAt = 0; voiceSpeechLikeCount = 0; // r204
   voiceSmoothedRate = 0;
+  voiceRateWindow = []; // r207：语速滑窗随会话清零，避免上次会话污染
   voiceCloudPendingVoicedMs = 0;
   voiceCloudPrevVoicedMs = 0;
   voiceVadTargetY = 0; voiceHeadFloor = 0;
