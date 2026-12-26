@@ -1121,7 +1121,9 @@ const round21 = (function () {
       
       /step = voiceVadStep\(safeDt, vEnd\);/.test(src);
     // ④ 速度实测：锚点位移 / 锚点间发声时长（不是墙钟、不是用户设定值）
-    const measured = /voiceMeasuredPxPerVs = voiceMeasuredPxPerVs > 0/.test(src) &&
+    // r207：语速更新由 EMA 改滑窗中位数（voiceRatePushSample，见 VOICE_RATE_WINDOW）；测量口径不变
+    const measured = /voiceMeasuredPxPerVs = voiceRatePushSample\(inst\);/.test(src) &&
+      /function voiceRatePushSample\(inst\)\{/.test(src) &&
       // r199：位移/时长都取独立原始探针，不再用被估计合成推进的锚点（自引用环）
       /const dPx = yNew - voiceRateProbeY;/.test(src) &&
       /const dVoiced = \(atVoiced - voiceRateProbeVoicedMs\) \/ 1000;/.test(src) &&
@@ -1171,7 +1173,9 @@ const round22 = (function () {
       /const loX = Math\.max\(0\.2, Math\.min\(0\.6, avgX\)\);/.test(src) &&
       /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* VOICE_RATE_ADJ_MAX, inst\)\);/.test(src) &&
       /function voiceNaturalRatePx\(vEnd\)\{/.test(src) &&
-      /return cps \* \(vEnd \/ n\);/.test(src) &&
+      // r207：归一化字数与语言判定按讲稿文本缓存（voiceRateParams），不再每帧归一化全文
+      /function voiceRateParams\(\)\{/.test(src) &&
+      /return p\.cps \* \(vEnd \/ p\.normLen\);/.test(src) &&
       // r206：稳态速率上夹改 1.1×（1.25× 留给 stepCap 追赶）
       /rate = Math\.max\(natural \* VOICE_RATE_ADJ_MIN,\s*\n\s*Math\.min\(natural \* VOICE_RATE_ADJ_MAX, voiceMeasuredPxPerVs\)\);/.test(src);
     // ② 界面像素速度不再参与云端速率

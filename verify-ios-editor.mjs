@@ -2634,6 +2634,31 @@ check('r202 电平判定抽成独立函数 voiceMeterTick（回放/E2E 与真机
   /function voiceMeterTick\(rms, t, dtMs\)\{/.test(html) &&
   /voiceMeterTick\(rms, t, dtMs\);/.test(html));
 
+/* ================= r207（45a78bb4 视频：题尾停留 + 约 30s 变快后一直快） ================= */
+check('r207 行盒快路径：整段 Range 行盒 + 每行末字校验 + 行内插值，不确定时退回逐词精测',
+  /function readTokensFastPath\(list, stRect\)\{/.test(html) &&
+  /try \{ measured = readTokensFastPath\(list, stRect\); \} catch \(e\)\{ measured = null; \}/.test(html) &&
+  /if \(!measured\)\{/.test(html) &&
+  /const parts = tokenRectsForDisplay\(tk, stRect\);/.test(html) &&
+  /whole\.setStart\(node, 0\); whole\.setEnd\(node, n\);/.test(html) &&
+  /const probe = function \(i\)\{/.test(html) &&
+  /if \(!ok\) return null;/.test(html));
+check('r207 自然语速参数按讲稿缓存（不再每帧 voiceNorm 全文）',
+  /let voiceRateParamCache = \{ txt: null, lang: '', normLen: 0, cps: 0, defCps: 0 \};/.test(html) &&
+  /function voiceRateParams\(\)\{/.test(html) &&
+  /if \(voiceRateParamCache\.txt !== txt \|\| voiceRateParamCache\.lang !== curLang\)\{/.test(html) &&
+  /const p = voiceRateParams\(\); \/\/ r207：缓存/.test(html));
+check('r207 语音跟随同样一步跨过空白带（step>0 才跨，静音不走）',
+  /if \(step > 0\)\{\s*\n\s*const bg = blankGapAhead\(readHeadContentY\);\s*\n\s*if \(bg\) step = Math\.max\(step, bg\.nextTop - readHeadContentY\);/.test(html));
+check('r207 语速去棘轮：滑窗中位数（单离群只动一半、连续两片才采纳），回落同步缩放滑窗',
+  /const VOICE_RATE_WINDOW = 3;/.test(html) &&
+  /voiceMeasuredPxPerVs = voiceRatePushSample\(inst\);/.test(html) &&
+  /function voiceRatePushSample\(inst\)\{/.test(html) &&
+  /while \(voiceRateWindow\.length > VOICE_RATE_WINDOW\) voiceRateWindow\.shift\(\);/.test(html) &&
+  /for \(let wi = 0; wi < voiceRateWindow\.length; wi\+\+\) voiceRateWindow\[wi\] \*= 0\.85;/.test(html) &&
+  /const rateRef = voiceMeasuredPxPerVs > 0 \? voiceMeasuredPxPerVs\s*\n\s*: \(natural0 > 0 \? natural0 : voiceDefaultRatePx\(endY0\)\);/.test(html) &&
+  (html.match(/voiceRateWindow = \[\];/g) || []).length >= 4);
+
 console.log(`
 === ${pass} 通过 / ${fail} 失败 ===`);
 process.exit(fail ? 1 : 0);
