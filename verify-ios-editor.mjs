@@ -2402,7 +2402,9 @@ check('r190/r191 锚点回退/微前进时发声时刻按比例成对推进：�
 
 // --- r193：去重判据改为「有发声 OR 文本新」双条件（重复稿下光标停在第 1~2 行）---
 check('r193 去重判据双条件：本片有发声(atVoicedMs>prev+150) OR 文本新(indexOf未命中) 才累计',
-  /if \(addText && \(atVoicedMs > voiceCloudPrevVoicedMs \+ 150 \|\| voiceCloudText\.indexOf\(addText\) < 0\)\)\{/.test(html) &&
+  // r208：双条件前加 sliceHasVoice（静音片幻觉串不累计进 voiceCloudText）；sliceVoicedMs 即 atVoiced-prev
+  /const sliceVoicedMs = Math\.max\(0, atVoicedMs - voiceCloudPrevVoicedMs\);/.test(html) &&
+  /if \(addText && sliceHasVoice && \(sliceVoicedMs > 150 \|\| voiceCloudText\.indexOf\(addText\) < 0\)\)\{/.test(html) &&
   /voiceCloudPrevVoicedMs = atVoicedMs;/.test(html) &&
   /let voiceCloudPrevVoicedMs = 0;/.test(html));
 check('r193 去重会话/重置点三处清零 voiceCloudPrevVoicedMs',
@@ -2411,7 +2413,9 @@ check('r193 去重会话/重置点三处清零 voiceCloudPrevVoicedMs',
 // --- r194：光标快于语速 + 停读后继续移动 1~2 秒 ---
 check('r194 速度硬上限：dt 夹到 0.1s，stepCap = natural×VOICE_RATE_ADJ_MAX，两处返回都夹 stepCap',
   /const dtClamped = Math\.max\(0, Math\.min\(0\.1, dt\)\);/.test(html) &&
-  /const stepCap = natural > 0 \? natural \* VOICE_RATE_ADJ_MAX \* dtClamped : Infinity;/.test(html) &&
+  // r208：天花板改为 min(natural×1.25, max(rate, natural×0.6)×1.25)，实测语速慢时不再按 natural 顶格
+  /const speedCeilPx = natural > 0\s*\n\s*\? Math\.min\(natural \* VOICE_RATE_ADJ_MAX,\s*\n\s*Math\.max\(rate, natural \* 0\.6\) \* VOICE_RATE_FOLLOW_CAP\)\s*\n\s*: Infinity;/.test(html) &&
+  /const stepCap = speedCeilPx \* dtClamped;/.test(html) &&
   /return Math\.min\(settled - readHeadContentY, rate \* VOICE_VAD_CATCHUP \* dtClamped, stepCap\);/.test(html) &&
   /* r200：stepPx 由 rate×mul + 欠账收敛项合成（≥3 锚点才叠加），最终仍夹 stepCap（r194 语义不变） */
   /const stepPx = \(rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\)\) \* dtClamped;/.test(html) &&
@@ -2470,12 +2474,13 @@ check('r199 探针只在跨满样本跨度时推进（碎片并入下一样本�
 check('r199 新会话（重启/重开跟随）必须清零速率探针（两处重置点）',
   (html.match(/voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0;/g) || []).length >= 2);
 check('r199 锚点足额前进时发声时刻直接对齐 atVoiced（冲刷 r191 比例推进的恒定残差）',
-  /const fullAdvance = probeSpanMs > 0 && voicedAdvance >= probeSpanMs \* 0\.6;/.test(html) &&
+  /const fullAdvance = firstAnchorNow \|\| \(probeSpanMs > 0 && voicedAdvance >= probeSpanMs \* 0\.6\);/.test(html) &&
   /voiceAnchorVoicedMs = fullAdvance \? atVoiced/.test(html) &&
   // dedup 微前进仍须保留比例推进，否则 r190/r191「停顿后 1/5 速爬行」回归
   /: Math\.min\(atVoiced,\s*Math\.max\(voiceAnchorVoicedMs, voiceAnchorVoicedMs \+ voicedAdvance\)\);/.test(html));
 check('r201 首锚点前外推上限保持 3s（r199 原值；启动慢根因在锚点拉动不在放宽上限，5s 回放 14~20s 超前 +7~+9 字）',
-  /const VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC = 3;/.test(html) &&
+  // r208：3s → 3.5s，配合首片后两个 2s 补切（首锚点提前到 ~5.5s 到达）
+  /const VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC = 3\.5;/.test(html) &&
   /const extrapCapNow = voiceAnchorCount === 0 \? VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC : extrapCapSec;/.test(html) &&
   /let voicedSec = Math\.min\(extrapCapNow,/.test(html));
 // --- r200：真机视频 d87d2b4c（55s/61s 突快、~1min 停顿 4~5s、1:29 最快、1:45 后落后）---
@@ -2500,7 +2505,8 @@ check('r200 误锚护栏=超出可信前向窗口才回拉（plausibleChars 基�
 // ④ 欠账收敛：叠加 gap/TAU（非 max），受 stepCap 硬上限约束
 check('r200 欠账收敛项与 rate×mul 相加（TAU=3s；禁回退 max 语义——取 max 时 gap≤rate×TAU 永不收敛）',
   /const VOICE_GAP_CONVERGE_SEC = 3\.0;/.test(html) &&
-  /const convSpeed = gap > rate \* 0\.5 \? \(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC : 0;/.test(html) &&
+  // r208：收敛项封顶 ≤0.2×rate（避免大 gap 时收敛项单独把步长顶到天花板）
+  /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC, rate \* 0\.2\) : 0;/.test(html) &&
   /const stepPx = \(rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\)\) \* dtClamped;/.test(html) &&
   !/const stepPx = Math\.max\(rate \* mul, speaking \? convSpeed : 0\) \* dtClamped;/.test(html));
 // ④b 收敛项门控：首锚点稳定（≥3 个可信锚点）前不叠加——早期口径未定，叠加会把栅栏写高再回退，启动段停 2s
@@ -2509,7 +2515,9 @@ check('r200 欠账收敛项仅在 voiceAnchorCount>=3 后叠加（首锚点早�
 // ⑤ 播放中不再瞬移钉锚点（交给 stepCap+收敛项平滑追），只有 loop 不驱动时保留一次性钉位
 check('r200 播放中 quietNow 不得单帧瞬移阅读头到锚点（只有 loop 不驱动才钉位，防 +6~9 字跳变）',
   /const loopDriving = playing && voiceFollowing;/.test(html) &&
-  /if \(quietNow && !loopDriving && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(html) &&
+  // r208：播放态已退出时的收尾钉位再加「≤2.5 字」限幅（禁单帧大跳）
+  /if \(quietNow && !loopDriving && voiceAnchorY > readHeadContentY \+ 0\.5 &&\s*\n\s*\(voiceAnchorY - readHeadContentY\) <= pinMax\)\{/.test(html) &&
+  /const VOICE_SILENT_PIN_MAX_CHARS = 2\.5;/.test(html) &&
   !/if \(quietNow && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(html));
 // --- r201：be26e419 视频（启动慢 20s、45s 起变快、1 分钟后五六个断点、断点续读光标更快）---
 check('r201 跳段样本拒收：锚点位移超过物理上限只推探针不更新语速（r202 收紧为 natural×1.1×dVoiced+2字）',
@@ -2548,8 +2556,9 @@ check('r197 点遮罩空白处关闭录制面板',
 
 /* ================= r204（c29bf1192d0 视频：停顿后延迟恢复 / 呼吸声误触发 / 连续朗读后加速） ================= */
 check('r204 自适应有界外推：盲态/停读/证据陈旧收紧为 ≤2.5s 且 ≤12 字，新鲜朗读仍用 7s 吸收 ASR 滞后',
-  /const VOICE_EXTRAP_MAX_SEC = 2\.5;/.test(html) &&
-  /const VOICE_EXTRAP_MAX_CHARS = 12;/.test(html) &&
+  // r208：收紧到 2.0s / 10 字（大 gap 时少给外推余量，配合 stepCap 跟实测语速）
+  /const VOICE_EXTRAP_MAX_SEC = 2\.0;/.test(html) &&
+  /const VOICE_EXTRAP_MAX_CHARS = 10;/.test(html) &&
   /const r204Tight = asrBlind \|\| captureBlind \|\| voiceQuietSinceAt > 0/.test(html) &&
   /const r204BoundPx = voiceAnchorCount > 0 && r204Tight/.test(html) &&
   /if \(voiceAnchorCount > 0\) voicedSec = Math\.min\(voicedSec, r204BoundPx \/ Math\.max\(1e-6, rate\)\);/.test(html) &&
@@ -2562,12 +2571,13 @@ check('r204 采集时刻盲态：停读前录进去的在途旧片不得刷新�
   /voiceCloudSliceWallAt = Date\.now\(\);/.test(html) &&
   /atWallMs: atWallMs/.test(html));
 check('r204 空转写必须送进 voiceOnResult 置盲态，盲态下呼吸/键盘声不得刷新人声电平与充电',
-  /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atWallMs: atWallMs \}\)/.test(html) &&
+  // r208：多传 sliceVoicedMs（本片采集期累计发声），静音片幻觉在 voiceOnResult 内被拒收
+  /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atWallMs: atWallMs, sliceVoicedMs: sliceVoicedMs \}\)/.test(html) &&
   /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceVadConfirmed = true;/.test(html) &&
   /if \(voiceAsrBlindNow && !speechLikeStable\) voiceVadConfirmed = false;/.test(html) &&
   /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceAudioLoudAt = t;/.test(html));
 check('r204 补账收敛死区 + 近锚点收窄 + 语速 EMA 顶上限主动回落',
-  /const convSpeed = gap > rate \* 0\.5 \? \(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC : 0;/.test(html) &&
+  /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC, rate \* 0\.2\) : 0;/.test(html) &&
   /const nearCap = stepCap \* \(gap < rate \* 0\.25/.test(html) &&
   /const VOICE_RATE_TOP_STREAK = 2;/.test(html) &&
   /voiceRateTopStreak = topHit \? voiceRateTopStreak \+ 1 : 0;/.test(html) &&
@@ -2618,7 +2628,7 @@ check('r202 瞬态去抖：连续 ≥2 帧高于关断门限才算发声（单�
 check('r202 外推必须有可信定位佐证：asrBlind 判据 + 与静音同等处理（目标退回锚点/不写栅栏/只向新锚点收敛）',
   /const asrBlind = voiceAnchorCount > 0 && !speechNow && \(voiceAsrBlindNow \|\|/.test(html) &&
   /\(now - voiceAsrNewAt\) > VOICE_ASR_NOLOC_MS/.test(html) &&
-  /const asrEvidence = !!finalText\.trim\(\) && !!loc && \(!!locTrusted \|\| changed\);/.test(html) &&
+  /const asrEvidence = !!finalText\.trim\(\) && !!loc && \(!!locTrusted \|\| changed\)( && sliceVoiceOk)?;/.test(html) &&
   /voiceAsrBlindNow = !finalText\.trim\(\) \|\| voiceAsrNoEvCount >= 2;/.test(html) &&
   /const VOICE_ASR_NOLOC_MS = 9000;/.test(html) &&
   /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind \|\| voiceQuietSinceAt > 0\)\{/.test(html) &&
@@ -2658,6 +2668,55 @@ check('r207 语速去棘轮：滑窗中位数（单离群只动一半、连续�
   /for \(let wi = 0; wi < voiceRateWindow\.length; wi\+\+\) voiceRateWindow\[wi\] \*= 0\.85;/.test(html) &&
   /const rateRef = voiceMeasuredPxPerVs > 0 \? voiceMeasuredPxPerVs\s*\n\s*: \(natural0 > 0 \? natural0 : voiceDefaultRatePx\(endY0\)\);/.test(html) &&
   (html.match(/voiceRateWindow = \[\];/g) || []).length >= 4);
+
+/* ================= r208（0cbe4291 视频：题尾停留 4s + 加速后一直接前速 + 60s 后跳到段末才停 + 60s 后多次过快） ================= */
+check('r208 静音片幻觉拒收：sliceVoicedMs<150ms 的转写不写 changed/锚点/证据/钉位，也不唤醒播放',
+  /const VOICE_SLICE_MIN_VOICED_MS = 150;/.test(html) &&
+  /const sliceVoicedMs = \(res && typeof res\.sliceVoicedMs === 'number'\) \? res\.sliceVoicedMs : -1;/.test(html) &&
+  /const sliceVoiceOk = sliceVoicedMs < 0 \|\| !voiceIsCloud\(\) \|\| !voiceMeterAlive \|\| !voiceVadEverOn \|\|/.test(html) &&
+  /sliceVoicedMs >= VOICE_SLICE_MIN_VOICED_MS \|\| \(now - voiceAudioLoudAt\) < VOICE_AUDIO_QUIET_MS;/.test(html) &&
+  /if \(changed && sliceVoiceOk\)\{/.test(html) &&
+  /if \(loc && loc\.progress > 0 && loc\.progress >= voiceTargetProgress - 0\.05 && sliceVoiceOk\)\{/.test(html) &&
+  /if \(voiceIsCloud\(\) && voiceMeterAlive && sliceVoiceOk\)\{/.test(html) &&
+  /const asrEvidence = !!finalText\.trim\(\) && !!loc && \(!!locTrusted \|\| changed\) && sliceVoiceOk;/.test(html) &&
+  /if \(changed && sliceVoiceOk\)\{\s*\n\s*if \(!playing\) setPlaying\(true\);/.test(html));
+check('r208 采集端同样拒收：静音片的幻觉串不累计进 voiceCloudText（防污染累计快照/字数进度）',
+  /const sliceHasVoice = sliceVoicedMs >= VOICE_SLICE_MIN_VOICED_MS \|\| !voiceMeterAlive \|\|\s*\n\s*!voiceVadEverOn \|\| \(Date\.now\(\) - voiceAudioLoudAt\) < VOICE_AUDIO_QUIET_MS;/.test(html) &&
+  /if \(addText && sliceHasVoice && \(sliceVoicedMs > 150 \|\| voiceCloudText\.indexOf\(addText\) < 0\)\)\{/.test(html));
+check('r208 暂停态收尾钉位限幅 ≤2.5 字：pinMax 按每字像素换算，超出留给恢复后平滑追赶',
+  /const VOICE_SILENT_PIN_MAX_CHARS = 2\.5;/.test(html) &&
+  /const pinParams = voiceRateParams\(\);/.test(html) &&
+  /const pinMax = pinParams\.normLen > 0 \? \(endY0 \/ pinParams\.normLen\) \* VOICE_SILENT_PIN_MAX_CHARS : 0;/.test(html) &&
+  /\(voiceAnchorY - readHeadContentY\) <= pinMax\)\{/.test(html));
+check('r208 步长天花板跟实测语速 + 收敛项封顶（慢读者不再恒按 natural×1.25 飞）',
+  /const VOICE_RATE_FOLLOW_CAP = 1\.25;/.test(html) &&
+  /const speedCeilPx = natural > 0\s*\n\s*\? Math\.min\(natural \* VOICE_RATE_ADJ_MAX,\s*\n\s*Math\.max\(rate, natural \* 0\.6\) \* VOICE_RATE_FOLLOW_CAP\)\s*\n\s*: Infinity;/.test(html) &&
+  /const stepCap = speedCeilPx \* dtClamped;/.test(html) &&
+  /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC, rate \* 0\.2\) : 0;/.test(html));
+check('r208 语速长基线（首锚点至今 位置差/发声差）硬上夹 1.15×：voiceRateApplyLongCap + voiceVadStep 内 rate 夹',
+  /const VOICE_RATE_LONG_CAP = 1\.15;/.test(html) &&
+  /const VOICE_RATE_LONG_MIN_SEC = 8;/.test(html) &&
+  /let voiceRateLongPx = 0;/.test(html) &&
+  /function voiceRateApplyLongCap\(\)\{/.test(html) &&
+  /if \(voiceMeasuredPxPerVs > cap\) voiceMeasuredPxPerVs = cap;/.test(html) &&
+  /for \(let i = 0; i < voiceRateWindow\.length; i\+\+\) if \(voiceRateWindow\[i\] > cap\) voiceRateWindow\[i\] = cap;/.test(html) &&
+  /if \(voiceSmoothedRate > cap\) voiceSmoothedRate = cap;/.test(html) &&
+  /if \(voiceRateLongPx > 0 && \(rate > voiceRateLongPx \* VOICE_RATE_LONG_CAP\)\)\{/.test(html) &&
+  /voiceRateLongPx = \(voiceAnchorY - voiceFirstAnchorY\) \/ longSpan;/.test(html) &&
+  /voiceRateApplyLongCap\(\);/.test(html) &&
+  (html.match(/voiceRateLongPx = 0; voiceFirstAnchorY = -1; voiceFirstAnchorVoicedMs = 0;/g) || []).length >= 2);
+check('r208 首锚点 fullAdvance 直接对齐 atVoiced（慢读者不再留残差先冲后等）',
+  /const firstAnchorNow = voiceAnchorCount === 0;/.test(html) &&
+  /const fullAdvance = firstAnchorNow \|\| \(probeSpanMs > 0 && voicedAdvance >= probeSpanMs \* 0\.6\);/.test(html) &&
+  /if \(firstAnchorNow\)\{\s*\n\s*voiceFirstAnchorY = voiceAnchorY;\s*\n\s*voiceFirstAnchorVoicedMs = voiceAnchorVoicedMs;/.test(html));
+check('r208 切片节奏：首片 1.2s → 两个 2s 补切（3.2/5.2s）→ 4s 网格；不再并行起两个定时器',
+  /const VOICE_CLOUD_EARLY_SLICE_MS = 2000;/.test(html) &&
+  /let voiceCloudSecondTimer = null;/.test(html) &&
+  /if \(voiceCloudSecondTimer\)\{ clearTimeout\(voiceCloudSecondTimer\); voiceCloudSecondTimer = null; \}/.test(html) &&
+  /voiceCloudSecondTimer = setTimeout\(function\(\)\{[\s\S]{0,200}slice\(\);[\s\S]{0,260}voiceCloudChunkTimer = setInterval\(slice, VOICE_CLOUD_SLICE_MS\);/.test(html) &&
+  /}, VOICE_CLOUD_EARLY_SLICE_MS\);\s*\n\s*\}, VOICE_CLOUD_FIRST_SLICE_MS\);/.test(html) &&
+  !/if \(voiceFollowing && session === voiceSessionId\) voiceCloudChunkTimer = setInterval\(slice, VOICE_CLOUD_SLICE_MS\);\s*\n\\s*\}, VOICE_CLOUD_FIRST_SLICE_MS\);/.test(html) &&
+  !/voiceCloudChunkTimer = setInterval\(slice, VOICE_CLOUD_SLICE_MS\);\s*\n\s*\n\s*setPlaying\(true\);/.test(html));
 
 console.log(`
 === ${pass} 通过 / ${fail} 失败 ===`);

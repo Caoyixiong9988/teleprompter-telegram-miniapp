@@ -6588,7 +6588,16 @@ const VOICE_CLOUD_SLICE_MS = 4000; // 常规切片：兼顾延迟(<5s)与 Whispe
    旧版首片 4s + 上传/Whisper 1~3s = 用户读完 5~7 秒光标才动。首片短切把首个锚点
    提前到 ~3 秒；后续仍用 4 秒，避免请求过密、成本失控。 */
 const VOICE_CLOUD_FIRST_SLICE_MS = 1200;
+/* ★ r208：首片 1.2s 的转写往往只有 2~5 个残字（实测「原理」「原觉经」），定位失败；
+   真正可用的首锚点要等 4s 片（1.2~5.2s）→ 5.2s 采集结束 + 2~3s 推理 ≈ 7.5~8.2s 才到。
+   这正好落在预滚 3s 上限之后：真机 3.0~7.25s 光标完全静止（用户「题目末尾停留 4 秒」）。
+   现在把第一个 4s 片拆成两个 2s 片：边界 1.2 / 3.2 / 5.2s（之后仍是 4s 网格 9.2,13.2…）：
+   1.2~3.2s 已有「圆觉经原文唐佛陀多罗译如是我闻」≈ 10+ 字可定位，到达时间提前到 ~5.5s，
+   预滚上限 3.5s 与之衔接，题尾静止从 4.5s 收到 ~1.5s 以内。每分钟多 2 次请求
+   （17 次 < 后端 20 次/60s 限流）。 */
+const VOICE_CLOUD_EARLY_SLICE_MS = 2000;
 let voiceCloudFirstTimer = null;  // 首片短切定时器（与常规 chunkTimer 分开，便于清理）
+let voiceCloudSecondTimer = null; // r208：首片后的两个 2s 补切定时器（边界 3.2s / 5.2s）
 let voiceCloudWarmStream = null;  // 权限预授权拿到的麦克风流：复用它，避免二次弹窗
 /* ★ 2026-12-05 真机第三十三轮（第一次启动仍慢）：
    截图诊断行实测「首采 260ms · 起声 381ms · 起走 394ms · 首片 1372ms · 锚点 2741ms」。
@@ -6765,8 +6774,31 @@ const VOICE_ASR_NOLOC_MS = 9000;
    主动朗读且 ASR 证据新鲜时仍保留 7s 上限以吸收 4s 切片+2~5s 推理滞后
    （回放实证：硬压 2.5s 会让快速朗读落后 18 字、触发补账速度比尖峰），
    一旦盲态/停读/证据陈旧立即收紧到 2.5s/12 字，配合盲态冻结把光标钉在停读处。 */
-const VOICE_EXTRAP_MAX_SEC = 2.5;
-const VOICE_EXTRAP_MAX_CHARS = 12;
+const VOICE_EXTRAP_MAX_SEC = 2.0;
+const VOICE_EXTRAP_MAX_CHARS = 10;
+/* ★ r208：速度天花板必须跟「这个人实际怎么读」走，不能再拿 natural×1.25 当唯一顶。
+   r208 真机视频（0cbe4291）实测：真人读 3.0~3.4 字/秒，实测语速也已收敛到 3.4，
+   但只要一次锚点追赶（gap 大）就叠 mul 1.5 + convSpeed，一路顶到 stepCap
+   = natural×1.25 = 5.625 字/秒（视频 99~107s 连续 9 秒 5.2~5.4 字/秒、
+   74~77s 5.1 字/秒），肉眼就是「光标多次移动过快」「加速后一直按快的走」。
+   现在 stepCap = min(natural×1.25, max(rate, natural×0.6)×1.25)：
+   慢读者（实测 3.4 字/秒）追赶上限 ≈4.25 字/秒，仍能补账但不再「飞」；
+   快读者（实测≈1.1×natural）仍保留原来的 natural×1.25 上限。
+   VOICE_RATE_LONG_CAP：长基线（首锚点至今 位置差/发声差）对实测语速的硬上夹。
+   滑窗中位数能挡单样本离群，却挡不住「连续几片都偏高」的棘轮（r208 中段起
+   measured 一直停在 0.9~1.0×natural 之上）；长基线是累计平均，单段快读拉不动，
+   真实换速也会随累计自然更新。 */
+const VOICE_RATE_FOLLOW_CAP = 1.25;
+const VOICE_RATE_LONG_CAP = 1.15;
+const VOICE_RATE_LONG_MIN_SEC = 8;
+/* ★ r208：无语音分片拒收阈值。切片采集期间累计发声时长 <150ms 说明这一片
+   音频里根本没人声（停读/静音）；Whisper 对静音会补「字幕志愿者 / 优优独播剧场 /
+   经文续写」等幻觉串，r208 视频 84.0→85.0s 光标在暂停态被一次迟到幻觉锚点
+   瞬移 +7 字（147px，正是用户「光标快速移到我段末尾才暂停」）。 */
+const VOICE_SLICE_MIN_VOICED_MS = 150;
+/* ★ r208：播放态已退出时的停读收尾钉位，只允许很小的前向修正（≤2.5 字）。
+   更远的位置差留给恢复后的平滑追赶，绝不在静音/暂停态单帧瞬移。 */
+const VOICE_SILENT_PIN_MAX_CHARS = 2.5;
 /* ★ r206：稳态外推速率上夹【撤回】。曾把 1.25× 收到 1.0×，理由是「实测语速被顶到
    1.25× 说明系统性偏高」；但 r206 的噪声底/滞回修复已经让 voiceVoicedMs 不再少计
    （音节间低谷重新被 hold 计入），回放里实测语速回落到 0.8~1.0×natural、根本不再顶上限。
@@ -6825,7 +6857,7 @@ const VOICE_CLOUD_SESSION_MAX_SEC = 180;
    所以上限维持 3s（≈13 字），防先验速率在首锚点前自由奔跑把栅栏写高；追平交给
    锚点拉动 + stepCap 的 1.25× 自然语速。回放对照：5s 在 14~20s 超前 +7~+9 字，
    3s 在 16s 误差 +0.5 字、20s +1.8 字。 */
-const VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC = 3;
+const VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC = 3.5;
 /* ★ r187：VAD 关断门限必须高于噪声底。
    旧版 max(0.0012, gateOn*0.6) 在关机重启后麦克风 AGC 重新收敛时会被恒定噪声
    （RMS 0.006~0.015）长期越过：VAD 被真人声触发后再也不关，voiceVoicedMs 持续
@@ -6927,6 +6959,19 @@ let voiceAnchorUpdatedAt = 0;
 let voiceAnchorCount = 0;         // 本会话已生效的锚点数
 let voiceMeasuredPxPerVs = 0;     // 实测语速：px / 发声秒（0 = 尚未测出，用自然语速当前验）
 let voiceSmoothedRate = 0;        // r188：会话级平滑速率，消除实测语速 EMA 抖动导致的忽快忽慢
+/* ★ r208：语速长基线（首锚点至今的累计 位置/发声 比）与首锚点坐标。
+   滑窗中位数只防单样本离群；长短基线相加才能挡住「连续偏高片」形成的棘轮，
+   同时真实换速时随累计自然跟上。 */
+let voiceRateLongPx = 0;
+let voiceFirstAnchorY = -1;
+let voiceFirstAnchorVoicedMs = 0;
+function voiceRateApplyLongCap(){
+  if (!(voiceRateLongPx > 0)) return;
+  const cap = voiceRateLongPx * VOICE_RATE_LONG_CAP;
+  if (voiceMeasuredPxPerVs > cap) voiceMeasuredPxPerVs = cap;
+  for (let i = 0; i < voiceRateWindow.length; i++) if (voiceRateWindow[i] > cap) voiceRateWindow[i] = cap;
+  if (voiceSmoothedRate > cap) voiceSmoothedRate = cap;
+}
 let voiceRateWindow = [];         // r207：实测语速滑窗（见 voiceRatePushSample / VOICE_RATE_WINDOW）
 /* ★ r199：速率测量的「独立原始探针」。
    根因：旧版 inst = dPx / dVoiced 的分母用 `atVoiced - voiceAnchorVoicedMs`，
@@ -8797,6 +8842,11 @@ function voiceVadStep(dt, vEnd){
     else voiceSmoothedRate = rate;
   }
   rate = voiceSmoothedRate;
+  /* ★ r208：长基线硬上夹（防止连续偏高片把平滑速率长期抬在上限）。 */
+  if (voiceRateLongPx > 0 && (rate > voiceRateLongPx * VOICE_RATE_LONG_CAP)){
+    rate = Math.max(natural * VOICE_RATE_ADJ_MIN, voiceRateLongPx * VOICE_RATE_LONG_CAP);
+    voiceSmoothedRate = rate;
+  }
   /* ★ r184 停止跟随修复：外推上限要区分「用户仍在发声」和「已停读」。
      旧版无条件把 voicedSec 钉死在 VOICE_CLOUD_EXTRAP_MAX_SEC(7s)，重复稿场景下
      Whisper 反复输出同一句、去重后 ASR 锚点停更，用户明明还在朗读（voicedMs 持续
@@ -8965,7 +9015,17 @@ function voiceVadStep(dt, vEnd){
      同样会超速。实测语速与追赶倍率来自同一段发声、本就该共用同一上限，不能相乘。
      这里把两处返回的步长都夹到 natural×1.25，无论 rate/mul 多大都不越界。 */
   const dtClamped = Math.max(0, Math.min(0.1, dt));
-  const stepCap = natural > 0 ? natural * VOICE_RATE_ADJ_MAX * dtClamped : Infinity;
+  /* ★ r208：步长天花板跟实测语速走（见 VOICE_RATE_FOLLOW_CAP 注释）。
+     旧版恒为 natural×1.25，慢读者也按 5.625 字/秒追赶 → 视频里多次「突然飞快」。
+     试过把长基线（累计平均语速）当地板（max(rate, long, 0.6×natural)×1.25）：
+     r199/r200 回放 meanAbs 从 6.13 降到 4.95，但 r208 真机 t04 回放 100s 后速度
+     又升到 4.7~4.8 字/秒（长基线被前面的快读/幻觉锚点抬高 → 重新出现「过快」）。
+     天花板必须只认【当前实测语速】，宁可欠账回收慢，也不能再快于语速×1.25。 */
+  const speedCeilPx = natural > 0
+    ? Math.min(natural * VOICE_RATE_ADJ_MAX,
+        Math.max(rate, natural * 0.6) * VOICE_RATE_FOLLOW_CAP)
+    : Infinity;
+  const stepCap = speedCeilPx * dtClamped;
   if (asrBlind || (!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS)){
     /* 只消费【静音判定之后才回来】的锚点：朗读中 ASR 滞后返回的旧锚点不补钉，
        否则静止时会被旧位置牵着走（A13 就是这个场景）。 */
@@ -8998,7 +9058,11 @@ function voiceVadStep(dt, vEnd){
      仍受 stepCap（natural×1.25，r194）硬上限约束，且 gap≤2 秒行程时保持原 1.15× 语义。 */
   /* ★ r204：收敛项加死区（gap ≤ 0.5 秒行程归零）+ 近锚点线性收窄步长，
      消除「贴着 1.25× 全速不减速」的加速平台（36~40s、127s 后）。 */
-  const convSpeed = gap > rate * 0.5 ? (gap - rate * 0.5) / VOICE_GAP_CONVERGE_SEC : 0;
+  /* ★ r208：收敛项封顶（≤0.2×rate），避免大 gap 时收敛项把速率顶到天花板。
+     （试过放到 0.35×：r199/r200 clean 回放 meanAbs 6.13→4.95，但需要同时用长基线
+     当地板；后者会让 t04 回放 100s 后再现 4.7 字/秒过快，已回退。此处保持 0.2×。） */
+  const convSpeed = gap > rate * 0.5
+    ? Math.min((gap - rate * 0.5) / VOICE_GAP_CONVERGE_SEC, rate * 0.2) : 0;
   /* r200 门控：仅「已稳定起锚（≥3 个可信锚点）」后才叠加收敛项——首锚点早期口径未定，
      此时叠加会把目标/栅栏写高、随后回退造成启动段停顿；稳定后叠加才只是收敛欠账。 */
   const stepPx = (rate * mul + (speaking && voiceAnchorCount >= 3 ? convSpeed : 0)) * dtClamped;
@@ -9441,6 +9505,13 @@ function voiceOnResult(res){
   const firstResult = !voiceHasResult;
   const normNow = voiceNorm(snapshot);
   const changed = normNow !== voiceLastNorm;
+  /* ★ r208：本片是否真的含人声。切片采集期间累计发声时长 <150ms 说明音频里没有人声
+     （停读/静音），Whisper 此时常吐「字幕志愿者 / 优优独播剧场 / 经文续写」等幻觉串；
+     这类分片不得写入锚点/进度/证据/钉位（84.0→85.0s 暂停态瞬移 +7 字的根因）。
+     缺省（纯逻辑测试不传 sliceVoicedMs）一律视为可信，保持测试面不变。 */
+  const sliceVoicedMs = (res && typeof res.sliceVoicedMs === 'number') ? res.sliceVoicedMs : -1;
+  const sliceVoiceOk = sliceVoicedMs < 0 || !voiceIsCloud() || !voiceMeterAlive || !voiceVadEverOn ||
+    sliceVoicedMs >= VOICE_SLICE_MIN_VOICED_MS || (now - voiceAudioLoudAt) < VOICE_AUDIO_QUIET_MS;
   voiceHasResult = true; // 首次拿到识别结果：此前不判静音，避免启动慢/网络延迟被误暂停
   if (CONFIG.VOICE_DIAG && !voiceDiag.anchorMs){
     voiceDiag.anchorMs = now - (voiceDiag.t0 || now);
@@ -9449,7 +9520,7 @@ function voiceOnResult(res){
   voiceStickyError = false;
   const tip = document.getElementById('voiceTip');
   if (tip) tip.textContent = '';
-  if (changed){
+  if (changed && sliceVoiceOk){
     voiceLastSpeechAt = now;
     // 十八轮：文字更新也是「还在发声」的强证据，重置音频静音计时，
     // 避免 ASR 批处理间隙被 AnalyserNode 误读成停顿。
@@ -9533,7 +9604,7 @@ function voiceOnResult(res){
       }
     }
   }
-  if (loc && loc.progress > 0 && loc.progress >= voiceTargetProgress - 0.05){
+  if (loc && loc.progress > 0 && loc.progress >= voiceTargetProgress - 0.05 && sliceVoiceOk){
     voiceMissCount = 0; // 锚定成功：清掉连续失败计数
     // 云端：记录本次确认到的讲稿下标，下一次只从这里向后找（避免重复短语误锚）
     if (voiceIsCloud() && loc.idx != null){
@@ -9550,8 +9621,9 @@ function voiceOnResult(res){
        atVoicedMs 这个发声时刻结束的，它对应的讲稿位置就是 loc.progress。
        之后 loop 用「发声时长 - atVoicedMs」外推，滞后被时间轴自动吸收。
        只有本片里确实新增了发声才更新基准（防止静音片幻觉文字把目标推走）。 */
-    if (voiceIsCloud() && voiceMeterAlive){
+    if (voiceIsCloud() && voiceMeterAlive && sliceVoiceOk){
       const endY0 = readEndContentY();
+      const firstAnchorNow = voiceAnchorCount === 0;
       const atV = Number(res && res.atVoicedMs);
       const atVoiced = Number.isFinite(atV) && atV > 0 ? atV : voiceVoicedMs;
       const yNew = Math.min(1, loc.progress) * endY0;
@@ -9699,10 +9771,25 @@ function voiceOnResult(res){
              判据：比例推进只是【定位不可信】时的兜底，不是常态。足额前进
              （达到应有量的 60%）即认定定位可信 → 对齐；只有 dedup 微前进
              （dPxAdv 远小于应有量）才保留比例推进，r190/r191 的病灶不受影响。 */
-          const fullAdvance = probeSpanMs > 0 && voicedAdvance >= probeSpanMs * 0.6;
+          /* ★ r208：首锚点直接对齐 atVoiced。首锚点没有历史残差，且慢读者
+             （实测 2~3 字/秒）按 natural 做比例推进只够 40~60%，会留下 2~3s
+             发声残差 → 目标先冲出 10 字再等锚点（题尾「先动后停」的放大器）。 */
+          const fullAdvance = firstAnchorNow || (probeSpanMs > 0 && voicedAdvance >= probeSpanMs * 0.6);
           voiceAnchorVoicedMs = fullAdvance ? atVoiced
             : Math.min(atVoiced,
               Math.max(voiceAnchorVoicedMs, voiceAnchorVoicedMs + voicedAdvance));
+        }
+        /* ★ r208：语速长基线（首锚点至今 位置差/发声差）更新 + 上夹。 */
+        if (firstAnchorNow){
+          voiceFirstAnchorY = voiceAnchorY;
+          voiceFirstAnchorVoicedMs = voiceAnchorVoicedMs;
+          voiceRateLongPx = 0;
+        } else if (voiceFirstAnchorY >= 0 && voiceAnchorY > voiceFirstAnchorY){
+          const longSpan = (voiceAnchorVoicedMs - voiceFirstAnchorVoicedMs) / 1000;
+          if (longSpan >= VOICE_RATE_LONG_MIN_SEC){
+            voiceRateLongPx = (voiceAnchorY - voiceFirstAnchorY) / longSpan;
+            voiceRateApplyLongCap();
+          }
         }
         voiceAnchorCount++;
         voiceAnchorUpdatedAt = now;
@@ -9730,7 +9817,13 @@ function voiceOnResult(res){
            只有播放态已退出（暂停/静音结算后 loop 不再步进）才允许一次性钉位，
            否则 r190「停读后最后一片迟到 ASR 把光标钉回真实停顿处」会失效。 */
         const loopDriving = playing && voiceFollowing;
-        if (quietNow && !loopDriving && voiceAnchorY > readHeadContentY + 0.5){
+        /* ★ r208：只做小步收尾钉位（≤2.5 字）。更远的锚点前进留给恢复后的平滑追赶——
+           旧版无条件钉到 voiceAnchorY，r208 真机 84.0→85.0s（暂停态、静音）被一次
+           幻觉锚点单帧瞬移 +7 字（147px），正是「光标快速移动到本段末尾才暂停」。 */
+        const pinParams = voiceRateParams();
+        const pinMax = pinParams.normLen > 0 ? (endY0 / pinParams.normLen) * VOICE_SILENT_PIN_MAX_CHARS : 0;
+        if (quietNow && !loopDriving && voiceAnchorY > readHeadContentY + 0.5 &&
+            (voiceAnchorY - readHeadContentY) <= pinMax){
           readHeadContentY = voiceAnchorY;
           voicePlanTargetY = null;
           offset = offsetForHead(readHeadContentY);
@@ -9799,7 +9892,7 @@ function voiceOnResult(res){
      在下方直接返回，不推进锚点/语速/外推时间轴。 */
   const atWallMs = Number(res && res.atWallMs) || 0;
   const sliceStale = voiceIsCloud() && voiceQuietSinceAt > 0 && atWallMs > 0 && atWallMs < voiceQuietSinceAt;
-  const asrEvidence = !!finalText.trim() && !!loc && (!!locTrusted || changed);
+  const asrEvidence = !!finalText.trim() && !!loc && (!!locTrusted || changed) && sliceVoiceOk;
   /* ★ r205：朗读式调制仍在持续时，单片空转写 / 无法定位不足以判停读。
      旧版两片无证据即置盲态；若恰逢 Whisper 返回空片或重复片，真声朗读中也会闭锁，
      随后续读要等下一片证据、并触发一次锚点瞬移。电平调制是独立于 ASR 的「正在朗读」
@@ -9841,7 +9934,9 @@ function voiceOnResult(res){
   // ★ 2026-12-02 十四轮：只有「文字真的变了」才唤醒播放 / 刷新"聆听中"状态。
   //   旧版每个 onresult 都执行：停顿暂停刚生效，300ms 后一个重复结果又把它唤醒
   //   → 停读后光标永不真正停下（真机"我都停止朗读了，光标还在移动"）。
-  if (changed){
+  // ★ r208：静音片的幻觉文字同样不得唤醒播放（否则暂停态被幻觉片重新起播、
+  //   loop 立即把光标追到幻觉锚点 = 「快速移到本段末尾才暂停」）。
+  if (changed && sliceVoiceOk){
     if (!playing) setPlaying(true);
     setVoiceStatus(t('voiceStatusListening'));
   }
@@ -10406,6 +10501,7 @@ function stopCloudRecorder(){
   voiceCloudSession++;
   if (voiceCloudChunkTimer){ clearInterval(voiceCloudChunkTimer); voiceCloudChunkTimer = null; }
   if (voiceCloudFirstTimer){ clearTimeout(voiceCloudFirstTimer); voiceCloudFirstTimer = null; }
+  if (voiceCloudSecondTimer){ clearTimeout(voiceCloudSecondTimer); voiceCloudSecondTimer = null; }
   if (voiceCloudRecorder){
     try { if (voiceCloudRecorder.state !== 'inactive') voiceCloudRecorder.stop(); } catch(e){}
     try { if (voiceCloudRecorder.dispose) voiceCloudRecorder.dispose(); } catch(e){}
@@ -10465,6 +10561,7 @@ async function startCloudVoice(session){
   voiceQuietSinceAt = 0; voiceRateTopStreak = 0; voiceCloudSliceWallAt = 0; voiceSpeechLike = false; voiceSpeechLikeAt = 0; voiceSpeechLikeCount = 0; // r204
   voiceSmoothedRate = 0;
   voiceRateWindow = []; // r207：语速滑窗随会话清零，避免上次会话污染
+  voiceRateLongPx = 0; voiceFirstAnchorY = -1; voiceFirstAnchorVoicedMs = 0; // r208：长基线随会话清零
   voiceCloudPendingVoicedMs = 0;
   voiceCloudPrevVoicedMs = 0;
   voiceVadTargetY = 0; voiceHeadFloor = 0;
@@ -10541,13 +10638,22 @@ async function startCloudVoice(session){
                 兼容「VAD 偶发未触发但确实读到新内容」及无电平降级路径。
            只有「本片无发声 且 文本重复」才丢弃——这正是十七轮防静音片重复输出的
            本意。150ms 阈值与锚点登记的 atVoiced > voiceAnchorVoicedMs+150 同尺度。 */
+        /* ★ r208：本片采集期间实际累计的发声时长（0 表示这一片音频里没有人声）。
+           静音片（<150ms）常被 Whisper 补成「字幕志愿者 / 优优独播剧场 / 经文续写」
+           等幻觉串：既不得累计进 voiceCloudText（否则后续所有片的累计快照/字数进度
+           都被污染），也不得进入 voiceOnResult 写锚点/语速/证据（voiceOnResult 内
+           还有一层 sliceVoiceOk 兜底）。缺省降级（读不到电平 / VAD 从未响过 / 刚
+           还在发声）一律视为可信，保持旧行为。 */
+        const sliceVoicedMs = Math.max(0, atVoicedMs - voiceCloudPrevVoicedMs);
+        voiceCloudPrevVoicedMs = atVoicedMs;
+        const sliceHasVoice = sliceVoicedMs >= VOICE_SLICE_MIN_VOICED_MS || !voiceMeterAlive ||
+          !voiceVadEverOn || (Date.now() - voiceAudioLoudAt) < VOICE_AUDIO_QUIET_MS;
         const addText = String(text).trim();
-        if (addText && (atVoicedMs > voiceCloudPrevVoicedMs + 150 || voiceCloudText.indexOf(addText) < 0)){
+        if (addText && sliceHasVoice && (sliceVoicedMs > 150 || voiceCloudText.indexOf(addText) < 0)){
           voiceCloudText = (voiceCloudText + ' ' + addText).trim();
         }
-        voiceCloudPrevVoicedMs = atVoicedMs;
         // 云端是整句转写：snapshot 用累计文本，transcript 用本片文本（语速估算取增量）
-        voiceOnResult({ transcript: text || '', snapshot: voiceCloudText || '', atVoicedMs: atVoicedMs, atWallMs: atWallMs });
+        voiceOnResult({ transcript: text || '', snapshot: voiceCloudText || '', atVoicedMs: atVoicedMs, atWallMs: atWallMs, sliceVoicedMs: sliceVoicedMs });
         voiceLastEventAt = Date.now();
       }
     } catch (e){
@@ -10603,13 +10709,21 @@ async function startCloudVoice(session){
       setVoiceStatus(t('voiceStatusPaused'));
     }
   };
+  /* ★ r208：首片 1.2s，随后两个 2s 补切（3.2s / 5.2s），之后回到 4s 网格（9.2s…）。
+     补切让「可定位的首锚点」在 ~5.5s 到达（旧版要等 4s 片 → ~8s），接上预滚上限。 */
   voiceCloudFirstTimer = setTimeout(function(){
     if (session !== voiceSessionId || !voiceFollowing) return;
     slice();
-    if (voiceCloudChunkTimer){ clearInterval(voiceCloudChunkTimer); voiceCloudChunkTimer = null; }
-    if (voiceFollowing && session === voiceSessionId) voiceCloudChunkTimer = setInterval(slice, VOICE_CLOUD_SLICE_MS);
+    voiceCloudSecondTimer = setTimeout(function(){
+      if (session !== voiceSessionId || !voiceFollowing) return;
+      slice();
+      voiceCloudSecondTimer = setTimeout(function(){
+        if (session !== voiceSessionId || !voiceFollowing) return;
+        slice();
+        if (voiceFollowing && session === voiceSessionId) voiceCloudChunkTimer = setInterval(slice, VOICE_CLOUD_SLICE_MS);
+      }, VOICE_CLOUD_EARLY_SLICE_MS);
+    }, VOICE_CLOUD_EARLY_SLICE_MS);
   }, VOICE_CLOUD_FIRST_SLICE_MS);
-  voiceCloudChunkTimer = setInterval(slice, VOICE_CLOUD_SLICE_MS);
 
   setPlaying(true);
   setVoiceStatus(t('voiceCloudConnecting'));
@@ -10677,6 +10791,7 @@ function startVoiceFollow(){
   voiceQuietSinceAt = 0; voiceRateTopStreak = 0; voiceCloudSliceWallAt = 0; voiceSpeechLike = false; voiceSpeechLikeAt = 0; voiceSpeechLikeCount = 0; // r204
   voiceSmoothedRate = 0;
   voiceRateWindow = []; // r207：语速滑窗随会话清零，避免上次会话污染
+  voiceRateLongPx = 0; voiceFirstAnchorY = -1; voiceFirstAnchorVoicedMs = 0; // r208：长基线随会话清零
   voiceCloudPendingVoicedMs = 0;
   voiceCloudPrevVoicedMs = 0;
   voiceVadTargetY = 0; voiceHeadFloor = 0;

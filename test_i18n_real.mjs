@@ -785,11 +785,12 @@ const voiceCardState = await (async function () {
       /if \(firstResult\) voiceSnapToProg = voiceTargetProgress;/.test(src) &&
       /const changed = normNow !== voiceLastNorm;/.test(src) &&
       // 十八轮：changed 分支内同时刷新音频静音计时 voiceAudioLoudAt
-      /if \(changed\)\{\s*voiceLastSpeechAt = now;/.test(src) &&
+      // r208：条件加 sliceVoiceOk（静音片幻觉不刷新语音计时/不唤醒播放）
+      /if \(changed( && sliceVoiceOk)?\)\{\s*voiceLastSpeechAt = now;/.test(src) &&
       /if \(voiceIsCloud\(\) && !voiceMeterAlive\) voiceAudioLoudAt = now;/.test(src) &&
-      /if \(changed\)\{\s*if \(!playing\) setPlaying\(true\);\s*setVoiceStatus\(t\('voiceStatusListening'\)\);/.test(src) &&
+      /if \(changed( && sliceVoiceOk)?\)\{\s*if \(!playing\) setPlaying\(true\);\s*setVoiceStatus\(t\('voiceStatusListening'\)\);/.test(src) &&
       // 十八轮：voiceLastSpeechAt 刷新必须紧跟在 if(changed){ 之后（防止无条件裸重置）
-      /if \(changed\)\{\s*voiceLastSpeechAt = now;/.test(src) &&
+      /if \(changed( && sliceVoiceOk)?\)\{\s*voiceLastSpeechAt = now;/.test(src) &&
       (src.slice(src.indexOf('function voiceOnResult'), src.indexOf('function voiceSilenceCheck')).match(/voiceLastSpeechAt = now;/g) || []).length === 1 &&
       /voiceBatchSec = voiceBatchSec \* 0\.5 \+ Math\.min\(1\.5, gapSec\) \* 0\.5/.test(src);
     // 2026-12-02 十五轮：回调绑定实例本身（旧实例迟到事件不得杀死新实例）+ 人声起止事件
@@ -882,7 +883,8 @@ const cloudVoice = (function () {
       /const VOICE_CLOUD_SLICE_MS = 4000;/.test(src) &&
       /fetch\('\/api\/asr'/.test(src) &&
       // 二十一轮：转写结果额外携带「本片结束时的累计发声时长」作为锚点时间轴
-      /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atWallMs: atWallMs \}\)/.test(src);
+      // r208：再携带本片采集期累计发声 sliceVoicedMs（静音片幻觉拒收）
+      /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atWallMs: atWallMs, sliceVoicedMs: sliceVoicedMs \}\)/.test(src);
     // 失败不留假活：权限/网络/无 API 三处都 stopVoiceFollow
     const noFakeAlive = /showVoiceError\('audio-capture'\);\s*stopVoiceFollow\(true\)/.test(src) &&
       /showVoiceError\('not-allowed'\);\s*stopVoiceFollow\(true\)/.test(src) &&
@@ -1140,7 +1142,7 @@ const round21 = (function () {
       /const atVoicedMs = voiceCloudPendingVoicedMs;/.test(src) &&
       /atVoicedMs: atVoicedMs/.test(src);
     // ⑥ 降级：读不到电平仍走二十轮墙钟模型（不得因新模型而失效）
-    const fallback = /if \(voiceIsCloud\(\) && voiceMeterAlive\)\{/.test(src) &&
+    const fallback = /if \(voiceIsCloud\(\) && voiceMeterAlive( && sliceVoiceOk)?\)\{/.test(src) &&
       /if \(voiceIsCloud\(\)\) step = voiceStepToward\(capY, rate, safeDt, VOICE_CLOUD_SLICE_MS \/ 1000, 1\.0\);/.test(src);
     // ⑦ 增益兜底：门限过高时靠「ASR 有文字但 VAD 没响」逐级降门限；且必须限定
     //    「本会话 VAD 从未响过」，否则正常停顿后迟到的转写会伪造发声窗口（停不下来）
@@ -1225,7 +1227,8 @@ const round24 = (function () {
       /const quietNow = !voiceMeterAlive \|\| atEndNow \|\| asrStaleNow/.test(src) &&
       // r200：播放中（loop 驱动）不再单帧瞬移钉位，只有 loop 不驱动才一次性钉位
       /const loopDriving = playing && voiceFollowing;/.test(src) &&
-      /if \(quietNow && !loopDriving && voiceAnchorY > readHeadContentY \+ 0\.5\)\{/.test(src) &&
+      // r208：钉位另加 ≤2.5 字限幅（暂停态不得被幻觉锚点单帧拉走）
+      /if \(quietNow && !loopDriving && voiceAnchorY > readHeadContentY \+ 0\.5 &&\s*\n\s*\(voiceAnchorY - readHeadContentY\) <= pinMax\)\{/.test(src) &&
       /readHeadContentY = voiceAnchorY;/.test(src) &&
       // 只消费「静音判定之后才回来」的锚点：朗读中 ASR 滞后的旧锚点不补钉
       /const fresh = voiceAnchorUpdatedAt > voiceAudioLoudAt \+ VOICE_AUDIO_QUIET_MS;/.test(src) &&
