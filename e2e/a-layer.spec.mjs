@@ -1943,18 +1943,39 @@ test('A14 十九轮：首批转写延迟 2.5s 时，预滚仍持续巡航（启�
 });
 
 test('A14 十九轮：批间隔中音频能量维持前瞻，静音后即时停读且不回退', async ({ browser }) => {
-  const { context, page } = await bootCloudWithAudio(browser, { asrTexts: ['天哪我们居然建立了六十个讲稿'] });
+  /* r208：切片节奏改为 1.2 / 3.2 / 5.2s（两个 2s 补切）→ 4s 网格（9.2 / 13.2s…），
+     且每片都带回【新】文本（快照逐片增长）。
+     本用例要测「两批文字之间」的 1.3s 观察窗，旧夹具两处都要跟着改：
+     ① 只给第 1 片文字、后续片空串 → 空转写按 r204 语义立即置盲态（不是本用例要测的
+        「旧文字还没刷新」）；重复同一句 → r198 语义重复转写仍并入累计快照，快照 2s
+        一变，since 永远到不了 1300ms。
+        现在讲稿拼 3 份（长稿，不撞末尾完成态），每片给下一段 ≈ 真实语速的字数
+        （1.2s→6 字、2s→9 字、4s→18 字），与真机「文本随时间前进」一致；
+     ② 替身加 1.2s 推理延迟（原来 0 延迟是 r208 前的节奏，0 延迟下锚点每 2s 就压着
+        光标走，本来就测不出「光标领先确认锚点」）。观察窗放在 4s 网格上：等第 4 片
+        （9.2s 发出 → 10.4s 返回）刷新完 voiceLastSpeechAt 后取 h1，1.3s 后下一批
+        （13.2s 发出 → 14.4s 返回）还没到，since>1300ms 成立。 */
+  const units = (A12_SCRIPT + A12_SCRIPT + A12_SCRIPT).replace(/[，。、；：？！\s]/g, '');
+  const SIZES = [6, 9, 9, 18, 18, 18, 18, 18];
+  const asrTexts = []; let pos = 0;
+  for (const n of SIZES){ asrTexts.push(units.slice(pos, pos + n)); pos += n; }
+  const { context, page } = await bootCloudWithAudio(browser, { asrTexts, asrDelay: 1200 });
   await page.evaluate((s) => {
     curLang = 'zh'; state.isPro = true; state.finishCard = false;
     state.scripts = [{ id: 'a14', title: '十九轮', content: s, updatedAt: Date.now() }];
     state.activeId = 'a14'; loadActiveIntoEditor();
-  }, A12_SCRIPT); // 长稿：首批只锚到约 1/3，避免光标撞到末尾触发完成态
+  }, units); // 长稿（≈165 字）：前 8 片只推进到 ≈ 2/5，不会撞到末尾触发完成态
   await page.click('#btnVoice');
   await page.click('#btnVoiceToggle');
   await expect.poll(() => page.evaluate(() => voiceFollowing && voiceTargetProgress > 0), { timeout: 9000 }).toBe(true);
-  // 等光标按 Δ 补偿领先确认锚点
+  // 等光标按 Δ 补偿领先确认锚点（替身 1.2s 推理延迟 → 锚点相对于真实发声时刻滞后 1.2s）
   await expect.poll(() => page.evaluate(() =>
-    readHeadContentY - voiceTargetProgress * readEndContentY()), { timeout: 6000 }).toBeGreaterThan(20);
+    readHeadContentY - voiceTargetProgress * readEndContentY()), { timeout: 8000 }).toBeGreaterThan(20);
+  // 等 4s 网格上的第 4 片（9.2s 发出、10.4s 返回）刷新完计时，再取 1.3s 观察窗
+  await expect.poll(() => page.evaluate(() => {
+    const since = Date.now() - voiceLastSpeechAt;
+    return window.__asrUploads.length >= 4 && since >= 0 && since < 1200;
+  }), { timeout: 15000 }).toBe(true);
   // sinceNew 已远超旧版 liveWin(≈1s)：有音频能量时应继续前瞻、光标不得冻结
   const h1 = await page.evaluate(() => ({ head: readHeadContentY, meter: voiceAudioMeterReady }));
   expect(h1.meter).toBe(true);

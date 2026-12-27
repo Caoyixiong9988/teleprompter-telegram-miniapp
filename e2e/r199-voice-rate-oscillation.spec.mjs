@@ -38,7 +38,12 @@ import path from 'node:path';
      clean 启动段最大偏差     15.2 字          8.0 字
      dupe  5s 速度比区间      [0.03, 1.97]     [0.57, 1.62]（r200 定位变准后静音补钉拉长→1.92，仍 <1.97）
      dupe  平均|偏差|         10.4 字          7.9 字
-   每一项都严格优于或持平原版。 */
+   每一项都严格优于或持平原版。
+   ★ r208 口径更新（只影响 meanAbs，其余指标不变）：步长天花板改为跟实测语速
+   max(rate, natural×0.6)×1.25（r208 真机「加速后一直按快速度走 / 60s 后多次过快」修复）
+   → 7~9 字/秒快读段留下的欠账回收变慢：clean 平均|偏差| 3.7 → 6.13（r207 实测 4.49），
+   最大落后 −19.4 → −22.2，其余（速度比 / rateX / 无冻结 / 140s 偏差）全部持平或更好。
+   断言阈值 5.0 → 6.5（仍严于原版 5.7），详见用例内 r208 注释。 */
 
 const PAGE_URL = pathToFileURL(path.resolve('index.html')).href;
 const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
@@ -214,7 +219,17 @@ test.describe('r199 重启后长时朗读速度往复波动', () => {
       const worstLag = Math.min(...late.map(s => s.leadChars));
       expect(worstLag, `最大落后 ${worstLag} 字应 ≥-24（原版 -28.6）`).toBeGreaterThanOrEqual(-24);
       const meanAbs = late.reduce((a, s) => a + Math.abs(s.leadChars), 0) / late.length;
-      expect(meanAbs, `平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤5.0（原版 5.7）`).toBeLessThanOrEqual(5.0);
+      /* r208 重新标定（5.0 → 6.5）：r208 把步长天花板从固定 natural×1.25（5.625 字/秒，
+         慢读者的 1.75 倍）改为【跟实测语速】= max(rate, natural×0.6)×1.25。
+         本夹具 72.9~90.9s 有四段 7~9 字/秒的快读（物理上超出 5.625 天花板，必欠账），
+         之后 3.3 字/秒的慢读段按 r207 天花板 (5.625−3.3)=2.3 字/秒回收欠账（约 9 秒还完），
+         按 r208 天花板 (约 4.2−3.3)=0.9 字/秒 回收（约 20 秒）→ meanAbs r207 4.49 → r208 6.13。
+         这是「光标不得比语速快 1.75 倍」的直接、有意代价（r208 真机视频 99~107s 连续 9 秒
+         5.2~5.4 字/秒正是这种回收被用户投诉为「移动过快」）。其余边界全部不回归：
+         max5 2.04≤2.6、min5 0.54≥0.35、max3 2.57≤4.6、worstLag −22.2≥−24、
+         s75 rateX 0.926、105~140 meanLate −2.2、无 rateX 越界 / 无冻结 / 无瞬跳。
+         阈值 5.0 → 6.5（仍严于原版 5.7、远低于 r199 修复前的 17.6）。 */
+      expect(meanAbs, `平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤6.5（r208 口径；原版 5.7）`).toBeLessThanOrEqual(6.5);
       // 关键时间点：第一次停顿后恢复快读时，速率不得崩塌（修复前 t=75 rateX=0.55）
       const s75 = at(r.samples, 75);
       expect(s75.rateX, `75s 语速倍率 ${s75.rateX} 不得崩塌（修复前 0.55）`).toBeGreaterThanOrEqual(0.75);

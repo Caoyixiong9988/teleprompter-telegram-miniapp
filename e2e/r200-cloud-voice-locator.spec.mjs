@@ -263,7 +263,12 @@ test.describe('r200 云端语音定位误锚 + 欠账不收敛', () => {
       const worstLag = Math.min(...late.map(s => s.leadChars));
       expect(worstLag, `最大落后 ${worstLag} 字应 ≥-24`).toBeGreaterThanOrEqual(-24);
       const meanAbs = late.reduce((a, s) => a + Math.abs(s.leadChars), 0) / late.length;
-      expect(meanAbs, `平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤5.0`).toBeLessThanOrEqual(5.0);
+      /* r208 重新标定（5.0 → 6.5）：与 r199 clean 同一份回放夹具。r208 步长天花板改为
+         跟实测语速 max(rate, natural×0.6)×1.25（不再恒为 5.625 字/秒）→ 7~9 字/秒快读段
+         的欠账回收变慢：meanAbs r207 4.49 → r208 6.13。这是 r208 有意取舍（光标不得比
+         语速快 1.75×）；本用例其余断言（速度比 max5 2.04≤2.4 / min5 0.54≥0.42 / max2≤3.2、
+         worstLag −22.2≥−24、rateX∈[0.55,1.25]、无冻结、105~140 meanLate −2.2≥−12）全部保持。 */
+      expect(meanAbs, `平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤6.5（r208 口径）`).toBeLessThanOrEqual(6.5);
       // 速率必须始终有界（不得塌陷到 0.45 后一次性顶到 1.25）
       const badRate = r.samples.filter(s => s.t >= 20 && s.t <= 138 && (s.rateX < 0.55 || s.rateX > 1.26));
       expect(badRate.map(s => `${s.t}:${s.rateX}`).join(','), 'rateX 必须在 [0.55,1.25] 内').toBe('');
@@ -293,7 +298,9 @@ test.describe('r200 云端语音定位误锚 + 欠账不收敛', () => {
       const worstLag = Math.min(...late.map(s => s.leadChars));
       expect(worstLag, `幻觉注入最大落后 ${worstLag} 字应 ≥-24`).toBeGreaterThanOrEqual(-24);
       const meanAbs = late.reduce((a, s) => a + Math.abs(s.leadChars), 0) / late.length;
-      expect(meanAbs, `幻觉注入平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤5.5`).toBeLessThanOrEqual(5.5);
+      // r208 重新标定（5.5 → 6.5）：与「回放层」同因（步长天花板跟实测语速 → 快读段欠账回收更慢），
+      // 幻觉注入 r208 实测 6.13（与干净回放同档），其余断言（max5 / min5 / worstLag / 瞬移 cap）不变。
+      expect(meanAbs, `幻觉注入平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤6.5（r208 口径）`).toBeLessThanOrEqual(6.5);
       // 静音段播放中不得单帧瞬移（r200：quietNow 只在 loop 不驱动时钉位）
       const jumpCap = r.naturalCps * 1.3 + 0.3;
       const jumps = [];
