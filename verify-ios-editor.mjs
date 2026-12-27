@@ -2499,14 +2499,14 @@ check('r200 locTrusted 门控：≥8 字匹配才采信为位置证据（语速�
   /if \(locTrusted && probeSpanMs >= VOICE_RATE_SAMPLE_MIN_SEC \* 1000/.test(html));
 // ③ 误锚护栏改为「超出可信前向窗口才回拉」（累计字数因 Whisper 漏字系统性偏小）
 check('r200 误锚护栏=超出可信前向窗口才回拉（plausibleChars 基准，不再把正确锚点覆盖成缩水字数）',
-  /const plausibleChars = Math\.max\(charProg \* srcLenGuard,\s*anchorCharsNow \+ Math\.max\(0, voiceVoicedMs - voiceAnchorVoicedMs\) \/ 1000 \* 9 \+ 24\);/.test(html) &&
+  /const plausibleChars = Math\.max\(charProg \* srcLenGuard,\s*anchorCharsNow \+ Math\.max\(0, voiceClockNow\(\) - voiceAnchorVoicedMs\) \/ 1000 \* 9 \+ 24\);/.test(html) &&
   /if \(jumpChars > 24 && locCharsNow > plausibleChars\)\{/.test(html) &&
   /locTrusted = false;/.test(html));
 // ④ 欠账收敛：叠加 gap/TAU（非 max），受 stepCap 硬上限约束
 check('r200 欠账收敛项与 rate×mul 相加（TAU=3s；禁回退 max 语义——取 max 时 gap≤rate×TAU 永不收敛）',
   /const VOICE_GAP_CONVERGE_SEC = 3\.0;/.test(html) &&
   // r208：收敛项封顶 ≤0.2×rate（避免大 gap 时收敛项单独把步长顶到天花板）
-  /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC, rate \* 0\.2\) : 0;/.test(html) &&
+  /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC, rate \* 0\.05\) : 0;/.test(html) &&
   /const stepPx = \(rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\)\) \* dtClamped;/.test(html) &&
   !/const stepPx = Math\.max\(rate \* mul, speaking \? convSpeed : 0\) \* dtClamped;/.test(html));
 // ④b 收敛项门控：首锚点稳定（≥3 个可信锚点）前不叠加——早期口径未定，叠加会把栅栏写高再回退，启动段停 2s
@@ -2571,13 +2571,13 @@ check('r204 采集时刻盲态：停读前录进去的在途旧片不得刷新�
   /voiceCloudSliceWallAt = Date\.now\(\);/.test(html) &&
   /atWallMs: atWallMs/.test(html));
 check('r204 空转写必须送进 voiceOnResult 置盲态，盲态下呼吸/键盘声不得刷新人声电平与充电',
-  // r208：多传 sliceVoicedMs（本片采集期累计发声），静音片幻觉在 voiceOnResult 内被拒收
-  /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atWallMs: atWallMs, sliceVoicedMs: sliceVoicedMs \}\)/.test(html) &&
+  // r208：多传 sliceVoicedMs（本片采集期累计发声），静音片幻觉在 voiceOnResult 内被拒收；r209：多传 atReadMs（朗读墙钟）
+  /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atReadMs: atReadMs, atWallMs: atWallMs, sliceVoicedMs: sliceVoicedMs \}\)/.test(html) &&
   /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceVadConfirmed = true;/.test(html) &&
   /if \(voiceAsrBlindNow && !speechLikeStable\) voiceVadConfirmed = false;/.test(html) &&
   /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceAudioLoudAt = t;/.test(html));
 check('r204 补账收敛死区 + 近锚点收窄 + 语速 EMA 顶上限主动回落',
-  /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC, rate \* 0\.2\) : 0;/.test(html) &&
+  /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC, rate \* 0\.05\) : 0;/.test(html) &&
   /const nearCap = stepCap \* \(gap < rate \* 0\.25/.test(html) &&
   /const VOICE_RATE_TOP_STREAK = 2;/.test(html) &&
   /voiceRateTopStreak = topHit \? voiceRateTopStreak \+ 1 : 0;/.test(html) &&
@@ -2692,7 +2692,7 @@ check('r208 步长天花板跟实测语速 + 收敛项封顶（慢读者不再�
   /const VOICE_RATE_FOLLOW_CAP = 1\.25;/.test(html) &&
   /const speedCeilPx = natural > 0\s*\n\s*\? Math\.min\(natural \* VOICE_RATE_ADJ_MAX,\s*\n\s*Math\.max\(rate, natural \* 0\.6\) \* VOICE_RATE_FOLLOW_CAP\)\s*\n\s*: Infinity;/.test(html) &&
   /const stepCap = speedCeilPx \* dtClamped;/.test(html) &&
-  /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC, rate \* 0\.2\) : 0;/.test(html));
+  /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC, rate \* 0\.05\) : 0;/.test(html));
 check('r208 语速长基线（首锚点至今 位置差/发声差）硬上夹 1.15×：voiceRateApplyLongCap + voiceVadStep 内 rate 夹',
   /const VOICE_RATE_LONG_CAP = 1\.15;/.test(html) &&
   /const VOICE_RATE_LONG_MIN_SEC = 8;/.test(html) &&

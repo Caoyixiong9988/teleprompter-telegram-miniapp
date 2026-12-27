@@ -1,3 +1,23 @@
+## 2026-12-27（r209）fix/voice — 重启后 1 分钟起持续过快 / 换段落一开口高速走完一大段 / 速度似以上一次为基准递推
+
+真机视频 `d7eeba0086b5f6c31afbaaae459e9049.mp4`（关机重启后复测 r208 线上版）。取证报告见 `output/r209-问题清单-光标跟随时间线分析.md`。
+
+**取证**：110 帧逐帧（`output/frames-r209/`）+ 20ms RMS（`r209-rms.json`，TH=0.0341）+ 逐秒真值（`r209-truth*.json`，smooth 清洗误锚）+ Whisper 29 片（`r209-whisper-slices.json`）+ 标定（`k=0.0925 字/px`、`pxPerChar=10.815`）+ 真机切片回放（`r209-replay-*.json`）。实测：同一段朗读的发声占比（RMS 20ms）原始 **0.485**、加 320ms 滞回 **0.722**、900ms 桥接 **0.805**；静音断点 0~2.1、13.1~14.38、26.84~39.14、58.14~59.38、71.98~75.62、93.1~93.96、98.78~100.12、106.38~109.24s。
+
+| 现象 | 客观证据（回放 base = r208 代码） | 根因 |
+|---|---|---|
+| 1 分钟后持续很快 | ≥50s 有 **61 个 0.5s 切片 >4.6 字/秒**，最高 5.40@97s；静音窗内仍走 4.3~7.4 字 | **A**：语速样本分母 `voiceVoicedMs` 只在 VAD 发声帧累计 → 占空比 0.72~0.80 直接把 `inst` 放大 1.25~1.4×；滑窗中位数锁高样本；追赶 1.5/1.15× + conv 0.2×rate + stepCap 1.25× ⇒ 最高 1.7×rate |
+| 2 换段落短暂停留，一开口高速走完一大段 | 42~47s 冻结 5s（fix1 回放）、72~75.6s 停后 76s 冲 4.3~6.3 字/秒 | **B**：`r204Tight` 的「ASR 证据陈旧」条（`now−voiceAsrNewAt > 4+8=12s`）无 `speechNow` 豁免；换段后 1~2 片空串/幻觉（speechNow 分支不刷 `voiceAsrNewAt`）→ 外推压到 ≤2s（≈+7 字）冻在锚点；下一片真锚点 +20 字再按 stepCap 猛追 |
+| 3 以上一次速度为基准递推 | 回放 meas 3.45→3.77→3.92→4.17 单调上行（base） | A 的滑窗中位数 + 只增栅栏 `voiceVadTargetY` 锁死超前 |
+
+**修法（index.html）**：新增与占空比无关的**朗读墙钟 `voiceReadMs`**（`VOICE_READ_HOLD_MS=900` 桥接字间短停顿；刷新终点只认真实声学帧 `voiceVadOn || (speechLikeStable && rms>gateOff)`，不用 `inHold`/调制残留窗续期；真停读 >900ms 停计；仅「VAD 整场没响过」的降级设备退回 evidence）；`slice()` 记 `voiceCloudPendingReadMs` → `rec.onstop` 传 `atReadMs` → `voiceOnResult` 见数值即 `voiceReadMode=true`（锚点/探针/首锚时刻全记墙钟；旧夹具不传则仍走 voiced 轴）；`voiceClockNow()` 统一 `voiceVadStep`/`voiceLocateInScript`/`plausibleChars` 读数；追赶收紧 `VOICE_ANCHOR_CATCHUP 1.5→1.15`、`VOICE_VAD_CATCHUP 1.15→1.08`、`convSpeed` 帽 `0.2→0.05×rate`（`FOLLOW_CAP` 保持 1.25，试 1.12/1.2 无更优）；`r204Tight` 陈旧条加 `!speechNow`（非调制时该条本就被 `asrBlind` 的 NOLOC 9s 覆盖）；会话重置清零 `voiceReadMs/voiceReadMode/voiceReadActiveAt/voiceCloudPendingReadMs`。
+
+**回放对比**（同片/同切片/同真值；base→r209）：h(108) 354.8→**349.5**（truth 363）；lateAvgAbs 15.30→**10.90**（smooth truth 18.93→**12.86**）；maxSpeed 5.40@97s→**5.00@93s**；>4.6 字/秒切片 61→**27**；72~75.6s 停顿位移 5.9→**5.4** 字；76s 续读 4.3~6.3 冲→**4.1~4.4 平滑**；pauseMove 58.1~59.4s 4.3→3.9、106.4~109.2s 6.9→6.2。
+
+**验证**：新增 `e2e/r209-read-clock-rate.spec.mjs` 4 条（4/4）；全量 chromium E2E **287/287**；静态守卫 **588/0**；i18n 65/65；Node 223/223。r199/r200：`worstLag` −24→**−29**（−22.2→−27.5）、三处 `meanAbs` 6.5→**9.5**（6.13→8.4，旧夹具走 voiced 轴、追赶收紧后欠账回收变慢）；a-layer「落后锚点有界加速」下限 1.2→1.1（锚点追赶 1.5×→1.15×，仍 >1.0 且 ≤1.25）。
+
+**残余风险**：① 900ms 桥接让每次真停读后时间轴最多多计 ~0.9s（≈3.5 字外推，下一片锚点纠正）；② 真机 93~102s 仍有 ~9s 的 5.0 字/秒（实测 4.17×1.2，天花板 1.25×）属 80~92s 欠账回收，再快会重触「过快」；③ 无 `atReadMs` 的旧调用整场退回 voiced 轴；④ 陈旧条现为 defense-in-depth，调 `VOICE_ASR_NOLOC_MS` 时需同步复查。
+
 ## 2026-12-27（r208）fix/voice — 题尾仍停 4 秒 + 加速后「以后都按前面速度」+ 60s 后快速跳到段末才暂停 + 60s 后多次过快
 
 真机视频 `0cbe4291196d1255aa9f87b957a69aa2.mp4`（116.6s，关机重启后复测 r207 线上版）。取证报告见 `output/r208-问题清单-光标跟随时间线分析.md`。

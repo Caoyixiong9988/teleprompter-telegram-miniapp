@@ -884,7 +884,7 @@ const cloudVoice = (function () {
       /fetch\('\/api\/asr'/.test(src) &&
       // 二十一轮：转写结果额外携带「本片结束时的累计发声时长」作为锚点时间轴
       // r208：再携带本片采集期累计发声 sliceVoicedMs（静音片幻觉拒收）
-      /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atWallMs: atWallMs, sliceVoicedMs: sliceVoicedMs \}\)/.test(src);
+      /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atReadMs: atReadMs, atWallMs: atWallMs, sliceVoicedMs: sliceVoicedMs \}\)/.test(src);
     // 失败不留假活：权限/网络/无 API 三处都 stopVoiceFollow
     const noFakeAlive = /showVoiceError\('audio-capture'\);\s*stopVoiceFollow\(true\)/.test(src) &&
       /showVoiceError\('not-allowed'\);\s*stopVoiceFollow\(true\)/.test(src) &&
@@ -1115,7 +1115,7 @@ const round21 = (function () {
       /const extrapCapSec = stillSpeaking \? VOICE_CLOUD_SESSION_MAX_SEC : VOICE_CLOUD_EXTRAP_MAX_SEC;/.test(src) &&
       // r199：首锚点前另用 3s 上限（extrapCapNow），其余场景仍取 extrapCapSec
       /const extrapCapNow = voiceAnchorCount === 0 \? VOICE_PRE_ANCHOR_EXTRAP_MAX_SEC : extrapCapSec;/.test(src) &&
-      /let voicedSec = Math\.min\(extrapCapNow,\s*\n?\s*Math\.max\(0, voiceVoicedMs - voiceAnchorVoicedMs\) \/ 1000\);/.test(src) &&
+      /let voicedSec = Math\.min\(extrapCapNow,\s*\n?\s*Math\.max\(0, voiceClockNow\(\) - voiceAnchorVoicedMs\) \/ 1000\);/.test(src) &&
       /const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;/.test(src) &&
       /const baseY = voiceAnchorCount > 0 \? voiceAnchorY : 0;/.test(src) &&
       /let targetY = baseY \+ voicedSec \* rate;/.test(src) &&
@@ -1196,8 +1196,8 @@ const round22 = (function () {
       /const audioSilent = cloud && voiceMeterAlive && !speechNow &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
       /if \(asrBlind \|\| \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\)\{/.test(src);
     // ⑤ 目标接近时轻微补账；锚点确凿在前方时有界加速（二十五轮）
-    const smoothCatch = /const VOICE_VAD_CATCHUP = 1\.15;/.test(src) &&
-      /const VOICE_ANCHOR_CATCHUP = 1\.5;/.test(src) &&
+    const smoothCatch = /const VOICE_VAD_CATCHUP = 1\.08;/.test(src) &&
+      /const VOICE_ANCHOR_CATCHUP = 1\.15;/.test(src) &&
       /const anchorAhead = voiceAnchorCount > 0 && voiceAnchorY > readHeadContentY \+ 2;/.test(src) &&
       /\? \(gap <= rate \* 2 \? VOICE_VAD_CATCHUP : \(anchorAhead \? VOICE_ANCHOR_CATCHUP : 1\.0\)\)/.test(src) &&
       /const evidence = voiceVadEvidenceAt > 0 && \(now - voiceVadEvidenceAt\) < 900;/.test(src) &&
@@ -1252,7 +1252,7 @@ const round25 = (function () {
     const finish = /const vadFinished = voiceFollowing && voiceIsCloud\(\) && voiceMeterAlive &&\s*\n\s*voiceAnchorCount > 0 && endY > 0 && readHeadContentY >= endY - 0\.5;/.test(src) &&
       /if \(finished && voiceFollowing && voiceProgressRatio < 0\.92 && !vadFinished && !voicedExhausted\)\{/.test(src);
     // r195/r196：下限 1.0→0.6→0.2（慢速朗读光标系统性快于语速），追赶倍率不变。
-    const speed = /const VOICE_ANCHOR_CATCHUP = 1\.5;/.test(src) &&
+    const speed = /const VOICE_ANCHOR_CATCHUP = 1\.15;/.test(src) &&
       /const VOICE_RATE_ADJ_MIN = 0\.2;/.test(src);
     return finish && speed;
   } catch (e) { return false; }

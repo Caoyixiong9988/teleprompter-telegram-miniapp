@@ -3611,3 +3611,17 @@ EMA 新样本权重 0.55；菩萨名单相似短语让 Whisper 定位器单片�
 静音片（采集期累计发声 <150ms）幻觉含可定位经文串「尔时世尊告文书施利言 善」：旧版对任何转写 `changed` → `setPlaying(true)`（把暂停态重新起播）、loc 命中写锚点/进度/证据、`rec.onstop` 把幻觉拼进 `voiceCloudText`、暂停态 `quietNow && !loopDriving` 单帧钉到 `anchorY`（84.5s +8.5 字）。修法：`sliceVoicedMs` 随 `voiceOnResult` 传入，`sliceVoiceOk = sliceVoicedMs<0（缺省/测试）|| !cloud || !meterAlive || !vadEverOn || sliceVoicedMs≥150 || 距最近人声<900ms`，静音片不写锚点/进度/证据/不唤醒播放；`rec.onstop` 的 `sliceHasVoice` 拒拼幻觉；暂停态钉位加 `≤2.5 字` 上限（更远的留给恢复后平滑追）。
 
 **用例**：新增 `e2e/r208-voice-hallucination-rate.spec.mjs` 6 条；`verify-ios-editor.mjs` 新增 7 条 r208 守卫并更新 r193/r194/r199/r200/r201/r202/r204 形态断言（**588/0**）；r199/r200 三处 `meanAbs` 重标 5.0/5.0/5.5→**6.5**（r207 4.49→r208 6.13，快读段欠账回收 ~9s→~20s；其余边界保持）；A14 夹具按 2s 补切重写（拼 3 份稿 + 分段文本 + 1.2s 推理延迟 + 4s 网格观察窗）；全量 chromium E2E **283/283**；i18n 65/65；Node 223/223。
+
+### 8.171 r209（2026-12-27）重启后 1 分钟起持续过快 + 换段落一开口高速走完一大段 + 速度似以上一次为基准递推
+
+**真机**：`d7eeba0086b5f6c31afbaaae459e9049.mp4`（关机重启复测 r208 版）。取证：110 帧逐帧 + 20ms RMS + 逐秒真值（`r209-truth-smooth.json` 清洗误锚）+ Whisper 29 片 + 真机对齐分片回放（`r209-replay-base/fix1..fix4/r209.json`）。事实：RMS 发声占比（20ms）原始 0.485、加 320ms 滞回 0.722、900ms 桥接 0.805；静音断点 26.84~39.14、71.98~75.62、98.78~100.12、106.38~109.24s；base 回放 ≥50s 有 61 个 0.5s 切片 >4.6 字/秒（最高 5.40@97s），静音窗内仍走 4.3~7.4 字；72~75.6s 停后 76s 起 4.3~6.3 字/秒猛追。
+
+**教训一：速度算法的分母必须是「朗读时间」，不能是「VAD 判发声的时间」。**
+`inst = Δ锚点位置/ΔvoiceVoicedMs`；重启后 AGC/门限漂移使 VAD 占空比只有 0.72~0.80 → 同样位置增量除以更小分母，`inst` 直接放大 1.25~1.4×；滑窗中位数挡不住连续偏高片（锁死高样本）；再叠 `ANCHOR 1.5×`、`VAD 1.15×`、`conv 0.2×rate` 与 `stepCap 1.25×` 合计 1.7×rate；只增栅栏把超前永久锁死 = 「以上一次为基准递推」。修法：新增与占空比无关的朗读墙钟 `voiceReadMs`（`VOICE_READ_HOLD_MS=900` 桥接字间短停顿；刷新终点只认真实声学帧；真停读 >900ms 停计；仅 VAD 整场没响过的降级设备退回 ASR evidence）；切片 `atReadMs` 随 `onstop` 进 `voiceOnResult`，首个带值切片即切墙钟轴 `voiceReadMode`；`voiceClockNow()` 统一所有「距锚点多久」读数；追赶收紧到 `1.15/1.08/0.05×rate`（天花板保持 1.25×，试 1.12/1.2 回放更差）。
+
+**教训二：「换段落先冻住、一开口猛追」是 r204 的陈旧条没有「正在朗读」豁免。**
+`r204Tight` 的 `now−voiceAsrNewAt > SLICE+STALE(12s)`：换段后 1~2 片空串/幻觉，`voiceOnResult` 的 `speechNow` 分支只清盲态不刷 `voiceAsrNewAt` → 12s 后把外推压到 ≤2s（≈+7 字），光标冻在锚点；下一片真锚点 +20 字再按 stepCap 猛追。修法：该条加 `!speechNow`（调制仍在即不生效）；非调制时本就被 `asrBlind` 的 NOLOC(9s) 覆盖，噪声/呼吸过不了 plateau/调制，盲态语义不变。核查发现原 `liveReading = voiceVadOn && voiceVadConfirmed` 是死代码（`voiceVadConfirmed` 在盲态每 tick 被 `voiceMeterTick` 清零），已删。
+
+**回放对比**（base→r209）：h(108) 354.8→349.5（truth 363）；lateAvgAbs 15.30→10.90（smooth truth 18.93→12.86）；maxSpeed 5.40@97s→5.00@93s；>4.6 字/秒切片 61→27；72~75.6s 停顿位移 5.9→5.4 字；76s 续读 4.3~6.3→4.1~4.4。
+
+**用例**：新增 `e2e/r209-read-clock-rate.spec.mjs` 4 条（墙钟与占空比无关 / 不棘轮 / 停顿不累计 / 桥接与停计，直接驱动 `voiceMeterTick`）；r199/r200 `worstLag` −24→−29、三处 `meanAbs` 6.5→9.5（旧夹具走 voiced 轴，追赶收紧后欠账回收变慢）；a-layer「落后锚点有界加速」下限 1.2→1.1；守卫 **588/0**；i18n 65/65；Node 223/223；全量 chromium E2E **287/287**。
