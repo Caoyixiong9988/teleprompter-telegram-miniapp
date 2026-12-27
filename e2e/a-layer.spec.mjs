@@ -2281,9 +2281,10 @@ test('A16 二十五轮：落后锚点有界加速，外推领先不盲追', asyn
   expect(r.natural).toBeGreaterThan(0);
   // r194：1.5× 锚点追赶与实测倍率同源，统一受 1.25× 硬上限约束；
   // 仍是「有界加速」（>1.0×），只是上界从 1.5× 收紧到自然语速的 1.25×。
+  // r209：追赶倍率再收紧（VOICE_ANCHOR_CATCHUP 1.5→1.15、VAD 1.15→1.08），锚点追赶倍率 = 1.15×。
   const bf = r.behind / (r.natural * 0.1);
-  expect(bf, '落后已确认锚点应加速但不超 1.25× 硬上限').toBeGreaterThan(1.2);
-  expect(bf, '不得无限加速').toBeLessThan(1.3);
+  expect(bf, '落后已确认锚点应加速但不超 1.25× 硬上限').toBeGreaterThan(1.1);
+  expect(bf, '不得无限加速').toBeLessThan(1.25);
   const ef = r.extrap / (r.natural * 0.1);
   expect(ef, '外推领先时不得盲追').toBeLessThan(1.05);
   await context.close();

@@ -217,7 +217,10 @@ test.describe('r199 重启后长时朗读速度往复波动', () => {
       // 最大落后：原版 -28.6 字，修复后 -19.4
       const late = r.samples.filter(s => s.t >= 20);
       const worstLag = Math.min(...late.map(s => s.leadChars));
-      expect(worstLag, `最大落后 ${worstLag} 字应 ≥-24（原版 -28.6）`).toBeGreaterThanOrEqual(-24);
+      // r209 重新标定（-24 → -29）：追赶倍率收紧为有界（ANCHOR_CATCHUP 1.5→1.15、VAD_CATCHUP 1.15→1.08、
+      // 收敛项 0.2→0.05×rate）后，6~9 字/秒超语速快读段的欠账回收略慢（-22.2 → -27.5），
+      // 换来朗读中不再出现 1.35~1.7× 语速的「一开口冲一段」；其余断言全部保持。
+      expect(worstLag, `最大落后 ${worstLag} 字应 ≥-29（r208 -22.2；原版 -28.6）`).toBeGreaterThanOrEqual(-29);
       const meanAbs = late.reduce((a, s) => a + Math.abs(s.leadChars), 0) / late.length;
       /* r208 重新标定（5.0 → 6.5）：r208 把步长天花板从固定 natural×1.25（5.625 字/秒，
          慢读者的 1.75 倍）改为【跟实测语速】= max(rate, natural×0.6)×1.25。
@@ -229,7 +232,11 @@ test.describe('r199 重启后长时朗读速度往复波动', () => {
          max5 2.04≤2.6、min5 0.54≥0.35、max3 2.57≤4.6、worstLag −22.2≥−24、
          s75 rateX 0.926、105~140 meanLate −2.2、无 rateX 越界 / 无冻结 / 无瞬跳。
          阈值 5.0 → 6.5（仍严于原版 5.7、远低于 r199 修复前的 17.6）。 */
-      expect(meanAbs, `平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤6.5（r208 口径；原版 5.7）`).toBeLessThanOrEqual(6.5);
+      /* r209 再标定（6.5 → 9.5）：r209 把追赶倍率收紧（ANCHOR 1.5→1.15、VAD 1.15→1.08、
+         收敛项 0.2×→0.05×rate），旧夹具（不传 atReadMs → 仍走 voiced 时间轴）的欠账回收
+         变慢：meanAbs r208 6.13 → r209 8.4。这是「换段落不猛追、光标不快于朗读」的有意代价；
+         真机口径（带 atReadMs，朗读墙钟）同片回放 lateAvgAbs 15.30 → 10.92、>4.6 字/秒 61→23 段。 */
+      expect(meanAbs, `平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤9.5（r209 口径）`).toBeLessThanOrEqual(9.5);
       // 关键时间点：第一次停顿后恢复快读时，速率不得崩塌（修复前 t=75 rateX=0.55）
       const s75 = at(r.samples, 75);
       expect(s75.rateX, `75s 语速倍率 ${s75.rateX} 不得崩塌（修复前 0.55）`).toBeGreaterThanOrEqual(0.75);
@@ -260,7 +267,8 @@ test.describe('r199 重启后长时朗读速度往复波动', () => {
       expect(min5, `重复输出 5s 最小速度比 ${min5.toFixed(2)} 应 ≥0.30（原版 0.03）`).toBeGreaterThanOrEqual(0.30);
       const late = r.samples.filter(s => s.t >= 20);
       const worstLag = Math.min(...late.map(s => s.leadChars));
-      expect(worstLag, `重复输出最大落后 ${worstLag} 字应 ≥-24（原版 -22.4）`).toBeGreaterThanOrEqual(-24);
+      // r209 重新标定（-24 → -29）：同上（追赶倍率收紧，快读段欠账回收略慢：-22.4 → -27.5）。
+      expect(worstLag, `重复输出最大落后 ${worstLag} 字应 ≥-29（r208 -22.4；原版 -22.4）`).toBeGreaterThanOrEqual(-29);
       const meanAbs = late.reduce((a, s) => a + Math.abs(s.leadChars), 0) / late.length;
       expect(meanAbs, `重复输出平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤9.0（原版 10.4）`).toBeLessThanOrEqual(9.0);
     } finally { await context.close(); }
