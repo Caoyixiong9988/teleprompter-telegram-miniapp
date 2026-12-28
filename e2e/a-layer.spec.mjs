@@ -1876,6 +1876,7 @@ test('A13 十八轮→二十二轮：音频静音 900ms 即停住光标，2.6 �
     voiceVadOn = false; voiceVadOffAt = 0;         // 排除「正在发声」分支
     voiceAnchorUpdatedAt = 0;                     // 无停读后迟到锚点，隔离检验静音冻结
     voiceAudioLoudAt = Date.now() - 1200;          // 静音 1.2s：> 900ms，< 2600ms
+    voiceRmsLoudAt = Date.now() - 1200;           // r210：运动停闸同时看电平戳（650ms）
     voiceLastSpeechAt = Date.now() - 1200;
     /* 二十六轮新增 8s ASR 陈旧兜底：本用例要单独检验音量判停，
        必须把 ASR 时间戳钉在新鲜状态，否则会被陈旧兜底提前判停。 */
@@ -1899,9 +1900,9 @@ test('A13 十八轮→二十二轮：音频静音 900ms 即停住光标，2.6 �
   expect(r1.audioReady).toBe(true);
   expect(r1.playing, `1.2 秒静音只冻结光标，不退出播放态 ${JSON.stringify(r1)}`).toBe(true);
 
-  // 光标必须真的停住：发声驱动模型此刻步长为 0
+  // 光标必须真的停住：发声驱动模型此刻步长为 0（r210：电平静音 650ms 即停步，比 900ms 的栅栏冻结更早）
   const step = await page.evaluate(() => voiceVadStep(0.1, readEndContentY()));
-  expect(step, '静音超过 900ms 后步长必须为 0').toBe(0);
+  expect(step, '静音超过 650/900ms 后步长必须为 0').toBe(0);
 
   // 静音超过 2.6 秒才退出播放态（用户真的停下来了）
   const stillPlaying = await page.evaluate(() => {

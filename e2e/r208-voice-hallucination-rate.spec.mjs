@@ -38,7 +38,7 @@ async function boot(page){
     voiceAudioLoudAt = 0; voiceVadEvidenceAt = 0; voiceVadOffAt = 0; voiceAsrAt = window.__mockNow;
     voiceCloudAnchorIdx = 0; voiceTargetProgress = 0; voiceProgressRatio = 0;
     voiceMeasuredPxPerVs = 0; voiceSmoothedRate = 0; voiceCloudText = ''; voiceCloudPrevVoicedMs = 0;
-    voiceRateLongPx = 0; voiceFirstAnchorY = -1; voiceFirstAnchorVoicedMs = 0;
+    voiceRateLongPx = 0; voiceFirstAnchorY = -1; voiceFirstAnchorVoicedMs = 0; voiceAnchorLiftPx = 0;
     voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; voiceLoudSince = 0; voiceRateTopStreak = 0;
     voiceRateWindow = [];
     voiceRmsLoudAt = 0; voiceVadSustain = 0; voiceVadConfirmed = false;

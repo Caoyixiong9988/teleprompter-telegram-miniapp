@@ -884,7 +884,7 @@ const cloudVoice = (function () {
       /fetch\('\/api\/asr'/.test(src) &&
       // 二十一轮：转写结果额外携带「本片结束时的累计发声时长」作为锚点时间轴
       // r208：再携带本片采集期累计发声 sliceVoicedMs（静音片幻觉拒收）
-      /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atReadMs: atReadMs, atWallMs: atWallMs, sliceVoicedMs: sliceVoicedMs \}\)/.test(src);
+      /voiceOnResult\(\{ transcript: text \|\| '', snapshot: voiceCloudText \|\| '', atVoicedMs: atVoicedMs, atReadMs: atReadMs, atWallMs: atWallMs, sliceVoicedMs: sliceVoicedMs, sliceReadMs: sliceReadMs \}\)/.test(src);
     // 失败不留假活：权限/网络/无 API 三处都 stopVoiceFollow
     const noFakeAlive = /showVoiceError\('audio-capture'\);\s*stopVoiceFollow\(true\)/.test(src) &&
       /showVoiceError\('not-allowed'\);\s*stopVoiceFollow\(true\)/.test(src) &&
@@ -1119,7 +1119,8 @@ const round21 = (function () {
       /const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;/.test(src) &&
       /const baseY = voiceAnchorCount > 0 \? voiceAnchorY : 0;/.test(src) &&
       /let targetY = baseY \+ voicedSec \* rate;/.test(src) &&
-      /if \(asrBlind \|\| \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\)\{/.test(src) &&
+      /const moveQuiet = !speechNow && sinceLoud > VOICE_MOVE_QUIET_MS && sinceRmsLoud > VOICE_MOVE_QUIET_MS;/.test(src) &&
+      /if \(asrBlind \|\| moveQuiet\)\{/.test(src) &&
       
       /step = voiceVadStep\(safeDt, vEnd\);/.test(src);
     // ④ 速度实测：锚点位移 / 锚点间发声时长（不是墙钟、不是用户设定值）
@@ -1194,10 +1195,11 @@ const round22 = (function () {
     const splitSilence = /const VOICE_AUDIO_QUIET_MS = 900;/.test(src) &&
       /const VOICE_PAUSE_QUIET_MS = 2600;/.test(src) &&
       /const audioSilent = cloud && voiceMeterAlive && !speechNow &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
-      /if \(asrBlind \|\| \(!speaking && sinceLoud > VOICE_AUDIO_QUIET_MS\)\)\{/.test(src);
+      /const moveQuiet = !speechNow && sinceLoud > VOICE_MOVE_QUIET_MS && sinceRmsLoud > VOICE_MOVE_QUIET_MS;/.test(src) &&
+      /if \(asrBlind \|\| moveQuiet\)\{/.test(src);
     // ⑤ 目标接近时轻微补账；锚点确凿在前方时有界加速（二十五轮）
     const smoothCatch = /const VOICE_VAD_CATCHUP = 1\.08;/.test(src) &&
-      /const VOICE_ANCHOR_CATCHUP = 1\.15;/.test(src) &&
+      /const VOICE_ANCHOR_CATCHUP = 1\.12;/.test(src) &&
       /const anchorAhead = voiceAnchorCount > 0 && voiceAnchorY > readHeadContentY \+ 2;/.test(src) &&
       /\? \(gap <= rate \* 2 \? VOICE_VAD_CATCHUP : \(anchorAhead \? VOICE_ANCHOR_CATCHUP : 1\.0\)\)/.test(src) &&
       /const evidence = voiceVadEvidenceAt > 0 && \(now - voiceVadEvidenceAt\) < 900;/.test(src) &&
@@ -1252,7 +1254,7 @@ const round25 = (function () {
     const finish = /const vadFinished = voiceFollowing && voiceIsCloud\(\) && voiceMeterAlive &&\s*\n\s*voiceAnchorCount > 0 && endY > 0 && readHeadContentY >= endY - 0\.5;/.test(src) &&
       /if \(finished && voiceFollowing && voiceProgressRatio < 0\.92 && !vadFinished && !voicedExhausted\)\{/.test(src);
     // r195/r196：下限 1.0→0.6→0.2（慢速朗读光标系统性快于语速），追赶倍率不变。
-    const speed = /const VOICE_ANCHOR_CATCHUP = 1\.15;/.test(src) &&
+    const speed = /const VOICE_ANCHOR_CATCHUP = 1\.12;/.test(src) &&
       /const VOICE_RATE_ADJ_MIN = 0\.2;/.test(src);
     return finish && speed;
   } catch (e) { return false; }
@@ -1278,7 +1280,7 @@ const round26 = (function () {
     // 但二十六轮的「静音且 ASR 陈旧 → 回锚点」语义保留，仅在持续发声时不回退。
     const stale = /const asrStale = voiceAnchorCount > 0 && voiceAsrAt > 0 &&/.test(src) &&
       /\(now - voiceAsrAt\) > VOICE_ASR_STALE_MS;/.test(src) &&
-      /if \(asrStale && !stillSpeaking\) targetY = baseY;/.test(src) &&
+      /if \(asrStale && !stillSpeaking\) targetY = baseY \+ voiceAnchorLiftPx;/.test(src) &&
       /const asrStaleNow = voiceAnchorCount > 0 && voiceAsrAt > 0 &&/.test(src) &&
       /const atEndNow = !!\(loc && loc\.progress >= 0\.985\);/.test(src) &&
       /const asrStaleSilence = voiceAnchorCount > 0 && voiceAsrAt > 0 &&/.test(src);
@@ -1411,7 +1413,7 @@ const round30 = (function () {
     // 尾音会让停读后继续外推写高栅栏，因此不再用它。语义是第三十轮的超集。
     // r194 补齐：静音冻结时仍保留「ASR 陈旧 + 静音退回锚点」兜底（只增方向写栅栏），
     // 否则二十六轮/r184 的噪声防护会被冻结分支一并吃掉。
-    const freeze = /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind \|\| voiceQuietSinceAt > 0\)\{/.test(src) &&
+    const freeze = /if \(!confirmingVoice \|\| audioQuiet \|\| asrBlind \|\| quietLatched\)\{/.test(src) &&
       /targetY = Math\.max\(voiceVadTargetY, baseY\);/.test(src) &&
       /const confirmingVoice = voiceVadOn \|\| speechNow \|\| \(!voiceVadEverOn && evidence\);/.test(src) &&
       /const audioQuiet = !speechNow && sinceLoud > VOICE_AUDIO_QUIET_MS;/.test(src) &&

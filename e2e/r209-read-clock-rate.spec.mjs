@@ -39,7 +39,7 @@ async function boot(page){
     voiceAudioLoudAt = 0; voiceVadEvidenceAt = 0; voiceVadOffAt = 0; voiceAsrAt = window.__mockNow;
     voiceCloudAnchorIdx = 0; voiceTargetProgress = 0; voiceProgressRatio = 0;
     voiceMeasuredPxPerVs = 0; voiceSmoothedRate = 0; voiceCloudText = ''; voiceCloudPrevVoicedMs = 0;
-    voiceRateLongPx = 0; voiceFirstAnchorY = -1; voiceFirstAnchorVoicedMs = 0;
+    voiceRateLongPx = 0; voiceFirstAnchorY = -1; voiceFirstAnchorVoicedMs = 0; voiceAnchorLiftPx = 0;
     voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; voiceLoudSince = 0; voiceRateTopStreak = 0;
     voiceRateWindow = [];
     voiceRmsLoudAt = 0; voiceVadSustain = 0; voiceVadConfirmed = false;
@@ -47,6 +47,7 @@ async function boot(page){
     voiceQuietSinceAt = 0; voiceCloudSliceWallAt = 0;
     voiceSpeechLike = false; voiceSpeechLikeAt = 0; voiceSpeechLikeCount = 0;
     voiceReadMs = 0; voiceReadMode = false; voiceReadActiveAt = 0; voiceCloudPendingReadMs = 0;
+    voiceReadRealAt = 0; voiceReadRealMs = 0; voiceReadLiveAt = 0; voiceCloudPrevReadMs = 0; voiceAnchorLiftPx = 0;
     voiceStartAt = window.__mockNow;
     readHeadContentY = 0; voiceHeadFloor = 0;
     voiceVadGateOn = 0.005; voiceVadGateOff = 0.003; voiceNoiseFloor = 0; voiceRmsHistory = []; voiceVadScale = 1;
@@ -79,7 +80,7 @@ async function simulate(page, { seconds, segs, rmsAt, sliceCaps, latency = 1.5 }
     }
     const caps = sliceCaps || (() => { const a = [3.2, 5.2]; for (let t = 9.2; t <= seconds; t += 4) a.push(t); return a; })();
     const slices = caps.map(cap => ({ cap, at: cap + latency, pos: Math.floor(trueCharsAt(cap)), sent: false, vAtCap: null, rAtCap: null }));
-    let acc = 0, t = 0, sentPos = 0, prevV = 0;
+    let acc = 0, t = 0, sentPos = 0, prevV = 0, prevR = 0;
     const samples = [];
     while (t < seconds * 1000){
       window.__mockNow = 1000000 + t;
@@ -102,11 +103,14 @@ async function simulate(page, { seconds, segs, rmsAt, sliceCaps, latency = 1.5 }
             const chunk = norm.slice(sentPos, s.pos);
             const snap = norm.slice(0, s.pos);
             sentPos = s.pos;
+            const sliceReadMs = Math.max(0, s.rAtCap - prevR);
+            prevR = s.rAtCap;
             voiceOnResult({
               transcript: chunk, snapshot: snap,
               atVoicedMs: s.vAtCap, atReadMs: s.rAtCap,
               atWallMs: 1000000 + s.cap * 1000,
               sliceVoicedMs: Math.max(0, s.vAtCap - prevV),
+              sliceReadMs: sliceReadMs,
             });
             prevV = s.vAtCap;
           }
@@ -193,9 +197,14 @@ test('r209-2 不棘轮：先 5 字/秒快读 12s 再降到 3 字/秒，语速与
   const a = pick(r.samples, 24), b = pick(r.samples, 33);
   const speed = (b.h - a.h) / 9;
   expect(speed, `快读→慢读后末段光标速度 ${speed.toFixed(2)} 字/秒应≈3.0`).toBeLessThanOrEqual(3.6);
-  expect(speed, `快读→慢读后末段光标速度 ${speed.toFixed(2)} 字/秒应≥2.4（≈3.0 的欠账回收略低）`).toBeGreaterThanOrEqual(2.4);
+  // r210：快读段（5 字/秒）留下的领先（22s 时 +12.8 字 ≈ 2 行）在慢读段被「等朗读追上」
+  //   消耗掉——约 24~28s 光标暂停约 3s 等真值追平，24~33s 平均速度 1.87（r209 旧版靠滞后
+  //   补偿栅栏继续外推，lead 不回落、平均 2.35）。这是有意的：领先只能在后续朗读里被消化，
+  //   不能靠再按 5 字/秒外推去追。要求「仍在推进（≥1.6）」且 33s 已与朗读位置对齐（±4 字）。
+  expect(speed, `快读→慢读后末段光标速度 ${speed.toFixed(2)} 字/秒应≥1.6（消化领先期的平均速度）`).toBeGreaterThanOrEqual(1.6);
   // 不得为了降速把光标甩在朗读位置后面
   expect(b.h - b.tr, `33s 落后 ${(b.tr - b.h).toFixed(1)} 字应 ≤ 8`).toBeGreaterThanOrEqual(-8);
+  expect(Math.abs(b.h - b.tr), `33s 光标 ${b.h} 应与朗读位置 ${b.tr} 对齐（±4 字）`).toBeLessThanOrEqual(4);
 });
 
 test('r209-3 停顿不累计时间轴：停顿期光标不走、续读不「一开口冲一大段」', async ({ page }) => {
@@ -238,6 +247,7 @@ test('r209-4 朗读墙钟只计朗读：900ms 桥接字间停顿，真停读 >90
         voiceMeterTick(speaking ? syl(sec) : sil(sec), window.__mockNow, dtMs);
       }
       if (!out.at5 && t >= 5000) out.at5 = Math.round(voiceReadMs);
+      if (!out.at6 && t >= 6000) out.at6 = Math.round(voiceReadMs);
       if (!out.at65 && t >= 6500) out.at65 = Math.round(voiceReadMs);
       if (!out.at105 && t >= 10500) out.at105 = Math.round(voiceReadMs);
       t += 16.7;
@@ -245,11 +255,12 @@ test('r209-4 朗读墙钟只计朗读：900ms 桥接字间停顿，真停读 >90
     out.voiced10 = Math.round(voiceVoicedMs);
     return out;
   }, { SYL, SILENT });
-  // 0.5~4s 读 3.5s + 桥接 ~0.9s → at5 应在 [3.6, 4.9]s
+  // 0.5~4s 读 3.5s + 调制窗/桥接 ~0.9~1.2s → at5 应在 [3.6, 5.4]s（r210：调制判据多留 ~150~230ms）
   expect(w.at5, `5s 时读墙钟 ${w.at5}ms 应≈3.5s+0.9s 桥接`).toBeGreaterThanOrEqual(3600);
-  expect(w.at5, `5s 时读墙钟 ${w.at5}ms 应≤ 4.9s`).toBeLessThanOrEqual(4900);
-  // 5~6.5s 仍在静音中（桥接已过）：at6.5 应≈at5（停计，仅容 1 帧 60ms 抖动）
-  expect(w.at65 - w.at5, `静音期间读墙钟应停计（实际多计 ${w.at65 - w.at5}ms）`).toBeLessThanOrEqual(60);
+  expect(w.at5, `5s 时读墙钟 ${w.at5}ms 应≤ 5.4s`).toBeLessThanOrEqual(5400);
+  expect(w.at6, `6s 时读墙钟 ${w.at6}ms 应≤ 5.4s（真停读后已停计）`).toBeLessThanOrEqual(5400);
+  // 6~6.5s 仍在静音中（桥接已过）：at6.5 应≈at6（停计，仅容 1 帧 80ms 抖动）
+  expect(w.at65 - w.at6, `静音期间读墙钟应停计（实际多计 ${w.at65 - w.at6}ms）`).toBeLessThanOrEqual(80);
   // 7~10.5s 读 3.5s → at10.5 ≈ at6.5 + 3.5s
   expect(w.at105 - w.at65, `续读 3.5s 读墙钟应 +3500±400ms（实际 ${w.at105 - w.at65}）`).toBeGreaterThanOrEqual(3100);
   expect(w.at105 - w.at65).toBeLessThanOrEqual(3900);
