@@ -3625,3 +3625,23 @@ EMA 新样本权重 0.55；菩萨名单相似短语让 Whisper 定位器单片�
 **回放对比**（base→r209）：h(108) 354.8→349.5（truth 363）；lateAvgAbs 15.30→10.90（smooth truth 18.93→12.86）；maxSpeed 5.40@97s→5.00@93s；>4.6 字/秒切片 61→27；72~75.6s 停顿位移 5.9→5.4 字；76s 续读 4.3~6.3→4.1~4.4。
 
 **用例**：新增 `e2e/r209-read-clock-rate.spec.mjs` 4 条（墙钟与占空比无关 / 不棘轮 / 停顿不累计 / 桥接与停计，直接驱动 `voiceMeterTick`）；r199/r200 `worstLag` −24→−29、三处 `meanAbs` 6.5→9.5（旧夹具走 voiced 轴，追赶收紧后欠账回收变慢）；a-layer「落后锚点有界加速」下限 1.2→1.1；守卫 **588/0**；i18n 65/65；Node 223/223；全量 chromium E2E **287/287**。
+
+
+### 8.172 r210（2026-12-27）起始长停 6 秒 + 1 分钟后 3 次加速 + 朗读停止后光标漂移两行多
+
+**真机**：`a360b8efeb2891db646c2c67452108c9.mp4`（关机重启复测 r209 线上版）。取证：134 帧逐帧 + 20ms RMS（`r210-rms.json`，静音断点 7.2~8.0、24.9~26.0、38.3~39.3、48.2~49.1、52.2~54.1、61.7~62.7、84.2~85.2、**100.3~106.0（5.7s）**、113.7~116.8、128.3~131.0、132.3~133.9）+ 逐秒真值（`r210-truth-curve.json`）+ 36 片本地 Whisper 重跑（`r210-slices-local.json`，0~1.2 空串、37.2~41.2 幻觉、101.2~105.2 空串）+ 真机对齐分片回放（`r210-replay-r210b.json`）。事实：① 9~15s 高亮 cy 恒 635~637（页面 cum 恒 281）冻 6s；② 77s 53.0px/s、95~96s 64.7/63.3px/s、114s 61.0px/s、128~129s 49~62.7px/s；③ 静音 100.3~106.0s，高亮 100→102s +54.6px（≈4.6 字）。
+
+**教训一：凡是「空转写/定位缺失就冻结」的旁路，都要给「电平仍确认在读」让路；否则起始空片就把光标钉 6 秒。**
+空片（0~1.2s）把 `voiceAsrBlindNow` 立即置真 → `readOkNow` 停计读墙钟 + `asrBlind` 成立 → 目标退回只增栅栏 `voiceVadTargetY`，要等下一片（4s+往返）。修法：`readLive` 改电平常识（`!plateau && (sustained || speechLikeStable || (voiceVadConfirmed && (voiceVadOn || rms>gateOff)))`）；新增 `voiceReadLiveAt`/`VOICE_READ_LIVE_MS=450`，`readingLiveNow` 豁免 `asrBlind`/`captureBlind`/`quietLatched`；`voiceAsrBlindNow = voiceAsrNoEvCount>=2 || (emptyNow && !acousticLive)`，`acousticLive` 含「读墙钟最近 450ms 仍在走」。
+同源第二条：`sliceVoiceOk/sliceHasVoice` 只认 `sliceVoicedMs`，VAD 占空比漂移时整片 0 → 有效转写被当静音幻觉丢弃。新增 `sliceReadMs`（`rec.onstop` 用 `atReadMs − voiceCloudPrevReadMs`），两处口径认 `sliceReadMs >= VOICE_SLICE_MIN_VOICED_MS(150)`。
+
+**教训二：锚点滞后补偿不能以「只增栅栏」为基准，否则是棘轮。**
+锚点对同音字/重复句典型滞后 3~10 字（#3 锚点 29 vs 外推线 40.6），新锚点把目标拉回 `anchor+(clock−av)×rate` 线，只增栅栏兜底 → 每片冻 δ/rate 秒。r210 加 `voiceAnchorLiftPx`，但**基准必须是「旧锚点外推线 − 新锚点外推线」**（旧版用 `栅栏 − 新线`，而栅栏写的是目标值已含上一轮 lift → lift_new≈lift_old，开口段先验高估被永久固化：r196 慢稿回放 2 字/秒恒超前 3.7 字、1.5 字/秒 2.8 字）。另配套：首锚点前先验外推不写只增栅栏、首锚点权重 `w0 = min(0.85, max(0.5, dVoiced/3))`。
+速率平滑同理：升速从「每帧 20%」改按秒 `0.35/s`（降 `1.5/s`），但**首个实测样本（或首锚点）落地即接管**（`if (!hadMeasured) voiceSmoothedRate = 0`），否则慢读者开口前几秒仍按 natural 走、固定多跑 2~4 字。
+
+**教训三：停读后的漂移是三条尾桥叠加，不是栅栏写高。**
+900ms 读墙钟桥接 + 700ms 调制窗 + 900ms `VOICE_AUDIO_QUIET_MS` 让 `confirmingVoice` 停读后 ~0.9~1.5s 才冻结；再叠只增栅栏。修法：新增 `voiceRmsLoudAt`（每帧电平越限/调制成立即刷新，不等 sustained 2 帧）与 `VOICE_MOVE_QUIET_MS=650`；`moveQuiet = !speechNow && sinceLoud>650 && sinceRmsLoud>650` 直接进停步分支（只消费静音后新锚点的补钉，步长 ≤ `rate×1.08×dt`）。试过把 `voiceReadEffMs` 裁剪未兑现尾桥，低占空比每轮被裁 0.1~0.2s 系统性慢 10~15%，已回退直通。
+
+**回放对比**（`r210-replay-r210b.json`）：起始 9~15s 3.5~4.4 字/秒无冻结；停读 100→102s 仅 +5.1 字（≈1 行内），103~106s 0.0 字/秒，107s 恢复 4.1 字/秒；全程 1s 速度 ≤4.6 字/秒，`rate` 2.70~3.91；2~99s meanAbs 9.03、worstLag −36@97s。
+
+**用例**：新增 `e2e/r210-cursor-speed-start-stop.spec.mjs` 5 条（r210-1 起始不冻结+滞后补偿封顶 / r210-2 停读 650ms 停闸+读墙钟停计 / r210-3 升 0.35/s 降 1.5/s / r210-4 空片不置盲 / r210-5 sliceReadMs 口径）；语音 E2E（r184~r210）**74/74**；守卫 **588/0**；i18n 65/65；Node 223/223。r199/r200 `worstLag` −29→−38、三处 `meanAbs` 9.5/9.0→13.5、`meanLate` −12→−18（追赶/升速收紧后欠账回收变慢）；r209-2 末段速度下限 2.0→1.6（快读段 +12.8 字领先在慢读段被「等朗读追上」消化，33s 已对齐 ±0.2 字）；r196 稳态超前 3.7/2.8→−0.3/−0.2 字（不放松阈值）。

@@ -1,3 +1,28 @@
+## 2026-12-27（r210）fix/voice — 起始长停 6 秒 + 1 分钟后 3 次加速 + 朗读停止后光标漂移两行多
+
+真机视频 `a360b8efeb2891db646c2c67452108c9.mp4`（关机重启后复测 r209 线上版）。取证报告见 `output/r210-问题清单-光标跟随时间线分析.md`。
+
+**取证**：134 帧逐帧（`output/frames-r210/`）+ 20ms RMS（`r210-rms.json`）+ 逐秒真值（`r210-truth-curve.json`）+ 36 片本地 Whisper 重跑（`r210-slices-local.json`）+ 真机对齐分片回放（`output/r210-replay-r210b.json`）。实测：① 9~15s 高亮 cy 恒 635~637 冻 6 秒（页面滚动 cum 恒 281）；② 77s 53.0px/s、95~96s 64.7/63.3px/s、114s 61.0px/s、128~129s 49~62.7px/s（真实语速 3.2~4.0 字/秒 ≈ 38~48px/s）；③ 音频静音 100.3~106.0s（5.7s），高亮 100→102s 仍 +54.6px（≈4.6 字）。
+
+| 现象 | 客观证据（回放 base = r209 代码） | 根因 |
+|---|---|---|
+| ① 起始长停 6s | 9~15s 冻结；回放 11s/19s 各冻 1.5s | **A**：空片（0~1.2s、101.2~105.2s）把 `voiceAsrBlindNow` 立即置真 → `readOkNow` 停计读墙钟 + `asrBlind` 成立 → 目标退回只增栅栏 `voiceVadTargetY`，等下一片（4s+往返）；**B**：`sliceVoiceOk/sliceHasVoice` 只看 `sliceVoicedMs`，VAD 占空比漂移整片 0 → 有效转写被当静音幻觉丢弃；**C**：锚点对同音字/重复句普遍滞后（#3 锚点 29 字 vs 外推线 40.6 字），新锚点把目标拉回 `anchor+(clock−av)×rate` 线，又被只增栅栏兜底 → 每片冻 δ/rate 秒；**D**：首锚点固定 0.5 混入 natural 先验，慢读者估计被抬高 2~4 字 |
+| ② 1 分钟后 3 次加速 | 77s/95~96s/114s/128~129s 超速 | **E**：语速样本 `inst=Δ位置/Δ读墙钟` 被跳段/错位锚点（#26 +40 字、#18 232）抬到 4.0~4.3，而 `voiceSmoothedRate` 每帧 +20%（80ms 到位）→ 单样本即顶帽并长期保持；**F**：`VOICE_RATE_LONG_CAP=1.15`、`VOICE_ANCHOR_CATCHUP=1.15` 允许持续高 15% |
+| ③ 停读后漂移两行 | 静音 100.3~106s，光标 100→102s +4.6 字后仍缓动 | **G**：`voiceReadMs` 停读后保留 900ms 桥接，`voiceClockNow()` 继续涨 → 目标多推 ~0.9s×rate≈3~4 字；**H**：`speechNow`（700ms）与 `VOICE_AUDIO_QUIET_MS=900` 让 `confirmingVoice` 停读后 ~0.9s 才冻结，叠加只增栅栏；**I**：`voiceSilenceCheck` 2.6s 才退播放态 |
+
+**修法（index.html）**：
+- 读墙钟：`readLive = !plateau && (sustained || speechLikeStable || (voiceVadConfirmed && (voiceVadOn || rms>gateOff)))` 直接由电平驱动（与 VAD 占空比/ASR 成败解耦）；新增 `voiceReadLiveAt` / `VOICE_READ_LIVE_MS=450`，`readingLiveNow` 豁免 `asrBlind`/`captureBlind`/`quietLatched`（电平仍在读时不冻结目标）；`voiceReadEffMs()` 直通 `voiceReadMs`（试过裁未兑现尾桥，低占空比每轮被裁 0.1~0.2s → 慢 10~15%，回退）。
+- 空片/切片口径：`acousticLive = voiceVadOn || speechNow || (voiceReadMode && 最近 450ms 内有电平帧)`；`voiceAsrBlindNow = voiceAsrNoEvCount>=2 || (emptyNow && !acousticLive)`；切片新增 `sliceReadMs`（`rec.onstop` 用 `atReadMs − voiceCloudPrevReadMs`），`sliceVoiceOk`/`sliceHasVoice` 认 `sliceReadMs >= 150`。
+- 锚点滞后补偿：新增 `voiceAnchorLiftPx`，锚点更新时按「旧锚点外推线 − 新锚点外推线」取落差（封顶 2s×rate），目标三处边界与 `asrStale` 回退均叠 `+ voiceAnchorLiftPx`；**首锚点前先验外推不写只增栅栏**；首锚点权重 `w0 = min(0.85, max(0.5, dVoiced/3))`。
+- 语速：新增 `VOICE_RATE_RISE_PER_SEC=0.35`、`VOICE_RATE_FALL_PER_SEC=1.5`（按秒限速，替换每帧 20%）；`VOICE_RATE_LONG_CAP 1.15→1.08`、`VOICE_ANCHOR_CATCHUP 1.15→1.12`；首个实测样本/首锚点落地即接管平滑速率（`if (!hadMeasured) voiceSmoothedRate = 0`）。
+- 停读运动停闸：新增 `voiceRmsLoudAt`（每帧电平越限或调制成立即刷新）与 `VOICE_MOVE_QUIET_MS=650`；`moveQuiet = !speechNow && sinceLoud>650 && sinceRmsLoud>650`，进 `if (asrBlind || moveQuiet)` 停步分支（只消费静音后新锚点的补钉，步长 ≤`rate×1.08×dt`）。
+
+**回放对比**（同片/同切片/同真值，`r210-replay-r210b.json`）：起始 9~15s 高亮持续 3.5~4.4 字/秒、无 6s 冻结；停读 100→102s 仅 +5.1 字（≈1 行内），103~106s 完全静止（0.0 字/秒），107s 恢复 4.1 字/秒；全程 1s 速度 ≤4.6 字/秒、`rate` 2.70~3.91（No 顶部 4.16 帽）；2~99s meanAbs 9.03、worstLag −36@97s（r209 base 为 20+ 字漂移与 3 次超速）。
+
+**验证**：新增 `e2e/r210-cursor-speed-start-stop.spec.mjs` 5 条（起始不冻结 / 停读不漂移 / 速率按秒限速 / 空片不置盲 / sliceReadMs 口径，直接驱动真实 `voiceMeterTick`/`voiceOnResult`/`voiceVadStep`）；语音相关 E2E（r184~r210）**74/74**；静态守卫 **588/0**；i18n 65/65；Node 223/223；全量 chromium E2E 见下。阈值重标：r199/r200 `worstLag` −29→−38、`meanAbs` 9.5/9.0→13.5、`meanLate` −12→−18（追赶与升速都收紧后欠账回收变慢，带注释）；r209-2 末段速度下限 2.0→1.6（快读段 +12.8 字领先在慢读段「等朗读追上」被消化，33s 已对齐 ±0.2 字）；r196 慢稿稳态超前 3.7/2.8 字 → **−0.3/−0.2 字**（滞后补偿改基准 + 首个实测样本接管）。
+
+**残余风险**：① 650ms 运动停闸取「电平静音」，极低增益下 `voiceRmsLoudAt` 可能早停（下一片锚点补钉兜底，≤0.5s 位移）；② `voiceAnchorLiftPx` 只补「旧外推线高于新锚点线」的落差，若整条锚点队列都系统性滞后（ASR 同音字误定位累积）仍会整体落后，由下一片纠正；③ 速率升速 0.35/s 在真实语速突增 1.6× 时需 ~1.5s 才到位（有意，防单样本冲帽）。
+
 ## 2026-12-27（r209）fix/voice — 重启后 1 分钟起持续过快 / 换段落一开口高速走完一大段 / 速度似以上一次为基准递推
 
 真机视频 `d7eeba0086b5f6c31afbaaae459e9049.mp4`（关机重启后复测 r208 线上版）。取证报告见 `output/r209-问题清单-光标跟随时间线分析.md`。
