@@ -1,3 +1,16 @@
+## 2026-12-30（r213-P0）fix/voice — 180s 无感续期 + 领先 >8 字主动减速等待
+
+真机视频 `7660aea274657a878eb84a2370577769.mp4`（229.37s，连续朗读 3 分 49 秒）取证与评估见 `output/r212-平均语速带方案评估报告.md`；本轮只落地评估建议的 P0，P1（1.15× 硬上限 + 30s 滑窗平均语速带）待真机验证 P0 后再实施。
+
+**两条独立根因**：① `VOICE_CLOUD_MAX_SEC=180` 在 `slice()` 里到点执行 `stopCloudRecorder()`（停录音器/切片定时器/音量计）+ `setVoiceStatus(paused)`，随后 `voiceSilenceCheck` 关播，导致 3:00 起光标停滞 49 秒（用户仍在朗读、RMS 分布不变）；② 领先纠偏只在新锚点落地时被动发生，rate 被顶高后光标 3.0~3.6 字/秒持续快于真实朗读 1.8~2.4 字/秒，150→176s 的 26 秒内领先从 ~8 字累积到 ~35~40 字（一整段）。
+
+**修法（index.html）**：
+- **P0-1 无感续期**：`VOICE_CLOUD_MAX_SEC=180` 改为续期周期（新增 `voiceCloudRenewAt` / `voiceCloudRenewCount`），到点只滚动计时与计数，不碰 `voiceCloudSession` / 录音器 / 音量计 / 切片定时器 / 锚点 / 语速 / 阅读头；会话重置同步清零。
+- **P0-2 领先减速等待**：新增 60s 可信锚点 pace 滑窗 `voiceReaderPaceWin` / `voiceReaderAvgPxPerVs` / `voiceAnchorWallMs`（仅 `locTrusted && !topHit`，分母用**切片采集墙钟 `atWallMs`**，与读墙钟/VAD 漏计解耦）；`voiceVadStep` 用 `estReaderY = anchorY + lift + (now − anchorWallMs)/1000 × min(rate, pace)` 估计读者真实位置，领先 >`VOICE_P0_LEAD_CHARS=8` 字时步长线性压到 0（8~12 字减速，≥12 字等待），减速期不写高只增栅栏；仅 `voiceAnchorCount≥3` 且确认朗读、非盲态/非停闸时生效，停读停闸语义不变。
+- **文档修复**：r211 的文档脚本误用写模式截断 `docs/Playwright测试矩阵与执行手册.md` 与 `docs/Telegram_MiniApp_spike与跨项目复用.md`，本轮已从 `c8d75d7` 恢复完整历史并补回 §8.173 / §9.52，再追加 §8.174 / §9.53。
+
+**验证**：新增 `e2e/r213-p0-continuation-lead.spec.mjs` 4 条（180s 连续两次续期不丢状态、领先 14/10/4 字减速与栅栏、60s 滑窗滚出、首锚点路径 + VAD 漏计 0.6× 对照）；静态守卫 591/0（新增 r213 两条）。
+
 ## 2026-12-30（r211）fix/voice — 段落空白带单帧瞬移绕过速度上限（1 秒位移 10 字 → 4.5 字）
 
 真机视频 `4abd330d0f2735c21374b22e85c7e553.mp4`（关机重启后复测 r210 线上版，138.97s）。取证报告见 `output/r211-问题清单-空白带瞬移与速度上限.md`；算法完整源码见 `output/光标移动速度算法完整源代码-r211.txt`。

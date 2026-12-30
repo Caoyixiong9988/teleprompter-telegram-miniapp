@@ -6632,7 +6632,14 @@ let voiceTapAt = 0;              // 用户点击「开始」的墙钟时刻：�
 let voiceCloudPerm = 'unknown';   // 'unknown' | 'granted' | 'denied'（仅本页有效）
 let voiceCloudPermPending = false;
 let voiceCloudAnchorIdx = 0;      // 上次确认的归一化讲稿下标：后续锚定只从这里向后找
-const VOICE_CLOUD_MAX_SEC = 180;   // 单次跟随上限 3 分钟（成本/额度保护）
+/* ★ r213 (P0-1)：180 秒从「停止跟随」改为「无感续期」。
+   旧版在 slice() 里到 180s 就 stopCloudRecorder() —— 停 MediaRecorder、切片定时器、
+   音量计，随后 voiceSilenceCheck 关播，r212 真机 7660aea2 用户继续朗读 49 秒光标纹丝不动。
+   云端 /api/asr 本就是每片独立的 POST、没有长连接识别会话，所谓「刷新识别会话」即滚动
+   续期计时与账本：不清 voiceCloudSession / 录音器 / 电平 / 锚点 / 语速 / 阅读头。 */
+const VOICE_CLOUD_MAX_SEC = 180;   // 会话续期周期 3 分钟（到点无感续期，绝不停止跟随）
+let voiceCloudRenewAt = 0;         // 最近一次续期时刻（滚动计时，与 voiceStartAt 分离）
+let voiceCloudRenewCount = 0;      // 续期次数（诊断自证用）
 /* ★ 2026-12-02 真机第十八轮（停读位置错 / 停顿光标还在动）：
    云端 ASR 滞后 2~4 秒，仅靠「文字最后到达时间」判停顿必然迟到 7 秒且停在错处。
    麦克风实时音量是唯一即时信号：挂 AnalyserNode 读 RMS，有声音就刷新 loudAt。
@@ -7035,6 +7042,7 @@ function voiceClockNow(){ return voiceReadMode ? voiceReadEffMs() : voiceVoicedM
 let voiceMeterLastAt = 0;         // 上一次电平采样时刻（用于累计 dt）
 let voiceAnchorY = 0;             // 最新 ASR 锚点在内容坐标里的位置（px）
 let voiceAnchorVoicedMs = 0;      // 该锚点对应音频结束时的累计发声时长
+let voiceAnchorWallMs = 0;        // r213 (P0-2)：该锚点对应切片采集结束的墙钟（pace 估计用，避开 VAD 漏计）
 /* ★ r210：锚点滞后补偿（px）。ASR/定位给出的新锚点常落后于「用声学时钟外推到的位置」
    （真机起始段 #3 锚点 29 字 vs 外推 40.6 字；Whisper 对重复句/同音字的定位普遍滞后 3~10 字）。
    旧版 target = anchor + (clock-av)*rate 从滞后锚点重新起步，又受只增栅栏 voiceVadTargetY
@@ -7065,6 +7073,13 @@ function voiceRateApplyLongCap(){
   if (voiceSmoothedRate > cap) voiceSmoothedRate = cap;
 }
 let voiceRateWindow = [];         // r207：实测语速滑窗（见 voiceRatePushSample / VOICE_RATE_WINDOW）
+/* ★ r213 (P0-2)：朗读者 pace 60s 滑窗。只采「可信定位 + 非跳段」的锚点样本
+   （位置/朗读墙钟），与当前 rate / 光标位移完全解耦，避免 r199 的自引用环；
+   用于估计读者真实位置，在光标领先 >8 字时按差值主动减速等待。 */
+const VOICE_READER_PACE_WIN_MS = 60000;
+const VOICE_P0_LEAD_CHARS = 8;
+let voiceReaderPaceWin = [];
+let voiceReaderAvgPxPerVs = 0;
 /* ★ r199：速率测量的「独立原始探针」。
    根因：旧版 inst = dPx / dVoiced 的分母用 `atVoiced - voiceAnchorVoicedMs`，
    而 voiceAnchorVoicedMs 是【上一轮估计合成推进】出来的（见下方 r191 比例推进
@@ -9127,6 +9142,24 @@ function voiceVadStep(dt, vEnd){
   /* r210：停读闭锁同样让位给「电平仍在朗读」（readingLiveNow）——闭锁 2.6s 才置位，
      期间读墙钟一直在走；若因为 ASR 两片无证据就一直钉在旧栅栏上，真声续读会冻 4~6s。 */
   const quietLatched = voiceQuietSinceAt > 0 && !readingLiveNow;
+  /* ★ r213 (P0-2)：领先 >8 字主动减速等待。
+     根因（r212 2:30 领先一整段）：rate 一旦被跳段/错锚/低增益 VAD 顶高，每片锚点
+     落地只会把目标重算一遍，没有「光标已经跑太前」的闭环；26 秒内领先累积 35~40 字。
+     这里用 60s 可信锚点 pace 估计读者真实位置 estReaderY（与光标位移、当前 rate 解耦），
+     超过 8 字即按超出量把步长线性压到 0（最多 4 字处归零），等锚点/朗读追上再恢复。
+     仅在 voiceAnchorCount>=3、确认朗读、非盲态/非停闸时生效，不触碰停读停闸（r202/r210）。 */
+  const leadCapPx = r204PerCharPx > 0 ? r204PerCharPx * VOICE_P0_LEAD_CHARS : 0;
+  let leadBrake = 1;
+  if (voiceAnchorCount >= 3 && voiceReaderAvgPxPerVs > 0 && leadCapPx > 0 && voiceAnchorWallMs > 0 &&
+      confirmingVoice && !asrBlind && !moveQuiet && !quietLatched){
+    const readerRate = Math.min(rate, voiceReaderAvgPxPerVs);
+    const estReaderY = Math.min(vEnd,
+      baseY + voiceAnchorLiftPx + Math.max(0, now - voiceAnchorWallMs) / 1000 * readerRate);
+    const leadOverReaderPx = readHeadContentY - estReaderY;
+    if (leadOverReaderPx > leadCapPx){
+      leadBrake = Math.max(0, 1 - (leadOverReaderPx - leadCapPx) / Math.max(1, leadCapPx * 0.5));
+    }
+  }
   /* ★ r204：确认停读后（voiceQuietSinceAt>0），呼吸/键盘声不得把外推目标写进只增栅栏，
      否则续读时栅栏高于阅读头，光标被冻结 4~5s 等新锚点追上（88s 节点）。 */
   if (!confirmingVoice || audioQuiet || asrBlind || quietLatched){
@@ -9150,7 +9183,8 @@ function voiceVadStep(dt, vEnd){
     /* ★ r210：首锚点之前的先验外推（natural 语速）不写进只增栅栏——真机慢读者开口阶段
        先验比实际快 1.5~2 倍，写进去就成了永久偏移（首锚点被滞后补偿锁死 +13 字）。
        首锚点落地后由锚点外推行接管，栅栏只记锚点确认过的推进。 */
-    if (voiceAnchorCount > 0) voiceVadTargetY = targetY;
+    /* ★ r213：领先减速期间不把虚高的外推目标写进只增栅栏，避免刹车解除后被旧栅栏顶着再冲一次。 */
+    if (voiceAnchorCount > 0 && leadBrake >= 1) voiceVadTargetY = targetY;
   }
   /* 静音：目标已经冻结，此刻只允许「只向前收敛到已确认锚点」这一种运动；
      超过停读阈值也不再按 rate 外推（旧版那样做就是「停顿处不跟手」）。
@@ -9221,7 +9255,7 @@ function voiceVadStep(dt, vEnd){
   const stepPx = (rate * mul + (speaking && voiceAnchorCount >= 3 ? convSpeed : 0)) * dtClamped;
   const nearCap = stepCap * (gap < rate * 0.25
     ? 0.75 + 0.25 * (gap / Math.max(1e-6, rate * 0.25)) : 1);
-  return Math.min(gap, stepPx, stepCap, nearCap); // r194：速度硬上限；r204：近锚点收窄
+  return Math.min(gap, stepPx, stepCap, nearCap) * leadBrake; // r194：速度硬上限；r204：近锚点收窄；r213：领先减速等待
 }
 function voiceStepToward(targetY, rate0, dt, sec, mul){
   const d = targetY - readHeadContentY;
@@ -9799,6 +9833,7 @@ function voiceOnResult(res){
       const yNew = Math.min(1, loc.progress) * endY0;
       if (endY0 > 0 && (voiceAnchorCount === 0 || atVoiced > voiceAnchorVoicedMs + 150)){
         const natural0 = voiceNaturalRatePx(endY0);
+        let topHit = false; // r213： pace 滑窗门控与跳段拒收共用（首锚点分支恒 false）
         if (voiceAnchorCount > 0){
           /* ★ r199：分子分母都取原始探针，不再用被估计合成推进的 voiceAnchorVoicedMs。
              旧版 `atVoiced - voiceAnchorVoicedMs` / `yNew - voiceAnchorY` 是自引用：
@@ -9831,7 +9866,7 @@ function voiceOnResult(res){
                语速被钉到上限 → 「光标每次都比语速快很多」。 */
             const maxPlausPx = (natural0 > 0 ? natural0 : voiceDefaultRatePx(endY0))
               * VOICE_RATE_TRACK_MAX * dVoiced + 2 * perChar0;
-            let topHit = false;
+            topHit = false;
             if (perChar0 > 0 && dPx > maxPlausPx){
               voiceRateProbeY = yNew;
               voiceRateProbeVoicedMs = atVoiced;
@@ -9885,6 +9920,26 @@ function voiceOnResult(res){
             voiceMeasuredPxPerVs = inst * w0 + prior * (1 - w0);
             if (!hadMeasured1) voiceSmoothedRate = 0; // r210：首锚点即接管（同 measured 首样）
             voiceRateWindow = []; // r207：首锚点重设语速滑窗（旧样本作废）
+          }
+        }
+        /* ★ r213 (P0-2)：朗读者 pace 60s 滑窗。只采「可信定位 + 非跳段」的锚点，
+           分母是切片结束的朗读墙钟（与光标位移/当前 rate 无关），
+           用来估计「读者此刻真正读到哪」，再在 voiceVadStep 里做领先 >8 字减速等待。 */
+        /* 分母必须用【切片采集墙钟 atWallMs】而非朗读墙钟 atVoiced：
+           VAD/AGC 漏计会把 atVoiced 压小，使 Δy/ΔatVoiced 与当前 rate 一起虚高，
+           刹车就永远不触发（r212 低增益场景）。墙钟与锚点位置同源、不受电平门限影响。 */
+        const atWallMs = Number(res && res.atWallMs) > 0 ? Number(res.atWallMs) : now;
+        if (locTrusted && !topHit && yNew > 0){
+          voiceReaderPaceWin.push({ t: atWallMs, y: yNew });
+          const winStart = atWallMs - VOICE_READER_PACE_WIN_MS;
+          while (voiceReaderPaceWin.length > 2 && voiceReaderPaceWin[0].t < winStart) voiceReaderPaceWin.shift();
+          const p0 = voiceReaderPaceWin[0], p1 = voiceReaderPaceWin[voiceReaderPaceWin.length - 1];
+          const span = (p1.t - p0.t) / 1000;
+          if (voiceReaderPaceWin.length >= 2 && span >= 8 && p1.y > p0.y){
+            const p = (p1.y - p0.y) / span;
+            voiceReaderAvgPxPerVs = natural0 > 0
+              ? Math.max(natural0 * 0.2, Math.min(natural0 * VOICE_RATE_ADJ_MAX, p))
+              : p;
           }
         }
         /* ★ 二十二轮：锚点位置只增不减。
@@ -9961,6 +10016,7 @@ function voiceOnResult(res){
           voiceAnchorVoicedMs = fullAdvance ? atVoiced
             : Math.min(atVoiced,
               Math.max(voiceAnchorVoicedMs, voiceAnchorVoicedMs + voicedAdvance));
+          if (fullAdvance) voiceAnchorWallMs = atWallMs; // r213：与锚点位置成对的采集墙钟
         }
         /* ★ r208：语速长基线（首锚点至今 位置差/发声差）更新 + 上夹。 */
         if (firstAnchorNow){
@@ -10786,7 +10842,7 @@ async function startCloudVoice(session){
   voiceVadGateOn = VOICE_VAD_ON_RMS; voiceVadGateOff = VOICE_VAD_OFF_RMS;
   voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
   voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0; voiceRmsPrev = 0;
-  voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorLiftPx = 0;
+  voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorLiftPx = 0; voiceAnchorWallMs = 0;
   voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; // r199：重启/重开跟随时探针必须清零
   voiceLoudSince = 0; // r201：首锚点前墙钟兜底同样清零
@@ -10795,6 +10851,8 @@ async function startCloudVoice(session){
   voiceQuietSinceAt = 0; voiceRateTopStreak = 0; voiceCloudSliceWallAt = 0; voiceSpeechLike = false; voiceSpeechLikeAt = 0; voiceSpeechLikeCount = 0; // r204
   voiceSmoothedRate = 0;
   voiceRateWindow = []; // r207：语速滑窗随会话清零，避免上次会话污染
+  voiceReaderPaceWin = []; voiceReaderAvgPxPerVs = 0; // r213：朗读者 pace 滑窗随会话清零
+  voiceCloudRenewAt = Date.now(); voiceCloudRenewCount = 0; // r213：续期计时从本会话重起
   voiceRateLongPx = 0; voiceFirstAnchorY = -1; voiceFirstAnchorVoicedMs = 0; // r208：长基线随会话清零
   voiceCloudPendingVoicedMs = 0;
   voiceCloudPrevVoicedMs = 0;
@@ -10942,11 +11000,16 @@ async function startCloudVoice(session){
       try { voiceCloudRecorder.stop(); } catch(e){}
       try { voiceCloudRecorder.start(); } catch(e){}
     }
-    // 3 分钟上限：到达后停止录音但让最后一片转写完。
-    // 单位坑：voiceStartAt 是 Date.now() 毫秒，VOICE_CLOUD_MAX_SEC 是秒，必须 ×1000。
-    if (voiceStartAt > 0 && Date.now() - voiceStartAt > VOICE_CLOUD_MAX_SEC * 1000){
-      stopCloudRecorder();
-      setVoiceStatus(t('voiceStatusPaused'));
+    /* ★ r213 (P0-1)：3 分钟到达时【无感续期】，绝不再 stopCloudRecorder()。
+       单位坑：voiceStartAt / voiceCloudRenewAt 是 Date.now() 毫秒，
+       VOICE_CLOUD_MAX_SEC 是秒，必须 ×1000。
+       续期只滚动计时与计数：录音器、切片定时器、音量计、voiceCloudSession 令牌、
+       锚点/语速/阅读头全部原样保留，用户不会察觉任何停顿或按钮变化。 */
+    if (voiceStartAt > 0 && voiceCloudRenewAt > 0 &&
+        Date.now() - voiceCloudRenewAt > VOICE_CLOUD_MAX_SEC * 1000){
+      voiceCloudRenewAt = Date.now();
+      voiceCloudRenewCount++;
+      if (CONFIG.VOICE_DIAG) renderVoiceDiag();
     }
   };
   /* ★ r208：首片 1.2s，随后两个 2s 补切（3.2s / 5.2s），之后回到 4s 网格（9.2s…）。
@@ -11026,7 +11089,7 @@ function startVoiceFollow(){
   voiceVadGateOn = VOICE_VAD_ON_RMS; voiceVadGateOff = VOICE_VAD_OFF_RMS;
   voiceVadAsrMiss = 0; voiceVadEvidenceAt = 0; voiceVadEverOn = false;
   voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0; voiceRmsPrev = 0;
-  voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorLiftPx = 0;
+  voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorLiftPx = 0; voiceAnchorWallMs = 0;
   voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
   voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; // r199：重启/重开跟随时探针必须清零
   voiceLoudSince = 0; // r201：首锚点前墙钟兜底同样清零
@@ -11035,6 +11098,8 @@ function startVoiceFollow(){
   voiceQuietSinceAt = 0; voiceRateTopStreak = 0; voiceCloudSliceWallAt = 0; voiceSpeechLike = false; voiceSpeechLikeAt = 0; voiceSpeechLikeCount = 0; // r204
   voiceSmoothedRate = 0;
   voiceRateWindow = []; // r207：语速滑窗随会话清零，避免上次会话污染
+  voiceReaderPaceWin = []; voiceReaderAvgPxPerVs = 0; // r213：朗读者 pace 滑窗随会话清零
+  voiceCloudRenewAt = Date.now(); voiceCloudRenewCount = 0; // r213：续期计时从本会话重起
   voiceRateLongPx = 0; voiceFirstAnchorY = -1; voiceFirstAnchorVoicedMs = 0; // r208：长基线随会话清零
   voiceCloudPendingVoicedMs = 0;
   voiceCloudPrevVoicedMs = 0;
