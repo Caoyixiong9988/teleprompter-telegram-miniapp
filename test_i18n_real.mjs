@@ -1171,7 +1171,7 @@ const round22 = (function () {
     const natural = /const VOICE_CPS_CJK = 4\.5;/.test(src) &&
       /const VOICE_CPS_LATIN = 12\.5;/.test(src) &&
       /const VOICE_RATE_ADJ_MIN = 0\.2;/.test(src) &&
-      /const VOICE_RATE_ADJ_MAX = 1\.25;/.test(src) &&
+      /const VOICE_RATE_ADJ_MAX = 1\.15;/.test(src) &&
       // r200：语速实测夹限由 [0.2×, 2×] 收成 [loX×, 1.35×]（loX 跟会话均速、地板 0.2×）
       /const loX = Math\.max\(0\.2, Math\.min\(0\.6, avgX\)\);/.test(src) &&
       /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* VOICE_RATE_ADJ_MAX, inst\)\);/.test(src) &&

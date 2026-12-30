@@ -200,7 +200,7 @@ test('r210-3 平滑语速按秒限速：升速 ≤0.4/s、降速 ≤1.6/s，单�
       voiceRateLongPx = 0; voiceAnchorLiftPx = 0;
     };
     const dt = 1 / 60;
-    // 升：measured 直接给 1.25×natural，跑 1s
+    // 升：measured 直接给 1.25×natural，跑 1s（r214 P1 硬闸已收到 1.15×，measured 被夹到 1.15）
     setup(); voiceSmoothedRate = natural; voiceMeasuredPxPerVs = natural * 1.25;
     for (let i = 0; i < 60; i++){ voiceVadStep(dt, endY); readHeadContentY = perChar * 95; }
     const rise1 = voiceSmoothedRate / natural;
@@ -211,9 +211,9 @@ test('r210-3 平滑语速按秒限速：升速 ≤0.4/s、降速 ≤1.6/s，单�
     playing = false; voiceFollowing = false; setVoiceFollowingView(false);
     return { rise1: +rise1.toFixed(3), fall05: +fall05.toFixed(3) };
   });
-  // 1s 升：exp(0.35)=1.419
-  expect(r.rise1, `1s 升速倍率 ${r.rise1} 应 ≤1.47（旧版 20%/帧 → 80ms 就到 1.25）`).toBeLessThanOrEqual(1.47);
-  expect(r.rise1, `1s 升速倍率 ${r.rise1} 应 ≥1.25（仍能收敛到快读的真实语速）`).toBeGreaterThanOrEqual(1.25);
+  // 1s 升：exp(0.35)=1.419，但受 r214 P1 的 1.15× 硬闸封顶
+  expect(r.rise1, `1s 升速倍率 ${r.rise1} 应 ≤1.17（r214 P1 上限 1.15；旧版 20%/帧 80ms 即顶格）`).toBeLessThanOrEqual(1.17);
+  expect(r.rise1, `1s 升速倍率 ${r.rise1} 应 ≥1.14（仍能收敛到快读的带内上限）`).toBeGreaterThanOrEqual(1.14);
   // 0.5s 降：exp(-1.5*0.5)=0.472
   expect(r.fall05, `0.5s 降速倍率 ${r.fall05} 应 ≥0.40（慢读能快速回落）`).toBeGreaterThanOrEqual(0.40);
   expect(r.fall05, `0.5s 降速倍率 ${r.fall05} 应 ≤0.60`).toBeLessThanOrEqual(0.60);

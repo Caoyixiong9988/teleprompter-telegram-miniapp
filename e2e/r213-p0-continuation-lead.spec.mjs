@@ -68,7 +68,7 @@ async function boot(page){
     voiceRateLongPx = 0; voiceFirstAnchorY = -1; voiceFirstAnchorVoicedMs = 0; voiceAnchorLiftPx = 0;
     voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; voiceLoudSince = 0; voiceRateTopStreak = 0;
     voiceRateWindow = [];
-    voiceReaderPaceWin = []; voiceReaderAvgPxPerVs = 0;
+    voiceReaderPaceWin = []; voiceReaderAvgPxPerVs = 0; voiceReaderRecentPxPerVs = 0;
     voiceCloudRenewAt = window.__T; voiceCloudRenewCount = 0;
     voiceRmsLoudAt = 0; voiceVadSustain = 0; voiceVadConfirmed = false;
     voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false;

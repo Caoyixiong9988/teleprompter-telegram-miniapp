@@ -2416,7 +2416,7 @@ check('r194 速度硬上限：dt 夹到 0.1s，stepCap = natural×VOICE_RATE_ADJ
   /const dtClamped = Math\.max\(0, Math\.min\(0\.1, dt\)\);/.test(html) &&
   // r208：天花板改为 min(natural×1.25, max(rate, natural×0.6)×1.25)，实测语速慢时不再按 natural 顶格
   /const speedCeilPx = natural > 0\s*\n\s*\? Math\.min\(natural \* VOICE_RATE_ADJ_MAX,\s*\n\s*Math\.max\(rate, natural \* 0\.6\) \* VOICE_RATE_FOLLOW_CAP\)\s*\n\s*: Infinity;/.test(html) &&
-  /const stepCap = speedCeilPx \* dtClamped;/.test(html) &&
+  /const stepCap = Math\.min\(speedCeilPx, paceBandHiPx\) \* dtClamped;/.test(html) &&
   /return Math\.min\(settled - readHeadContentY, rate \* VOICE_VAD_CATCHUP \* dtClamped, stepCap\);/.test(html) &&
   /* r200：stepPx 由 rate×mul + 欠账收敛项合成（≥3 锚点才叠加），最终仍夹 stepCap（r194 语义不变） */
   /const stepPx = \(rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\)\) \* dtClamped;/.test(html) &&
@@ -2705,9 +2705,9 @@ check('r208 暂停态收尾钉位限幅 ≤2.5 字：pinMax 按每字像素换�
   /const pinMax = pinParams\.normLen > 0 \? \(endY0 \/ pinParams\.normLen\) \* VOICE_SILENT_PIN_MAX_CHARS : 0;/.test(html) &&
   /\(voiceAnchorY - readHeadContentY\) <= pinMax\)\{/.test(html));
 check('r208 步长天花板跟实测语速 + 收敛项封顶（慢读者不再恒按 natural×1.25 飞）',
-  /const VOICE_RATE_FOLLOW_CAP = 1\.25;/.test(html) &&
+  /const VOICE_RATE_FOLLOW_CAP = 1\.15;/.test(html) &&
   /const speedCeilPx = natural > 0\s*\n\s*\? Math\.min\(natural \* VOICE_RATE_ADJ_MAX,\s*\n\s*Math\.max\(rate, natural \* 0\.6\) \* VOICE_RATE_FOLLOW_CAP\)\s*\n\s*: Infinity;/.test(html) &&
-  /const stepCap = speedCeilPx \* dtClamped;/.test(html) &&
+  /const stepCap = Math\.min\(speedCeilPx, paceBandHiPx\) \* dtClamped;/.test(html) &&
   /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC, rate \* 0\.05\) : 0;/.test(html));
 check('r208 语速长基线（首锚点至今 位置差/发声差）硬上夹 1.15×：voiceRateApplyLongCap + voiceVadStep 内 rate 夹',
   /const VOICE_RATE_LONG_CAP = 1\.08;/.test(html) &&
@@ -2754,6 +2754,35 @@ check('r213 P0-2 领先 >8 字减速等待：60s 可信锚点 pace 滑窗 + lead
   /leadBrake = Math\.max\(0, 1 - \(leadOverReaderPx - leadCapPx\) \/ Math\.max\(1, leadCapPx \* 0\.5\)\);/.test(html) &&
   /if \(voiceAnchorCount > 0 && leadBrake >= 1\) voiceVadTargetY = targetY;/.test(html) &&
   /return Math\.min\(gap, stepPx, stepCap, nearCap\) \* leadBrake;/.test(html));
+
+// --- r214 (P1)：1.15× 硬闸 + 60s 平均语速带 [0.9×,1.15×] + 门控下限 + 滑窗中位数滤波 ---
+check('r214 P1-1 出口硬闸 1.25→1.15：VOICE_RATE_ADJ_MAX 与 VOICE_RATE_FOLLOW_CAP 同口径',
+  /const VOICE_RATE_ADJ_MAX = 1\.15;/.test(html) &&
+  /const VOICE_RATE_FOLLOW_CAP = 1\.15;/.test(html) &&
+  !/const VOICE_RATE_ADJ_MAX = 1\.25;/.test(html) &&
+  !/const VOICE_RATE_FOLLOW_CAP = 1\.25;/.test(html));
+check('r214 P1-2 朗读者平均语速带 [0.9×,1.15×]：与停读门控共用判据，门控下限静音即绕过',
+  /const VOICE_PACE_BAND_MIN = 0\.9;/.test(html) &&
+  /const VOICE_PACE_BAND_MAX = 1\.15;/.test(html) &&
+  /const VOICE_PACE_MIN_SPAN_SEC = 8;/.test(html) &&
+  /const VOICE_PACE_RECENT_MS = 12000;/.test(html) &&
+  /let paceBandActive = false;/.test(html) &&
+  /voiceAnchorCount >= 3 && voiceReaderAvgPxPerVs > 0 && voiceAnchorWallMs > 0 &&\s*\n\s*confirmingVoice && !asrBlind && !moveQuiet && !quietLatched/.test(html) &&
+  /const slowPace = Math\.min\(voiceReaderAvgPxPerVs, recentPace\);/.test(html) &&
+  /const fastPace = Math\.max\(voiceReaderAvgPxPerVs, recentPace\);/.test(html) &&
+  /const lo = Math\.max\(natural \* VOICE_RATE_ADJ_MIN, slowPace \* VOICE_PACE_BAND_MIN\);/.test(html) &&
+  /fastPace \* VOICE_PACE_BAND_MAX\);/.test(html) &&
+  /rate = Math\.max\(lo, Math\.min\(hi, rate\)\);\s*\n\s*voiceSmoothedRate = rate;/.test(html) &&
+  /const stepCap = Math\.min\(speedCeilPx, paceBandHiPx\) \* dtClamped;/.test(html));
+check('r214 P1-3 pace 滑窗区间中位数异常样本滤波（单跳段不污染 60s 平均语速）',
+  /const intervals = \[\];/.test(html) &&
+  /intervals\.sort\(function \(a, b\)\{ return a - b; \}\);/.test(html) &&
+  /voiceReaderRecentPxPerVs = natural0 > 0/.test(html) &&
+  /voiceReaderAvgPxPerVs = natural0 > 0\s*\n\s*\? Math\.max\(natural0 \* 0\.2, Math\.min\(natural0 \* VOICE_RATE_ADJ_MAX, med\)\)/.test(html));
+check('r214 P1-4 门控判据全函数只声明一次（不复制电平/盲态逻辑）',
+  (html.match(/const confirmingVoice = voiceVadOn \|\| speechNow/g) || []).length === 1 &&
+  (html.match(/const moveQuiet = !speechNow/g) || []).length === 1 &&
+  (html.match(/const quietLatched = voiceQuietSinceAt > 0/g) || []).length === 1);
 
 console.log(`
 === ${pass} 通过 / ${fail} 失败 ===`);

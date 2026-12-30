@@ -97,12 +97,14 @@ async function replay(page, { dup = false, totalMs = 145000, schedule = SCHEDULE
     voiceFollowing = true; setVoiceFollowingView(true);
     voiceMeterAlive = true; voiceAudioMeterReady = true; voiceMeterReady = true;
     voiceVadOn = false; voiceVadEverOn = false;
-    voiceVoicedMs = 0; voiceAnchorVoicedMs = 0; voiceAnchorCount = 0; voiceAnchorY = 0; voiceVadTargetY = 0;
+    voiceVoicedMs = 0; voiceAnchorVoicedMs = 0; voiceAnchorWallMs = 0; voiceAnchorCount = 0; voiceAnchorY = 0; voiceVadTargetY = 0;
     voiceAudioLoudAt = mockNow; voiceVadEvidenceAt = 0; voiceVadOffAt = 0; voiceAsrAt = mockNow;
     voiceCloudAnchorIdx = 0; voiceTargetProgress = 0; voiceProgressRatio = 0;
     voiceMeasuredPxPerVs = 0; voiceSmoothedRate = 0; voiceCloudText = ''; voiceCloudPrevVoicedMs = 0; voiceAnchorLiftPx = 0;
     // 与产品 startCloudVoice / startVoiceFollow 的新会话重置保持一致
     voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0;
+    voiceReaderPaceWin = []; voiceReaderAvgPxPerVs = 0; voiceReaderRecentPxPerVs = 0;
+    voiceRateWindow = []; voiceRateTopStreak = 0; voiceRateLongPx = 0; voiceFirstAnchorY = -1;
     readHeadContentY = 0; voiceHeadFloor = 0;
     voiceVadGateOn = 0.005; voiceVadGateOff = 0.003; voiceNoiseFloor = 0.002;
     state.speedPx = natural;
