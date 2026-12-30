@@ -2420,7 +2420,7 @@ check('r194 速度硬上限：dt 夹到 0.1s，stepCap = natural×VOICE_RATE_ADJ
   /return Math\.min\(settled - readHeadContentY, rate \* VOICE_VAD_CATCHUP \* dtClamped, stepCap\);/.test(html) &&
   /* r200：stepPx 由 rate×mul + 欠账收敛项合成（≥3 锚点才叠加），最终仍夹 stepCap（r194 语义不变） */
   /const stepPx = \(rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\)\) \* dtClamped;/.test(html) &&
-  /return Math\.min\(gap, stepPx, stepCap, nearCap\); \/\/ r194/.test(html));
+  /return Math\.min\(gap, stepPx, stepCap, nearCap\) \* leadBrake; \/\/ r194/.test(html));
 check('r194 不得再用 rate*mul 相乘无上限 / 静音补钉不得再裸乘 dt',
   !/return Math\.min\(gap, rate \* mul \* Math\.max\(0, Math\.min\(0\.1, dt\)\)\);/.test(html) &&
   !/rate \* VOICE_VAD_CATCHUP \* Math\.max\(0, Math\.min\(0\.1, dt\)\)/.test(html));
@@ -2733,6 +2733,27 @@ check('r208 切片节奏：首片 1.2s → 两个 2s 补切（3.2/5.2s）→ 4s 
   /}, VOICE_CLOUD_EARLY_SLICE_MS\);\s*\n\s*\}, VOICE_CLOUD_FIRST_SLICE_MS\);/.test(html) &&
   !/if \(voiceFollowing && session === voiceSessionId\) voiceCloudChunkTimer = setInterval\(slice, VOICE_CLOUD_SLICE_MS\);\s*\n\\s*\}, VOICE_CLOUD_FIRST_SLICE_MS\);/.test(html) &&
   !/voiceCloudChunkTimer = setInterval\(slice, VOICE_CLOUD_SLICE_MS\);\s*\n\s*\n\s*setPlaying\(true\);/.test(html));
+
+// --- r213 (P0)：180s 无感续期 + 领先 >8 字主动减速等待 ---
+check('r213 P0-1 180s 改为无感续期：slice() 不再 stopCloudRecorder()，只滚动 voiceCloudRenewAt',
+  /const VOICE_CLOUD_MAX_SEC = 180;[\s\S]{0,260}let voiceCloudRenewAt = 0;/.test(html) &&
+  /Date\.now\(\) - voiceCloudRenewAt > VOICE_CLOUD_MAX_SEC \* 1000/.test(html) &&
+  /voiceCloudRenewAt = Date\.now\(\);\s*\n\s*voiceCloudRenewCount\+\+;/.test(html) &&
+  !/Date\.now\(\) - voiceStartAt > VOICE_CLOUD_MAX_SEC \* 1000/.test(html) &&
+  !/stopCloudRecorder\(\);\s*\n\s*setVoiceStatus\(t\('voiceStatusPaused'\)\);/.test(html) &&
+  (html.match(/voiceCloudRenewAt = Date\.now\(\); voiceCloudRenewCount = 0;/g) || []).length >= 2);
+check('r213 P0-2 领先 >8 字减速等待：60s 可信锚点 pace 滑窗 + leadBrake 夹步长 + 减速期不写高栅栏',
+  /const VOICE_READER_PACE_WIN_MS = 60000;/.test(html) &&
+  /const VOICE_P0_LEAD_CHARS = 8;/.test(html) &&
+  /voiceReaderPaceWin\.push\(\{ t: atWallMs, y: yNew \}\);/.test(html) &&
+  /if \(locTrusted && !topHit && yNew > 0\)\{/.test(html) &&
+  /if \(fullAdvance\) voiceAnchorWallMs = atWallMs;/.test(html) &&
+  /const leadCapPx = r204PerCharPx > 0 \? r204PerCharPx \* VOICE_P0_LEAD_CHARS : 0;/.test(html) &&
+  /voiceAnchorCount >= 3 && voiceReaderAvgPxPerVs > 0 && leadCapPx > 0 && voiceAnchorWallMs > 0/.test(html) &&
+  /Math\.max\(0, now - voiceAnchorWallMs\) \/ 1000 \* readerRate/.test(html) &&
+  /leadBrake = Math\.max\(0, 1 - \(leadOverReaderPx - leadCapPx\) \/ Math\.max\(1, leadCapPx \* 0\.5\)\);/.test(html) &&
+  /if \(voiceAnchorCount > 0 && leadBrake >= 1\) voiceVadTargetY = targetY;/.test(html) &&
+  /return Math\.min\(gap, stepPx, stepCap, nearCap\) \* leadBrake;/.test(html));
 
 console.log(`
 === ${pass} 通过 / ${fail} 失败 ===`);
