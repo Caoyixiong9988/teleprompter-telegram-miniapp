@@ -6660,6 +6660,8 @@ let voiceAsrNoEvCount = 0;        // r202：连续多少片转写不构成证据
 let voiceAsrBlindNow = false;     // r202：最近一片是否已判定「没在朗读」（空转写，或连续 2 片无法定位）
 /* ★ r204：采集时刻盲态 + 有界外推 + 语速顶回落 */
 let voiceQuietSinceAt = 0;        // 确认停读（≥2.6s 静音或已判盲态）的墙钟；在此之前采集的在途 ASR 不得刷新「还在朗读」
+let voiceMoveQuietSinceAt = 0;    // r215：moveQuiet(650ms 静音停闸) 首次成立的墙钟，限制静音补钉运动窗口
+let voiceQuietPinBudgetPx = 0;    // r215：本段静音允许的迟到锚点补钉像素预算（≤2.5 字）
 let voiceRateTopStreak = 0;       // 连续顶上限/跳段拒收计数，达阈值主动向 natural 回落
 let voiceCloudSliceWallAt = 0;    // 最近切片【采集结束】的墙钟（与 atVoicedMs 成对，不能用 onstop 到达时刻）
 /* ★ r205：盲态解除的语音调制判据。
@@ -6801,10 +6803,15 @@ const VOICE_ANCHOR_CATCHUP = 1.12; // r209：锚点在前方时的有界追赶�
 const VOICE_CPS_CJK = 4.5;        // 中日文：字/秒（270 字/分，真人朗读实测中位偏上）
 const VOICE_CPS_LATIN = 12.5;     // 拉丁/西里尔：字符/秒（≈2.4 词/秒，145 wpm）
 const VOICE_RATE_ADJ_MIN = 0.2;   // r196：实测语速下限，0.9 字/秒（54 字/分），仅兜底异常低
-/* ★ r214 (P1)：1.25 → 1.15（相对自然语速的上限，5.175 字/秒）。
+/* ★ r214 (P1)：1.25 → 1.15；★ r215：硬闸保持 1.15，稳态平均语速带收到 1.10。
    r212/r213 真机（7660aea2、5cc385c8）证明：2:30 慢读段光标长期 3.0~3.6 字/秒
    vs 朗读 1.8~2.4 字/秒，1.25× 的出口硬闸仍留出 40~60% 的超速余量；
-   P1 采纳 r212 建议把硬闸收到 1.15×，与朗读者平均语速带上限同口径。 */
+   r215 真机 ab39b514（3分33秒）P1 三项全过，但短句边界微停顿处仍有两次光标跑到
+   1.15× 天花板、领先约 1~2 行（真值 3.4~3.6 字/秒 vs 光标 4.2~4.8 字/秒）。
+   ★ r215 实测反证：把出口硬闸本身压到 1.10× 会让 5 字/秒快读落后 5.1 字、
+   r199/r200 回放最大落后 -52.5 字（快读超出 natural×1.10）。因此采纳用户
+   「1.1×」建议于【稳态平均语速带】VOICE_PACE_BAND_MAX=1.10，出口硬闸仍保留
+   1.15× 给真加速留通道；两者叠加：稳态不越 pace×1.10，真加速不失速。 */
 const VOICE_RATE_ADJ_MAX = 1.15;
 /* ★ r202：跳段样本的物理上限倍率。比跟随上限更严——真实读者不会超过自然语速太多，
    而断点续读会让锚点一次性跨过没读的那十几字（真值排程实测 7 处各 11~19 字）。
@@ -6842,7 +6849,7 @@ const VOICE_EXTRAP_MAX_CHARS = 10;
    · 欠账收敛只允许比实测语速快 ~12%（1.08/1.12 + 收敛项 0.05），绝不「飞过去」；
    · 目标按朗读墙钟推进、速率按同一墙钟测量，光标平时就是 1.0×朗读语速；
    · 步长天花板 1.12×实测语速（仍受 natural×1.25 封顶），慢读者不再被按 5.625 拖着跑。 */
-const VOICE_RATE_FOLLOW_CAP = 1.15; // r214 (P1)：与 VOICE_RATE_ADJ_MAX 同步收到 1.15×
+const VOICE_RATE_FOLLOW_CAP = 1.15; // r214/r215：出口硬闸保持 1.15×，稳态 1.10× 由 VOICE_PACE_BAND_MAX 承担
 /* ★ r210：长基线夹限 1.15→1.08。r210 真机 1 分钟后 3 次加速（77/95/114s）回放实证：
    锚点定位的「跳段回补」样本（相邻锚点 Δ位置/Δ发声 短暂冲到 1.2~1.4×）连片通过中位数后
    把 measured 抬到 4.16 字/秒，而用户实际只有 ~3.6~4.0；长基线（累计平均）本应是真实
@@ -6858,6 +6865,13 @@ const VOICE_SLICE_MIN_VOICED_MS = 150;
 /* ★ r208：播放态已退出时的停读收尾钉位，只允许很小的前向修正（≤2.5 字）。
    更远的位置差留给恢复后的平滑追赶，绝不在静音/暂停态单帧瞬移。 */
 const VOICE_SILENT_PIN_MAX_CHARS = 2.5;
+/* ★ r215：静音态「迟到锚点补钉」的运动时间上限（与 VOICE_MOVE_QUIET_MS 同尺度）。
+   真机 ab39b514 多次停顿后，电平已真静音（RMS 0.001~0.002）却仍继续匀速走 1.5~3 秒
+   （48~68px ≈ 4~6 字）：根因是 asrBlind/moveQuiet 分支的静音补钉按 rate×1.08
+   去追停读前录进去、停读后才返回的最后一片锚点，且没有时间/距离预算。
+   这里与 VOICE_SILENT_PIN_MAX_CHARS(2.5字) 双重限幅：静音内最多动 650ms、≤2.5 字，
+   更远的位置差留给恢复朗读后的平滑收敛，不再出现「停顿后还走 >1 秒」。 */
+const VOICE_SILENT_PIN_MS = 650;
 /* ★ r206：稳态外推速率上夹【撤回】。曾把 1.25× 收到 1.0×，理由是「实测语速被顶到
    1.25× 说明系统性偏高」；但 r206 的噪声底/滞回修复已经让 voiceVoicedMs 不再少计
    （音节间低谷重新被 hold 计入），回放里实测语速回落到 0.8~1.0×natural、根本不再顶上限。
@@ -7082,11 +7096,12 @@ let voiceRateWindow = [];         // r207：实测语速滑窗（见 voiceRatePu
    用于估计读者真实位置，在光标领先 >8 字时按差值主动减速等待。 */
 const VOICE_READER_PACE_WIN_MS = 60000;
 const VOICE_P0_LEAD_CHARS = 8;
-/* ★ r214 (P1)：朗读者平均语速带 [0.9×, 1.15×]（30~60s 可信锚点滑窗，与 P0 pace 同源）。
-   上限压住跳段/错锚把 rate 顶高；下限只在「确认仍在朗读」时生效，
-   moveQuiet(650ms) / quietLatched / asrBlind 立刻绕过下限，不与停读停闸冲突（r202/r210）。 */
+/* ★ r214 (P1) / r215：朗读者平均语速带 [0.9×, 1.10×]（60s 可信锚点滑窗，与 P0 pace 同源）。
+   上限压住跳段/错锚把 rate 顶高；r215 采纳用户建议从 1.15× 收到 1.10×；
+   下限只在「确认仍在朗读」时生效，moveQuiet(650ms) / quietLatched / asrBlind
+   立刻绕过下限，不与停读停闸冲突（r202/r210）。 */
 const VOICE_PACE_BAND_MIN = 0.9;
-const VOICE_PACE_BAND_MAX = 1.15;
+const VOICE_PACE_BAND_MAX = 1.10;
 const VOICE_PACE_MIN_SPAN_SEC = 8;
 const VOICE_PACE_RECENT_MS = 12000; // r214：近 12s 区间中位数，供语速突变时放宽带边界
 let voiceReaderPaceWin = [];
@@ -9006,6 +9021,20 @@ function voiceVadStep(dt, vEnd){
   const sinceRmsLoud = voiceRmsLoudAt > 0 ? (now - voiceRmsLoudAt) : Infinity;
   const moveQuiet = !speechNow && sinceLoud > VOICE_MOVE_QUIET_MS && sinceRmsLoud > VOICE_MOVE_QUIET_MS;
   const quietLatched = voiceQuietSinceAt > 0 && !readingLiveNow;
+  /* ★ r215：静音停闸一成立就开一个「迟到锚点补钉」预算：最多 VOICE_SILENT_PIN_MS(650ms)
+     运动时间、≤ VOICE_SILENT_PIN_MAX_CHARS(2.5字) 距离。真机 ab39b514 反复出现
+     停顿后 RMS 已 0.001~0.002 却仍匀速走 1.5~3 秒（4~6 字），根因是静音补钉
+     无时间/距离预算、按 rate×1.08 追停读前录进去的最后一片锚点。重新开口即清零。 */
+  if (moveQuiet){
+    if (!voiceMoveQuietSinceAt) voiceMoveQuietSinceAt = now;
+    if (voiceQuietPinBudgetPx <= 0){
+      const perCharPx = natural > 0 ? natural / voiceDefaultCps() : 0;
+      voiceQuietPinBudgetPx = perCharPx > 0 ? perCharPx * VOICE_SILENT_PIN_MAX_CHARS : 0;
+    }
+  } else {
+    voiceMoveQuietSinceAt = 0;
+    voiceQuietPinBudgetPx = 0;
+  }
   /* ★ r214 (P1)：朗读者平均语速带 [0.9×, 1.15×]。pace 来自 60s 可信锚点
      （切片采集墙钟 ÷ 位置增量，与光标位移和 VAD 占空比解耦），用滑窗区间中位数做异常样本滤波。
      这里对 rate 与 voiceSmoothedRate 同时夹带，使 targetY 外推、stepCap、leadBrake 都同口径；
@@ -9020,13 +9049,19 @@ function voiceVadStep(dt, vEnd){
     const slowPace = Math.min(voiceReaderAvgPxPerVs, recentPace);
     const fastPace = Math.max(voiceReaderAvgPxPerVs, recentPace);
     const lo = Math.max(natural * VOICE_RATE_ADJ_MIN, slowPace * VOICE_PACE_BAND_MIN);
+    /* ★ r215：采纳用户建议——【巡航速率】上限 = 朗读者平均语速 × 1.10；
+       但【追赶步长天花板】仍保留 1.15×pace（+ natural×1.15 硬闸）：
+       稳态不越 1.10×pace，一旦欠账（gap 大，mul/convSpeed 生效）仍可按 1.15×
+       追平，避免 7~9 字/秒快读回放被 1.10 带死（-48.7 字落后）。 */
     const hi = Math.min(natural > 0 ? natural * VOICE_RATE_ADJ_MAX : Infinity,
       fastPace * VOICE_PACE_BAND_MAX);
+    const catchHi = Math.min(natural > 0 ? natural * VOICE_RATE_ADJ_MAX : Infinity,
+      fastPace * 1.15);
     if (hi >= lo){
       rate = Math.max(lo, Math.min(hi, rate));
       voiceSmoothedRate = rate;
       paceBandActive = true;
-      paceBandHiPx = hi;
+      paceBandHiPx = catchHi;
     }
   }
   /* ★ r184 停止跟随修复：外推上限要区分「用户仍在发声」和「已停读」。
@@ -9174,18 +9209,29 @@ function voiceVadStep(dt, vEnd){
      根因（r212 2:30 领先一整段）：rate 一旦被跳段/错锚/低增益 VAD 顶高，每片锚点
      落地只会把目标重算一遍，没有「光标已经跑太前」的闭环；26 秒内领先累积 35~40 字。
      这里用 60s 可信锚点 pace 估计读者真实位置 estReaderY（与光标位移、当前 rate 解耦），
-     超过 8 字即按超出量把步长线性压到 0（最多 4 字处归零），等锚点/朗读追上再恢复。
+     超过 8 字即按超出量把步长线性压到 0（r215：归零点由 12 字收紧到 8.8 字，
+     r214 真机短句边界两次领先 9~11 字 ≈1~2 行），等锚点/朗读追上再恢复。
      仅在 voiceAnchorCount>=3、确认朗读、非盲态/非停闸时生效，不触碰停读停闸（r202/r210）。 */
   const leadCapPx = r204PerCharPx > 0 ? r204PerCharPx * VOICE_P0_LEAD_CHARS : 0;
   let leadBrake = 1;
   if (voiceAnchorCount >= 3 && voiceReaderAvgPxPerVs > 0 && leadCapPx > 0 && voiceAnchorWallMs > 0 &&
       confirmingVoice && !asrBlind && !moveQuiet && !quietLatched){
-    const readerRate = Math.min(rate, voiceReaderAvgPxPerVs);
+    /* ★ r215：估计读者位置用【双时间尺度较新速】(max(base,recent))，
+       与 P1 语速带同口径——真加速段 recent 已抬升，若仍只用 60s base 会把
+       真加速误判为「光标领先」而提前刹死（r199/r200 回放最大落后 -35.8→-48.7）。 */
+    const readerRate = Math.min(rate, Math.max(voiceReaderAvgPxPerVs, voiceReaderRecentPxPerVs));
     const estReaderY = Math.min(vEnd,
       baseY + voiceAnchorLiftPx + Math.max(0, now - voiceAnchorWallMs) / 1000 * readerRate);
     const leadOverReaderPx = readHeadContentY - estReaderY;
     if (leadOverReaderPx > leadCapPx){
-      leadBrake = Math.max(0, 1 - (leadOverReaderPx - leadCapPx) / Math.max(1, leadCapPx * 0.5));
+      /* ★ r215：稳态（recent≈base）提前到 8.8 字归零，压住短句边界领先 1~2 行；
+         真加速/真减速段（recent 偏离 base >8%）放宽回 12 字归零，
+         避免把 7~9 字/秒快读误判为「光标领先」而刹死（r199/r200 回放）。 */
+      const steady = voiceReaderRecentPxPerVs <= 0 ||
+        (voiceReaderRecentPxPerVs <= voiceReaderAvgPxPerVs * 1.08 &&
+         voiceReaderRecentPxPerVs >= voiceReaderAvgPxPerVs * 0.92);
+      leadBrake = Math.max(0, 1 - (leadOverReaderPx - leadCapPx) /
+        Math.max(1, leadCapPx * (steady ? 0.1 : 0.5)));
     }
   }
   /* ★ r204：确认停读后（voiceQuietSinceAt>0），呼吸/键盘声不得把外推目标写进只增栅栏，
@@ -9246,8 +9292,19 @@ function voiceVadStep(dt, vEnd){
        否则静止时会被旧位置牵着走（A13 就是这个场景）。 */
     const fresh = voiceAnchorUpdatedAt > voiceAudioLoudAt + VOICE_AUDIO_QUIET_MS;
     const settled = (fresh && voiceAnchorCount > 0) ? voiceAnchorY : -1;
-    if (settled > readHeadContentY + 0.5)
-      return Math.min(settled - readHeadContentY, rate * VOICE_VAD_CATCHUP * dtClamped, stepCap);
+    /* ★ r215：静音停闸(moveQuiet)成立时，补钉只在 650ms 窗口内、≤2.5 字预算内
+       以 0.6×rate 慢速收尾；到期/预算耗尽即彻底停步，杜绝停读后继续走 >1 秒。
+       仅 asrBlind 而人声仍在（moveQuiet=false）时保留原补钉语义。 */
+    if (settled > readHeadContentY + 0.5){
+      if (!moveQuiet)
+        return Math.min(settled - readHeadContentY, rate * VOICE_VAD_CATCHUP * dtClamped, stepCap);
+      if (now - voiceMoveQuietSinceAt < VOICE_SILENT_PIN_MS && voiceQuietPinBudgetPx > 0){
+        const pinStep = Math.min(settled - readHeadContentY, voiceQuietPinBudgetPx,
+          rate * 0.6 * dtClamped, stepCap);
+        voiceQuietPinBudgetPx -= pinStep;
+        return pinStep;
+      }
+    }
     return 0;
   }
   const gap = targetY - readHeadContentY;
@@ -10904,6 +10961,7 @@ async function startCloudVoice(session){
   voiceRmsLoudAt = 0; voiceVadSustain = 0; voiceVadConfirmed = false; // r202
   voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false; // r202
   voiceQuietSinceAt = 0; voiceRateTopStreak = 0; voiceCloudSliceWallAt = 0; voiceSpeechLike = false; voiceSpeechLikeAt = 0; voiceSpeechLikeCount = 0; // r204
+  voiceMoveQuietSinceAt = 0; voiceQuietPinBudgetPx = 0; // r215：静音补钉预算随会话清零
   voiceSmoothedRate = 0;
   voiceRateWindow = []; // r207：语速滑窗随会话清零，避免上次会话污染
   voiceReaderPaceWin = []; voiceReaderAvgPxPerVs = 0; voiceReaderRecentPxPerVs = 0; // r213/r214：pace 滑窗随会话清零
@@ -11119,6 +11177,7 @@ function startVoiceFollow(){
   voiceAsrAt = 0; // ★ r184：新会话清空 ASR 心跳
   voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false; // r202
   voiceQuietSinceAt = 0; voiceRateTopStreak = 0; voiceCloudSliceWallAt = 0; voiceSpeechLike = false; voiceSpeechLikeAt = 0; voiceSpeechLikeCount = 0; // r204：ASR 佐证同步清零
+  voiceMoveQuietSinceAt = 0; voiceQuietPinBudgetPx = 0; // r215
   voiceStartAt = Date.now();
   voiceDiagReset(); // ★ 第三十一轮：每次会话重新计时（仅诊断）
   voiceLastEventAt = 0;
@@ -11151,6 +11210,7 @@ function startVoiceFollow(){
   voiceRmsLoudAt = 0; voiceVadSustain = 0; voiceVadConfirmed = false; // r202
   voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false; // r202
   voiceQuietSinceAt = 0; voiceRateTopStreak = 0; voiceCloudSliceWallAt = 0; voiceSpeechLike = false; voiceSpeechLikeAt = 0; voiceSpeechLikeCount = 0; // r204
+  voiceMoveQuietSinceAt = 0; voiceQuietPinBudgetPx = 0; // r215：静音补钉预算随会话清零
   voiceSmoothedRate = 0;
   voiceRateWindow = []; // r207：语速滑窗随会话清零，避免上次会话污染
   voiceReaderPaceWin = []; voiceReaderAvgPxPerVs = 0; voiceReaderRecentPxPerVs = 0; // r213/r214：pace 滑窗随会话清零
@@ -11307,6 +11367,7 @@ function stopVoiceFollow(keepStatus){
   voiceRatePx = 0; voiceLastUnits = 0; voiceLastResultAt = 0; voiceStartAt = 0; voiceLastEventAt = 0; voiceAsrAt = 0;
   voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false;
   voiceQuietSinceAt = 0; voiceRateTopStreak = 0; voiceCloudSliceWallAt = 0; voiceSpeechLike = false; voiceSpeechLikeAt = 0; voiceSpeechLikeCount = 0; // r204
+  voiceMoveQuietSinceAt = 0; voiceQuietPinBudgetPx = 0; // r215：静音补钉预算随会话清零
   voiceRmsLoudAt = 0; voiceVadSustain = 0; voiceVadConfirmed = false; // r202
   voiceMicStartAt = 0; voiceLastNorm = ''; voiceBatchSec = 0.6; voiceSnapToProg = null;
   voiceSpeakActive = false; voiceSpeakStartAt = 0; voiceSpeakBaseY = 0;

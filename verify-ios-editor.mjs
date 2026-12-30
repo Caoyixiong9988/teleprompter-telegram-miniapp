@@ -2751,19 +2751,21 @@ check('r213 P0-2 领先 >8 字减速等待：60s 可信锚点 pace 滑窗 + lead
   /const leadCapPx = r204PerCharPx > 0 \? r204PerCharPx \* VOICE_P0_LEAD_CHARS : 0;/.test(html) &&
   /voiceAnchorCount >= 3 && voiceReaderAvgPxPerVs > 0 && leadCapPx > 0 && voiceAnchorWallMs > 0/.test(html) &&
   /Math\.max\(0, now - voiceAnchorWallMs\) \/ 1000 \* readerRate/.test(html) &&
-  /leadBrake = Math\.max\(0, 1 - \(leadOverReaderPx - leadCapPx\) \/ Math\.max\(1, leadCapPx \* 0\.5\)\);/.test(html) &&
+  /leadBrake = Math\.max\(0, 1 - \(leadOverReaderPx - leadCapPx\) \/\s*\n\s*Math\.max\(1, leadCapPx \* \(steady \? 0\.1 : 0\.5\)\)\);/.test(html) &&
   /if \(voiceAnchorCount > 0 && leadBrake >= 1\) voiceVadTargetY = targetY;/.test(html) &&
   /return Math\.min\(gap, stepPx, stepCap, nearCap\) \* leadBrake;/.test(html));
 
 // --- r214 (P1)：1.15× 硬闸 + 60s 平均语速带 [0.9×,1.15×] + 门控下限 + 滑窗中位数滤波 ---
-check('r214 P1-1 出口硬闸 1.25→1.15：VOICE_RATE_ADJ_MAX 与 VOICE_RATE_FOLLOW_CAP 同口径',
+check('r214 P1-1 / r215 出口硬闸 1.15 不变 + 稳态巡航带 1.10（用户建议）',
   /const VOICE_RATE_ADJ_MAX = 1\.15;/.test(html) &&
   /const VOICE_RATE_FOLLOW_CAP = 1\.15;/.test(html) &&
+  /const VOICE_PACE_BAND_MAX = 1\.10;/.test(html) &&
   !/const VOICE_RATE_ADJ_MAX = 1\.25;/.test(html) &&
   !/const VOICE_RATE_FOLLOW_CAP = 1\.25;/.test(html));
-check('r214 P1-2 朗读者平均语速带 [0.9×,1.15×]：与停读门控共用判据，门控下限静音即绕过',
+check('r214 P1-2 / r215 朗读者平均语速带 [0.9×,1.10×]：与停读门控共用判据，门控下限静音即绕过',
   /const VOICE_PACE_BAND_MIN = 0\.9;/.test(html) &&
-  /const VOICE_PACE_BAND_MAX = 1\.15;/.test(html) &&
+  /const VOICE_PACE_BAND_MAX = 1\.10;/.test(html) &&
+  /const catchHi = Math\.min\(natural > 0 \? natural \* VOICE_RATE_ADJ_MAX : Infinity,\s*\n\s*fastPace \* 1\.15\);/.test(html) &&
   /const VOICE_PACE_MIN_SPAN_SEC = 8;/.test(html) &&
   /const VOICE_PACE_RECENT_MS = 12000;/.test(html) &&
   /let paceBandActive = false;/.test(html) &&
@@ -2783,6 +2785,25 @@ check('r214 P1-4 门控判据全函数只声明一次（不复制电平/盲态�
   (html.match(/const confirmingVoice = voiceVadOn \|\| speechNow/g) || []).length === 1 &&
   (html.match(/const moveQuiet = !speechNow/g) || []).length === 1 &&
   (html.match(/const quietLatched = voiceQuietSinceAt > 0/g) || []).length === 1);
+
+// --- r215：1.10× 用户建议上限 + 静音补钉时间/距离双预算 + 领先刹车提前 ---
+check('r215 P1-1 静音补钉时间窗 650ms + 2.5 字预算（停读后不得继续走 >1 秒）',
+  /const VOICE_SILENT_PIN_MS = 650;/.test(html) &&
+  /const VOICE_SILENT_PIN_MAX_CHARS = 2\.5;/.test(html) &&
+  /let voiceMoveQuietSinceAt = 0;/.test(html) &&
+  /let voiceQuietPinBudgetPx = 0;/.test(html) &&
+  /if \(!voiceMoveQuietSinceAt\) voiceMoveQuietSinceAt = now;/.test(html) &&
+  /voiceQuietPinBudgetPx = perCharPx > 0 \? perCharPx \* VOICE_SILENT_PIN_MAX_CHARS : 0;/.test(html) &&
+  /now - voiceMoveQuietSinceAt < VOICE_SILENT_PIN_MS && voiceQuietPinBudgetPx > 0/.test(html) &&
+  /voiceQuietPinBudgetPx -= pinStep;/.test(html) &&
+  (html.match(/voiceMoveQuietSinceAt = 0; voiceQuietPinBudgetPx = 0;/g) || []).length >= 4);
+check('r215 P1-2 停读门控不复活补钉：静音窗口外向 0 返回 + 稳态/真加速双语义领先刹车',
+  /if \(!moveQuiet\)\s*\n\s*return Math\.min\(settled - readHeadContentY, rate \* VOICE_VAD_CATCHUP \* dtClamped, stepCap\);/.test(html) &&
+  /rate \* 0\.6 \* dtClamped, stepCap\);/.test(html) &&
+  /return 0;\s*\n\s*\}\s*\n\s*const gap = targetY - readHeadContentY;/.test(html) &&
+  /const steady = voiceReaderRecentPxPerVs <= 0 \|\|/.test(html) &&
+  /voiceReaderRecentPxPerVs >= voiceReaderAvgPxPerVs \* 0\.92\);/.test(html) &&
+  /Math\.max\(1, leadCapPx \* \(steady \? 0\.1 : 0\.5\)\)\);/.test(html));
 
 console.log(`
 === ${pass} 通过 / ${fail} 失败 ===`);
