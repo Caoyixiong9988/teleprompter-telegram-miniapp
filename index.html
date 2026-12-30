@@ -6726,6 +6726,15 @@ const VOICE_MOVE_QUIET_MS = 650;
    升速慢（0.35/s ≈ 2.9s 到位，挡住瞬态冲高）、降速快（0.8/s ≈ 1.25s 收敛，慢读立刻跟上）。 */
 const VOICE_RATE_RISE_PER_SEC = 0.35;
 const VOICE_RATE_FALL_PER_SEC = 1.5;
+/* ★ r211（4abd330d 真机：74~76s 起加速，89s/106s 两次 1 秒位移 >5 字）：
+   段落/标题之间的空白带在内容坐标里占 50~82px（≈6~10 个平均字距），但 r207 的
+   blankGapAhead() 一步跨完 = 在 voiceVadStep 的 stepCap 之后单帧覆写 step，
+   完全绕过 r194/r208/r210 的语速天花板，真机 0.2s 内页面猛滚 50~52px，
+   肉眼就是「光标突然加速、1 秒走了 6~10 个字」。
+   现在语音跟随的空白带跨段速度也受自然语速约束（≤1.0×natural ≈4.5 字/秒），
+   同时空白带内高亮钉在前行末字（updateReadMark/headTokenIndex），
+   文稿与高亮同步平滑跨段，不再瞬移、也不再「高亮抢先跳到下一行」。 */
+const VOICE_BLANK_GAP_RATE = 1.0;
 /* ★ 2026-12-04 真机第二十八轮（关机重启后复测）：打破「噪声底自举死锁」。
    1b1d 视频转录 + 逐秒拼图：14.76s 开口、21.34s 读完 3~4 行，而 15~22s 黄色
    高亮块全程钉在第一行 —— VAD 一次都没判「在发声」，voiceVoicedMs≈0，光标
@@ -8059,8 +8068,12 @@ function headTokenIndex(){
   if (!(y > 0)) return -1;
   let li = 0;
   while (li < readLines.length - 1 && y > readLines[li].top + readLines[li].height) li++;
+  /* ★ r211：空白带内高亮/锚点钉在前行末字，不提前跳到下一行行首
+     （与 updateReadMark 同源，保证平滑跨段时高亮与滚动同步）。 */
+  const bgNow = blankGapAhead(y);
+  if (bgNow && li > 0) li--;
   const ln = readLines[li];
-  const frac = Math.max(0, Math.min(1, (y - ln.top) / Math.max(1, ln.height)));
+  const frac = bgNow ? 1 : Math.max(0, Math.min(1, (y - ln.top) / Math.max(1, ln.height)));
   const idx = (ln.end > ln.start) ? tokenIndexAtFrac(ln, frac) : ln.start;
   return Math.max(0, Math.min(readTokens.length - 1, idx));
 }
@@ -8104,11 +8117,16 @@ function updateReadMark(force, allowPaused){
     const headContentY = readHeadContentY;
     let li = 0;
     while (li < readLines.length - 1 && headContentY > readLines[li].top + readLines[li].height) li++;
+    /* ★ r211：空白带内高亮钉在前行末字——语音跟随跨段已改为按语速平滑滚动
+       （VOICE_BLANK_GAP_RATE），若仍把 li 切到下一行，文稿还没滚到位高亮就
+       抢先跳到下一行行首（r207 的「高亮与文字脱节」）。 */
+    const bgAt = blankGapAhead(headContentY);
+    if (bgAt && li > 0) li--;
     const curLine = readLines[li];
     let idx = curLine.start;
     const count = curLine.end - curLine.start + 1;
     if (count > 1){
-      const frac = Math.max(0, Math.min(1, (headContentY - curLine.top) / Math.max(1, curLine.height)));
+      const frac = bgAt ? 1 : Math.max(0, Math.min(1, (headContentY - curLine.top) / Math.max(1, curLine.height)));
       idx = tokenIndexAtFrac(curLine, frac); // 按阅读权重选词：标点快过、每字停留恒定
     }
     const tk = readTokens[Math.max(0, Math.min(readTokens.length - 1, idx))];
@@ -8531,7 +8549,18 @@ function loop(ts){
            top，与手动播放同口径（空白带无字，跳过无感）。 */
         if (step > 0){
           const bg = blankGapAhead(readHeadContentY);
-          if (bg) step = Math.max(step, bg.nextTop - readHeadContentY);
+          if (bg){
+            /* ★ r211：空白带跨段不再单帧瞬移（见 VOICE_BLANK_GAP_RATE）。
+               跨段步长也受自然语速上限约束；到下一行 top 即止，不越过。 */
+            const blankCap = (naturalRate > 0 ? naturalRate : rate) * VOICE_BLANK_GAP_RATE * safeDt;
+            step = Math.min(bg.nextTop - readHeadContentY, Math.max(step, blankCap));
+          }
+        }
+        /* ★ r211：语音跟随全程速度硬闸——任何下游分支都不许超过 natural×1.25
+           （voiceVadStep 的 stepCap 同口径），杜绝绕过语速上限的瞬移。 */
+        if (naturalRate > 0){
+          const voiceMaxStep = naturalRate * VOICE_RATE_ADJ_MAX * safeDt;
+          if (step > voiceMaxStep) step = voiceMaxStep;
         }
       }
     } else {
