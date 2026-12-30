@@ -81,7 +81,7 @@ test('r207-1 长稿（~14000 字含标题/空行）：行盒快路径构建 < 60
   expect(r.gap.nextTop - r.gap.bandEnd, '空白带高度应 > 40px').toBeGreaterThan(40);
 });
 
-test('r207-2 语音跟随跨标题空白带：一帧跨完（旧版按像素匀速空扫 1.7~4s）', async ({ page }) => {
+test('r207-2 / r211 语音跟随跨标题空白带：按自然语速平滑跨段，不再单帧瞬移（1s ≤ natural×1.25）', async ({ page }) => {
   await boot(page, LONG_SCRIPT);
   await page.evaluate(() => {
     buildReadTokens();
@@ -109,17 +109,36 @@ test('r207-2 语音跟随跨标题空白带：一帧跨完（旧版按像素匀�
     voiceVadTargetY = 0; voiceHeadFloor = 0; voicePlanTargetY = null;
     voiceSpeechLike = true; voiceSpeechLikeAt = Date.now(); voiceSpeechLikeCount = 3;
     readHeadContentY = bandEnd - 0.5; // 刚进空白带
+    const vEnd = readEndContentY();
+    const natural = voiceNaturalRatePx(vEnd);
+    const max1s = natural * VOICE_RATE_ADJ_MAX;
+    let t = 1000, maxFrame = 0, max1sStep = 0;
+    const q = [];
     lastTs = null;
-    loop(1000);       // 首帧：建 lastTs，dt=0
-    const before = readHeadContentY;
-    loop(1016);       // 第二帧：dt=0.016s，正常步长只有 ~1px，空白带必须一帧跨完
+    loop(t); // 首帧建 lastTs，dt=0
+    for (let i = 0; i < 600 && readHeadContentY < nextTop + 0.5; i++){
+      t += 16;
+      const before = readHeadContentY;
+      loop(t);
+      const d = readHeadContentY - before;
+      maxFrame = Math.max(maxFrame, d);
+      q.push(d);
+      if (q.length > 63) q.shift();
+      if (q.length === 63) max1sStep = Math.max(max1sStep, q.reduce((a, b) => a + b, 0));
+    }
     const after = readHeadContentY;
     try { cancelAnimationFrame(rafId); } catch (e){}
     playing = false; voiceFollowing = false; setVoiceFollowingView(false);
-    return { before: +before.toFixed(2), after: +after.toFixed(2), nextTop: +nextTop.toFixed(2) };
+    return { before: +(bandEnd - 0.5).toFixed(2), after: +after.toFixed(2),
+      nextTop: +nextTop.toFixed(2), maxFrame: +maxFrame.toFixed(2),
+      max1sStep: +max1sStep.toFixed(2), max1s: +max1s.toFixed(2),
+      gapLen: +(nextTop - bandEnd).toFixed(2) };
   }, gap);
-  expect(r.after, `语音帧应从 ${r.before} 一帧跨到下一行 top ${r.nextTop}（实际 ${r.after}）`)
-    .toBeGreaterThanOrEqual(r.nextTop - 0.5);
+  expect(r.maxFrame, `单帧跨段位移 ${r.maxFrame}px 不得超过 1s 上限 ${r.max1s}px / 60 ≈ ${(r.max1s / 60).toFixed(2)}px`)
+    .toBeLessThanOrEqual(r.max1s / 60 + 0.2);
+  expect(r.max1sStep, `1 秒位移 ${r.max1sStep}px 不得超过 natural×1.25=${r.max1s}px（旧版瞬移 ${r.gapLen}px）`)
+    .toBeLessThanOrEqual(r.max1s + 0.5);
+  expect(r.after, '应平滑跨到下一行行首，不越过').toBeGreaterThanOrEqual(r.nextTop - 0.5);
   expect(r.after, '应恰好落在下一行行首，不越过').toBeLessThanOrEqual(r.nextTop + 1);
 });
 

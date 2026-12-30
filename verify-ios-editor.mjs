@@ -2663,8 +2663,18 @@ check('r207 自然语速参数按讲稿缓存（不再每帧 voiceNorm 全文）
   /function voiceRateParams\(\)\{/.test(html) &&
   /if \(voiceRateParamCache\.txt !== txt \|\| voiceRateParamCache\.lang !== curLang\)\{/.test(html) &&
   /const p = voiceRateParams\(\); \/\/ r207：缓存/.test(html));
-check('r207 语音跟随同样一步跨过空白带（step>0 才跨，静音不走）',
-  /if \(step > 0\)\{\s*\n\s*const bg = blankGapAhead\(readHeadContentY\);\s*\n\s*if \(bg\) step = Math\.max\(step, bg\.nextTop - readHeadContentY\);/.test(html));
+check('r207 语音跟随同样跨过空白带（r211 起按自然语速限速，不再单帧瞬移；step>0 才跨，静音不走）',
+  /if \(step > 0\)\{\s*\n\s*const bg = blankGapAhead\(readHeadContentY\);\s*\n\s*if \(bg\)\{\s*\n\s*\/\* ★ r211：空白带跨段不再单帧瞬移/.test(html) &&
+  /const blankCap = \(naturalRate > 0 \? naturalRate : rate\) \* VOICE_BLANK_GAP_RATE \* safeDt;/.test(html) &&
+  /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\)\);/.test(html));
+check('r211 语音跟随全程序速度硬闸 + 空白带内高亮钉前行末字（杜绝绕过 stepCap 的瞬移）',
+  /const VOICE_BLANK_GAP_RATE = 1\.0;/.test(html) &&
+  /const voiceMaxStep = naturalRate \* VOICE_RATE_ADJ_MAX \* safeDt;/.test(html) &&
+  /if \(step > voiceMaxStep\) step = voiceMaxStep;/.test(html) &&
+  (html.match(/const bg(?:At|Now)? = blankGapAhead\(/g) || []).length >= 4 &&
+  /if \(bgAt && li > 0\) li--;/.test(html) &&
+  /const frac = bgAt \? 1 :/.test(html) &&
+  /if \(bgNow && li > 0\) li--;/.test(html));
 check('r207 语速去棘轮：滑窗中位数（单离群只动一半、连续两片才采纳），回落同步缩放滑窗',
   /const VOICE_RATE_WINDOW = 3;/.test(html) &&
   /voiceMeasuredPxPerVs = voiceRatePushSample\(inst\);/.test(html) &&
