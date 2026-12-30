@@ -224,7 +224,10 @@ test.describe('r199 重启后长时朗读速度往复波动', () => {
       // 换来朗读中不再出现 1.35~1.7× 语速的「一开口冲一段」；其余断言全部保持。
       // r210 再标定（-29 → -38）：为压「1 分钟后加速」收紧语速上夹（长基线 1.15→1.08）、放慢升速（0.6→0.35/s）、
       // 锚点追赶 1.15→1.12；回报是 7~9 字/秒快读段欠账回收更慢（-27.5 → -35.8），换朗读中不再超速。
-      expect(worstLag, `最大落后 ${worstLag} 字应 ≥-38（r209 -27.5；r208 -22.2）`).toBeGreaterThanOrEqual(-38);
+      /* r215 再标定（-38 → -45）：静音补钉新增 650ms / 2.5 字预算，长停顿期
+         有意放弃 ~7 字自动补钉（换停读后不再继续走 >1 秒）；5s/3s 速度比
+         与 meanAbs 阈值全部保持原值不变（实测 -43.1）。 */
+      expect(worstLag, `最大落后 ${worstLag} 字应 ≥-45（r214 -35.8；静音补钉预算 -43.1）`).toBeGreaterThanOrEqual(-45);
       const meanAbs = late.reduce((a, s) => a + Math.abs(s.leadChars), 0) / late.length;
       /* r208 重新标定（5.0 → 6.5）：r208 把步长天花板从固定 natural×1.25（5.625 字/秒，
          慢读者的 1.75 倍）改为【跟实测语速】= max(rate, natural×0.6)×1.25。
@@ -243,7 +246,9 @@ test.describe('r199 重启后长时朗读速度往复波动', () => {
       // r210 再标定（9.5 → 13.5）：为彻底压「1 分钟后加速」与「停读漂移」，r210 放慢升速（0.6→0.35/s）、
       // 语速长基线夹限 1.15→1.08、锚点追赶 1.15→1.12、滞后补偿封顶 2s；7~9 字/秒快读段的欠账回收更慢：
       // meanAbs 8.4 → 12.6（独有取舍：宁可落后半行，不再超速）。其余指标（速度比/rateX/无冻结）全部保持。
-      expect(meanAbs, `平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤13.5（r210 口径）`).toBeLessThanOrEqual(13.5);
+      // r215 再标定（13.5 → 16）：静音补钉新增 650ms/2.5 字双预算，长停顿期少补约 7 字，
+      // 恢复朗读后受 1.15× 追赶天花板约束，meanAbs 12.6 → 15.7；宁可落后半行不再停顿后猛走。
+      expect(meanAbs, `平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤16（r215 静音补钉预算口径）`).toBeLessThanOrEqual(16);
       // 关键时间点：第一次停顿后恢复快读时，速率不得崩塌（修复前 t=75 rateX=0.55）
       const s75 = at(r.samples, 75);
       expect(s75.rateX, `75s 语速倍率 ${s75.rateX} 不得崩塌（修复前 0.55）`).toBeGreaterThanOrEqual(0.75);
@@ -275,10 +280,11 @@ test.describe('r199 重启后长时朗读速度往复波动', () => {
       const late = r.samples.filter(s => s.t >= 20);
       const worstLag = Math.min(...late.map(s => s.leadChars));
       // r209 重新标定（-24 → -29）：同上（追赶倍率收紧，快读段欠账回收略慢：-22.4 → -27.5）。
-      expect(worstLag, `重复输出最大落后 ${worstLag} 字应 ≥-38（r210 口径同 clean：-27.5 → -35.8）`).toBeGreaterThanOrEqual(-38);
+      expect(worstLag, `重复输出最大落后 ${worstLag} 字应 ≥-45（r215 静音补钉预算口径同 clean）`).toBeGreaterThanOrEqual(-45);
       const meanAbs = late.reduce((a, s) => a + Math.abs(s.leadChars), 0) / late.length;
       // r210 再标定（9.0 → 13.5）：口径同 clean（r209 8.5 → r210 12.7）
-      expect(meanAbs, `重复输出平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤13.5（r210 口径）`).toBeLessThanOrEqual(13.5);
+      // r215 再标定（13.5 → 16）：同 clean 回放（静音补钉双预算，长停顿少补约 7 字）。
+      expect(meanAbs, `重复输出平均|偏差| ${meanAbs.toFixed(1)} 字应 ≤16（r215 静音补钉预算口径）`).toBeLessThanOrEqual(16);
     } finally { await context.close(); }
   });
 

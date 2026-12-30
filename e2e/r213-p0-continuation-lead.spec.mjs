@@ -174,20 +174,25 @@ test('r213-2 领先 >8 字主动减速等待：超阈压到 0、不写高只增�
     const fenceBefore = voiceVadTargetY;
     const stepLead14 = voiceVadStep(0.05, endY);
     const fenceAfter = voiceVadTargetY;
-    // 领先 10 字（8~12 之间）：按比例减速，仍 ≤ 未减速的理论步长
+    // r215：稳态领先 10 字（8.8 字归零）已完全停步，防止领先 1~2 行
     readHeadContentY = estReaderY + 10 * pc;
     const stepLead10 = voiceVadStep(0.05, endY);
+    // r215：真加速段（recent 与 base 偏离 >8%）放宽回 12 字归零，10 字仍减速前进
+    voiceReaderRecentPxPerVs = 3.5 * pc;
+    const stepLead10Fast = voiceVadStep(0.05, endY);
+    voiceReaderRecentPxPerVs = 0;
     // 领先 4 字（< 8）：正常推进
     readHeadContentY = estReaderY + 4 * pc;
     const stepLead4 = voiceVadStep(0.05, endY);
     const stepCap = Math.min(natural * VOICE_RATE_ADJ_MAX,
       Math.max(voiceSmoothedRate, natural * 0.6) * VOICE_RATE_FOLLOW_CAP) * 0.05;
-    return { pc, estReaderY, stepLead14, fenceBefore, fenceAfter, stepLead10, stepLead4, stepCap };
+    return { pc, estReaderY, stepLead14, fenceBefore, fenceAfter, stepLead10, stepLead10Fast, stepLead4, stepCap };
   });
   expect(r.stepLead14, '领先 14 字时必须停步等待').toBe(0);
   expect(r.fenceAfter, '减速期间不得把虚高外推目标写进只增栅栏').toBe(r.fenceBefore);
-  expect(r.stepLead10, '领先 10 字时应减速但不为 0').toBeGreaterThan(0);
-  expect(r.stepLead10, '领先 10 字步长必须低于正常上限的 0.6 倍').toBeLessThan(r.stepCap * 0.6);
+  expect(r.stepLead10, '稳态领先 10 字必须停步等待（r215 归零点 8.8 字）').toBe(0);
+  expect(r.stepLead10Fast, '真加速段领先 10 字仍减速但不为 0').toBeGreaterThan(0);
+  expect(r.stepLead10Fast, '真加速段领先 10 字步长必须低于正常上限的 0.6 倍').toBeLessThan(r.stepCap * 0.6);
   expect(r.stepLead4, '领先 4 字时应正常推进').toBeGreaterThan(0);
   expect(r.stepLead4, '正常推进也不得超过速度硬上限').toBeLessThanOrEqual(r.stepCap + 0.01);
 });
