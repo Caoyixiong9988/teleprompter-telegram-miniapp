@@ -1,3 +1,13 @@
+## 2026-12-30（r216）fix/voice — 题尾空白带 5 秒停留 + 2 分钟后 3~4 处过快（门控分离）
+
+真机视频 `e4f9d18e3e53b4165a709e5ca5cc9946.mp4`（241.43s，关机重启后）。取证见 `output/r216-题尾5秒停留与2分钟后过快.md`；三天（r214/r215/r216）总复盘见 `docs/Telegram_MiniApp_spike与跨项目复用.md` §9.56。
+
+**问题 1（题尾 5 秒停留）**：用户怀疑题目与正文间多个空行。逐秒拼图确认高亮钉在「圆觉经原文」末字「文」t=3~7 共 5 秒，而读者 2.46–4.84s 已读完「唐佛陀多罗译」。空行只是放大器，根因是 `loop()` 空白带跨段被 `if (step > 0)` 锁死——首锚点落地题尾时 `fullAdvance` 令 `voiceAnchorVoicedMs=atVoiced` → `voicedSec≈0` → `step=0`，朗读确认也永不跨空白带。**修法**：`voiceVadStep` 输出单真源 `voiceStepReadingLive`，`loop` 改 `if (step > 0 || voiceStepReadingLive)`，确认朗读且非刹车时 step=0 也按 `VOICE_BLANK_GAP_RATE` 匀速跨段；静音/盲态/停闸/刹车仍一步不动。
+
+**问题 2（2 分钟后 3~4 处过快）**：真实语速前段 3.3–3.6 字/秒、t≈158s 后降至 2.5–2.8 字/秒，而光标稳定 4.5–5.5 字/秒（贴 `natural×1.15` 硬闸），4 处领先抬升 +9~+30 字。根因：① pace 带上限与下限共用 `confirmingVoice` 门控，低增益 VAD 间歇丢确认时上限与 `leadBrake` 同时失效，只增栅栏仍顶着旧高值；② `max(base60s, recent12s)` 在持续减速时仍被 60s 旧均值顶住；③ `voiceAnchorWallMs` 仅在 `fullAdvance` 更新，导致 `estReaderY` 高估读者位置。**修法**：上限与下限门控分离（上限只认可信 pace + 非盲态/非停闸，未确认朗读只压上限不抬下限）；`hiEff=min(hi, recentPace×1.15)`、`catchEff=min(catchHi, recentPace×1.20)` 随减速立即下落；`leadBrake` 去掉 `confirmingVoice` 要求并改用 `recentPace` 估位；`voiceAnchorWallMs` 随每次 `yAdvanced` 更新。
+
+**验证**：新增 `e2e/r216-title-blank-slowdown.spec.mjs` 3 条（r215 基线 3/3 失败，修复后 3/3 通过）；静态守卫 599/0；i18n 65/65；全量 E2E 见最终提交。
+
 ## 2026-12-30（r215）fix/voice — 稳态巡航 1.10× 平均语速 + 静音补钉双预算
 
 真机视频 `ab39b514125f6ef2e0c3b893e614e5f0.mp4`（213.7s，关机重启后）。用户确认 r213-P0 / r214-P1 三项进步：3:00 无停滞、停读 650ms 不回归、不领先整段；仍存两项缺点：两次光标过快领先几行（约 112–120s / 143–153s，稳态领先约 +9~11.5 字）、多次停顿后光标继续走 >1 秒（如 120.8–124.0s 真静音仍走 46+27+19+10px）。取证与评估见 `output/r215-1.1倍巡航上限与静音补钉预算.md`。

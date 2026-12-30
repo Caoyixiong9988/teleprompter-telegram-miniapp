@@ -2663,8 +2663,8 @@ check('r207 自然语速参数按讲稿缓存（不再每帧 voiceNorm 全文）
   /function voiceRateParams\(\)\{/.test(html) &&
   /if \(voiceRateParamCache\.txt !== txt \|\| voiceRateParamCache\.lang !== curLang\)\{/.test(html) &&
   /const p = voiceRateParams\(\); \/\/ r207：缓存/.test(html));
-check('r207 语音跟随同样跨过空白带（r211 起按自然语速限速，不再单帧瞬移；step>0 才跨，静音不走）',
-  /if \(step > 0\)\{\s*\n\s*const bg = blankGapAhead\(readHeadContentY\);\s*\n\s*if \(bg\)\{\s*\n\s*\/\* ★ r211：空白带跨段不再单帧瞬移/.test(html) &&
+check('r207/r216 语音跟随跨过空白带（按自然语速限速；r216 确认朗读且 step=0 也跨，静音/刹车不走）',
+  /if \(step > 0 \|\| voiceStepReadingLive\)\{\s*\n\s*const bg = blankGapAhead\(readHeadContentY\);/.test(html) &&
   /const blankCap = \(naturalRate > 0 \? naturalRate : rate\) \* VOICE_BLANK_GAP_RATE \* safeDt;/.test(html) &&
   /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\)\);/.test(html));
 check('r211 语音跟随全程序速度硬闸 + 空白带内高亮钉前行末字（杜绝绕过 stepCap 的瞬移）',
@@ -2769,12 +2769,12 @@ check('r214 P1-2 / r215 朗读者平均语速带 [0.9×,1.10×]：与停读门�
   /const VOICE_PACE_MIN_SPAN_SEC = 8;/.test(html) &&
   /const VOICE_PACE_RECENT_MS = 12000;/.test(html) &&
   /let paceBandActive = false;/.test(html) &&
-  /voiceAnchorCount >= 3 && voiceReaderAvgPxPerVs > 0 && voiceAnchorWallMs > 0 &&\s*\n\s*confirmingVoice && !asrBlind && !moveQuiet && !quietLatched/.test(html) &&
+  /voiceAnchorCount >= 3 && voiceReaderAvgPxPerVs > 0 && voiceAnchorWallMs > 0 &&\s*\n\s*!asrBlind && !moveQuiet && !quietLatched/.test(html) &&
   /const slowPace = Math\.min\(voiceReaderAvgPxPerVs, recentPace\);/.test(html) &&
   /const fastPace = Math\.max\(voiceReaderAvgPxPerVs, recentPace\);/.test(html) &&
   /const lo = Math\.max\(natural \* VOICE_RATE_ADJ_MIN, slowPace \* VOICE_PACE_BAND_MIN\);/.test(html) &&
   /fastPace \* VOICE_PACE_BAND_MAX\);/.test(html) &&
-  /rate = Math\.max\(lo, Math\.min\(hi, rate\)\);\s*\n\s*voiceSmoothedRate = rate;/.test(html) &&
+  /rate = Math\.max\(lo, Math\.min\(hiEff, rate\)\);\s*\n\s*voiceSmoothedRate = rate;/.test(html) &&
   /const stepCap = Math\.min\(speedCeilPx, paceBandHiPx\) \* dtClamped;/.test(html));
 check('r214 P1-3 pace 滑窗区间中位数异常样本滤波（单跳段不污染 60s 平均语速）',
   /const intervals = \[\];/.test(html) &&
@@ -2804,6 +2804,19 @@ check('r215 P1-2 停读门控不复活补钉：静音窗口外向 0 返回 + 稳
   /const steady = voiceReaderRecentPxPerVs <= 0 \|\|/.test(html) &&
   /voiceReaderRecentPxPerVs >= voiceReaderAvgPxPerVs \* 0\.92\);/.test(html) &&
   /Math\.max\(1, leadCapPx \* \(steady \? 0\.1 : 0\.5\)\)\);/.test(html));
+check('r216 P1 题尾空白带 5s 停留：确认朗读且 step=0 也匀速跨空白带，停读/刹车不走',
+  /let voiceStepReadingLive = false;/.test(html) &&
+  /voiceStepReadingLive = false; \/\/ r216：每帧先清/.test(html) &&
+  /voiceStepReadingLive = confirmingVoice && !asrBlind && !moveQuiet && !quietLatched && leadBrake >= 1;/.test(html) &&
+  /if \(step > 0 \|\| voiceStepReadingLive\)\{/.test(html));
+check('r216 P2 2分钟后3~4处过快：上限与下限门控分离 + 减速 ceiling 随 recent + 墙钟/刹车同步',
+  /const hiEff = Math\.min\(hi, recentPace \* 1\.15\);/.test(html) &&
+  /const catchEff = Math\.min\(catchHi, recentPace \* 1\.20\);/.test(html) &&
+  /if \(confirmingVoice && hiEff >= lo\)\{/.test(html) &&
+  /未确认朗读：只压上限，绝不抬下限/.test(html) &&
+  /if \(atWallMs > 0\) voiceAnchorWallMs = atWallMs;/.test(html) &&
+  !/confirmingVoice && !asrBlind && !moveQuiet && !quietLatched\)\{\s*\n\s*\/\* ★ r215/.test(html) &&
+  /const readerRate = Math\.min\(rate, voiceReaderRecentPxPerVs > 0 \? voiceReaderRecentPxPerVs : voiceReaderAvgPxPerVs\);/.test(html));
 
 console.log(`
 === ${pass} 通过 / ${fail} 失败 ===`);

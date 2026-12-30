@@ -3706,3 +3706,18 @@ EMA 新样本权重 0.55；菩萨名单相似短语让 Whisper 定位器单片�
 **Play / iOS 复用点**：任何「停读后容许少量补钉」的跟读/字幕同步都要有显式预算上限并计入会话重置清单；速度上限参数需拆成 `cruiseCap` 与 `catchupCap` 两个字段，避免后续调参误伤追赶通道。
 
 **用例**：新增 `e2e/r215-pace-110-silence-pin.spec.mjs` 3 条（基线 3 条全失败复现缺陷：静音补钉 6 字、巡航 1.15、领先 9 字仍走 2.74px）；`r213-2` 双语义断言更新；r199/r200 四条回放 `meanAbs` 13.5→16、`worstLag` −38→−45、r200 `meanLate` −18→−20；静态守卫 597/0（新增 r215 两条）；i18n 65/65；语音 E2E 87/87。
+
+
+### 8.177 r216（2026-12-30）题尾 5 秒停留与 2 分钟后 3~4 处过快：门控分离与减速上限
+
+**真机**：`e4f9d18e3e53b4165a709e5ca5cc9946.mp4`（241.43s，关机重启后）。取证见 `output/r216-题尾5秒停留与2分钟后过快.md`：242 帧 1fps 红字互相关（拟合 `cum=9.388×truth−82.3`，r=0.99956）+ 16kHz RMS + 本地 Whisper `medium/int8` 逐词（195.7s）+ NW 对齐（639 pairs/579 matches）。
+
+**问题 1（题尾停留 5 秒）**：用户怀疑题目与正文间多个空行。逐秒拼图确认高亮钉在「圆觉经原文」末字「文」从 t=3 到 t=7（5 秒），而读者 2.46–4.84s 已读完「唐佛陀多罗译」。**空行只是放大器，根因是 `loop()` 空白带跨段被 `if (step > 0)` 锁死**：首锚点落地题尾时 `fullAdvance` 令 `voiceAnchorVoicedMs=atVoiced` → `voicedSec≈0` → `targetY≈anchorY` → `step=0`，即使 RMS 确认朗读也永不跨空白带，直到外推攒出正步长再按 `VOICE_BLANK_GAP_RATE=1.0` 慢扫 120–204px 空行。修法：`voiceVadStep` 输出单真源 `voiceStepReadingLive`（确认朗读且非盲态/非停闸/非刹车），`loop` 改 `if (step > 0 || voiceStepReadingLive)`，step=0 也按 `blankCap` 匀速跨段；静音/刹车仍一步不动。
+
+**问题 2（2 分钟后 3~4 处过快）**：Whisper 分段真实语速前段 3.3–3.6 字/秒、t≈158s 后降到 2.5–2.8 字/秒，而光标 120–241s 稳定 42–52 px/s（≈4.5–5.5 字/秒，贴 `natural×1.15` 硬闸）；4 处领先抬升约 123–128s(+9.1)、143–157s(+14.1)、167–176s(+13.4，t=176 单秒 61px)、222–235s(+10.9→+30)。根因三条：① r214/r215 把 pace 带**上限与下限**都绑在 `confirmingVoice`，iPhone 低增益 VAD 间歇丢确认时上限与 `leadBrake` 同时失效，只增栅栏 `voiceVadTargetY` 与 rate 却保留旧高值 → 光标按硬闸跑；② `hi` 与 `readerRate` 用 `max(base60s, recent12s)`，持续减速时仍被 60s 旧均值顶住最长 60s；③ `voiceAnchorWallMs` 只在 `fullAdvance` 更新，位置前进但墙钟停在旧值时 `estReaderY` 高估读者位置、刹车晚到。
+
+**修法（index.html）**：① pace 上限门控与下限门控分离（上限只要求可信 pace + 非盲态/非停闸，未确认朗读只压上限绝不抬下限）；② 减速保护 `hiEff=min(hi, recentPace×1.15)`、`catchEff=min(catchHi, recentPace×1.20)`（加速段 `recent≥base` 时 `hi` 更紧、零影响）；③ `leadBrake` 只减速不加速，去掉 `confirmingVoice` 要求，读者速度估计改用 `recentPace`，`voiceAnchorWallMs` 随每次 `yAdvanced` 同步更新。
+
+**通用判据**：① 「允许跨空白带」与「允许推进正文」是两件事，跨空白带门控要挂「确认朗读」，不能挂在正文 `step>0` 上；② 速度上限与下限的门控强度必须不同——上限要保守常驻，下限才绑朗读确认；③ 持续减速要用近窗单独压上限，不能只靠 `max(长窗,短窗)`；④ 刹车估位的时间戳与位置必须成对更新，否则只增栅栏会在丢确认时把光标顶到硬闸。三天总复盘见 spike §9.56。
+
+**用例**：新增 `e2e/r216-title-blank-slowdown.spec.mjs` 3 条（r215 基线上 **3/3 失败**，修复后 **3/3 通过**）；静态守卫 599/0（新增 r216 两条）；i18n 65/65。
