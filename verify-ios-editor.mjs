@@ -1315,7 +1315,7 @@ ev('setPlaying(false);');
   check('阅读点屏幕位置函数 readHeadScreenY + offset 反推函数 offsetForHead',
     /function readHeadScreenY\(\)/.test(html) && /function offsetForHead\(head\)/.test(html));
   check('loop 中 offset 由阅读点反推（不再与阅读点各自加 step 而恒等）',
-    /readHeadContentY \+= step;[\s\S]{0,600}offset = offsetForHead\(readHeadContentY\)/.test(html));
+    /readHeadContentY \+= step;[\s\S]{0,1800}offset = offsetForHead\(readHeadContentY\)/.test(html));
   check('无 caret 且从头播时把阅读点锚到第一个词（不再停在 padding 里）',
     /else if \(!hadCaret && !startAtBeginning\)[\s\S]{0,600}anchorReadHeadToToken\(0\)/.test(html));
   check('手动滚动同步阅读点（续播不闪回旧坐标）',
@@ -2667,14 +2667,42 @@ check('r207/r216 语音跟随跨过空白带（按自然语速限速；r216 确�
   /if \(step > 0 \|\| voiceStepReadingLive\)\{\s*\n\s*const bg = blankGapAhead\(readHeadContentY\);/.test(html) &&
   /const blankCap = \(naturalRate > 0 \? naturalRate : rate\) \* VOICE_BLANK_GAP_RATE \* safeDt;/.test(html) &&
   /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\)\);/.test(html));
-check('r211 语音跟随全程序速度硬闸 + 空白带内高亮钉前行末字（杜绝绕过 stepCap 的瞬移）',
-  /const VOICE_BLANK_GAP_RATE = 1\.0;/.test(html) &&
-  /const voiceMaxStep = naturalRate \* VOICE_RATE_ADJ_MAX \* safeDt;/.test(html) &&
+check('r211/r218 语音跟随速度硬闸：普通推进 ≤natural×1.15；空行带跨段独立通道 ≤natural×2.2（平滑非瞬移）+ 空白带内高亮钉前行末字',
+  /const VOICE_BLANK_GAP_RATE = 2\.2;/.test(html) &&
+  /const maxMul = blankCrossing \? Math\.max\(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE\) : VOICE_RATE_ADJ_MAX;/.test(html) &&
+  /const voiceMaxStep = naturalRate \* maxMul \* safeDt;/.test(html) &&
   /if \(step > voiceMaxStep\) step = voiceMaxStep;/.test(html) &&
+  /const blankCap = \(naturalRate > 0 \? naturalRate : rate\) \* VOICE_BLANK_GAP_RATE \* safeDt;/.test(html) &&
+  /let blankCrossing = false; \/\/ r218/.test(html) &&
   (html.match(/const bg(?:At|Now)? = blankGapAhead\(/g) || []).length >= 4 &&
   /if \(bgAt && li > 0\) li--;/.test(html) &&
   /const frac = bgAt \? 1 :/.test(html) &&
   /if \(bgNow && li > 0\) li--;/.test(html));
+/* ================= r218（986be298 5分20秒：题尾停留 + 偈语短句减速/待读内容出视口） ================= */
+check('r218 P1 空行带跨段 2.2×natural：不再按 1.0× 吃掉与 7 字等长的朗读时间（题尾两带 2.2s→1.0s）',
+  /const VOICE_BLANK_GAP_RATE = 2\.2;/.test(html) &&
+  /blankCrossing = true;/.test(html) &&
+  /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\)\);/.test(html) &&
+  /const maxMul = blankCrossing \? Math\.max\(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE\) : VOICE_RATE_ADJ_MAX;/.test(html));
+check('r218 P2 短段落/空行段自适应阅读线 24%：阅读线由 readHeadRatioNow 驱动，按时间 lerp 过渡',
+  /const READ_HEAD_RATIO_SHORT = 0\.24;/.test(html) &&
+  /const READ_HEAD_RATIO_LERP_PER_SEC = 0\.08;/.test(html) &&
+  /const READ_HEAD_SHORT_PARA_ROWS = 10;/.test(html) &&
+  /let readHeadRatioNow = READ_HEAD_RATIO;/.test(html) &&
+  /function readHeadScreenY\(\)\{ return Math\.max\(0, Math\.round\(viewport\.clientHeight \* readHeadRatioNow\)\); \}/.test(html) &&
+  /function shortParaRatioFor\(headY\)\{/.test(html) &&
+  /if \(blankGapAhead\(headY\)\) return READ_HEAD_RATIO_SHORT;/.test(html) &&
+  /return \(b - a \+ 1\) <= READ_HEAD_SHORT_PARA_ROWS \? READ_HEAD_RATIO_SHORT : READ_HEAD_RATIO;/.test(html) &&
+  /const wantRatio = shortParaRatioFor\(readHeadContentY\);/.test(html) &&
+  /if \(readHeadRatioNow < wantRatio\) readHeadRatioNow = Math\.min\(wantRatio, readHeadRatioNow \+ lerpStep\);/.test(html) &&
+  /else if \(readHeadRatioNow > wantRatio\) readHeadRatioNow = Math\.max\(wantRatio, readHeadRatioNow - lerpStep\);/.test(html));
+check('r218 P3 阅读线比例在会话开始/重置/点击定位/拖进度条回 32%，ensureTailRoom 按最小比例留白',
+  /readHeadRatioNow = READ_HEAD_RATIO; \/\/ r218：新会话阅读线从长段默认 32% 起步/.test(html) &&
+  /readHeadRatioNow = READ_HEAD_RATIO; \/\/ r218：阅读线比例回长段默认/.test(html) &&
+  /readHeadRatioNow = READ_HEAD_RATIO;\s*\n\s*offset = clampOffset\(headAt - readHeadScreenY\(\)\);/.test(html) &&
+  /readHeadRatioNow = READ_HEAD_RATIO; \/\/ r218：拖进度条=新起点，阅读线回长段默认/.test(html) &&
+  /const tailScreenY = Math\.max\(0, Math\.round\(viewport\.clientHeight \* Math\.min\(readHeadRatioNow, READ_HEAD_RATIO_SHORT\)\)\);/.test(html) &&
+  !/viewport\.clientHeight \* READ_HEAD_RATIO\)/.test(html));
 check('r207 语速去棘轮：滑窗中位数（单离群只动一半、连续两片才采纳），回落同步缩放滑窗',
   /const VOICE_RATE_WINDOW = 3;/.test(html) &&
   /voiceMeasuredPxPerVs = voiceRatePushSample\(inst\);/.test(html) &&
