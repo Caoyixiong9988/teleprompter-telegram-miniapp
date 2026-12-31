@@ -2412,15 +2412,17 @@ check('r193 去重会话/重置点三处清零 voiceCloudPrevVoicedMs',
   (html.match(/voiceCloudPrevVoicedMs = 0;/g) || []).length >= 3);
 
 // --- r194：光标快于语速 + 停读后继续移动 1~2 秒 ---
-check('r194 速度硬上限：dt 夹到 0.1s，stepCap = natural×VOICE_RATE_ADJ_MAX，两处返回都夹 stepCap',
+check('r194/r221 速度硬上限：dt 夹到 0.1s，stepCap = min(speedCeil, paceBand)；普通硬闸 1.15×natural，仅分档追赶≤1.30×natural',
   /const dtClamped = Math\.max\(0, Math\.min\(0\.1, dt\)\);/.test(html) &&
   // r208：天花板改为 min(natural×1.25, max(rate, natural×0.6)×1.25)，实测语速慢时不再按 natural 顶格
   /const speedCeilPx = natural > 0\s*\n\s*\? Math\.min\(natural \* VOICE_RATE_ADJ_MAX,\s*\n\s*Math\.max\(rate, natural \* 0\.6\) \* VOICE_RATE_FOLLOW_CAP\)\s*\n\s*: Infinity;/.test(html) &&
   /const stepCap = Math\.min\(speedCeilPx, paceBandHiPx\) \* dtClamped;/.test(html) &&
   /return Math\.min\(settled - readHeadContentY, rate \* VOICE_VAD_CATCHUP \* dtClamped, stepCap\);/.test(html) &&
-  /* r200：stepPx 由 rate×mul + 欠账收敛项合成（≥3 锚点才叠加），最终仍夹 stepCap（r194 语义不变） */
-  /const stepPx = \(rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\)\) \* dtClamped;/.test(html) &&
-  /return Math\.min\(gap, stepPx, stepCap, nearCap\) \* leadBrake; \/\/ r194/.test(html));
+  /* r200：stepRatePx 由 rate×mul + 欠账收敛项合成（≥3 锚点才叠加）；r221 分档追赶取 max(pace×档位)，最终夹 stepCapNow（≤ stepCap 或 ≤natural×1.30） */
+  /let stepRatePx = rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\);/.test(html) &&
+  /if \(catchMul > 1 && paceRefNow > 0\) stepRatePx = Math\.max\(stepRatePx, paceRefNow \* catchMul\);/.test(html) &&
+  /const stepPx = stepRatePx \* dtClamped;/.test(html) &&
+  /return Math\.min\(gap, stepPx, stepCapNow, nearCap\) \* leadBrake; \/\/ r194/.test(html));
 check('r194 不得再用 rate*mul 相乘无上限 / 静音补钉不得再裸乘 dt',
   !/return Math\.min\(gap, rate \* mul \* Math\.max\(0, Math\.min\(0\.1, dt\)\)\);/.test(html) &&
   !/rate \* VOICE_VAD_CATCHUP \* Math\.max\(0, Math\.min\(0\.1, dt\)\)/.test(html));
@@ -2504,11 +2506,12 @@ check('r200 误锚护栏=超出可信前向窗口才回拉（plausibleChars 基�
   /if \(jumpChars > 24 && locCharsNow > plausibleChars\)\{/.test(html) &&
   /locTrusted = false;/.test(html));
 // ④ 欠账收敛：叠加 gap/TAU（非 max），受 stepCap 硬上限约束
-check('r200 欠账收敛项与 rate×mul 相加（TAU=3s；禁回退 max 语义——取 max 时 gap≤rate×TAU 永不收敛）',
+check('r200 欠账收敛项与 rate×mul 相加（TAU=3s；禁回退 max 语义——取 max 时 gap≤rate×TAU 永不收敛；r221 起为 stepRatePx）',
   /const VOICE_GAP_CONVERGE_SEC = 3\.0;/.test(html) &&
   // r208：收敛项封顶 ≤0.2×rate（避免大 gap 时收敛项单独把步长顶到天花板）
   /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC, rate \* 0\.05\) : 0;/.test(html) &&
-  /const stepPx = \(rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\)\) \* dtClamped;/.test(html) &&
+  /let stepRatePx = rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\);/.test(html) &&
+  /const stepPx = stepRatePx \* dtClamped;/.test(html) &&
   !/const stepPx = Math\.max\(rate \* mul, speaking \? convSpeed : 0\) \* dtClamped;/.test(html));
 // ④b 收敛项门控：首锚点稳定（≥3 个可信锚点）前不叠加——早期口径未定，叠加会把栅栏写高再回退，启动段停 2s
 check('r200 欠账收敛项仅在 voiceAnchorCount>=3 后叠加（首锚点早期禁叠加，防启动段停顿）',
@@ -2579,7 +2582,7 @@ check('r204 空转写必须送进 voiceOnResult 置盲态，盲态下呼吸/键�
   /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceAudioLoudAt = t;/.test(html));
 check('r204 补账收敛死区 + 近锚点收窄 + 语速 EMA 顶上限主动回落',
   /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC, rate \* 0\.05\) : 0;/.test(html) &&
-  /const nearCap = stepCap \* \(gap < rate \* 0\.25/.test(html) &&
+  /const nearCap = stepCapNow \* \(gap < rate \* 0\.25/.test(html) &&
   /const VOICE_RATE_TOP_STREAK = 2;/.test(html) &&
   /voiceRateTopStreak = topHit \? voiceRateTopStreak \+ 1 : 0;/.test(html) &&
   /voiceMeasuredPxPerVs = Math\.max\(natural0 \* 0\.6, \(voiceMeasuredPxPerVs \|\| natural0\) \* 0\.85\);/.test(html));
@@ -2668,9 +2671,9 @@ check('r207/r216/r219 语音跟随跨过空白带（按自然语速限速；r216
   /const blankCap = \(naturalRate > 0 \? naturalRate : rate\) \* VOICE_BLANK_GAP_RATE \* safeDt;/.test(html) &&
   /const toTarget = Math\.max\(0, voiceVadLoopTargetY - readHeadContentY\);/.test(html) &&
   /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\), toTarget\);/.test(html));
-check('r211/r218/r219 语音跟随速度硬闸：普通推进 ≤natural×1.15；空行带跨段独立通道 ≤natural×2.2（平滑非瞬移、不越过目标）+ 空白带内高亮钉前行末字',
+check('r211/r218/r219/r221 语音跟随速度硬闸：普通推进 ≤natural×1.15（分档追赶时 ≤natural×1.30）；空行带跨段独立通道 ≤natural×2.2（平滑非瞬移、不越过目标）+ 空白带内高亮钉前行末字',
   /const VOICE_BLANK_GAP_RATE = 2\.2;/.test(html) &&
-  /const maxMul = blankCrossing \? Math\.max\(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE\) : VOICE_RATE_ADJ_MAX;/.test(html) &&
+  /const maxMul = blankCrossing\s*\n\s*\? Math\.max\(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE, voiceCatchMulNow\)\s*\n\s*: Math\.max\(VOICE_RATE_ADJ_MAX, voiceCatchMulNow\);/.test(html) &&
   /const voiceMaxStep = naturalRate \* maxMul \* safeDt;/.test(html) &&
   /if \(step > voiceMaxStep\) step = voiceMaxStep;/.test(html) &&
   /const blankCap = \(naturalRate > 0 \? naturalRate : rate\) \* VOICE_BLANK_GAP_RATE \* safeDt;/.test(html) &&
@@ -2685,7 +2688,7 @@ check('r218 P1 空行带跨段 2.2×natural：不再按 1.0× 吃掉与 7 字等
   /const VOICE_BLANK_GAP_RATE = 2\.2;/.test(html) &&
   /blankCrossing = true;/.test(html) &&
   /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\), toTarget\);/.test(html) &&
-  /const maxMul = blankCrossing \? Math\.max\(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE\) : VOICE_RATE_ADJ_MAX;/.test(html));
+  /const maxMul = blankCrossing\s*\n\s*\? Math\.max\(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE, voiceCatchMulNow\)\s*\n\s*: Math\.max\(VOICE_RATE_ADJ_MAX, voiceCatchMulNow\);/.test(html));
 check('r218 P2 短段落/空行段自适应阅读线 24%：阅读线由 readHeadRatioNow 驱动，按时间 lerp 过渡',
   /const READ_HEAD_RATIO_SHORT = 0\.24;/.test(html) &&
   /const READ_HEAD_RATIO_LERP_PER_SEC = 0\.08;/.test(html) &&
@@ -2783,7 +2786,7 @@ check('r213 P0-2 领先 >8 字减速等待：60s 可信锚点 pace 滑窗 + lead
   /Math\.max\(0, now - voiceAnchorWallMs\) \/ 1000 \* readerRate/.test(html) &&
   /leadBrake = Math\.max\(0, 1 - \(leadOverReaderPx - leadCapPx\) \/\s*\n\s*Math\.max\(1, leadCapPx \* \(steady \? 0\.1 : 0\.5\)\)\);/.test(html) &&
   /if \(voiceAnchorCount > 0 && leadBrake >= 1\) voiceVadTargetY = targetY;/.test(html) &&
-  /return Math\.min\(gap, stepPx, stepCap, nearCap\) \* leadBrake;/.test(html));
+  /return Math\.min\(gap, stepPx, stepCapNow, nearCap\) \* leadBrake;/.test(html));
 
 // --- r214 (P1)：1.15× 硬闸 + 60s 平均语速带 [0.9×,1.15×] + 门控下限 + 滑窗中位数滤波 ---
 check('r214 P1-1 / r215 出口硬闸 1.15 不变 + 稳态巡航带 1.10（用户建议）',

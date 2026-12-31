@@ -99,9 +99,9 @@ test('r214-1 出口硬闸 1.15×：实测语速/追赶倍率再高也封顶 natu
   expect(r.max15, 'VOICE_RATE_ADJ_MAX 必须为 1.15').toBe(1.15);
   expect(r.followCap, 'VOICE_RATE_FOLLOW_CAP 必须同为 1.15').toBe(1.15);
   expect(r.step, '单帧步长不得超过 natural×1.15×dt').toBeLessThanOrEqual(r.natural * 1.15 * r.dt + 0.01);
-  // r218：仅空行带跨段（blankCrossing）放宽到 2.2× 通道；非空行带 maxMul 仍严格 = VOICE_RATE_ADJ_MAX（1.15）
-  expect(r.src, 'loop 出口硬闸须按 blankCrossing 区分：非空行带 maxMul = VOICE_RATE_ADJ_MAX')
-    .toContain('const maxMul = blankCrossing ? Math.max(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE) : VOICE_RATE_ADJ_MAX;');
+  // r218/r221：仅空行带跨段（blankCrossing）放宽到 2.2× 通道；非空行带 maxMul = max(1.15, voiceCatchMulNow)
+  expect(r.src, 'loop 出口硬闸须按 blankCrossing 区分：非空行带 maxMul = Math.max(VOICE_RATE_ADJ_MAX, voiceCatchMulNow)')
+    .toContain('const maxMul = blankCrossing\n            ? Math.max(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE, voiceCatchMulNow)\n            : Math.max(VOICE_RATE_ADJ_MAX, voiceCatchMulNow);');
   expect(r.src, 'loop 出口硬闸步长须用 maxMul 计算').toContain('const voiceMaxStep = naturalRate * maxMul * safeDt;');
 });
 
@@ -124,7 +124,8 @@ test('r214-2 平均语速带 [0.9×,1.15×]：压住虚高 rate、抬起过低 r
   });
   expect(r.rateHigh, '虚高 rate 必须被带顶压到 ≤1.15×pace (2.3 字/秒)').toBeLessThanOrEqual(2.3 + 0.01);
   expect(r.rateHigh, '带顶不得把速率压到带底以下').toBeGreaterThanOrEqual(1.8 - 0.01);
-  expect(r.stepHigh, '步长不得越 pace×1.15×dt').toBeLessThanOrEqual(r.pace * 1.15 * 0.1 * r.pc + 0.01);
+  // r221：分档追赶（滞后 >1 字）允许 pace×1.25 / >4 字 ×1.30，绝对上限 natural×1.30；巡航与 pace 带约束不变
+  expect(r.stepHigh, '步长不得越 pace×1.30×dt（r221 分档追赶上限）').toBeLessThanOrEqual(r.pace * 1.30 * 0.1 * r.pc + 0.01);
   expect(r.rateLow, '过低 rate 必须被带底抬到 ≥0.9×pace (1.8 字/秒)').toBeGreaterThanOrEqual(1.8 - 0.01);
   expect(r.stepLow, '带底抬起后须正常前进').toBeGreaterThan(0);
 });

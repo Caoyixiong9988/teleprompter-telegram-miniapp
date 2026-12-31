@@ -127,7 +127,8 @@ test('r215-2 巡航速率上限=朗读者平均语速 1.10×（用户建议）�
   expect(r.adjMax, '出口硬闸保留 1.15 给真加速留通道').toBeCloseTo(1.15, 5);
   expect(r.followCap, '追赶倍率上限保留 1.15').toBeCloseTo(1.15, 5);
   expect(r.rate, '虚高巡航 rate 必须被带顶压到 ≤1.10×pace (3.3 字/秒)').toBeLessThanOrEqual(3.31);
-  expect(r.step, '单帧步长不得越 pace×1.15×dt（追赶天花板）').toBeLessThanOrEqual(3.0 * 1.15 * 0.1 * r.pc + 0.01);
+  // r221：分档追赶允许 pace×1.25（1~4 字）/×1.30（>4 字），巡航仍受 pace×1.10 与出口 1.15× 约束
+  expect(r.step, '单帧步长不得越 pace×1.30×dt（r221 分档追赶天花板）').toBeLessThanOrEqual(3.0 * 1.30 * 0.1 * r.pc + 0.01);
 });
 
 test('r215-3 领先刹车提前：领先 9 字即归零（旧版 12 字才归零，导致领先 1~2 行）', async ({ page }) => {
