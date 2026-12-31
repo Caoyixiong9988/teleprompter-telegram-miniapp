@@ -8069,10 +8069,11 @@ function ensureTailRoom(){
   if (scrollText.offsetHeight <= viewport.clientHeight) return;
   const endY = readEndContentY();
   if (!(endY > 0)) return;
-  /* r218：尾部留白按最小阅读线比例（短段 24%，screenY 更小 → 需要更多留白）计算，
-     这样运行中阅读线自适应收起时不用每帧重排 paddingBottom 也不会在末尾被提前钳制。 */
-  const tailScreenY = Math.max(0, Math.round(viewport.clientHeight * Math.min(readHeadRatioNow, READ_HEAD_RATIO_SHORT)));
-  const needH = endY - tailScreenY + viewport.clientHeight;
+  /* r218：尾部留白仍按当前阅读线（会话起点 32%）预算——A9 不变量「读完时文稿正好
+     滚到底」要求 needH 与 offsetForHead 用同一阅读线；若按 24% 多留 8%vh，非语音
+     自动播放（比例恒 32%）读完时会离底部还差 43px。语音跟随在短段收起阅读线后，
+     末尾最后一行最多被 maxOffset 钳在 32% 线上（仅差 43px，不影响阅读）。 */
+  const needH = endY - readHeadScreenY() + viewport.clientHeight;
   const curH = scrollText.offsetHeight;
   if (needH > curH + 0.5){
     scrollText.style.paddingBottom = 'calc(1em + ' + Math.ceil(needH - curH) + 'px)';

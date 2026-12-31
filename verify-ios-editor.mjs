@@ -2696,12 +2696,12 @@ check('r218 P2 短段落/空行段自适应阅读线 24%：阅读线由 readHead
   /const wantRatio = shortParaRatioFor\(readHeadContentY\);/.test(html) &&
   /if \(readHeadRatioNow < wantRatio\) readHeadRatioNow = Math\.min\(wantRatio, readHeadRatioNow \+ lerpStep\);/.test(html) &&
   /else if \(readHeadRatioNow > wantRatio\) readHeadRatioNow = Math\.max\(wantRatio, readHeadRatioNow - lerpStep\);/.test(html));
-check('r218 P3 阅读线比例在会话开始/重置/点击定位/拖进度条回 32%，ensureTailRoom 按最小比例留白',
+check('r218 P3 阅读线比例在会话开始/重置/点击定位/拖进度条回 32%，ensureTailRoom 仍按当前阅读线（A9 不变量）',
   /readHeadRatioNow = READ_HEAD_RATIO; \/\/ r218：新会话阅读线从长段默认 32% 起步/.test(html) &&
   /readHeadRatioNow = READ_HEAD_RATIO; \/\/ r218：阅读线比例回长段默认/.test(html) &&
   /readHeadRatioNow = READ_HEAD_RATIO;\s*\n\s*offset = clampOffset\(headAt - readHeadScreenY\(\)\);/.test(html) &&
   /readHeadRatioNow = READ_HEAD_RATIO; \/\/ r218：拖进度条=新起点，阅读线回长段默认/.test(html) &&
-  /const tailScreenY = Math\.max\(0, Math\.round\(viewport\.clientHeight \* Math\.min\(readHeadRatioNow, READ_HEAD_RATIO_SHORT\)\)\);/.test(html) &&
+  /const needH = endY - readHeadScreenY\(\) \+ viewport\.clientHeight;/.test(html) &&
   !/viewport\.clientHeight \* READ_HEAD_RATIO\)/.test(html));
 check('r207 语速去棘轮：滑窗中位数（单离群只动一半、连续两片才采纳），回落同步缩放滑窗',
   /const VOICE_RATE_WINDOW = 3;/.test(html) &&
