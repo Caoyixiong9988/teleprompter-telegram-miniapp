@@ -98,7 +98,9 @@ test('r216-1 题尾空白带：首锚点使 step=0 时仍匀速跨过多空行�
   });
   expect(r.bg, '题尾应存在空白带').toBeTruthy();
   expect(r.crossedAt, '确认朗读时 3s 内必须跨过题尾空白带（旧版钉住 5s）').toBeLessThanOrEqual(3000);
-  expect(r.maxStep, '单帧位移不得超过自然语速×1.15').toBeLessThanOrEqual(r.natural * 1.15 * 0.021 + 0.5);
+  // r218：空行带跨段速率由 1.0× 提到 2.2×natural（平滑跨过），硬闸上限同步为 natural×2.2
+  expect(r.maxStep, '单帧位移不得超过空行带跨段上限 natural×2.2×dt')
+    .toBeLessThanOrEqual(r.natural * Math.max(1.15, 2.2) * 0.021 + 0.5);
 });
 
 test('r216-2 上限与下限门控分离：VAD 丢确认时仍压住旧高栅栏，减速 ceilings 随近 12s 下落', async ({ page }) => {

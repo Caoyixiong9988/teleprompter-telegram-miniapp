@@ -68,7 +68,7 @@ test('r211-1 空白带内高亮钉前行末字，不提前跳到下一行行首'
   expect(r.find(x => x.y === 140).token).toBe(8);
 });
 
-test('r211-2 真实 loop 跨空白带：单帧与 1 秒位移均受自然语速硬闸约束', async ({ page }) => {
+test('r211/r218 真实 loop 跨空白带：单帧平滑（≤上限/60）+ 空行带 2.2×natural 硬闸（平滑非瞬移）', async ({ page }) => {
   const LONG_SCRIPT = '如是我闻。一时婆伽婆入于神通大光明藏，三昧正受，一切如来光严住持。'
     + '\n\n' + '于是文殊师利菩萨在大众中，即从座起，顶礼佛足，右绕三匝，长跪叉手。'
     + '\n\n' + '而白佛言：大悲世尊，愿为此来诸菩萨众，说与如来平本起清净因地法行。';
@@ -116,14 +116,14 @@ test('r211-2 真实 loop 跨空白带：单帧与 1 秒位移均受自然语速�
     playing = false; voiceFollowing = false; setVoiceFollowingView(false);
     return { gi, gapLen: +(nextTop - bandEnd).toFixed(2), natural: +natural.toFixed(2),
       maxFrame: +maxFrame.toFixed(2), max1s: +max1s.toFixed(2),
-      ceil1s: +(natural * VOICE_RATE_ADJ_MAX).toFixed(2),
+      ceil1s: +(natural * Math.max(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE)).toFixed(2),
       after: +after.toFixed(2), nextTop: +nextTop.toFixed(2) };
   });
   expect(r.err, '稿件应存在段落空白带').toBeUndefined();
   expect(r.gapLen, '空白带应 > 40px').toBeGreaterThan(40);
   expect(r.maxFrame, `单帧位移 ${r.maxFrame}px 不得超过 1s 上限/60 (${(r.ceil1s / 60).toFixed(2)}px)`)
     .toBeLessThanOrEqual(r.ceil1s / 60 + 0.2);
-  expect(r.max1s, `1 秒位移 ${r.max1s}px 不得超过 natural×1.25=${r.ceil1s}px（旧版瞬移 ${r.gapLen}px）`)
+  expect(r.max1s, `1 秒位移 ${r.max1s}px 不得超过 natural×2.2=${r.ceil1s}px（r211 旧版瞬移 ${r.gapLen}px；r218 空行带 2.2×）`)
     .toBeLessThanOrEqual(r.ceil1s + 0.5);
   expect(r.after, '最终跨过空白带到达下一行行首').toBeGreaterThanOrEqual(r.nextTop - 0.5);
   expect(r.after, '不得越过下一行行首').toBeLessThanOrEqual(r.nextTop + 1);

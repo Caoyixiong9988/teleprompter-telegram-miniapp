@@ -81,7 +81,7 @@ test('r207-1 长稿（~14000 字含标题/空行）：行盒快路径构建 < 60
   expect(r.gap.nextTop - r.gap.bandEnd, '空白带高度应 > 40px').toBeGreaterThan(40);
 });
 
-test('r207-2 / r211 语音跟随跨标题空白带：按自然语速平滑跨段，不再单帧瞬移（1s ≤ natural×1.25）', async ({ page }) => {
+test('r207-2 / r211 / r218 语音跟随跨标题空白带：按空行带通道 2.2×natural 平滑跨段，不再单帧瞬移（1s ≤ natural×2.2）', async ({ page }) => {
   await boot(page, LONG_SCRIPT);
   await page.evaluate(() => {
     buildReadTokens();
@@ -111,7 +111,7 @@ test('r207-2 / r211 语音跟随跨标题空白带：按自然语速平滑跨段
     readHeadContentY = bandEnd - 0.5; // 刚进空白带
     const vEnd = readEndContentY();
     const natural = voiceNaturalRatePx(vEnd);
-    const max1s = natural * VOICE_RATE_ADJ_MAX;
+    const max1s = natural * Math.max(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE);
     let t = 1000, maxFrame = 0, max1sStep = 0;
     const q = [];
     lastTs = null;
@@ -136,8 +136,9 @@ test('r207-2 / r211 语音跟随跨标题空白带：按自然语速平滑跨段
   }, gap);
   expect(r.maxFrame, `单帧跨段位移 ${r.maxFrame}px 不得超过 1s 上限 ${r.max1s}px / 60 ≈ ${(r.max1s / 60).toFixed(2)}px`)
     .toBeLessThanOrEqual(r.max1s / 60 + 0.2);
-  expect(r.max1sStep, `1 秒位移 ${r.max1sStep}px 不得超过 natural×1.25=${r.max1s}px（旧版瞬移 ${r.gapLen}px）`)
-    .toBeLessThanOrEqual(r.max1s + 0.5);
+  // 滑窗 63 帧 × 16ms = 1.008s，上限按窗口实际时长折算（r218：空行带通道 2.2×natural）
+  expect(r.max1sStep, `1 秒位移 ${r.max1sStep}px 不得超过 natural×2.2×1.008=${(r.max1s * 1.008).toFixed(1)}px（r211 旧版瞬移 ${r.gapLen}px；r218 空行带通道 2.2×）`)
+    .toBeLessThanOrEqual(r.max1s * 1.008 + 0.5);
   expect(r.after, '应平滑跨到下一行行首，不越过').toBeGreaterThanOrEqual(r.nextTop - 0.5);
   expect(r.after, '应恰好落在下一行行首，不越过').toBeLessThanOrEqual(r.nextTop + 1);
 });

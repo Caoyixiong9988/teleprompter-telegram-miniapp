@@ -99,7 +99,10 @@ test('r214-1 出口硬闸 1.15×：实测语速/追赶倍率再高也封顶 natu
   expect(r.max15, 'VOICE_RATE_ADJ_MAX 必须为 1.15').toBe(1.15);
   expect(r.followCap, 'VOICE_RATE_FOLLOW_CAP 必须同为 1.15').toBe(1.15);
   expect(r.step, '单帧步长不得超过 natural×1.15×dt').toBeLessThanOrEqual(r.natural * 1.15 * r.dt + 0.01);
-  expect(r.src, 'loop 出口硬闸同样须用 VOICE_RATE_ADJ_MAX').toContain('naturalRate * VOICE_RATE_ADJ_MAX * safeDt');
+  // r218：仅空行带跨段（blankCrossing）放宽到 2.2× 通道；非空行带 maxMul 仍严格 = VOICE_RATE_ADJ_MAX（1.15）
+  expect(r.src, 'loop 出口硬闸须按 blankCrossing 区分：非空行带 maxMul = VOICE_RATE_ADJ_MAX')
+    .toContain('const maxMul = blankCrossing ? Math.max(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE) : VOICE_RATE_ADJ_MAX;');
+  expect(r.src, 'loop 出口硬闸步长须用 maxMul 计算').toContain('const voiceMaxStep = naturalRate * maxMul * safeDt;');
 });
 
 test('r214-2 平均语速带 [0.9×,1.15×]：压住虚高 rate、抬起过低 rate，硬闸不越 pace×1.15', async ({ page }) => {
