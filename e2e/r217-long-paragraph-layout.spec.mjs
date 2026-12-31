@@ -99,10 +99,10 @@ test('r217-1 排版映射：长段每字像素<线性、偈语空行段>线性�
     }
     paraPpc = paraCnt ? paraPpc / paraCnt : 0;
     gathaPpc = gathaCnt ? gathaPpc / gathaCnt : 0;
-    // 单调 + 往返
-    let mono = true, prev = -1, maxRt = 0;
+    // 单调 + 往返（charToY 为 span 空间；往返用 progress→Y→字数，均在 [0,endY]）
+    let mono = true, prev = -999999, maxRt = 0;
     for (let k = 0; k <= N; k += 7){
-      const y = voiceNormCharToY(k);
+      const y = voiceProgressToY(k / N, endY);
       if (!(y >= prev - 0.001)) mono = false;
       prev = y;
       const back = voiceYToNormIndex(y);
@@ -142,6 +142,12 @@ test('r217-2 长段连续朗读：光标视觉位置跟随真实排版，不随�
       seg = seg ? seg.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '') : '';
       cTops.push(ln.top); cHeights.push(ln.height > 0 ? ln.height : 1); cCounts.push(seg.length);
     }
+    // 归一化到 [0,endY]（首行顶=0、末行底=endY），与产品口径同构
+    const cTop0 = cTops.length ? cTops[0] : 0;
+    const cLastBot = cTops.length ? cTops[cTops.length - 1] + cHeights[cHeights.length - 1] : 1;
+    const cSpan = Math.max(1, cLastBot - cTop0);
+    const cSc = endY / cSpan;
+    for (let i = 0; i < cTops.length; i++){ cTops[i] = Math.max(0, cTops[i] - cTop0) * cSc; cHeights[i] = cHeights[i] * cSc; }
     const yOfChar = (k) => {
       let acc = 0;
       for (let i = 0; i < cCounts.length; i++){

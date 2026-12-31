@@ -9005,15 +9005,23 @@ function voiceNormLayoutMap(){
     counts.push(cnt);
     acc += cnt;
   }
-  voiceNormMapCache = { key: key, cum: cum, tops: tops, heights: heights, counts: counts, len: acc };
+  /* ★ r217：把原始行几何平移到「首行顶=0」并记录 span（末行底-首行顶），再由调用方按 endY/span
+     归一到 [0,endY]——保持 progress 0→0、1→endY 的旧口径（首尾端点不变、单位不变），
+     否则顶部留白（首行 top≈102px）会让整条链路相对旧线性口径平移约 10 字，
+     而段间每字像素差（长段 10.35 vs 偈语 13.82）全部保留。 */
+  const top0 = tops.length ? tops[0] : 0;
+  const lastBot = tops.length ? (tops[tops.length - 1] + heights[heights.length - 1]) : 1;
+  const span = Math.max(1, lastBot - top0);
+  for (let i = 0; i < tops.length; i++) tops[i] = Math.max(0, tops[i] - top0);
+  voiceNormMapCache = { key: key, cum: cum, tops: tops, heights: heights, counts: counts, len: acc, span: span };
   return voiceNormMapCache;
 }
-/* 归一化字符下标 k（0..len，可为小数）→ 真实内容像素 Y；无排版缓存返回 null */
+/* 归一化字符下标 k（0..len，可为小数）→ 排版像素 Y（span 空间：[0, span]，0=首行顶）；无缓存返回 null */
 function voiceNormCharToY(k){
   const m = voiceNormLayoutMap();
   if (!m || !(m.len > 0)) return null;
   const n = m.counts.length;
-  if (!(k > 0)) return m.tops[0];
+  if (!(k > 0)) return 0;
   if (k >= m.len) return m.tops[n - 1] + m.heights[n - 1];
   let lo = 0, hi = n - 1;
   while (lo < hi){
@@ -9026,26 +9034,28 @@ function voiceNormCharToY(k){
   const frac = Math.max(0, Math.min(1, (k - m.cum[i] + 0.5) / m.counts[i]));
   return m.tops[i] + frac * m.heights[i];
 }
-/* 归一化进度 0..1 → 真实内容像素 Y；无排版缓存时回退旧线性式保证夹具兼容 */
+/* 归一化进度 0..1 → 真实排版内容像素 Y（[0,endY]，首尾对齐旧口径）；无排版缓存回退线性式 */
 function voiceProgressToY(progress, endY){
   const p = Math.max(0, Math.min(1, Number(progress) || 0));
   if (!(endY > 0) || p <= 0) return 0;
   if (p >= 1) return endY;
   const m = voiceNormLayoutMap();
-  const y = m && m.len > 0 ? voiceNormCharToY(p * m.len) : null;
-  if (y == null) return p * endY;
-  return Math.max(0, Math.min(endY, y));
+  const raw = m && m.len > 0 ? voiceNormCharToY(p * m.len) : null;
+  if (raw == null) return p * endY;
+  return Math.max(0, Math.min(endY, raw * (endY / (m.span || 1))));
 }
-/* 真实内容像素 Y → 归一化字符下标（voiceProgressToY 的逆；用于锚点字数换算） */
+/* 真实内容像素 Y（[0,endY]）→ 归一化字符下标（voiceProgressToY 的逆；用于锚点字数换算） */
 function voiceYToNormIndex(y){
   const m = voiceNormLayoutMap();
   if (!m || !(m.len > 0)) return null;
+  const endY = readEndContentY();
+  const yy = endY > 0 ? y * ((m.span || 1) / endY) : y;
   const n = m.counts.length;
   for (let i = 0; i < n; i++){
     const top = m.tops[i], bot = top + m.heights[i];
-    if (y < top) return m.cum[i]; // 空白带/行间：算作已到下一行之前
-    if (y <= bot){
-      const frac = Math.max(0, Math.min(1, (y - top) / m.heights[i]));
+    if (yy < top) return m.cum[i]; // 空白带/行间：算作已到下一行之前
+    if (yy <= bot){
+      const frac = Math.max(0, Math.min(1, (yy - top) / m.heights[i]));
       return m.cum[i] + frac * m.counts[i];
     }
   }
