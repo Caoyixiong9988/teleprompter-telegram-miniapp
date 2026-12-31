@@ -73,6 +73,7 @@ test('r216-1 题尾空白带：首锚点使 step=0 时仍匀速跨过多空行�
     voiceAudioLoudAt = T; voiceRmsLoudAt = T; voiceVadOn = true; voiceVadEverOn = true;
     voiceSpeechLike = true; voiceSpeechLikeAt = T; voiceSpeechLikeCount = 3;
     voiceReadActiveAt = T; voiceReadLiveAt = T; voiceAsrAt = T; voiceAsrNewAt = T;
+    voiceReadMs = 4000; // r219：朗读时钟与 voiceAnchorVoicedMs 同起点（voicedSec 从 0 起随朗读前进）
     readHeadContentY = startY; voiceHeadFloor = startY; playing = true;
     const bg = blankGapAhead(readHeadContentY);
     let maxStep = 0, crossedAt = null;
@@ -80,6 +81,10 @@ test('r216-1 题尾空白带：首锚点使 step=0 时仍匀速跨过多空行�
       Date.now = () => T + i * 20;
       voiceAudioLoudAt = T + i * 20; voiceRmsLoudAt = T + i * 20;
       voiceVoicedMs = 4000 + i * 20; voiceReadLiveAt = T + i * 20;
+      /* r219：空行带跨段以上限约束「不得超过当帧外推目标」——本用例同时推进朗读时钟，
+         模拟读者继续朗读（voicedSec 从 0 增长、目标按 2.2× 同口径跨带），头贴目标跨过带；
+         若朗读时钟冻结（读者停读）按 r219 语义头停在段末不抢跑（见 r219-1）。 */
+      voiceReadMs = 4000 + i * 20;
       const before = readHeadContentY;
       loop(i * 20);
       maxStep = Math.max(maxStep, readHeadContentY - before);

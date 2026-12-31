@@ -1119,7 +1119,8 @@ const round21 = (function () {
       /let voicedSec = Math\.min\(extrapCapNow,\s*\n?\s*Math\.max\(0, voiceClockNow\(\) - voiceAnchorVoicedMs\) \/ 1000\);/.test(src) &&
       /const VOICE_CLOUD_EXTRAP_MAX_SEC = 7;/.test(src) &&
       /const baseY = voiceAnchorCount > 0 \? voiceAnchorY : 0;/.test(src) &&
-      /let targetY = baseY \+ voicedSec \* rate;/.test(src) &&
+      // r219：外推目标改按空行带 2.2× 同口径计价（voiceGapAwareAdvance），语义仍是 锚点+发声时长×rate
+      /let targetY = voiceGapAwareAdvance\(baseY, voicedSec \* rate\);/.test(src) &&
       /const moveQuiet = !speechNow && sinceLoud > VOICE_MOVE_QUIET_MS && sinceRmsLoud > VOICE_MOVE_QUIET_MS;/.test(src) &&
       /if \(asrBlind \|\| moveQuiet\)\{/.test(src) &&
       
