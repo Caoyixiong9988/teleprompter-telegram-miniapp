@@ -6715,6 +6715,12 @@ const VOICE_VAD_HOLD_MS = 320;    // 停声后仍朝「已冻结目标」收敛�
    累计 dt，字与字/短语之间的短停顿（< 900ms）仍算在读，超过即停计 —— 与停读判据同尺度。
    这样占空比 ≈1（不再被 VAD 门限/AGC 漂移削成 0.7~0.9），同一段朗读在测量与推进两侧
    用同一条时钟，速率与目标外推都直接等于真实字/秒。 */
+/* ★ r222 撤回记录（试过 300，被 r209-1 守卫证伪并回退 900）：
+   设想「900ms 桥接把换气计入读钟 → 速率样本 Δ位置/Δ读钟 被稀释 15~20% → 外推每片落后」。
+   实际稳态下分子分母同轴会自洽抵消：速率 r̂ = pace×s/(s+b)，外推 = r̂×(s+b) = pace×s，
+   锚点间推进量与桥接量 b 无关（b = 桥接计入的停顿）。真正的代价在低占空比/弱增益时：
+   r209-1 合成 0.6s 读 / 0.6s 停，读钟两场景差 2.9s（>1.5s 守卫），速率被抬高 10~30%，
+   正是 r209 真机「重启后 VAD 占空比漂移 → 越读越快」的旧病根。故保持 900。 */
 const VOICE_READ_HOLD_MS = 900;
 /* ★ r210：朗读墙钟的「尾桥」上限（ms）——只给【目标外推】用（见 voiceReadEffMs）。
    r209 的读墙钟为了消除 VAD 占空比，字间/句间停顿也按 900ms 桥接计入；但这样一来
@@ -6849,14 +6855,14 @@ const VOICE_EXTRAP_MAX_CHARS = 10;
    ④ 动态外推上限：r204Tight 时「锚点之后可外推多少秒」= 实测 ASR 往返延迟中位数 + 0.5s
       （夹 [2s, 9s]），替代固定 2s/10 字；L 变大自动放宽，L 变小自动收紧。 */
 const VOICE_STOP_CONFIRM_MS = 1800;   // ① 换气(<1.8s)不算停读，不触发 r204 收紧
-const VOICE_CATCHUP_LAG_MID = 1.0;    // ③ 欠账 >1 字 → 中档追赶
-const VOICE_CATCHUP_LAG_HI = 4.0;     //    欠账 >4 字 → 高档追赶
+const VOICE_CATCHUP_LAG_MID = 0.5;    // r222：欠账 >0.5 字 → 中档追赶（旧 1.0，真机滞后多在 1~4 字区未触发）
+const VOICE_CATCHUP_LAG_HI = 2.5;     //    r222：欠账 >2.5 字 → 高档追赶（旧 4.0）
 const VOICE_CATCHUP_MUL_MID = 1.25;
 const VOICE_CATCHUP_MUL_HI = 1.30;
 const VOICE_CATCHUP_NAT_MAX = 1.30;   //    追赶绝对上限 natural×1.30（护栏）
 const VOICE_ASR_RTT_WIN = 4;          // ④ 最近 4 片往返延迟中位数
 const VOICE_ASR_RTT_MIN_SEC = 2.0;
-const VOICE_ASR_RTT_MAX_SEC = 9.0;
+const VOICE_ASR_RTT_MAX_SEC = 12.0;   // r222：9→12（真机 RTT 抖动可到 9~11s）
 let voiceAsrRttSamples = [];          // r221：每片 ASR 往返延迟（到达 − 切片采集结束，ms）
 let voiceCatchMulNow = 1;             // r221：本帧追赶倍率（1/1.25/1.30），loop 出口硬闸共用
 let voiceLastLoudReadMs = 0;          // r221：最近一次真实电平时的读钟（片尾浊音对齐用）
@@ -9368,8 +9374,17 @@ function voiceVadStep(dt, vEnd){
      旧版 sinceLoudNow > VOICE_AUDIO_QUIET_MS(900ms) 即触发：中文句间换气常 0.9~1.5s，
      每次换气都把外推夹到 min(2s×rate, 10 字)≈6 字；ASR 往返 L=5~8s 时立刻形成
      5~10 字固定欠账（真机回放 8.9 字滞后主因）。现改为需静音 ≥1.8s 才算真停读。 */
+  /* ★ r222（真机 fe8e6230 重启后仍恒定落后 7~12 字）：
+     r221 把 sinceLoudNow 放宽到 1800ms 只让真机滞后降了 1.7 字，说明「重启后 AGC 未稳」
+     时 voiceAudioLoudAt（要靠 sustained/speechLikeStable 才刷新）可能 2~10 秒不刷新，
+     r204Tight 常真 → 外推被 r204BoundPx 夹在 rttBoundSec（RTT 抖动时取中位数更短）
+     → 恒定额度欠账，正好是用户量到的 10~12 字。这里把「仍在出声」的判据改成三路声学
+     证据取最新（audioLoud / rmsLoud / readLiveAt），任一路活着就不算停读；
+     停闸/盲态两条语义不变（仍按 asrBlindRaw / voiceQuietSinceAt 收紧）。 */
+  const lastLoudAny = Math.max(voiceAudioLoudAt || 0, voiceRmsLoudAt || 0, voiceReadLiveAt || 0);
+  const sinceLoudAny = lastLoudAny > 0 ? (now - lastLoudAny) : Infinity;
   const r204Tight = asrBlindRaw || voiceQuietSinceAt > 0 ||
-      sinceLoudNow > VOICE_STOP_CONFIRM_MS ||
+      sinceLoudAny > VOICE_STOP_CONFIRM_MS ||
       (voiceAsrNewAt > 0 && (now - voiceAsrNewAt) > VOICE_CLOUD_SLICE_MS + VOICE_ASR_STALE_MS &&
         !speechNow);
   /* ★ r221（r220 4.1-④）：动态外推上限 = 实测 ASR 往返延迟中位数 + 0.5s（夹 [2s, 9s]），
@@ -9377,9 +9392,11 @@ function voiceVadStep(dt, vEnd){
      L 变大（网络抖动/排队）自动放宽，L 变小自然收紧；无样本（旧夹具/首片前）仍回退 2s。 */
   const rttBoundSec = (function(){
     if (!voiceAsrRttSamples.length) return VOICE_EXTRAP_MAX_SEC;
-    const ss = voiceAsrRttSamples.slice().sort(function(a, b){ return a - b; });
-    const med = ss[ss.length >> 1] / 1000;
-    return Math.max(VOICE_ASR_RTT_MIN_SEC, Math.min(VOICE_ASR_RTT_MAX_SEC, med + 0.5));
+    /* ★ r222：取窗口内最大值（而非中位数）——RTT 抖动时「本片」正处在排队/弱网里，
+       中位数代表过去、夹掉当前这片的长 RTT 就正好欠出 7~12 字；上限放宽到 12s。 */
+    let mx = 0;
+    for (let i = 0; i < voiceAsrRttSamples.length; i++) if (voiceAsrRttSamples[i] > mx) mx = voiceAsrRttSamples[i];
+    return Math.max(VOICE_ASR_RTT_MIN_SEC, Math.min(VOICE_ASR_RTT_MAX_SEC, mx / 1000 + 0.5));
   })();
   const r204BoundPx = voiceAnchorCount > 0 && r204Tight
     ? Math.min(rate * rttBoundSec,
@@ -9444,7 +9461,9 @@ function voiceVadStep(dt, vEnd){
     estReaderYForCatch = Math.min(vEnd,
       voiceGapAwareAdvance(baseY, Math.max(0, now - voiceAnchorWallMs) / 1000 * readerRate) + voiceAnchorLiftPx);
     const paceRef0 = Math.max(voiceReaderAvgPxPerVs, voiceReaderRecentPxPerVs > 0 ? voiceReaderRecentPxPerVs : 0);
-    if (paceRef0 > 0 && speaking && confirmingVoice){
+    if (paceRef0 > 0 && (speaking || readingLiveNow)){
+      /* ★ r222：门控去除 confirmingVoice —— 重启后低增益时 VAD 确认断续，
+         旧门控让追赶整段不生效（真机滞后长期收不回）。speaking/readingLiveNow 任一成立即算在读。 */
       const lagGuessChars = Math.max(0, Math.max(voiceVadTargetY, estReaderYForCatch) - readHeadContentY) / r204PerCharPx;
       if (lagGuessChars > VOICE_CATCHUP_LAG_MID){
         catchMulNow = lagGuessChars > VOICE_CATCHUP_LAG_HI ? VOICE_CATCHUP_MUL_HI : VOICE_CATCHUP_MUL_MID;
