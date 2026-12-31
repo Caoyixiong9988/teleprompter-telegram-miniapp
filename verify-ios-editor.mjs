@@ -2663,26 +2663,28 @@ check('r207 自然语速参数按讲稿缓存（不再每帧 voiceNorm 全文）
   /function voiceRateParams\(\)\{/.test(html) &&
   /if \(voiceRateParamCache\.txt !== txt \|\| voiceRateParamCache\.lang !== curLang\)\{/.test(html) &&
   /const p = voiceRateParams\(\); \/\/ r207：缓存/.test(html));
-check('r207/r216 语音跟随跨过空白带（按自然语速限速；r216 确认朗读且 step=0 也跨，静音/刹车不走）',
+check('r207/r216/r219 语音跟随跨过空白带（按自然语速限速；r216 确认朗读且 step=0 也跨；r219 且不得越过当帧外推目标，静音/刹车不走）',
   /if \(step > 0 \|\| voiceStepReadingLive\)\{\s*\n\s*const bg = blankGapAhead\(readHeadContentY\);/.test(html) &&
   /const blankCap = \(naturalRate > 0 \? naturalRate : rate\) \* VOICE_BLANK_GAP_RATE \* safeDt;/.test(html) &&
-  /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\)\);/.test(html));
-check('r211/r218 语音跟随速度硬闸：普通推进 ≤natural×1.15；空行带跨段独立通道 ≤natural×2.2（平滑非瞬移）+ 空白带内高亮钉前行末字',
+  /const toTarget = Math\.max\(0, voiceVadLoopTargetY - readHeadContentY\);/.test(html) &&
+  /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\), toTarget\);/.test(html));
+check('r211/r218/r219 语音跟随速度硬闸：普通推进 ≤natural×1.15；空行带跨段独立通道 ≤natural×2.2（平滑非瞬移、不越过目标）+ 空白带内高亮钉前行末字',
   /const VOICE_BLANK_GAP_RATE = 2\.2;/.test(html) &&
   /const maxMul = blankCrossing \? Math\.max\(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE\) : VOICE_RATE_ADJ_MAX;/.test(html) &&
   /const voiceMaxStep = naturalRate \* maxMul \* safeDt;/.test(html) &&
   /if \(step > voiceMaxStep\) step = voiceMaxStep;/.test(html) &&
   /const blankCap = \(naturalRate > 0 \? naturalRate : rate\) \* VOICE_BLANK_GAP_RATE \* safeDt;/.test(html) &&
+  /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\), toTarget\);/.test(html) &&
   /let blankCrossing = false; \/\/ r218/.test(html) &&
   (html.match(/const bg(?:At|Now)? = blankGapAhead\(/g) || []).length >= 4 &&
   /if \(bgAt && li > 0\) li--;/.test(html) &&
   /const frac = bgAt \? 1 :/.test(html) &&
   /if \(bgNow && li > 0\) li--;/.test(html));
 /* ================= r218（986be298 5分20秒：题尾停留 + 偈语短句减速/待读内容出视口） ================= */
-check('r218 P1 空行带跨段 2.2×natural：不再按 1.0× 吃掉与 7 字等长的朗读时间（题尾两带 2.2s→1.0s）',
+check('r218 P1 空行带跨段 2.2×natural：不再按 1.0× 吃掉与 7 字等长的朗读时间（题尾两带 2.2s→1.0s；r219 起另受外推目标封顶）',
   /const VOICE_BLANK_GAP_RATE = 2\.2;/.test(html) &&
   /blankCrossing = true;/.test(html) &&
-  /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\)\);/.test(html) &&
+  /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\), toTarget\);/.test(html) &&
   /const maxMul = blankCrossing \? Math\.max\(VOICE_RATE_ADJ_MAX, VOICE_BLANK_GAP_RATE\) : VOICE_RATE_ADJ_MAX;/.test(html));
 check('r218 P2 短段落/空行段自适应阅读线 24%：阅读线由 readHeadRatioNow 驱动，按时间 lerp 过渡',
   /const READ_HEAD_RATIO_SHORT = 0\.24;/.test(html) &&
@@ -2874,6 +2876,24 @@ check('r217 P4 pace 时间轴与语速样本/朗读外推同源（朗读墙钟 a
   /const paceT = voiceReadMode \? atVoiced : atWallMs;/.test(html) &&
   /voiceReaderPaceWin\.push\(\{ t: paceT, y: yNew \}\);/.test(html) &&
   /const winStart = paceT - VOICE_READER_PACE_WIN_MS;/.test(html));
+
+/* ================= r219（1d22cfc2 5分23秒：每个自然段首字停留 1~2 秒 = 头先到、目标后到） ================= */
+check('r219 P1 外推目标与阅读头同口径跨空行带（voiceGapAwareAdvance 按 VOICE_BLANK_GAP_RATE 计价，不再按 1.0× 慢半拍）',
+  /const VOICE_BLANK_GAP_RATE = 2\.2;/.test(html) &&
+  /function voiceGapAwareAdvance\(fromY, dPx\)\{/.test(html) &&
+  /const gapCost = \(nx\.top - y\) \/ VOICE_BLANK_GAP_RATE;/.test(html) &&
+  /if \(rem <= gapCost\) return y \+ rem \* VOICE_BLANK_GAP_RATE;/.test(html) &&
+  /let targetY = voiceGapAwareAdvance\(baseY, voicedSec \* rate\);/.test(html) &&
+  /voiceGapAwareAdvance\(baseY, Math\.max\(0, now - voiceAnchorWallMs\) \/ 1000 \* readerRate\) \+ voiceAnchorLiftPx\);/.test(html) &&
+  !/let targetY = baseY \+ voicedSec \* rate;/.test(html));
+check('r219 P2 空行带跨段不得越过当帧外推目标（voiceVadLoopTargetY 由 voiceVadStep 三处分支写出，loop 用 toTarget 封顶）',
+  /let voiceVadLoopTargetY = 0;/.test(html) &&
+  /voiceVadLoopTargetY = voiceVadTargetY; \/\/ r219：默认沿用只增栅栏/.test(html) &&
+  /voiceVadLoopTargetY = targetY; \/\/ r219：静音\/盲态时目标冻结/.test(html) &&
+  /voiceVadLoopTargetY = targetY; \/\/ r219：本帧外推目标/.test(html) &&
+  /voiceVadLoopTargetY = settled > 0 \? settled : voiceVadTargetY; \/\/ r219/.test(html) &&
+  /const toTarget = Math\.max\(0, voiceVadLoopTargetY - readHeadContentY\);/.test(html) &&
+  /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\), toTarget\);/.test(html));
 
 console.log(`
 === ${pass} 通过 / ${fail} 失败 ===`);

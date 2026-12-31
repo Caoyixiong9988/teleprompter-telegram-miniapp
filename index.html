@@ -6663,6 +6663,7 @@ let voiceQuietSinceAt = 0;        // 确认停读（≥2.6s 静音或已判盲�
 let voiceMoveQuietSinceAt = 0;    // r215：moveQuiet(650ms 静音停闸) 首次成立的墙钟，限制静音补钉运动窗口
 let voiceQuietPinBudgetPx = 0;    // r215：本段静音允许的迟到锚点补钉像素预算（≤2.5 字）
 let voiceStepReadingLive = false; // r216：voiceVadStep 当帧「确认朗读且非停闸/非刹车」真源，供 loop 空白带门控复用
+let voiceVadLoopTargetY = 0; // r219：voiceVadStep 当帧的最终外推目标（px），供 loop 空行带跨段封顶——阅读头不得抢到目标之前
 let voiceRateTopStreak = 0;       // 连续顶上限/跳段拒收计数，达阈值主动向 natural 回落
 let voiceCloudSliceWallAt = 0;    // 最近切片【采集结束】的墙钟（与 atVoicedMs 成对，不能用 onstop 到达时刻）
 /* ★ r205：盲态解除的语音调制判据。
@@ -8440,6 +8441,40 @@ function blankGapAhead(headY){
   }
   return null;
 }
+/* ★ r219：把「发声时长 → 外推位置」的换算改为空行带同口径（空行带 68px 只按 1/2.2 计价）。
+   根因（真机 1d22cfc2，5分23秒，BUG-01「每个自然段首字停留 1~2 秒」）：
+   r218 只让【阅读头】按 2.2×natural 跨空行带（loop 的 blankCap），而【外推目标】
+   targetY = 锚点 + 已读发声时长×rate 仍按 1.0× 穿过 68px 空行带（按 1.0× 需 1.12s、
+   按 2.2× 只需 0.51s，多付约 0.6s 的朗读时间）→ 头先到下一自然段首字、目标还差
+   50~68px，头在段首字上钉住等目标追上来。回放实测 r218 段首首字停留中位数 1220ms
+   （最大 2000ms），与真机吻合。
+   这里把外推目标也按 VOICE_BLANK_GAP_RATE 计价（同一倍率、同一行几何），
+   目标与头同口径跨带，段首不再出现「头先到、目标后到」的停驻。
+   注意：dPx 是「文本预算」，普通行距 1:1 消耗，空行带按 1/2.2 消耗；只在明显空行带
+   （gap > 行高×0.5，与 blankGapAhead / shortParaRatioFor 同判据）上折抵。 */
+function voiceGapAwareAdvance(fromY, dPx){
+  let y = fromY, rem = dPx;
+  if (!(rem > 0)) return y;
+  const L = readLines;
+  if (!L || L.length < 2) return y + rem;
+  for (let i = 0; i + 1 < L.length; i++){
+    const ln = L[i], nx = L[i + 1];
+    const bandEnd = ln.top + Math.max(1, ln.height);
+    const gap = nx.top - bandEnd;
+    if (gap <= Math.max(1, ln.height) * 0.5) continue; // 普通行距照常 1:1 计寸
+    if (y < bandEnd){
+      const textRemain = bandEnd - y;
+      if (rem <= textRemain) return y + rem;
+      rem -= textRemain; y = bandEnd;
+    }
+    if (y < nx.top){
+      const gapCost = (nx.top - y) / VOICE_BLANK_GAP_RATE;
+      if (rem <= gapCost) return y + rem * VOICE_BLANK_GAP_RATE;
+      rem -= gapCost; y = nx.top;
+    }
+  }
+  return y + rem;
+}
 /* ★ r218：阅读头是否处于「短段落/空行带」稀疏排版（见 READ_HEAD_RATIO_SHORT）。
    判据：① 正在空行带内；或 ② 所在段落（前后空行带之间）的行数 ≤ READ_HEAD_SHORT_PARA_ROWS。
    真机排版实测（195 行 / 20 处空行带）：偈语子段 6~8 行、题尾 1 行、短段落 6~10 行，
@@ -8658,7 +8693,13 @@ function loop(ts){
                偈语每句一带）→ 题尾停留/偈语短句滞后。改为 2.2×natural 平滑跨过（每帧 ≤2.2px），
                到下一行 top 即止不越过；非空行带仍受 natural×1.15 硬闸。 */
             const blankCap = (naturalRate > 0 ? naturalRate : rate) * VOICE_BLANK_GAP_RATE * safeDt;
-            step = Math.min(bg.nextTop - readHeadContentY, Math.max(step, blankCap));
+            /* ★ r219：空行带跨段不得越过当帧外推目标（voiceVadLoopTargetY）。
+               r218 这里只有 max(step, blankCap)：只要 step>0 头就以 2.2×natural 抢跑跨带，
+               读者在段末换气/停顿（目标冻结或按 1.0× 慢半拍）时段首字被钉住 1~2 秒。
+               现在目标与头同口径跨带（voiceGapAwareAdvance）+ 头不越过目标：
+               朗读穿过空行带时头贴着目标以 2.2× 平滑滑过；读者停顿时头停在段末等目标。 */
+            const toTarget = Math.max(0, voiceVadLoopTargetY - readHeadContentY);
+            step = Math.min(bg.nextTop - readHeadContentY, Math.max(step, blankCap), toTarget);
           }
         }
         /* ★ r211：语音跟随全程速度硬闸——任何下游分支都不许超过 natural×1.25
@@ -9339,6 +9380,7 @@ function voiceVadStep(dt, vEnd){
     voiceLoudSince = 0;
   }
   const baseY = voiceAnchorCount > 0 ? voiceAnchorY : 0;
+  voiceVadLoopTargetY = voiceVadTargetY; // r219：默认沿用只增栅栏（早退分支也安全）
   /* ★ 二十八轮（1b1d 视频）：用户原话「启动之后是按设定语速 × 这一段朗读时间把
      光标驱动到算出来的位置，而不是朗读者停下来的地方」。这不是 rate 公式的错：
      启动慢 → voiceVadOn 一次都没响 → voiceVoicedMs≈0 → voicedSec≈0，
@@ -9347,7 +9389,9 @@ function voiceVadStep(dt, vEnd){
      二十八轮把起声修到开口 120ms 内后，voicedSec 与真实发声同源，停读时下面
      !speaking 分支又只消费【静音后才回来的锚点】、不再按 rate 外推，光标自然
      落在停读处。★ 别再去调 rate / catchup —— 病因在起声门限，不在速度。 */
-  let targetY = baseY + voicedSec * rate;
+  /* ★ r219：外推目标同样按空行带 2.2× 计价（见 voiceGapAwareAdvance）——与阅读头同口径跨带，
+     否则头跨完带先到下一自然段首字、目标仍按 1.0× 慢半拍，段首字被迫停留 1~2 秒。 */
+  let targetY = voiceGapAwareAdvance(baseY, voicedSec * rate);
   /* ★ r210：叠加锚点滞后补偿（见 voiceAnchorLiftPx），目标在新锚点到达时与栅栏连续。 */
   targetY += voiceAnchorLiftPx;
   /* ★ 二十六轮：ASR 陈旧兜底。环境噪声若持续把 voiceVoicedMs 顶上去，
@@ -9410,7 +9454,7 @@ function voiceVadStep(dt, vEnd){
        旧均值，读者已慢 1 字/秒却仍按旧速估位，刹车晚到 60 秒 → 领先几行）。 */
     const readerRate = Math.min(rate, voiceReaderRecentPxPerVs > 0 ? voiceReaderRecentPxPerVs : voiceReaderAvgPxPerVs);
     const estReaderY = Math.min(vEnd,
-      baseY + voiceAnchorLiftPx + Math.max(0, now - voiceAnchorWallMs) / 1000 * readerRate);
+      voiceGapAwareAdvance(baseY, Math.max(0, now - voiceAnchorWallMs) / 1000 * readerRate) + voiceAnchorLiftPx);
     const leadOverReaderPx = readHeadContentY - estReaderY;
     if (leadOverReaderPx > leadCapPx){
       /* ★ r215：稳态（recent≈base）提前到 8.8 字归零，压住短句边界领先 1~2 行；
@@ -9443,8 +9487,10 @@ function voiceVadStep(dt, vEnd){
        丢掉（旧版这里恒等于 voiceVadTargetY=0 → 光标冻在开头，见 voiceLoudSince）。 */
     if (voiceAnchorCount === 0) targetY = Math.max(targetY, voicedSec * rate);
     if (staleSilent && targetY > voiceVadTargetY) voiceVadTargetY = targetY;
+    voiceVadLoopTargetY = targetY; // r219：静音/盲态时目标冻结，阅读头不得越过它抢跑跨带
   } else {
     if (targetY < voiceVadTargetY) targetY = voiceVadTargetY;
+    voiceVadLoopTargetY = targetY; // r219：本帧外推目标（loop 空行带跨段封顶用）
     /* ★ r210：首锚点之前的先验外推（natural 语速）不写进只增栅栏——真机慢读者开口阶段
        先验比实际快 1.5~2 倍，写进去就成了永久偏移（首锚点被滞后补偿锁死 +13 字）。
        首锚点落地后由锚点外推行接管，栅栏只记锚点确认过的推进。 */
@@ -9483,6 +9529,7 @@ function voiceVadStep(dt, vEnd){
        否则静止时会被旧位置牵着走（A13 就是这个场景）。 */
     const fresh = voiceAnchorUpdatedAt > voiceAudioLoudAt + VOICE_AUDIO_QUIET_MS;
     const settled = (fresh && voiceAnchorCount > 0) ? voiceAnchorY : -1;
+    voiceVadLoopTargetY = settled > 0 ? settled : voiceVadTargetY; // r219：盲态/停闸只允许朝已确认锚点补钉
     /* ★ r215：静音停闸(moveQuiet)成立时，补钉只在 650ms 窗口内、≤2.5 字预算内
        以 0.6×rate 慢速收尾；到期/预算耗尽即彻底停步，杜绝停读后继续走 >1 秒。
        仅 asrBlind 而人声仍在（moveQuiet=false）时保留原补钉语义。 */
