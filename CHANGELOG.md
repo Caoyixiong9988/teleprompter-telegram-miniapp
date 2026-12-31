@@ -1,3 +1,15 @@
+## 2026-12-31（r217）fix/voice — 长段连续文字光标加速 / 偈语短句段恢复（真实排版映射 + pace 区间与时间轴）
+
+真机视频 `f93bc08d2981d35d943f91790195cb0b.mp4`（4 分 57 秒，关机重启后，《圆觉经》原文 1328 原文字符/1089 归一化字/174 行/17 处空行带）。取证见 `output/r217-长段连续文字加速与偈语恢复.md`；手册 §8.178 / spike §9.57。
+
+**现象**：约 80s 起反复「加快」，均发生在长段连续文字（文殊章/普贤章）；进入句间空行的偈语段恢复。视频实测：普贤长段（236~292s）光标 41.5px/s vs 真值 36.2px/s（×1.15），视觉领先 +2.6 → **+32.7 字（≈4 行）**；偈语段（196~232s）真值仅 2.80 字/s。
+
+**根因**：① **（主因）progress→像素线性式与真实排版不符**：锚点/目标/收尾/预览全按 `progress×endY`（每字固定 `endY/normLen=12.23px`），而真实排版长段满行 10.35~10.87px/字（线性式放大 13~18%）、偈语夹空行 13.82px/字（缩小 11%）；整条控制环（锚点/pace/rate/领先刹车）在同一被扭曲空间里自洽 → 长段越读越超前，偈语段相对放慢把超前吃掉后看似恢复。② **（放大）pace 滑窗 recent 过滤下标错位**：`intervals.filter((r,k)=>win[k+1].t…)` 在区间被跳过时错位，近 12s 中位数长期取旧快段。③ **（放大）pace 时间轴含停顿**：pace 用采集墙钟 `atWallMs`、外推用朗读墙钟 `atVoiced`，长段连续朗读越久 pace 越稀释 → 落后；单区间无夹限时迟到片可冲到 ~3×natural 污染中位数。
+
+**修法（index.html，仅语音跟随链路）**：新增 `voiceNormMapCache`（`buildReadTokens` 末清 key）、`voiceNormLayoutMap()`（逐行 `charStart/charEnd` → `voiceNorm` 字数表 `cum/tops/heights/counts`）、`voiceNormCharToY(k)`、`voiceProgressToY(progress,endY)`、`voiceYToNormIndex(y)`；6 处 `progress×endY/vEnd`（`yNew`/`snapPx`/`targetY`/`wantY`/`anchorY`/未读判断）改走 `voiceProgressToY`，无排版缓存回退线性式；`anchorCharsNow` 改逆映射；pace 区间改 `ivs=[{r,t}]`、单区间夹 `[0.2,1.15]×natural0`、`recent` 按 `o.t ≥ paceT-12s` 筛；`paceT = voiceReadMode ? atVoiced : atWallMs`。偈语段减速按要求保持不变。
+
+**验证**：新增 `e2e/r217-long-paragraph-layout.spec.mjs` 2 条——r217-1 排版映射（长段 ppc<线性、偈语>线性、progress→Y 可逆单调）、r217-2 长段连续朗读 45s 模拟：**基线 r216 领先 −8.6~+12.0 字（持续超前）→ 修复后 −4.3~+0.1 字**，基线 2/2 失败/修复 2/2 通过；真实 Whisper 回放（`r217-replay-raw.mjs`）普贤段 236→292s 领先漂移视频 +30.1 字 → 修复后 +4.0 字；静态守卫 **603/0**（新增 r217 P1~P4，r213 P0-2/r214 P1-3 按新口径更新）；i18n 65/65；Node 223/223；语音 E2E r213~r217 16/16。
+
 ## 2026-12-30（r216）fix/voice — 题尾空白带 5 秒停留 + 2 分钟后 3~4 处过快（门控分离）
 
 真机视频 `e4f9d18e3e53b4165a709e5ca5cc9946.mp4`（241.43s，关机重启后）。取证见 `output/r216-题尾5秒停留与2分钟后过快.md`；三天（r214/r215/r216）总复盘见 `docs/Telegram_MiniApp_spike与跨项目复用.md` §9.56。

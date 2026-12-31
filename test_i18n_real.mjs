@@ -750,7 +750,8 @@ const voiceCardState = await (async function () {
     const voiceBtnClosesCard = /btnVoice'\)\.addEventListener\('click'[\s\S]{0,240}closeFinishCard\(\)/.test(src);
     // 语音位置由 loop 平滑逼近目标，result 回调不再直接瞬移阅读头
     // 十九轮 3200 → 二十轮 4200：新增 rate 基准注释后距离继续变长，窗口留 1.5× 余量
-    const smoothInLoop = /if \(voiceFollowing\)\{[\s\S]{0,4200}voiceTargetProgress \* vEnd/.test(src);
+    // r217：目标像素改走真实排版映射 voiceProgressToY，不再线性 progress×vEnd
+    const smoothInLoop = /if \(voiceFollowing\)\{[\s\S]{0,4200}voiceProgressToY\(voiceTargetProgress, vEnd\)/.test(src);
     const noInstantJump = !/targetY > readHeadContentY \+ 0\.5/.test(src);
     const targetReset = /voiceTargetProgress = 0;/.test(src);
     // 2026-12-01 真机第十二轮（追修）：首启即高亮、真实语速+前瞻推进、会话令牌隔离旧识别回调

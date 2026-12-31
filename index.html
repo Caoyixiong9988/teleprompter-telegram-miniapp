@@ -7483,6 +7483,9 @@ let readLines = null;         // [{start,end,top,height,weight}] —— readToke
 let totalReadWeight = 0;      // 全文阅读权重之和（loop 按字符匀速分配时间用）
 let readTokensDirty = true;
 let readTokensText = '';
+/* ★ r217：归一化字符下标 → 真实排版像素 Y 的映射缓存（见 voiceNormLayoutMap）。
+   buildReadTokens 每次重建排版都清空；键为 文本长度:行数:末行底:末词 charEnd 兜底防失效。 */
+let voiceNormMapCache = { key: '', cum: null, tops: null, heights: null, counts: null, len: 0 };
 /* 阅读头相对视口的高度比例，仅用于"点击空白处、未命中词元"的兜底定位。
    匀速的关键不再是固定屏幕位置，而是 readHeadContentY 与 offset 同步推进：
    文本以 V px/s 上滚，阅读头锚点也以 V px/s 在内容坐标里前进，高亮速率恒等于 V，
@@ -8024,6 +8027,7 @@ function buildReadTokens(){
   totalReadWeight = 0;
   for (const ln of readLines) totalReadWeight += (ln.weight || 1);
   readTokensText = scrollText.textContent || '';
+  voiceNormMapCache.key = ''; // r217：排版重建后字符→像素映射必须失效重算
   readTokensDirty = false;
   ensureTailRoom();
 }
@@ -8487,7 +8491,7 @@ function loop(ts){
           //    ★ 十五轮：只允许【向前】校准。识别位置落在预滚后面时原地等识别追上来，
           //      旧版会反向跑（真机肉眼可见的「光标突然后退」）；预滚本身已改成从
           //      speechstart 起算 + 上限收紧，正常不会跑太远。
-          const snapPx = voiceSnapToProg * vEnd;
+          const snapPx = voiceProgressToY(voiceSnapToProg, vEnd); // r217：按真实排版映射
           if (Math.abs(snapPx - readHeadContentY) <= 1) voiceSnapToProg = null;
           else if (snapPx > readHeadContentY) step = voiceStepToward(snapPx, rate, safeDt, 0.3, 2);
           else voiceSnapToProg = null; // 识别落后：保持原地，等目标自己追上来
@@ -8520,7 +8524,7 @@ function loop(ts){
           // ③ 跟随：目标 = 已识别位置 + 前瞻（基准 + 距上次新文字的时间）。
           //    每来一批新文字，目标跳一个批增量、前瞻回落一个批间隔，两者相抵 →
           //    光标以【识别出的语速】连续移动，而不是按某个固定速度自走。
-          const targetY = voiceTargetProgress * vEnd;
+          const targetY = voiceProgressToY(voiceTargetProgress, vEnd); // r217：按真实排版映射
           const sinceNew = Math.max(0, (nowMs - voiceLastSpeechAt) / 1000);
           // 正在发声（speechstart 未结束）时把冻结窗口放宽：识别没出字不代表用户停了；
           // 没这个事件的环境仍按「批间隔」判停读。
@@ -8962,6 +8966,90 @@ function voiceNaturalRatePx(vEnd){
   const p = voiceRateParams(); // r207：缓存（见 voiceRateParams），不再每帧归一化全文
   if (!(vEnd > 0) || !(p.normLen > 0)) return 0;
   return p.cps * (vEnd / p.normLen);
+}
+/* ★ r217：归一化字符下标 ↔ 真实排版像素 Y。
+   真机 f93bc08d（4分57秒）根因：旧版锚点/语速/pace/领先刹车全部把「归一化字符比例」
+   线性乘 endY（每字固定 endY/normLen ≈ 12.23px），但真实排版每字占的像素随段落形态变化：
+   长段连续文字每行排满 ≈10.4~10.9px/字，短句偈语夹空行 ≈13.8px/字（空行 68px 不进字）。
+   于是同一份 pace 在长段里换算出的光标布局速度比朗读者眼睛看到的速度快 13~18%，
+   光标一路超前（f93bc08d 普贤章 56s 内超前 +33 字≈4 行），进入稀疏偈语段又相对变慢；
+   而 pace 带/leadBrake 都在同一线性空间里量，看不见这个偏差。
+   修法：按 readLines/readTokens 的真实行几何，把进度映射到实际行内像素位置，
+   使锚点、pace、领先刹车、光标全部落在同一个真实像素空间。
+   readLines 的行高已被钳回普通行距（不含空行），跨到下一文本行时 top 自然跳过空行带，
+   与 blankGapAhead 的空白跨越口径一致；没有排版缓存（纯逻辑夹具）时调用方回退线性式。 */
+function voiceNormLayoutMap(){
+  if (!readLines || !readLines.length || !readTokens || !readTokens.length) return null;
+  const raw = readTokensText || '';
+  if (!raw) return null;
+  const lastLn = readLines[readLines.length - 1];
+  const lastTk = readTokens[readTokens.length - 1];
+  const key = raw.length + ':' + readLines.length + ':' + Math.round(lastLn.top + (lastLn.height || 0)) + ':' + (lastTk.charEnd | 0);
+  if (voiceNormMapCache.key === key) return voiceNormMapCache;
+  const cum = [0], tops = [], heights = [], counts = [];
+  let acc = 0;
+  for (let i = 0; i < readLines.length; i++){
+    const ln = readLines[i];
+    const a = readTokens[ln.start], b = readTokens[ln.end];
+    const cs = a && typeof a.charStart === 'number' ? a.charStart : 0;
+    const ce = b && typeof b.charEnd === 'number' ? b.charEnd : cs;
+    let seg = ce > cs ? raw.slice(cs, ce) : '';
+    if (seg){
+      try { seg = seg.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''); }
+      catch (e){ seg = seg.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fa5]+/g, ''); }
+    }
+    const cnt = seg.length;
+    cum.push(acc + cnt);
+    tops.push(ln.top);
+    heights.push(ln.height > 0 ? ln.height : 1);
+    counts.push(cnt);
+    acc += cnt;
+  }
+  voiceNormMapCache = { key: key, cum: cum, tops: tops, heights: heights, counts: counts, len: acc };
+  return voiceNormMapCache;
+}
+/* 归一化字符下标 k（0..len，可为小数）→ 真实内容像素 Y；无排版缓存返回 null */
+function voiceNormCharToY(k){
+  const m = voiceNormLayoutMap();
+  if (!m || !(m.len > 0)) return null;
+  const n = m.counts.length;
+  if (!(k > 0)) return m.tops[0];
+  if (k >= m.len) return m.tops[n - 1] + m.heights[n - 1];
+  let lo = 0, hi = n - 1;
+  while (lo < hi){
+    const mid = (lo + hi + 1) >> 1;
+    if (m.cum[mid] <= k) lo = mid; else hi = mid - 1;
+  }
+  let i = lo;
+  while (i < n && m.counts[i] <= 0) i++;
+  if (i >= n) return m.tops[n - 1] + m.heights[n - 1];
+  const frac = Math.max(0, Math.min(1, (k - m.cum[i] + 0.5) / m.counts[i]));
+  return m.tops[i] + frac * m.heights[i];
+}
+/* 归一化进度 0..1 → 真实内容像素 Y；无排版缓存时回退旧线性式保证夹具兼容 */
+function voiceProgressToY(progress, endY){
+  const p = Math.max(0, Math.min(1, Number(progress) || 0));
+  if (!(endY > 0) || p <= 0) return 0;
+  if (p >= 1) return endY;
+  const m = voiceNormLayoutMap();
+  const y = m && m.len > 0 ? voiceNormCharToY(p * m.len) : null;
+  if (y == null) return p * endY;
+  return Math.max(0, Math.min(endY, y));
+}
+/* 真实内容像素 Y → 归一化字符下标（voiceProgressToY 的逆；用于锚点字数换算） */
+function voiceYToNormIndex(y){
+  const m = voiceNormLayoutMap();
+  if (!m || !(m.len > 0)) return null;
+  const n = m.counts.length;
+  for (let i = 0; i < n; i++){
+    const top = m.tops[i], bot = top + m.heights[i];
+    if (y < top) return m.cum[i]; // 空白带/行间：算作已到下一行之前
+    if (y <= bot){
+      const frac = Math.max(0, Math.min(1, (y - top) / m.heights[i]));
+      return m.cum[i] + frac * m.counts[i];
+    }
+  }
+  return m.len;
 }
 /* 2026-12-02 十四轮：语音模式阅读头的线性收敛步进。
    旧版每帧用「剩余距离 / 收敛时间」定速 = 指数逼近（越近越慢）：读到最后一句后光标
@@ -9906,7 +9994,12 @@ function voiceOnResult(res){
          r197 的重复句误锚（快照只多 8 字却锚到下一段 +88 字）仍落在窗口外被拦。 */
       const locCharsNow = loc.progress * srcLenGuard;
       const endYNow = readEndContentY();
-      const anchorCharsNow = (endYNow > 0 ? voiceAnchorY / endYNow : 0) * srcLenGuard;
+      /* ★ r217：voiceAnchorY 现在是真实排版像素，逆映射回字数改用排版字符表（不再除以 endY 线性反推） */
+      const anchorIdxNow = voiceYToNormIndex(voiceAnchorY);
+      const mapNow = voiceNormLayoutMap();
+      const anchorCharsNow = anchorIdxNow != null && mapNow && mapNow.len > 0
+        ? anchorIdxNow * (srcLenGuard / mapNow.len)
+        : (endYNow > 0 ? voiceAnchorY / endYNow : 0) * srcLenGuard;
       const plausibleChars = Math.max(charProg * srcLenGuard,
         anchorCharsNow + Math.max(0, voiceClockNow() - voiceAnchorVoicedMs) / 1000 * 9 + 24);
       if (jumpChars > 24 && locCharsNow > plausibleChars){
@@ -9948,7 +10041,8 @@ function voiceOnResult(res){
       const atVoiced = voiceReadMode
         ? (Number.isFinite(atR) && atR > 0 ? atR : voiceReadMs)
         : (Number.isFinite(atV) && atV > 0 ? atV : voiceVoicedMs);
-      const yNew = Math.min(1, loc.progress) * endY0;
+      /* ★ r217：锚点像素按真实排版映射（见 voiceNormCharToY）；无排版缓存时回退线性式 */
+      const yNew = voiceProgressToY(loc.progress, endY0);
       if (endY0 > 0 && (voiceAnchorCount === 0 || atVoiced > voiceAnchorVoicedMs + 150)){
         const natural0 = voiceNaturalRatePx(endY0);
         let topHit = false; // r213： pace 滑窗门控与跳段拒收共用（首锚点分支恒 false）
@@ -10047,33 +10141,50 @@ function voiceOnResult(res){
            VAD/AGC 漏计会把 atVoiced 压小，使 Δy/ΔatVoiced 与当前 rate 一起虚高，
            刹车就永远不触发（r212 低增益场景）。墙钟与锚点位置同源、不受电平门限影响。 */
         const atWallMs = Number(res && res.atWallMs) > 0 ? Number(res.atWallMs) : now;
+        /* ★ r217：pace 滑窗时间轴改用【朗读墙钟 atVoiced】（只计真正在朗读的时间，与
+           voiceOnResult 的语速样本 inst、voiceVadStep 的目标外推同一时间轴）。旧版用切片采集
+           墙钟 atWallMs：停顿/换气被算进分母，pace 被稀释成「含停顿的均速」；而外推
+           targetY = 锚点 + 已读时长 × rate 里的「已读时长」不含停顿——用含停顿的 pace 去夹
+           rate，长段连续朗读越久就越落后（回放 5 分钟内落后 40~100 字）。 */
+        const paceT = voiceReadMode ? atVoiced : atWallMs;
         if (locTrusted && !topHit && yNew > 0){
-          voiceReaderPaceWin.push({ t: atWallMs, y: yNew });
-          const winStart = atWallMs - VOICE_READER_PACE_WIN_MS;
+          voiceReaderPaceWin.push({ t: paceT, y: yNew });
+          const winStart = paceT - VOICE_READER_PACE_WIN_MS;
           while (voiceReaderPaceWin.length > 2 && voiceReaderPaceWin[0].t < winStart) voiceReaderPaceWin.shift();
           const p0 = voiceReaderPaceWin[0], p1 = voiceReaderPaceWin[voiceReaderPaceWin.length - 1];
           const span = (p1.t - p0.t) / 1000;
           /* ★ r214 (P1)：异常样本滤波——滑窗相邻区间速率取中位数，
              单次跳段/错锚/短片失真不会污染 60s 平均语速带（r199 自引用环的变体防护）。 */
           if (voiceReaderPaceWin.length >= 2 && span >= VOICE_PACE_MIN_SPAN_SEC && p1.y > p0.y){
-            const intervals = [];
+            /* ★ r217：区间连同「结束时刻」一起存——旧版 recent 过滤用 `intervals.filter((r,k)=>win[k+1].t…)`，
+               只要前面有任何一段被跳过（dtS<2 或 dy<=0，停顿/重复锚点都会发生），数组下标 k 就与
+               voiceReaderPaceWin 错位，近 12s 中位数一直取到几十秒前的旧快段。f93bc08d 回放里
+               200~236s（偈语慢读段）paceRecent 因此长期钉在 0.889×natural，rate 带 0.84~0.98×natural，
+               光标在慢读段仍以 46~54px/s 追——是长段/停顿后「又突然加快」的直接来源之一。
+               另把单区间夹到 [0.2×, 1.15×]×natural：锚点一次性补跨（停顿后迟到片）会让单区间
+               冲到 3×natural，夹住后中位数才不被偶发追赶段带偏。 */
+            const ivs = [];
             for (let wi = 1; wi < voiceReaderPaceWin.length; wi++){
               const dtS = (voiceReaderPaceWin[wi].t - voiceReaderPaceWin[wi - 1].t) / 1000;
               const dy = voiceReaderPaceWin[wi].y - voiceReaderPaceWin[wi - 1].y;
-              if (dtS >= 2 && dy > 0) intervals.push(dy / dtS);
+              if (dtS >= 2 && dy > 0){
+                let r = dy / dtS;
+                if (natural0 > 0) r = Math.max(natural0 * 0.2, Math.min(natural0 * VOICE_RATE_ADJ_MAX, r));
+                ivs.push({ r: r, t: voiceReaderPaceWin[wi].t });
+              }
             }
-            if (intervals.length){
-              intervals.sort(function (a, b){ return a - b; });
-              const mid = intervals.length >> 1;
-              const med = intervals.length % 2 ? intervals[mid]
-                : (intervals[mid - 1] + intervals[mid]) / 2;
+            if (ivs.length){
+              const rates = ivs.map(function(o){ return o.r; }).sort(function(a, b){ return a - b; });
+              const mid = rates.length >> 1;
+              const med = rates.length % 2 ? rates[mid]
+                : (rates[mid - 1] + rates[mid]) / 2;
               voiceReaderAvgPxPerVs = natural0 > 0
                 ? Math.max(natural0 * 0.2, Math.min(natural0 * VOICE_RATE_ADJ_MAX, med))
                 : med;
-              /* r214：近 12s 区间中位数（语速突变时及时放宽平均语速带边界） */
-              const recent = intervals.filter(function (r, k){
-                return voiceReaderPaceWin[k + 1].t >= atWallMs - VOICE_PACE_RECENT_MS;
-              });
+              /* r214/r217：近 12s 区间中位数（按区间自身结束时刻筛，不再按下标） */
+              const recent = ivs.filter(function(o){
+                return o.t >= paceT - VOICE_PACE_RECENT_MS;
+              }).map(function(o){ return o.r; }).sort(function(a, b){ return a - b; });
               if (recent.length){
                 const rmid = recent.length >> 1;
                 const rmed = recent.length % 2 ? recent[rmid]
@@ -10426,13 +10537,13 @@ function voiceSilenceCheck(){
     /* ★ 二十一轮：这条保护只留给「读不到电平」的降级路径。
        发声驱动模型下光标是【领先】锚点的（按发声时长外推），若仍用这条拦，
        锚点一跳前就会永远 pause 不了：目标已冻结、又不敢追，播放态卡死。 */
-    if (!vadMode && voiceTargetProgress > 0 && endY > 0 && readHeadContentY < voiceTargetProgress * endY - 2) return;
+    if (!vadMode && voiceTargetProgress > 0 && endY > 0 && readHeadContentY < voiceProgressToY(voiceTargetProgress, endY) - 2) return; // r217
     /* ★ 十九轮：云端已带 VOICE_CLOUD_LAG_SEC 前瞻补偿，停读时光标【领先】确认锚点
        （领先量 ≈ Δ 秒语速行程），这个 ≤6px 收尾自然不再触发 —— 也不该触发：
        把光标拉回滞后的锚点等于倒退 2~3 秒，正是本轮要修的「落后」。
        保留此段：仅当光标恰好贴着锚点（如 meterReady=false 的降级路径）时做无感收尾。 */
     if (voiceIsCloud() && voiceTargetProgress > 0 && endY > 0){
-      const wantY = Math.min(endY, voiceTargetProgress * endY);
+      const wantY = Math.min(endY, voiceProgressToY(voiceTargetProgress, endY)); // r217
       /* ★ 二十二轮：只允许【向前】收尾。旧版用 Math.abs(差值)<=6，锚点比光标靠前时
          也会把光标往回拉 6px —— 单看很小，但配合下面 vadMode 的 40px 钉位，
          真机上就是「停读后光标往回跳一下」。 */
@@ -10454,7 +10565,7 @@ function voiceSilenceCheck(){
        ≤40px 直接钉过去（视觉上是一行内的贴合），避免停在停读位置之前半行处。
        这不会往前推进 —— 冻结目标本身不会随时间增长，钉过去只是把欠的最后一帧走完。 */
     if (vadMode && endY > 0){
-      const anchorY = voiceTargetProgress * endY;
+      const anchorY = voiceProgressToY(voiceTargetProgress, endY); // r217
       if (anchorY > readHeadContentY + 1 && anchorY - readHeadContentY <= 40){
         readHeadContentY = anchorY;
         voicePlanTargetY = null;

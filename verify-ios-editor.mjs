@@ -2745,7 +2745,7 @@ check('r213 P0-1 180s 改为无感续期：slice() 不再 stopCloudRecorder()，
 check('r213 P0-2 领先 >8 字减速等待：60s 可信锚点 pace 滑窗 + leadBrake 夹步长 + 减速期不写高栅栏',
   /const VOICE_READER_PACE_WIN_MS = 60000;/.test(html) &&
   /const VOICE_P0_LEAD_CHARS = 8;/.test(html) &&
-  /voiceReaderPaceWin\.push\(\{ t: atWallMs, y: yNew \}\);/.test(html) &&
+  /voiceReaderPaceWin\.push\(\{ t: paceT, y: yNew \}\);/.test(html) &&
   /if \(locTrusted && !topHit && yNew > 0\)\{/.test(html) &&
   /if \(fullAdvance\) voiceAnchorWallMs = atWallMs;/.test(html) &&
   /const leadCapPx = r204PerCharPx > 0 \? r204PerCharPx \* VOICE_P0_LEAD_CHARS : 0;/.test(html) &&
@@ -2776,9 +2776,11 @@ check('r214 P1-2 / r215 朗读者平均语速带 [0.9×,1.10×]：与停读门�
   /fastPace \* VOICE_PACE_BAND_MAX\);/.test(html) &&
   /rate = Math\.max\(lo, Math\.min\(hiEff, rate\)\);\s*\n\s*voiceSmoothedRate = rate;/.test(html) &&
   /const stepCap = Math\.min\(speedCeilPx, paceBandHiPx\) \* dtClamped;/.test(html));
-check('r214 P1-3 pace 滑窗区间中位数异常样本滤波（单跳段不污染 60s 平均语速）',
-  /const intervals = \[\];/.test(html) &&
-  /intervals\.sort\(function \(a, b\)\{ return a - b; \}\);/.test(html) &&
+check('r214/r217 P1-3 pace 滑窗区间中位数异常样本滤波（区间带结束时刻 + 单区间夹 [0.2,1.15]×natural）',
+  /const ivs = \[\];/.test(html) &&
+  /r = Math\.max\(natural0 \* 0\.2, Math\.min\(natural0 \* VOICE_RATE_ADJ_MAX, r\)\);/.test(html) &&
+  /ivs\.push\(\{ r: r, t: voiceReaderPaceWin\[wi\]\.t \}\);/.test(html) &&
+  /const rates = ivs\.map\(function\(o\)\{ return o\.r; \}\)\.sort\(function\(a, b\)\{ return a - b; \}\);/.test(html) &&
   /voiceReaderRecentPxPerVs = natural0 > 0/.test(html) &&
   /voiceReaderAvgPxPerVs = natural0 > 0\s*\n\s*\? Math\.max\(natural0 \* 0\.2, Math\.min\(natural0 \* VOICE_RATE_ADJ_MAX, med\)\)/.test(html));
 check('r214 P1-4 门控判据全函数只声明一次（不复制电平/盲态逻辑）',
@@ -2817,6 +2819,33 @@ check('r216 P2 2分钟后3~4处过快：上限与下限门控分离 + 减速 cei
   /if \(atWallMs > 0\) voiceAnchorWallMs = atWallMs;/.test(html) &&
   !/confirmingVoice && !asrBlind && !moveQuiet && !quietLatched\)\{\s*\n\s*\/\* ★ r215/.test(html) &&
   /const readerRate = Math\.min\(rate, voiceReaderRecentPxPerVs > 0 \? voiceReaderRecentPxPerVs : voiceReaderAvgPxPerVs\);/.test(html));
+
+// --- r217：长段连续文字加速（像素线性映射与实际排版不符）+ pace 区间下标错位 + pace 时间轴含停顿 ---
+check('r217 P1 锚点/目标/收尾全部改走真实排版映射 voiceProgressToY，禁止残留 progress×endY 线性式',
+  /function voiceNormLayoutMap\(\)\{/.test(html) &&
+  /function voiceNormCharToY\(k\)\{/.test(html) &&
+  /function voiceProgressToY\(progress, endY\)\{/.test(html) &&
+  /function voiceYToNormIndex\(y\)\{/.test(html) &&
+  /voiceNormMapCache\.key = ''; \/\/ r217/.test(html) &&
+  /const snapPx = voiceProgressToY\(voiceSnapToProg, vEnd\);/.test(html) &&
+  /const targetY = voiceProgressToY\(voiceTargetProgress, vEnd\);/.test(html) &&
+  /const anchorY = voiceProgressToY\(voiceTargetProgress, endY\);/.test(html) &&
+  /const yNew = voiceProgressToY\(loc\.progress, endY0\);/.test(html) &&
+  /const wantY = Math\.min\(endY, voiceProgressToY\(voiceTargetProgress, endY\)\);/.test(html) &&
+  /readHeadContentY < voiceProgressToY\(voiceTargetProgress, endY\) - 2/.test(html) &&
+  !/voiceTargetProgress \* (vEnd|endY)/.test(html) &&
+  !/voiceSnapToProg \* vEnd/.test(html) &&
+  !/Math\.min\(1, loc\.progress\) \* endY0/.test(html));
+check('r217 P2 锚点字数逆映射改用排版字符表（voiceYToNormIndex），不再除以 endY 线性反推',
+  /const anchorIdxNow = voiceYToNormIndex\(voiceAnchorY\);/.test(html) &&
+  /const anchorCharsNow = anchorIdxNow != null && mapNow && mapNow\.len > 0\s*\n\s*\? anchorIdxNow \* \(srcLenGuard \/ mapNow\.len\)/.test(html));
+check('r217 P3 pace 滑窗 recent 按区间结束时刻筛（不再用 intervals 下标错位对 win[k+1]）',
+  /const recent = ivs\.filter\(function\(o\)\{\s*\n\s*return o\.t >= paceT - VOICE_PACE_RECENT_MS;\s*\n\s*\}\)\.map/.test(html) &&
+  !/voiceReaderPaceWin\[k \+ 1\]\.t/.test(html));
+check('r217 P4 pace 时间轴与语速样本/朗读外推同源（朗读墙钟 atVoiced），不含停顿稀释',
+  /const paceT = voiceReadMode \? atVoiced : atWallMs;/.test(html) &&
+  /voiceReaderPaceWin\.push\(\{ t: paceT, y: yNew \}\);/.test(html) &&
+  /const winStart = paceT - VOICE_READER_PACE_WIN_MS;/.test(html));
 
 console.log(`
 === ${pass} 通过 / ${fail} 失败 ===`);
