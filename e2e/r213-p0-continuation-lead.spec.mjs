@@ -228,7 +228,7 @@ test('r213-3 60s 可信锚点 pace 滑窗：只采可信非跳段锚点，并收
   expect(r.pace, '60s 滑窗估算应收敛到真实 2.0 字/秒').toBeCloseTo(2.0, 3);
 });
 
-test('r213-4 首锚点路径不抛错 + VAD 漏计（读墙钟 0.6×）下 pace 墙钟仍压住领先', async ({ page }) => {
+test('r213-4 首锚点路径不抛错 + VAD 漏计（读墙钟 0.6×）下 pace 与朗读钟同源、折算后仍压住领先', async ({ page }) => {
   await boot(page);
   const r = await page.evaluate(() => {
     const pc = window.__perChar, endY = window.__endY, text = window.__norm;
@@ -270,8 +270,12 @@ test('r213-4 首锚点路径不抛错 + VAD 漏计（读墙钟 0.6×）下 pace 
   expect(r.first.cnt, '首锚点必须落地').toBe(1);
   expect(r.first.win, '首锚点只入窗 1 个样本，不给 pace 均值').toBe(1);
   expect(r.first.avg).toBe(0);
-  expect(r.pace, '墙钟 pace 必须收敛到真实 2.0 字/秒（不受 VAD 漏计影响）').toBeCloseTo(2.0, 1);
-  expect(r.measured, '对照：读墙钟口径实测速率被 VAD 漏计顶高').toBeGreaterThan(r.pace * 1.2);
+  // r217：pace 时间轴与语速样本/外推同源，改用朗读墙钟 atVoiced（只计真正朗读的时间）。
+  // VAD 漏计（读墙钟 0.6× 墙钟）时 pace 折算成「每朗读秒」= 2.0/0.6 ≈ 3.33 字/秒，
+  // 乘回朗读钟 0.6 后折算到墙钟的真实推进仍是 2.0 字/秒；外推与 pace 同一时间轴才自洽。
+  expect(r.pace, '朗读钟 pace = 真实 2.0 字/秒 ÷ 朗读钟占比 0.6 ≈ 3.33（与 atVoiced 同源）').toBeGreaterThan(3.0);
+  expect(r.pace * 0.6, 'pace × 朗读钟占比 = 墙钟真实语速 2.0 字/秒').toBeCloseTo(2.0, 1);
+  expect(r.measured, '对照：朗读钟口径实测速率与 pace 同源（不再被墙钟稀释）').toBeCloseTo(r.pace, 1);
   expect(r.stepBrakeOn, 'P0-2 开启：领先 14 字停步').toBe(0);
   expect(r.stepBrakeOff, 'P0-2 关闭：同样状态下会继续前冲（证明刹车生效）').toBeGreaterThan(0);
 });

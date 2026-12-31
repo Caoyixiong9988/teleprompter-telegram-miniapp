@@ -179,7 +179,8 @@ test('r214-4 pace 滑窗区间中位数异常样本滤波：单个偏高锚点�
     const win = voiceReaderPaceWin;
     const slope = ((win[win.length - 1].y - win[0].y) / ((win[win.length - 1].t - win[0].t) / 1000)) / pc;
     return { pace: voiceReaderAvgPxPerVs / pc, slope, winLen: win.length,
-      hasMedianFilter: /intervals\.sort\(function \(a, b\)\{ return a - b; \}\);/.test(document.documentElement.innerHTML) };
+      hasMedianFilter: /const ivs = \[\];/.test(document.documentElement.innerHTML)
+        && /const rates = ivs\.map\(function\(o\)\{ return o\.r; \}\)\.sort\(function\(a, b\)\{ return a - b; \}\);/.test(document.documentElement.innerHTML) };
   });
   expect(r.hasMedianFilter, 'pace 估计必须使用区间中位数异常样本滤波').toBe(true);
   expect(r.winLen, '可信锚点应全部入窗').toBe(7);
