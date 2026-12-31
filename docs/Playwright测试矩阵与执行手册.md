@@ -3777,3 +3777,26 @@ EMA 新样本权重 0.55；菩萨名单相似短语让 Whisper 定位器单片�
 **通用判据**：① 「显示头」与「驱动目标」必须同一坐标、同一套空行带计价——只加速一边必然在段首「头等目标」；② 跨带加速通道要以目标为上限，读者停顿时不能凭墙钟/确认态抢跑（暂停语义与跨带语义统一到「真实朗读推进」）；③ 「段首停 1~2 秒」先逐帧比「头到达时刻 vs 目标到达时刻」，头先到且步长恒 0 即抢跑；④ 回放要按真机切片节奏并同时看段首停留分布与 meanAbs，防「段首不停了但整体落后」。
 
 **八天互链**：r211~r219 八轮的跨项目总表见 spike §9.58；本轮细节见 spike §9.60。
+
+
+### 8.181 r221（2026-12-31）语音跟随稳态滞后收敛：换气不收紧 + 片尾浊音对齐锚点 + 分档追赶 + 动态 RTT 外推上限
+
+**真机**：`44310a092ccaa1705780c0c598eb1864.mp4`（5 分 26 秒）。用户反馈：前几轮 bug 基本修复，但光标仍稳定落后正常朗读约两行（r220 分析：滞后 2.4~14.7 字、均 8.5、中位 8.9 ≈1 行，锯齿形；≥0.4s 停顿 104 次共 85.4s / 26%）。
+
+**根因**：① r204 收紧判据是 900ms 电平静音，中文句间换气 0.9~1.5s 每次触发，把外推夹到 2s/10 字（≈6 字），ASR 往返 5~8s 时立即形成 5~10 字固定欠账；② 切片 stop 常落在静音尾巴，`atReadMs` 取 stop 时刻让锚点「时间比位置更旧」；③ 巡航步长上限 pace×1.15，欠账收不回；④ `r204Tight` 固定 2s 外推上限，RTT 5~8s 时注定落后。
+
+**修法（index.html，仅语音跟随链路）**：
+- **① 换气不收紧**：新增 `VOICE_STOP_CONFIRM_MS=1800`，`r204Tight` 的 `sinceLoudNow` 判据 900ms→1800ms（<1.8s 句间换气算朗读的一部分）。
+- **② 锚点时间对齐片尾最后浊音**：`voiceMeterTick` 在 `readLive` 时记 `voiceLastLoudReadMs`；`slice()` 记 `voiceCloudPendingLoudReadMs`；`rec.onstop` 的 `atReadMs = min(pendingReadMs, pendingLoudReadMs)`（本片有浊音时）。
+- **③ 分档追赶**：`VOICE_CATCHUP_LAG_MID=1.0 / LAG_HI=4.0 / MUL_MID=1.25 / MUL_HI=1.30 / NAT_MAX=1.30`；`voiceVadStep` 前部（与 leadBrake 同条件同口径）算 `estReaderYForCatch` 与 `lagGuessChars = max(0, max(voiceVadTargetY, estReaderYForCatch) − readHeadContentY)/r204PerCharPx`；≥3 锚点 + pace 有效 + `speaking && confirmingVoice` + 非盲/非停闸时 1~4 字 ×1.25、>4 字 ×1.30，≤1 字/领先/停读不加速；`stepCapNow = max(stepCap, min(natural×1.30, paceRef×catchMul)×dt)`、`stepRatePx = max(rate×mul+convSpeed, paceRef×catchMul)`、`nearCap` 用 `stepCapNow`、`loop()` 出口硬闸 `maxMul` 含 `voiceCatchMulNow`（每帧复位 1）；领先刹车生效（`leadBrake<1`）时禁用追赶倍率（否则 r213 领先减速被抬回，r213-2 实测 1.58 vs 0.93px/帧）。曾试抬 `targetY` 到 `estReaderYForCatch`：lag5.5 回放 meanAbs 4.51→10.54、段首 max 2300ms，已撤回。
+- **④ 动态外推上限**：`voiceOnResult` 记 `now − atWallMs` 入 `voiceAsrRttSamples`（窗口 4）；`rttBoundSec = clamp(median+0.5, 2, 9)`；`r204BoundPx = min(rate×rttBoundSec, perChar×max(10, rttBoundSec×默认CPS+2))`；无样本回退 2s。
+- 会话重置 2 处清 `voiceCloudPendingLoudReadMs / voiceLastLoudReadMs / voiceAsrRttSamples / voiceCatchMulNow`。
+
+**验证**：
+- 回放（`output/r221-probe.mjs`，真机 RMS + 逐片 Whisper，`R221_TAIL_LOUD=1`）：r220 视频 lag5.5 meanAbs 4.66→**4.50**、段首 200/300→**180/220ms**；lag3 3.96→3.94；lag9 5.92→5.86；r219 视频 lag3 4.71→**4.52**、段首 240/1340→190/1300ms（唯一 1.3s 为真实静音）；r218 视频 lag3 3.79→**3.73**、段首 220/320→180/240ms。
+- 新 E2E `e2e/r221-lag-catchup.spec.mjs` 3 条：修复 **3/3 通过**；基线 `R221_HTML=output/r219-online.html` r221-2 失败（`catchMul>1` 帧数 0）。夹具 `simulate` 的 `atReadMs` 改按真实时刻取最近朗读采样（原 `Math.round(t)` 查表几乎必 miss → 回退到到达时刻，pace 被低估约 25%）。
+- 回归：r204/r205/r206/r216/r219/r218 20/20；其余语音 E2E 16 文件 53 条：首跑 49 通过 / 4 失败（r213-2 见上；r214-1 源码断言、r214-2/r215-2 旧 pace×1.15 天花板按 r221 更新为 ×1.30）→ r213/r214/r215 11/11 通过；守卫 **608/0**（r194/r200/r213/r204/r211/r218/r219/r221 断言同步 `stepRatePx`/`stepCapNow`/`maxMul` 新形式）；i18n 全过；Node **223/223**。
+
+**通用判据**：① 固定时间上限外推 = 固定滞后下限：RTT 为 L 秒时外推上限必须 ≥ L 秒（实测中位数 + 0.5s，夹 [2,9]s）；② 「停读确认」与「换气」必须分开（1.8s 电平静音），900ms 会把每次换气当事故；③ 锚点时间戳取片尾最后一个浊音时刻，别取 stop 时刻；④ 追赶只提步长不动目标（抬 targetY 会写高只增栅栏），且新加速通道须三处守恒：`stepRatePx` / `stepCapNow`（含 nearCap）/ 出口 `maxMul`；⑤ 回放夹具的采样查找按真实时刻取最近值，取整 key 查不到就回退会改变锚点时间语义。
+
+**八天互链**：r211~r221 跨项目总表见 spike §9.58；本轮细节见 spike §9.61。

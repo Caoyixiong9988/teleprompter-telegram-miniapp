@@ -1,3 +1,25 @@
+## 2026-12-31（r221）fix/voice — 语音跟随后滞收敛：换气不收紧 + 片尾浊音对齐锚点 + 分档追赶（pace×1.25/1.30）+ 动态 RTT 外推上限
+
+真机视频 `44310a092ccaa1705780c0c598eb1864.mp4`（5 分 26 秒，r220）。取证/报告见 `output/r221-语音跟随滞后收敛-取证报告.md`（r220 分析 `output/r220-语音跟随滞后分析与优秀标准.md`）；手册 §8.181 / spike §9.61、§9.58。
+
+**现象**：前几轮 bug 基本修复，但光标仍稳定落后正常朗读约两行（r220 回放/分析：滞后 2.4~14.7 字，均 8.5、中位 8.9 ≈1 行，锯齿形；≥0.4s 停顿 104 次共 85.4s / 26%）。
+
+**根因**：① r204 收紧判据是 900ms 电平静音，中文句间换气 0.9~1.5s 每次触发，把外推夹到 2s/10 字 ≈6 字，ASR 往返 5~8s 时立即形成 5~10 字欠账；② 切片 stop 常落在静音尾巴，`atReadMs` 取 stop 时刻让锚点「时间比位置更旧」；③ 巡航步长上限 = pace×1.15，欠账永远收不回；④ r204Tight 固定 2s 外推上限，RTT 5~8s 时注定落后。
+
+**修法（index.html，仅语音跟随链路）**：
+- ① 新增 `VOICE_STOP_CONFIRM_MS=1800`，`r204Tight` 的 `sinceLoudNow` 判据 900ms→1800ms（换气不算停读，<1.8s 不收紧）。
+- ② `voiceMeterTick` 在 `readLive` 时记 `voiceLastLoudReadMs`；`slice()` 记 `voiceCloudPendingLoudReadMs`；`rec.onstop` 的 `atReadMs = min(pendingReadMs, pendingLoudReadMs)`（对齐到片尾最后一个浊音时刻）。
+- ③ 分档追赶：常量 `VOICE_CATCHUP_LAG_MID=1.0 / LAG_HI=4.0 / MUL_MID=1.25 / MUL_HI=1.30 / NAT_MAX=1.30`；`voiceVadStep` 前部（与 leadBrake 同条件）算 `estReaderYForCatch` 与 `lagGuessChars = max(0, max(voiceVadTargetY, estReaderYForCatch) − readHeadContentY)/r204PerCharPx`，≥3 锚点+pace 有效+确认朗读+非盲/非停闸时 1~4 字 ×1.25、>4 字 ×1.30，≤1 字/领先/停读不加速；`stepCapNow = max(stepCap, min(natural×1.30, paceRef×catchMul)×dt)` 并同步 `nearCap` 与 `loop()` 硬闸 `maxMul`（含 `voiceCatchMulNow`，每帧复位 1）；领先刹车生效（`leadBrake<1`）时禁用追赶倍率，否则 r213 领先减速被抬回（r213-2 实测 1.58 vs 0.93px/帧）。曾试抬 `targetY` 到 `estReaderYForCatch`：lag5.5 回放 meanAbs 4.51→10.54 已撤回。
+- ④ 动态外推上限：`voiceOnResult` 记 `now − atWallMs` 到 `voiceAsrRttSamples`（窗口 4）；`rttBoundSec = clamp(median+0.5, 2, 9)`；`r204BoundPx = min(rate×rttBoundSec, perChar×max(10, rttBoundSec×默认CPS+2))`；无样本回退 2s。
+- ⑤ 会话重置 2 处清 `voiceCloudPendingLoudReadMs / voiceLastLoudReadMs / voiceAsrRttSamples / voiceCatchMulNow`。
+
+**验证**：
+- 回放（`output/r221-probe.mjs`，真机 RMS+逐片 Whisper，`R221_TAIL_LOUD=1`）：r220 视频 lag5.5 meanAbs 4.66→**4.50**、段首 200/300→**180/220ms**；lag3 3.96→3.94；lag9 5.92→5.86；r219 视频 lag3 4.71→**4.52**、段首 240/1340→190/1300ms；r218 视频 lag3 3.79→**3.73**、段首 220/320→180/240ms。
+- 新 E2E `e2e/r221-lag-catchup.spec.mjs` 3 条：修复 3/3 通过；基线 `output/r219-online.html` r221-2 失败（无 `catchMul>1`）。
+- 回归：r204/r205/r206/r216/r219/r218 20/20；其余语音 E2E 16 文件 53 条：首跑 49 通过 / 4 失败（r213-2 领先刹车与追赶叠加 → 修 `leadBrake<1` 禁用追赶；r214-1 源码断言、r214-2/r215-2 旧 pace×1.15 天花板断言改为 ×1.30）→ r213/r214/r215 11/11 通过；守卫 **608/0**；i18n 全过；Node **223/223**。
+
+**通用判据**：固定外推上限=固定滞后下限（上限须 ≥ 实测 RTT+0.5s）；换气与停读用 1.8s 分开；锚点时间取片尾浊音；追赶只提步长不动目标，三处守恒（stepRatePx / stepCapNow / 出口 maxMul）。
+
 ## 2026-12-31（r219）fix/voice — 每个自然段首字停留 1~2 秒（外推目标与阅读头同口径跨空行带 + 空行带跨段不越过目标）
 
 真机视频 `1d22cfc2ed6627bafde87c611ef72edb.mp4`（5 分 23 秒，关机重启后，《圆觉经》原文同稿）。取证与跟踪记录见 `output/r219-真机测试记录-1d22cfc2.md`、`output/r219-段首停留根因与修复.md`；手册 §8.180 / spike §9.60、§9.58。
