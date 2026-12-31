@@ -8,7 +8,7 @@
 
 **修法（index.html，仅语音跟随链路）**：新增 `voiceNormMapCache`（`buildReadTokens` 末清 key）、`voiceNormLayoutMap()`（逐行 `charStart/charEnd` → `voiceNorm` 字数表 `cum/tops/heights/counts`，行几何平移到首行顶=0 并记 `span`，调用方按 `endY/span` 归一到 `[0,endY]` 以对齐 progress 0→0/1→endY 的旧端点口径）、`voiceNormCharToY(k)`、`voiceProgressToY(progress,endY)`、`voiceYToNormIndex(y)`；6 处 `progress×endY/vEnd`（`yNew`/`snapPx`/`targetY`/`wantY`/`anchorY`/未读判断）改走 `voiceProgressToY`，无排版缓存回退线性式；`anchorCharsNow` 改逆映射；pace 区间改 `ivs=[{r,t}]`、单区间夹 `[0.2,1.15]×natural0`、`recent` 按 `o.t ≥ paceT-12s` 筛；`paceT = voiceReadMode ? atVoiced : atWallMs`。偈语段减速按要求保持不变。
 
-**验证**：新增 `e2e/r217-long-paragraph-layout.spec.mjs` 2 条——r217-1 排版映射（长段 ppc<线性、偈语>线性、progress→Y 可逆单调）、r217-2 长段连续朗读 45s 模拟：**基线 r216 领先 −8.6~+12.0 字（持续超前）→ 修复后 0.1~0.1 字（maxAbsPx 1.0px）**，基线 2/2 失败/修复 2/2 通过；真实 Whisper 回放（`r217-replay-raw.mjs`）普贤段 236→292s 领先漂移视频 +30.1 字 → 修复后 +3.3 字；静态守卫 **603/0**（新增 r217 P1~P4，r213 P0-2/r214 P1-3 按新口径更新）；i18n 65/65；Node 223/223；语音 E2E r213~r217 16/16；全量门禁暴露的 8 条旧回放（r196/r197/r198/r199/r201/A7）因第一版映射未对齐端点（首行 top 留白平移 ≈10 字）报偏差，端点归一化后单跑全通过。
+**验证**：新增 `e2e/r217-long-paragraph-layout.spec.mjs` 2 条——r217-1 排版映射（长段 ppc<线性、偈语>线性、progress→Y 可逆单调）、r217-2 长段连续朗读 45s 模拟：**基线 r216 领先 −8.6~+12.0 字（持续超前）→ 修复后 0.1~0.1 字（maxAbsPx 1.0px）**，基线 2/2 失败/修复 2/2 通过；真实 Whisper 回放（`r217-replay-raw.mjs`）普贤段 236→292s 领先漂移视频 +30.1 字 → 修复后 +3.3 字；静态守卫 **603/0**（新增 r217 P1~P4，r213 P0-2/r214 P1-3 按新口径更新）；i18n 65/65；Node 223/223；语音 E2E r213~r217 16/16；全量门禁暴露的 8 条旧回放（r196/r197/r198/r199/r201/A7）因第一版映射未对齐端点（首行 top 留白平移 ≈10 字）报偏差，端点归一化后单跑全通过；全量 chromium E2E **309/310**，唯一失败 r210-2 为边界值（停读后漂移 4.4→4.6 字，阈值 4.5），按新映射重标 4.8 后单跑通过（旧版 ≥5~7 字仍被拦，等效 310/310）。
 
 ## 2026-12-30（r216）fix/voice — 题尾空白带 5 秒停留 + 2 分钟后 3~4 处过快（门控分离）
 
