@@ -9299,6 +9299,12 @@ function voiceVadStep(dt, vEnd){
   /* ★ r225：主 pace 窗未成形（voiceReaderAvgPxPerVs<=0）且已有 ≥2 个推进锚点 → 墙钟 pace 可用。 */
   const wallPaceUsable = contentReading && voiceWallPacePxPerVs > 0 && voiceReaderAvgPxPerVs <= 0 &&
     voiceAnchorCount >= 2;
+  /* ★ r226：墙钟 pace 就绪即可参与「目标外推补足 RTT + 读者位置估计 + 追赶/刹车」，
+     不再要求主 pace 窗饿死（avg<=0）——真机重启后主 pace 一旦成形，r225 的
+     wallPaceUsable 立即撤掉墙钟外推，读钟占空比缺口又把目标拉回锚点，开场让出的
+     8~12 字欠账永久固化。rate 仍只由 wallPaceUsable 只压不抬控制，墙钟绝不接管
+     rate（防 r224/r225-v1 噪声区间越冲）。 */
+  const wallExtrapUsable = contentReading && voiceWallPacePxPerVs > 0 && voiceAnchorCount >= 2;
   if (wallPaceUsable){
     /* 主 pace 为空时的【上限夹，只压不抬】：wallPace 是 1~3 个区间的中位数，单区间偏大时
        不跟着抬高（c 视频早期 45.8 会把光标抬快 5 字）；偏小时封顶 natural×1.15 防跑飞；
@@ -9470,10 +9476,16 @@ function voiceVadStep(dt, vEnd){
   /* ★ r225：墙钟兜底外推（仅 wallPaceUsable）。锚点是「切片结束时刻」的位置，结果到达时读者
      已向前走了 RTT；读钟失聪/占空比低时 voicedSec 只累计了一部分 → 用「距锚点采集墙钟」补足，
      封顶 = min(外推总上限, rttBoundSec, 锚点到达耗时+0.8s)：只补在途段，不越过读者当前位置。 */
-  if (wallPaceUsable && voiceAnchorWallMs > 0){
+  /* ★ r226：墙钟目标 = 锚点位置 + 距锚点采集墙钟 × 墙钟 pace（pace 由 (atWallMs, anchorY)
+     差分得到，与读钟占空比完全无关）。真机重启后读钟占空比 ~20%，若只用 voicedSec×rate
+     外推，目标只补回 20% 的 ASR 往返，光标恒落后 ~9~10 字；这里直接按墙钟补齐在途段，
+     封顶 min(extrapCapNow, rttBoundSec, arriveSec+0.8)，不越过读者当前位置。 */
+  let wallTargetY = 0;
+  if (wallExtrapUsable && voiceAnchorWallMs > 0){
     const wallSec = Math.max(0, Math.min(extrapCapNow, rttBoundSec,
       (now - voiceAnchorWallMs) / 1000, voiceAnchorArriveSec + 0.8));
     if (wallSec > voicedSec) voicedSec = wallSec;
+    wallTargetY = voiceGapAwareAdvance(voiceAnchorY, wallSec * voiceWallPacePxPerVs);
   }
   /* ★ r201 启动段兜底：首锚点前 VAD 可能整段漏计（AGC 未稳），此时 voicedSec≈0 →
      光标停在开头直到首锚点落地（真机 2~10s 高亮一直是第 3 字，真值已读到 28 字）。
@@ -9510,14 +9522,14 @@ function voiceVadStep(dt, vEnd){
      条件：确认朗读 + 非盲态/非停闸 + ≥3 可信锚点 + pace 有效。领先/停读时保持 1。 */
   let estReaderYForCatch = 0;
   let catchMulNow = 1;
-  if (voiceAnchorCount >= (wallPaceUsable ? 2 : 3) && (voiceReaderAvgPxPerVs > 0 || wallPaceUsable) && r204PerCharPx > 0 && voiceAnchorWallMs > 0 &&
+  if (voiceAnchorCount >= (wallExtrapUsable ? 2 : 3) && (voiceReaderAvgPxPerVs > 0 || wallExtrapUsable) && r204PerCharPx > 0 && voiceAnchorWallMs > 0 &&
       !asrBlind && !moveQuiet && !quietLatched){
     /* estReader 估计与 leadBrake 同条件（不要求 confirmingVoice，r216 语义）
        ★ r223：不再 + voiceAnchorLiftPx。lift 是「新锚点比旧外推线低多少」的补偿，只用于
        目标外推 continuity；读者真实位置 = 锚点位置 + 距锚点墙钟 × 读者 pace，加 lift 等于
        把滞后量重复计一次（最多 2s×rate ≈ 2 字），使 lagGuessChars 常年 >0.5 字 →
        分档追赶一路以 1.25~1.30×pace 跑（光标明显快于朗读的直接来源之一）。 */
-    const wallPacePx = wallPaceUsable ? voiceWallPacePxPerVs : 0;
+    const wallPacePx = wallExtrapUsable ? voiceWallPacePxPerVs : 0;
     const paceRef0 = Math.max(voiceReaderAvgPxPerVs, voiceReaderRecentPxPerVs > 0 ? voiceReaderRecentPxPerVs : 0, wallPacePx);
     const readerRate = paceRef0 > 0 ? Math.min(rate, paceRef0) : rate;
     const elSec0 = Math.max(0, now - voiceAnchorWallMs) / 1000;
@@ -9526,7 +9538,7 @@ function voiceVadStep(dt, vEnd){
     const estWall = wallPacePx > 0
       ? Math.min(vEnd, voiceGapAwareAdvance(baseY, Math.min(elSec0, rttBoundSec) * wallPacePx)) : 0;
     estReaderYForCatch = Math.max(estRead, estWall);
-    if (paceRef0 > 0 && (speaking || readingLiveNow || wallPaceUsable)){
+    if (paceRef0 > 0 && (speaking || readingLiveNow || wallExtrapUsable)){
       /* ★ r222：门控去除 confirmingVoice —— 重启后低增益时 VAD 确认断续，
          旧门控让追赶整段不生效（真机滞后长期收不回）。speaking/readingLiveNow 任一成立即算在读。 */
       const lagGuessChars = Math.max(0, Math.max(voiceVadTargetY, estReaderYForCatch) - readHeadContentY) / r204PerCharPx;
@@ -9538,6 +9550,7 @@ function voiceVadStep(dt, vEnd){
   /* ★ r219：外推目标同样按空行带 2.2× 计价（见 voiceGapAwareAdvance）——与阅读头同口径跨带，
      否则头跨完带先到下一自然段首字、目标仍按 1.0× 慢半拍，段首字被迫停留 1~2 秒。 */
   let targetY = voiceGapAwareAdvance(baseY, voicedSec * rate);
+  if (wallTargetY > targetY) targetY = Math.min(vEnd, wallTargetY);
   /* ★ r210：叠加锚点滞后补偿（见 voiceAnchorLiftPx），目标在新锚点到达时与栅栏连续。 */
   targetY += voiceAnchorLiftPx;
   /* ★ 二十六轮：ASR 陈旧兜底。环境噪声若持续把 voiceVoicedMs 顶上去，
@@ -9594,7 +9607,7 @@ function voiceVadStep(dt, vEnd){
   /* ★ r221：读者位置估计 estReaderYForCatch 已在本函数前部算好（与 leadBrake 同条件同口径）。 */
   /* ★ r216：领先刹车只减速、从不加速，故不再要求 confirmingVoice——
      VAD 间歇丢确认时仍要压住只增栅栏顶上来的超速；静音/盲态/停闸仍完全不刹车。 */
-  if (voiceAnchorCount >= (wallPaceUsable ? 2 : 3) && (voiceReaderAvgPxPerVs > 0 || wallPaceUsable) && leadCapPx > 0 && voiceAnchorWallMs > 0 &&
+  if (voiceAnchorCount >= (wallExtrapUsable ? 2 : 3) && (voiceReaderAvgPxPerVs > 0 || wallExtrapUsable) && leadCapPx > 0 && voiceAnchorWallMs > 0 &&
       !asrBlind && !moveQuiet && !quietLatched){
     /* ★ r216：读者速度估计改用近 12s 中位数 recentPace：
        真加速段 recent≥base，与原 max(base,recent) 完全同口径（不复发 r199/r200 误刹）；
@@ -9695,15 +9708,19 @@ function voiceVadStep(dt, vEnd){
      为界，读钟失聪/pace 未成形时 targetY 贴着锚点，读者估计明明在前方 6~10 字也走不到，
      欠账永久固化。estReader 只补在途段（≤rttBoundSec），不越过读者。 */
   let goalY = targetY;
-  if (wallPaceUsable && catchMulNow > 1 && estReaderYForCatch > goalY) goalY = Math.min(vEnd, estReaderYForCatch);
+  if (wallExtrapUsable && catchMulNow > 1 && estReaderYForCatch > goalY) goalY = Math.min(vEnd, estReaderYForCatch);
   const gap = goalY - readHeadContentY;
   if (gap <= 0.5) return 0;
   /*      ★ r221（r220 4.1-③）：追赶倍率 catchMulNow 已在前部算好（滞后 max(目标欠账, 落后读者量) 分档）；
      这里只管追赶步长上限：允许 pace×档位 且 ≤ natural×1.30，缺口 ≤1 字自动回落巡航。
      领先/停读/盲态时 catchMulNow=1（loop 出口硬闸不放宽）。 */
-  const paceRefNow = voiceReaderAvgPxPerVs > 0
-    ? Math.max(voiceReaderAvgPxPerVs, voiceReaderRecentPxPerVs > 0 ? voiceReaderRecentPxPerVs : 0)
-    : (wallPaceUsable ? voiceWallPacePxPerVs : 0);
+  /* ★ r226：追赶步长上限与前面 paceRef0 统一口径——主 pace 成形后也必须纳入墙钟 pace。
+     真机重启后读钟占空比低会把主 pace 压低，若 paceRefNow 只认读钟口径，catchMul 再高
+     也被 catchLimitPx=paceRefNow×catchMul 限速，开场 8~12 字欠账补不回（且后段随
+     音量/占空比漂移重新扩大）。墙钟 pace 只进追赶上限，仍受 natural×1.30 硬闸约束。 */
+  const paceRefNow = Math.max(voiceReaderAvgPxPerVs,
+    voiceReaderRecentPxPerVs > 0 ? voiceReaderRecentPxPerVs : 0,
+    wallExtrapUsable ? voiceWallPacePxPerVs : 0);
   /* ★ r221：领先刹车生效时（leadBrake<1，光标已在读者前面）不得再叠加追赶倍率——
      否则 r213 领先减速会被分档追赶抬回去（r213-2 实测 1.58px/帧 vs 上限 0.93）。 */
   const catchMul = leadBrake >= 1 ? catchMulNow : 1;
@@ -9742,8 +9759,15 @@ function voiceVadStep(dt, vEnd){
      当地板；后者会让 t04 回放 100s 后再现 4.7 字/秒过快，已回退。）
      ★ r209：封顶再从 0.2× 收到 0.05× —— 叠加 mul 后欠账收敛最多只比实测语速快 ~13%，
      不再出现「一开口就按 1.35~1.7 倍速冲完一大段」。 */
+  /* ★ r226：稳态欠账收敛上限 0.05× → 0.12×rate（仅在已稳定起锚≥3 且确认发声时放宽）。
+     r209 为治「一开口按 1.35~1.7 倍速冲完」把封顶从 0.2× 收到 0.05×（≈0.17 字/秒），
+     代价是 8~12 字相位欠账要 50 秒以上才补得回，而真机重启后开场题尾停 4~5s 已让出
+     ~10 字，100s 全程根本来不及收敛 → 恒定落后 8~12 字。0.12×rate ≈0.4 字/秒，
+     补回 10 字约 20s，叠加 mul≤1.15 后 ≤1.27×rate，仍被 stepCapNow(natural×1.30)
+     硬闸夹住，不会重现 r209 的猛冲。 */
   const convSpeed = gap > rate * 0.5
-    ? Math.min((gap - rate * 0.5) / VOICE_GAP_CONVERGE_SEC, rate * 0.05) : 0;
+    ? Math.min((gap - rate * 0.5) / VOICE_GAP_CONVERGE_SEC,
+        rate * (speaking && voiceAnchorCount >= 3 ? 0.12 : 0.05)) : 0;
   /* r200 门控：仅「已稳定起锚（≥3 个可信锚点）」后才叠加收敛项——首锚点早期口径未定，
      此时叠加会把目标/栅栏写高、随后回退造成启动段停顿；稳定后叠加才只是收敛欠账。 */
   let stepRatePx = rate * mul + (speaking && voiceAnchorCount >= 3 ? convSpeed : 0);
