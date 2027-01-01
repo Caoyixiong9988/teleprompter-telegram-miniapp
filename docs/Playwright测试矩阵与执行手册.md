@@ -3925,3 +3925,24 @@ EMA 新样本权重 0.55；菩萨名单相似短语让 Whisper 定位器单片�
 
 **互链**：r225 跨项目条目见 spike §9.65、总表 §9.58；前一轮 r224 见 §8.184。
 
+### 8.186 r226（2027-01-01）语音跟随「重启后题尾停 4~5 秒，随后整体落后 8~12 字」：欠账收敛上限 0.05×→0.12×rate + 追赶口径统一 + 墙钟目标全程参与
+
+**真机**：`620863185025825b04a6d761b51f7185.mp4`（100.43 s，720×1280 30fps，关机重启后、r225 线上版）。0~5 s 光标停题尾「圆」字（第 4 字），读者已到 11.5 字（−7.5）；6~10 s 落后扩大到 −13~−17（9 s −17.1）；10~48 s 恒定 −5~−12（10 s 段中位 0-10 −6.8 / 10-20 −7.8 / 20-30 −6.8 / 30-40 −9.3 / 40-50 −9.7）；48~54 s 停读并暂停（光标 149、读者 155，−6）；55~100 s 恢复后再扩大到 −8~−16（90-100 −14.5、100 s −15.0）。速度栏恒 0.76×·30 px/s。
+
+**取证**：`output/r224-e-{audio.wav,rms.json,whisper.json,track2.json,fix.json,slices2.json}`（402 帧 0.25 s，Whisper medium 整段 + 27 片真实切片）、`r225-e-readtrack-n.json`、`r225-e-lag-n.json`；探针 `output/r226-probe.mjs`（新增 `R226_DUTY` 可控读钟占空比）、`r226-dutycmp.py`、`r226-diag.py`。真机斜率：10~48 s 光标 51.55 px/s（≈0.76×natural）对读者 3.34 字/s（≈0.74×natural）——速度匹配、差 ~9 字相位；55~100 s 光标 44.47 px/s（0.66×natural）对读者 3.24 字/s（0.72×natural），慢 ~8%。
+
+**根因**：① 0~5 s 题尾停 + 前几片 3~7 字短转写（`locTrusted` 需 ≥8），墙钟 pace 需 ≥2 个前进锚点、Δt≥1.5 s，最早 ~10 s 才成形 → 开场欠 ~14 字；② **稳态收敛过弱**：r209 把 `convSpeed` 封顶收到 `rate×0.05`（≈0.17 字/秒），补 9 字需 50 s 以上；且追赶步长上限 `paceRefNow` 在主 pace 成形后只认读钟口径（不含墙钟 pace），而 `paceRef0` 已含墙钟 pace → 口径不一致，重启低占空比压低主 pace 时 `catchLimitPx = paceRefNow×catchMul` 静默限速；③ r225 的 `wallPaceUsable` 要求 `avg<=0`，主 pace 一成形墙钟外推/`estWall`/`goalY` 全撤，目标退回读钟外推 `voicedSec×rate`（低占空比只补 ~20% RTT）→ 后段欠账再扩大。
+
+**修法（index.html 4 处）**：① `wallExtrapUsable = contentReading && voiceWallPacePxPerVs>0 && voiceAnchorCount>=2`（去掉 `avg<=0`），墙钟外推/`estWall`/`paceRef0`/追赶与刹车门限全程参与，`rate` 仍只由 `wallPaceUsable` 只压不抬（绝不接管 rate）；② `wallTargetY = voiceGapAwareAdvance(voiceAnchorY, wallSec × voiceWallPacePxPerVs)`，`if (wallTargetY > targetY) targetY = min(vEnd, wallTargetY)`，封顶 `min(extrapCapNow, rttBoundSec, (now-voiceAnchorWallMs)/1000, arriveSec+0.8)`；③ `paceRefNow = max(avg, recent, wallExtrapUsable ? wallPace : 0)` 与 `paceRef0` 统一；④ `convSpeed` 上限 `rate×0.05 → rate×0.12`（仅 `speaking && voiceAnchorCount>=3`），叠加 `mul≤1.15` 后 ≤1.27×rate，仍受 `natural×1.30` 硬闸。
+
+**验证**：新 E2E `e2e/r226-undershoot-converge.spec.mjs` 2 条（主 pace 偏低 0.62×natural、读钟 25% 占空比、墙钟 pace 正常、开场欠 10 字）：r226-1 基线 `lag8 −11 → lag14 −11.6 → lag20 −14.7 → lag28 −15.5`，r226 `lag8 −11 → lag14 +0.9 → lag20 +0.6 → lag28 +1.2 / maxLead 3.7`；r226-2 基线 `meanLag −13.86 / minLag −15.8`，r226 `meanLag +0.36 / minLag −1.3 / maxLead 3.7`。修复 **chromium + webkit 4/4**，基线 **2/2 失败**。回放六场景：e normal 2.37→2.36、e g002 2.92→2.85、e lowlag 2.89→2.90、d normal 2.63→2.65、d low 3.00→3.06、c normal 3.07→3.08。守卫 **613/0**；i18n **65/65**；Node **223/223**；r225 E2E **2/2**；旧语音 E2E 回归（r204~r225，chromium，65 条）：65/65 通过（r204~r225，chromium）。
+
+**通用判据**：
+1. 「恒落后固定字数 + 后段扩大」先量稳态斜率：斜率相当、差恒定 = 一次性欠账未收敛；后段斜率低 5~8% = 速率/门控陷阱，别在错层调阈值。
+2. 收敛项封顶按「一次典型欠账（8~12 字）能在 ~20 s 内补回」设：0.05×rate 需 50 s 等于永不收敛；同时保留 natural×1.30 硬闸防 r209 猛冲。
+3. 判定读者位置与步长上限必须同口径（paceRef0 vs paceRefNow）：一边含独立时间轴估计、另一边不含，追赶就被静默限速。
+4. 兜底启用条件别绑死「主估计为 0」：主估计成形但被占空比稀释时同样需要兜底；只补目标/位置、不接管 rate，可避开 r224 越冲。
+5. 构造可控 E2E 直接覆盖主 pace 偏低状态，比寄望回放复现真机 AGC 更可控可证。
+
+**互链**：r226 跨项目条目见 spike §9.66、总表 §9.58；前一轮 r225 见 §8.185。
+
