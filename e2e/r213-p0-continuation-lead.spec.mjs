@@ -264,8 +264,12 @@ test('r213-4 首锚点路径不抛错 + VAD 漏计（读墙钟 0.6×）下 pace 
     readHeadContentY = estReaderY + 14 * pc;
     const stepBrakeOn = voiceVadStep(0.05, endY);
     const brakeOff = voiceReaderAvgPxPerVs;
+    const wallPaceOff = voiceWallPacePxPerVs;
     voiceReaderAvgPxPerVs = 0; // 关闭 P0-2 作对照
+    // r225：avg=0 会启用墙钟锚点 pace 兜底（wallPaceUsable，领先刹车此时仍生效），对照须同时关掉墙钟 pace
+    voiceWallPacePxPerVs = 0;
     const stepBrakeOff = voiceVadStep(0.05, endY);
+    voiceWallPacePxPerVs = wallPaceOff;
     voiceReaderAvgPxPerVs = brakeOff;
     return { first, pace, measured, wall, estReaderY, stepBrakeOn, stepBrakeOff };
   });
