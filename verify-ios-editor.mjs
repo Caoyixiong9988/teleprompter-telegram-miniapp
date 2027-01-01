@@ -2778,9 +2778,9 @@ check('r213 P0-1 180s 改为无感续期：slice() 不再 stopCloudRecorder()，
   !/Date\.now\(\) - voiceStartAt > VOICE_CLOUD_MAX_SEC \* 1000/.test(html) &&
   !/stopCloudRecorder\(\);\s*\n\s*setVoiceStatus\(t\('voiceStatusPaused'\)\);/.test(html) &&
   (html.match(/voiceCloudRenewAt = Date\.now\(\); voiceCloudRenewCount = 0;/g) || []).length >= 2);
-check('r213 P0-2 领先 >8 字减速等待：60s 可信锚点 pace 滑窗 + leadBrake 夹步长 + 减速期不写高栅栏',
+check('r213 P0-2 / r224 领先减速等待：60s 可信锚点 pace 滑窗 + leadBrake 夹步长 + 减速期不写高栅栏（r224：领先上限 8→3 字）',
   /const VOICE_READER_PACE_WIN_MS = 60000;/.test(html) &&
-  /const VOICE_P0_LEAD_CHARS = 8;/.test(html) &&
+  /const VOICE_P0_LEAD_CHARS = 3;/.test(html) &&
   /voiceReaderPaceWin\.push\(\{ t: paceT, y: yNew \}\);/.test(html) &&
   /if \(locTrusted && !topHit && yNew > 0 && !readDutyLow\)\{/.test(html) &&
   /if \(fullAdvance\) voiceAnchorWallMs = atWallMs;/.test(html) &&
@@ -2901,6 +2901,14 @@ check('r219 P2 空行带跨段不得越过当帧外推目标（voiceVadLoopTarge
   /voiceVadLoopTargetY = settled > 0 \? settled : voiceVadTargetY; \/\/ r219/.test(html) &&
   /const toTarget = Math\.max\(0, voiceVadLoopTargetY - readHeadContentY\);/.test(html) &&
   /step = Math\.min\(bg\.nextTop - readHeadContentY, Math\.max\(step, blankCap\), toTarget\);/.test(html));
+
+/* ================= r224（c1439ee4 真机：39s 前略快于朗读，之后恒定落后约 12 字到结束） ================= */
+check('r224 领先刹车上限收到 3 字（稳态归零 3.3 字）：不再先领先 8.8 字整段停等、欠账 3~4 字内可追回',
+  /const VOICE_P0_LEAD_CHARS = 3;/.test(html) &&
+  /r224（c1439ee4 真机：39s 前略快于朗读、之后恒定落后约 12 字到结束）：/.test(html) &&
+  /leadBrake = Math\.max\(0, 1 - \(leadOverReaderPx - leadCapPx\) \/\s*\n\s*Math\.max\(1, leadCapPx \* \(steady \? 0\.1 : 0\.5\)\)\);/.test(html) &&
+  /return Math\.min\(gap, stepPx, stepCapNow, nearCap\) \* leadBrake;/.test(html) &&
+  !/const VOICE_P0_LEAD_CHARS = 8;/.test(html));
 
 console.log(`
 === ${pass} 通过 / ${fail} 失败 ===`);
