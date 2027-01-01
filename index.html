@@ -6855,10 +6855,15 @@ const VOICE_EXTRAP_MAX_CHARS = 10;
    ④ 动态外推上限：r204Tight 时「锚点之后可外推多少秒」= 实测 ASR 往返延迟中位数 + 0.5s
       （夹 [2s, 9s]），替代固定 2s/10 字；L 变大自动放宽，L 变小自动收紧。 */
 const VOICE_STOP_CONFIRM_MS = 1800;   // ① 换气(<1.8s)不算停读，不触发 r204 收紧
-const VOICE_CATCHUP_LAG_MID = 0.5;    // r222：欠账 >0.5 字 → 中档追赶（旧 1.0，真机滞后多在 1~4 字区未触发）
-const VOICE_CATCHUP_LAG_HI = 2.5;     //    r222：欠账 >2.5 字 → 高档追赶（旧 4.0）
-const VOICE_CATCHUP_MUL_MID = 1.25;
-const VOICE_CATCHUP_MUL_HI = 1.30;
+/* ★ r223（两段重启后实测：光标比朗读快 / 追完一段又停）：r222 把分档追赶门槛压到 0.5/2.5 字，
+   而「滞后」判据用的是带滞后补偿的读者位置估计（+lift 最多 2 字，见 estReaderYForCatch），
+   正常朗读时也常年 >0.5 字 → 光标多数时间以 pace×1.25~1.30 在「追」，肉眼就是
+   「明显快于朗读速度」。现在：① 去掉估计里的 lift 偏置；② 中档门槛 0.5→1.5 字、倍率 1.25→1.12
+   （只是轻微补账），高档（>5 字、真正欠一大段时）保持 1.30 以便跳段后收敛。 */
+const VOICE_CATCHUP_LAG_MID = 1.5;    // r223：欠账 >1.5 字 → 中档追赶（r222 为 0.5，噪声即触发）
+const VOICE_CATCHUP_LAG_HI = 5.0;     //    r223：欠账 >5 字 → 高档追赶（r222 为 2.5）
+const VOICE_CATCHUP_MUL_MID = 1.12;   //    r223：中档 1.25→1.12（轻补，不明显快于朗读者）
+const VOICE_CATCHUP_MUL_HI = 1.30;    //    高档保持 1.30（r221-2 跳段收敛用例依赖）
 const VOICE_CATCHUP_NAT_MAX = 1.30;   //    追赶绝对上限 natural×1.30（护栏）
 const VOICE_ASR_RTT_WIN = 4;          // ④ 最近 4 片往返延迟中位数
 const VOICE_ASR_RTT_MIN_SEC = 2.0;
@@ -7158,6 +7163,9 @@ let voiceReaderRecentPxPerVs = 0;
    与外推用的 anchorVoicedMs 彻底解耦，测量不再受估计污染。 */
 let voiceRateProbeY = 0;          // 上一个速率样本的原始讲稿位置（px）
 let voiceRateProbeVoicedMs = 0;   // 上一个速率样本的原始音频发声时刻（ms）
+let voicePrevResultWallMs = 0;    // r223：上一片 voiceOnResult 的采集结束墙钟（读钟占空比守卫用）
+let voiceContentSilentStreak = 0; // r223：连续「声学判无人、转写却是新且可定位」的片数（≥2 才算内容证据）
+let voiceContentEvidenceAt = 0;   // r223：内容证据（声学死锁放行）时刻——只此一项驱动读钟 contentEv
 /* ★ r199：最小样本跨度。跨停顿/积压的碎片片（只新增 1~2 字、发声不足 1.5s）
    不是有效的语速样本，直接拒收——估计保持上一个好值（没有新信息就不该改估计）。
    探针也只在跨满一个样本跨度时才推进，被拒的碎片会并入下一个样本，
@@ -9456,10 +9464,14 @@ function voiceVadStep(dt, vEnd){
   let catchMulNow = 1;
   if (voiceAnchorCount >= 3 && voiceReaderAvgPxPerVs > 0 && r204PerCharPx > 0 && voiceAnchorWallMs > 0 &&
       !asrBlind && !moveQuiet && !quietLatched){
-    /* estReader 估计与 leadBrake 同条件（不要求 confirmingVoice，r216 语义） */
+    /* estReader 估计与 leadBrake 同条件（不要求 confirmingVoice，r216 语义）
+       ★ r223：不再 + voiceAnchorLiftPx。lift 是「新锚点比旧外推线低多少」的补偿，只用于
+       目标外推 continuity；读者真实位置 = 锚点位置 + 距锚点墙钟 × 读者 pace，加 lift 等于
+       把滞后量重复计一次（最多 2s×rate ≈ 2 字），使 lagGuessChars 常年 >0.5 字 →
+       分档追赶一路以 1.25~1.30×pace 跑（光标明显快于朗读的直接来源之一）。 */
     const readerRate = Math.min(rate, voiceReaderRecentPxPerVs > 0 ? voiceReaderRecentPxPerVs : voiceReaderAvgPxPerVs);
     estReaderYForCatch = Math.min(vEnd,
-      voiceGapAwareAdvance(baseY, Math.max(0, now - voiceAnchorWallMs) / 1000 * readerRate) + voiceAnchorLiftPx);
+      voiceGapAwareAdvance(baseY, Math.max(0, now - voiceAnchorWallMs) / 1000 * readerRate));
     const paceRef0 = Math.max(voiceReaderAvgPxPerVs, voiceReaderRecentPxPerVs > 0 ? voiceReaderRecentPxPerVs : 0);
     if (paceRef0 > 0 && (speaking || readingLiveNow)){
       /* ★ r222：门控去除 confirmingVoice —— 重启后低增益时 VAD 确认断续，
@@ -10127,6 +10139,9 @@ function voiceOnResult(res){
   const firstResult = !voiceHasResult;
   const normNow = voiceNorm(snapshot);
   const changed = normNow !== voiceLastNorm;
+  /* ★ r223：定位提前到声学门控之前——本片转写本身就可能是「正在朗读」的证据（见 contentPre）。 */
+  let loc = voiceLocateInScript(snapshot, finalText);
+  let locTrusted = !!loc && (loc.usedLen || 0) >= 8;
   /* ★ r208：本片是否真的含人声。切片采集期间累计发声时长 <150ms 说明音频里没有人声
      （停读/静音），Whisper 此时常吐「字幕志愿者 / 优优独播剧场 / 经文续写」等幻觉串；
      这类分片不得写入锚点/进度/证据/钉位（84.0→85.0s 暂停态瞬移 +7 字的根因）。
@@ -10137,9 +10152,33 @@ function voiceOnResult(res){
      但电平驱动的读墙钟一直在走（见 voiceMeterTick readLive）—— 旧版据此把整片
      有效转写当成「静音幻觉片」丢弃，锚点/证据全部失效，光标只能原地等，正是起始段长停的来源。 */
   const sliceReadMs = (res && typeof res.sliceReadMs === 'number') ? res.sliceReadMs : -1;
-  const sliceVoiceOk = sliceVoicedMs < 0 || !voiceIsCloud() || !voiceMeterAlive || !voiceVadEverOn ||
+  const acousticOk = sliceVoicedMs < 0 || !voiceIsCloud() || !voiceMeterAlive || !voiceVadEverOn ||
     sliceVoicedMs >= VOICE_SLICE_MIN_VOICED_MS || sliceReadMs >= VOICE_SLICE_MIN_VOICED_MS ||
     (now - voiceAudioLoudAt) < VOICE_AUDIO_QUIET_MS;
+  /* ★ r223（两段重启后实测：光标钉在题尾 14 秒，重读第一段才启动）：内容证据破声学死锁。
+     关机重启后 AGC 未稳时自适应噪声底/门限可抬到 0.02（真人声 0.005~0.014）→ sustained 与
+     朗读式调制永不成立 → voiceReadMs 不增长 → atReadMs ≡ 0 → 后续锚点全被
+     「atVoiced > voiceAnchorVoicedMs+150」拒绝，同时 sliceVoiceOk 也恒假（读钟/发声增量都是 0、
+     audioLoud 陈旧）→ 锚点、证据全部被挡在门外，光标钉死在第一个锚点（题尾），
+     直到重读时电平偶然越过门限才恢复。
+     判据只用内容（r202 教训：增益漂移时电平判据不可靠，ASR 内容才是「还在读」的硬证据）：
+     本片转写带来新文字、且在本片前向窗口里可信定位（≥8 字）→ 视为有人声，与电平无关。
+     静音幻觉串（空片、「字幕志愿者/经文续写」等）定位不到 → 不成立，r208 语义不受影响。 */
+  /* ★ r223 二版（回归 r208-1 / r210-5）：单片「声学全灭但转写可定位」不足以判真人声——
+     单段落稿里静音幻觉片同样能定位到未来经文，r208 明确要求这类片拒收。要求「连续 ≥2 片」
+     声学判无人、ASR 却连续转出新的可定位经文，且声学线整体处于死锁态（gateDead：VAD 与
+     朗读式调制都不成立、1.2s 内无大声 RMS）才认作内容证据：单片静音幻觉片照旧拒收，
+     重启后低增益死锁在第二片（约 4s 后）恢复。 */
+  const rmsLoudRecent = voiceRmsLoudAt > 0 && (now - voiceRmsLoudAt) <= 1200;
+  const gateDead = !voiceVadOn && !voiceSpeechLike && !rmsLoudRecent;
+  /* 本片声学严格判「无人声」——不能用 !acousticOk：acousticOk 对 !voiceVadEverOn（VAD 从未响过）
+     直接放行，而死锁恰恰发生在 VAD 从没响过的重启后低增益场景。 */
+  const sliceQuietStrict = sliceVoicedMs >= 0 && sliceVoicedMs < VOICE_SLICE_MIN_VOICED_MS &&
+    sliceReadMs < VOICE_SLICE_MIN_VOICED_MS && (now - voiceAudioLoudAt) >= VOICE_AUDIO_QUIET_MS;
+  const contentSilent = voiceIsCloud() && changed && locTrusted && sliceQuietStrict && gateDead;
+  voiceContentSilentStreak = contentSilent ? (voiceContentSilentStreak + 1) : 0;
+  const contentPre = contentSilent && voiceContentSilentStreak >= 2;
+  let sliceVoiceOk = acousticOk || contentPre;
   voiceHasResult = true; // 首次拿到识别结果：此前不判静音，避免启动慢/网络延迟被误暂停
   if (CONFIG.VOICE_DIAG && !voiceDiag.anchorMs){
     voiceDiag.anchorMs = now - (voiceDiag.t0 || now);
@@ -10177,16 +10216,28 @@ function voiceOnResult(res){
         }
       }
     }
+    /* ★ r223：ASR 内容确凿（contentPre）但声学读钟/发声增量都是 0 —— 电平门限高过真人声或
+       AGC 增益过低，读数链已被门限压死。每来这样一片就把门限乘数 ×0.6（地板 0.2），
+       让 gateOn/gateOff 落到真人声之下，sustained/朗读式调制/读钟随之恢复（否则只能等
+       用户凑近/提高音量把 rms 顶过门限，即「停顿后不立即启动、重读才动」）。 */
+    /* ★ r223 补充：门槛压死判据 gateDead —— VAD/朗读式调制都不成立、且距上次声学大声已 >1.2s。
+       旧条件只认 sliceVoicedMs/sliceReadMs <150，但 evidence 窗口会先把读钟推过 150ms，
+       下一片起 sliceReadMs≥150 → 条件失效、门限再也不降（重启后 AGC 低增益就永远卡在死锁）。
+       gateDead 与读钟无关：只要声学线没恢复且 ASR 仍持续转出可定位经文，就继续降门限乘数。 */
+    if (voiceIsCloud() && voiceMeterAlive && contentPre && gateDead){
+      if (voiceVadScale > 0.2){
+        voiceVadScale = Math.max(0.2, voiceVadScale * 0.6);
+        voiceVadAsrMiss = 0;
+      }
+      voiceContentEvidenceAt = now; // 只有内容证据片驱动读钟（见 voiceMeterTick contentEv）
+    }
   }
 
   // ★ 进度匹配：把口述快照锚定到讲稿 → 直接把阅读头定位到"读到的位置"。
   //   这是"跟随读到的文字"的核心；旧版只靠语速盲滚，永远对不上位置。
-  let loc = voiceLocateInScript(snapshot, finalText);
-  /* ★ r200：locTrusted = 定位来自「本片文本在预期窗口内的 ≥8 字匹配」，可作位置证据；
-     被 r197/r198 字数进度覆盖（usedLen:0）或短后缀兜底的定位只用于推进目标，
-     不参与语速探针（探针样本必须位置与发声时刻同源可信，否则 0.2×/2× 假样本把
-     rate 带塌或顶满 → 光标冻住 / 猛追）。 */
-  let locTrusted = !!loc && (loc.usedLen || 0) >= 8;
+  /* ★ r223：loc/locTrusted 已在函数开头算好（供 contentPre 使用）。r200 语义保持：
+     locTrusted = 本片文本在预期窗口内的 ≥8 字匹配，可作位置证据；被 r197/r198 字数进度
+     覆盖（usedLen:0）或短后缀兜底的定位只用于推进目标，不参与语速探针。 */
   /* ★ r197 根因修复：重复句稿（佛经「善哉善哉」「文殊师利菩萨」反复出现）下，
      voiceLocateInScript 的尾部 16 字模糊匹配会把【本片只新增 8 字】的快照锚到
      【下一段重复句开头 idx=88】——实测用户读 12 字被定位到第 88 字。
@@ -10237,6 +10288,9 @@ function voiceOnResult(res){
       }
     }
   }
+  /* ★ r223：跳段守卫把 locTrusted 降级（定位不成立）时，内容证据随之失效，回退到声学判据。 */
+  if (contentPre && !locTrusted) sliceVoiceOk = acousticOk;
+  const contentOk = contentPre && locTrusted;
   if (loc && loc.progress > 0 && loc.progress >= voiceTargetProgress - 0.05 && sliceVoiceOk){
     voiceMissCount = 0; // 锚定成功：清掉连续失败计数
     // 云端：记录本次确认到的讲稿下标，下一次只从这里向后找（避免重复短语误锚）
@@ -10272,7 +10326,18 @@ function voiceOnResult(res){
         : (Number.isFinite(atV) && atV > 0 ? atV : voiceVoicedMs);
       /* ★ r217：锚点像素按真实排版映射（见 voiceNormCharToY）；无排版缓存时回退线性式 */
       const yNew = voiceProgressToY(loc.progress, endY0);
-      if (endY0 > 0 && (voiceAnchorCount === 0 || atVoiced > voiceAnchorVoicedMs + 150)){
+      /* ★ r223：读钟占空比守卫 + 「内容确凿」锚点放行（详见 contentOk 注释）。
+         wallSpanMs：相邻两片「采集结束墙钟」之差；sliceReadMs：本片读钟增量。
+         读钟欠计（<45% 墙钟跨度）的片，Δ位置/Δ读钟 会被虚高数倍，不能进语速样本与 pace 窗口。 */
+      const rWallMs = Number(res && res.atWallMs) > 0 ? Number(res.atWallMs) : now;
+      const wallSpanMs = (voicePrevResultWallMs > 0 && rWallMs > voicePrevResultWallMs) ? (rWallMs - voicePrevResultWallMs) : 0;
+      voicePrevResultWallMs = rWallMs;
+      const readDutyLow = wallSpanMs >= 1500 && sliceReadMs >= 0 && sliceReadMs < wallSpanMs * 0.45;
+      /* 声学读钟被门限压死时 atVoiced 恒等于旧锚点时刻，旧判据会把所有真实锚点挡在门外；
+         内容确凿且位置确实前进时放行（外推仍用 atVoiced，时间轴不乱跳）。 */
+      const anchorTimeOk = voiceAnchorCount === 0 || atVoiced > voiceAnchorVoicedMs + 150 ||
+        (contentOk && yNew > voiceAnchorY + 0.5 && atVoiced >= voiceAnchorVoicedMs);
+      if (endY0 > 0 && anchorTimeOk){
         const natural0 = voiceNaturalRatePx(endY0);
         let topHit = false; // r213： pace 滑窗门控与跳段拒收共用（首锚点分支恒 false）
         if (voiceAnchorCount > 0){
@@ -10292,7 +10357,7 @@ function voiceOnResult(res){
              loX：正常读者 0.6×（单样本失真不再能把 rate 打塌）；只有会话累计均速
              avgX 本身 <0.6×（真慢读者）时下限才跟着均速走、且永远保留 r196 的
              0.2× 地板（1.5 字/秒慢读者 avgX≈0.33 不被抬到 0.35）。 */
-          if (locTrusted && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0 && yNew > voiceRateProbeY + 0.5){
+          if (locTrusted && !readDutyLow && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0 && yNew > voiceRateProbeY + 0.5){
             /* ★ r201（be26e419「断点后续读光标比朗读快很多」）：跳段样本不参与语速估计。
                用户每次在断点后从光标位置续读，会跳过被光标越过的那十几字（真实转写证
                实 6 次断点各跳 15~17 字）；锚点一次性跨过这些没读的字，而 dVoiced 只算
@@ -10376,7 +10441,7 @@ function voiceOnResult(res){
            targetY = 锚点 + 已读时长 × rate 里的「已读时长」不含停顿——用含停顿的 pace 去夹
            rate，长段连续朗读越久就越落后（回放 5 分钟内落后 40~100 字）。 */
         const paceT = voiceReadMode ? atVoiced : atWallMs;
-        if (locTrusted && !topHit && yNew > 0){
+        if (locTrusted && !topHit && yNew > 0 && !readDutyLow){
           voiceReaderPaceWin.push({ t: paceT, y: yNew });
           const winStart = paceT - VOICE_READER_PACE_WIN_MS;
           while (voiceReaderPaceWin.length > 2 && voiceReaderPaceWin[0].t < winStart) voiceReaderPaceWin.shift();
@@ -10754,7 +10819,14 @@ function voiceSilenceCheck(){
   /* ★ r205：朗读式调制在持续时不算静音——真声续读若因 ASR 慢片被这里关掉播放态，
      下一片锚点回来就会走 voiceOnResult 的「静音瞬移钉位」，光标一次跳 2~4 行。 */
   const speechNow = voiceSpeechLike && voiceSpeechLikeAt > 0 && (now - voiceSpeechLikeAt) < 700;
-  const audioSilent = cloud && voiceMeterAlive && !speechNow &&
+  /* ★ r223：内容证据（声学死锁下被放行的 ASR 新经文）在持续到达时不算静音——
+     否则低增益死锁里 audioLoud 永远陈旧，voiceSilenceCheck 每 2.6s 把播放态关掉一次，
+     ASR 新片再 setPlaying(true) 又立刻被关 → 光标一帧都走不动（回放 b-dead 实测 head≡0）。
+     窗口 = 切片周期 4s + RTT 余量 2.5s；只有 contentPre 片才刷新 voiceContentEvidenceAt，
+     声学正常时它恒为 0，停读判定语义与 r202/r205 完全一致。 */
+  const contentAlive = voiceContentEvidenceAt > 0 &&
+    (now - voiceContentEvidenceAt) < Math.max(VOICE_PAUSE_QUIET_MS, VOICE_CLOUD_SLICE_MS + 2500);
+  const audioSilent = cloud && voiceMeterAlive && !speechNow && !contentAlive &&
     ((now - voiceAudioLoudAt) > VOICE_PAUSE_QUIET_MS || asrStaleSilence);
   const asrSilent = (now - voiceLastSpeechAt) > asrSilenceMs;
   const silenceMs = asrSilenceMs;
@@ -11066,7 +11138,12 @@ function voiceMeterTick(rms, t, dtMs){
      它只依赖 120ms 电平和自适应噪声底，与 VAD 占空比、ASR 成败都解耦，占空比恒 ≈1。
      桥接仍保留 900ms（r209-1/r209-4 口径：字间/句间短停顿算在读），
      但目标外推用的读时钟会去掉未兑现的尾桥（voiceReadEffMs，VOICE_READ_TAIL_MS=250ms）。 */
-  const readLive = !voicePlateau && (sustained || speechLikeStable ||
+  /* ★ r223 二版：只用「内容证据」（声学死锁下被放行的 contentPre 片）驱动读钟，时间戳独立记在
+     voiceContentEvidenceAt。首版直接把 evidence（=voiceVadEvidenceAt，正常路径 10227 也会刷新）
+     接进 readLive → 停读后最后一片 ASR 的文字证据把读钟多推 900ms，r205/r209-3/r210-2 测得
+     停顿期读钟/光标多走（+0.47s / +0.47s / +2.27s）。声学正常的场景读钟语义完全保持 r222。 */
+  const contentEv = voiceContentEvidenceAt > 0 && (t - voiceContentEvidenceAt) < 900;
+  const readLive = !voicePlateau && (sustained || speechLikeStable || contentEv ||
     (voiceVadConfirmed && (voiceVadOn || rms > voiceVadGateOff)));
   if (readLive){ voiceReadActiveAt = t; voiceReadRealAt = t; voiceReadLiveAt = t; }
   if (readLive || (voiceReadActiveAt > 0 && (t - voiceReadActiveAt) < VOICE_READ_HOLD_MS)){
@@ -11335,7 +11412,7 @@ async function startCloudVoice(session){
   voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0; voiceRmsPrev = 0;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorLiftPx = 0; voiceAnchorWallMs = 0;
   voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
-  voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; // r199：重启/重开跟随时探针必须清零
+  voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; voicePrevResultWallMs = 0; voiceContentSilentStreak = 0; voiceContentEvidenceAt = 0; // r199/r223：重启/重开跟随时探针必须清零
   voiceLoudSince = 0; // r201：首锚点前墙钟兜底同样清零
   voiceRmsLoudAt = 0; voiceVadSustain = 0; voiceVadConfirmed = false; // r202
   voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false; // r202
@@ -11439,9 +11516,19 @@ async function startCloudVoice(session){
            而读墙钟仍在走；两者任一达标都算「这一片真有人声」，避免有效转写被当幻觉片丢掉。 */
         const sliceReadMs = Math.max(0, atReadMs - voiceCloudPrevReadMs);
         voiceCloudPrevReadMs = atReadMs;
-        const sliceHasVoice = sliceVoicedMs >= VOICE_SLICE_MIN_VOICED_MS || sliceReadMs >= VOICE_SLICE_MIN_VOICED_MS || !voiceMeterAlive ||
+        let sliceHasVoice = sliceVoicedMs >= VOICE_SLICE_MIN_VOICED_MS || sliceReadMs >= VOICE_SLICE_MIN_VOICED_MS || !voiceMeterAlive ||
           !voiceVadEverOn || (Date.now() - voiceAudioLoudAt) < VOICE_AUDIO_QUIET_MS;
         const addText = String(text).trim();
+        /* ★ r223：声学判据全灭（重启后低增益/门限过高）但本片转写是【新的】且能在讲稿前向窗口
+           可信定位（≥8 字）→ 累计进快照。否则 contentPre 永远不成立（snapshot 不变 → changed 假），
+           锚点与证据被声学门一并挡在门外，光标钉死题尾（r223 两段视频 14s 不启动的根因链）。
+           静音幻觉串（空片/「字幕志愿者」等）定位不到 → 不累计，r208 语义不变。 */
+        if (addText && !sliceHasVoice && voiceCloudText.indexOf(addText) < 0 &&
+            !voiceVadOn && !voiceSpeechLike && !(voiceRmsLoudAt > 0 && Date.now() - voiceRmsLoudAt <= 1200)){
+          const trySnap = (voiceCloudText + ' ' + addText).trim();
+          const tryLoc = voiceLocateInScript(trySnap, addText);
+          if (tryLoc && (tryLoc.usedLen || 0) >= 8) sliceHasVoice = true;
+        }
         if (addText && sliceHasVoice && (sliceVoicedMs > 150 || voiceCloudText.indexOf(addText) < 0)){
           voiceCloudText = (voiceCloudText + ' ' + addText).trim();
         }
@@ -11590,7 +11677,7 @@ function startVoiceFollow(){
   voiceRmsHistory = []; voiceNoiseFloor = 0; voiceVadScale = 1.0; voiceRmsPrev = 0;
   voiceAnchorY = 0; voiceAnchorVoicedMs = 0; voiceAnchorLiftPx = 0; voiceAnchorWallMs = 0;
   voiceAnchorUpdatedAt = 0; voiceAnchorCount = 0; voiceMeasuredPxPerVs = 0;
-  voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; // r199：重启/重开跟随时探针必须清零
+  voiceRateProbeY = 0; voiceRateProbeVoicedMs = 0; voicePrevResultWallMs = 0; voiceContentSilentStreak = 0; voiceContentEvidenceAt = 0; // r199/r223：重启/重开跟随时探针必须清零
   voiceLoudSince = 0; // r201：首锚点前墙钟兜底同样清零
   voiceRmsLoudAt = 0; voiceVadSustain = 0; voiceVadConfirmed = false; // r202
   voiceAsrNewAt = 0; voiceAsrNoEvCount = 0; voiceAsrBlindNow = false; // r202
