@@ -209,9 +209,9 @@ test('r213-3 60s 可信锚点 pace 滑窗：只采可信非跳段锚点，并收
     }
     voiceReaderPaceWin = anchors.slice();
     voiceReaderAvgPxPerVs = 2.0 * pc;
-    // 跳段/幻觉样本不得进入滑窗（voiceOnResult 中 locTrusted && !topHit 门控）
+    // 跳段/幻觉样本不得进入滑窗（voiceOnResult 中 locTrusted && !topHit 门控；r223 加读钟欠计门 !readDutyLow）
     const beforeLen = voiceReaderPaceWin.length;
-    const topHitGate = /if \(locTrusted && !topHit && yNew > 0\)\{\s*\n\s*voiceReaderPaceWin\.push/.test(
+    const topHitGate = /if \(locTrusted && !topHit && yNew > 0(?: && !readDutyLow)?\)\{\s*\n\s*voiceReaderPaceWin\.push/.test(
       document.documentElement.innerHTML);
     // 滑窗滚出 60s 外旧样本（90s - 60s = 30s，t=10/20s 两笔应滚出）
     voiceReaderPaceWin.push({ t: 90000, y: 180 * pc });

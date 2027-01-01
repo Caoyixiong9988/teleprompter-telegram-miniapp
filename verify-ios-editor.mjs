@@ -2469,7 +2469,7 @@ check('r199 速率测量用独立原始探针（禁回退到被估计合成推�
   !/const dVoiced = \(atVoiced - voiceAnchorVoicedMs\) \/ 1000;/.test(html));
 check('r199 最小样本跨度拒收跨停顿碎片片（阈值 1.5s，禁回退 0.6s；r200 只采信可信定位）',
   /const VOICE_RATE_SAMPLE_MIN_SEC = 1\.5;/.test(html) &&
-  /if \(locTrusted && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0 && yNew > voiceRateProbeY \+ 0\.5\)\{/.test(html) &&
+  /if \(locTrusted && !readDutyLow && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0 && yNew > voiceRateProbeY \+ 0\.5\)\{/.test(html) &&
   !/if \(dVoiced >= 0\.6 && dPx > 0\)\{/.test(html));
 check('r199 探针只在跨满样本跨度时推进（碎片并入下一样本；r200 仅可信定位且位置真前进才推进）',
   /const probeSpanMs = atVoiced - voiceRateProbeVoicedMs;/.test(html) &&
@@ -2498,7 +2498,7 @@ check('r200 云端定位用本片转写 hintText + 前向窗口 + LCS 局部对�
 // ② 可信门：只有 ≥8 字匹配才可作位置证据 / 语速样本 / 探针推进
 check('r200 locTrusted 门控：≥8 字匹配才采信为位置证据（语速样本与探针只认可信定位）',
   /let locTrusted = !!loc && \(loc\.usedLen \|\| 0\) >= 8;/.test(html) &&
-  /if \(locTrusted && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC/.test(html) &&
+  /if \(locTrusted && !readDutyLow && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC/.test(html) &&
   /if \(locTrusted && probeSpanMs >= VOICE_RATE_SAMPLE_MIN_SEC \* 1000/.test(html));
 // ③ 误锚护栏改为「超出可信前向窗口才回拉」（累计字数因 Whisper 漏字系统性偏小）
 check('r200 误锚护栏=超出可信前向窗口才回拉（plausibleChars 基准，不再把正确锚点覆盖成缩水字数）',
@@ -2721,7 +2721,10 @@ check('r207 语速去棘轮：滑窗中位数（单离群只动一半、连续�
 check('r208 静音片幻觉拒收：sliceVoicedMs<150ms 的转写不写 changed/锚点/证据/钉位，也不唤醒播放',
   /const VOICE_SLICE_MIN_VOICED_MS = 150;/.test(html) &&
   /const sliceVoicedMs = \(res && typeof res\.sliceVoicedMs === 'number'\) \? res\.sliceVoicedMs : -1;/.test(html) &&
-  /const sliceVoiceOk = sliceVoicedMs < 0 \|\| !voiceIsCloud\(\) \|\| !voiceMeterAlive \|\| !voiceVadEverOn \|\|/.test(html) &&
+  /const acousticOk = sliceVoicedMs < 0 \|\| !voiceIsCloud\(\) \|\| !voiceMeterAlive \|\| !voiceVadEverOn \|\|/.test(html) &&
+  /let sliceVoiceOk = acousticOk \|\| contentPre;/.test(html) &&
+  /const contentSilent = voiceIsCloud\(\) && changed && locTrusted && sliceQuietStrict && gateDead;/.test(html) &&
+  /const contentPre = contentSilent && voiceContentSilentStreak >= 2;/.test(html) &&
   /sliceVoicedMs >= VOICE_SLICE_MIN_VOICED_MS \|\| sliceReadMs >= VOICE_SLICE_MIN_VOICED_MS \|\|/.test(html) &&
   /\(now - voiceAudioLoudAt\) < VOICE_AUDIO_QUIET_MS;\s*\n/.test(html) &&
   /if \(changed && sliceVoiceOk\)\{/.test(html) &&
@@ -2730,7 +2733,7 @@ check('r208 静音片幻觉拒收：sliceVoicedMs<150ms 的转写不写 changed/
   /const asrEvidence = !!finalText\.trim\(\) && !!loc && \(!!locTrusted \|\| changed\) && sliceVoiceOk;/.test(html) &&
   /if \(changed && sliceVoiceOk\)\{\s*\n\s*if \(!playing\) setPlaying\(true\);/.test(html));
 check('r208 采集端同样拒收：静音片的幻觉串不累计进 voiceCloudText（防污染累计快照/字数进度）',
-  /const sliceHasVoice = sliceVoicedMs >= VOICE_SLICE_MIN_VOICED_MS \|\| sliceReadMs >= VOICE_SLICE_MIN_VOICED_MS \|\| !voiceMeterAlive \|\|\s*\n\s*!voiceVadEverOn \|\| \(Date\.now\(\) - voiceAudioLoudAt\) < VOICE_AUDIO_QUIET_MS;/.test(html) &&
+  /let sliceHasVoice = sliceVoicedMs >= VOICE_SLICE_MIN_VOICED_MS \|\| sliceReadMs >= VOICE_SLICE_MIN_VOICED_MS \|\| !voiceMeterAlive \|\|\s*\n\s*!voiceVadEverOn \|\| \(Date\.now\(\) - voiceAudioLoudAt\) < VOICE_AUDIO_QUIET_MS;/.test(html) &&
   /if \(addText && sliceHasVoice && \(sliceVoicedMs > 150 \|\| voiceCloudText\.indexOf\(addText\) < 0\)\)\{/.test(html));
 check('r208 暂停态收尾钉位限幅 ≤2.5 字：pinMax 按每字像素换算，超出留给恢复后平滑追赶',
   /const VOICE_SILENT_PIN_MAX_CHARS = 2\.5;/.test(html) &&
@@ -2779,7 +2782,7 @@ check('r213 P0-2 领先 >8 字减速等待：60s 可信锚点 pace 滑窗 + lead
   /const VOICE_READER_PACE_WIN_MS = 60000;/.test(html) &&
   /const VOICE_P0_LEAD_CHARS = 8;/.test(html) &&
   /voiceReaderPaceWin\.push\(\{ t: paceT, y: yNew \}\);/.test(html) &&
-  /if \(locTrusted && !topHit && yNew > 0\)\{/.test(html) &&
+  /if \(locTrusted && !topHit && yNew > 0 && !readDutyLow\)\{/.test(html) &&
   /if \(fullAdvance\) voiceAnchorWallMs = atWallMs;/.test(html) &&
   /const leadCapPx = r204PerCharPx > 0 \? r204PerCharPx \* VOICE_P0_LEAD_CHARS : 0;/.test(html) &&
   /voiceAnchorCount >= 3 && voiceReaderAvgPxPerVs > 0 && leadCapPx > 0 && voiceAnchorWallMs > 0/.test(html) &&
@@ -2887,7 +2890,8 @@ check('r219 P1 外推目标与阅读头同口径跨空行带（voiceGapAwareAdva
   /const gapCost = \(nx\.top - y\) \/ VOICE_BLANK_GAP_RATE;/.test(html) &&
   /if \(rem <= gapCost\) return y \+ rem \* VOICE_BLANK_GAP_RATE;/.test(html) &&
   /let targetY = voiceGapAwareAdvance\(baseY, voicedSec \* rate\);/.test(html) &&
-  /voiceGapAwareAdvance\(baseY, Math\.max\(0, now - voiceAnchorWallMs\) \/ 1000 \* readerRate\) \+ voiceAnchorLiftPx\);/.test(html) &&
+  /estReaderYForCatch = Math\.min\(vEnd,\s*\n\s*voiceGapAwareAdvance\(baseY, Math\.max\(0, now - voiceAnchorWallMs\) \/ 1000 \* readerRate\)\);/.test(html) &&
+  !/voiceGapAwareAdvance\(baseY, Math\.max\(0, now - voiceAnchorWallMs\) \/ 1000 \* readerRate\) \+ voiceAnchorLiftPx\);/.test(html) &&
   !/let targetY = baseY \+ voicedSec \* rate;/.test(html));
 check('r219 P2 空行带跨段不得越过当帧外推目标（voiceVadLoopTargetY 由 voiceVadStep 三处分支写出，loop 用 toTarget 封顶）',
   /let voiceVadLoopTargetY = 0;/.test(html) &&

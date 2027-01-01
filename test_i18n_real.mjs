@@ -894,7 +894,7 @@ const cloudVoice = (function () {
     // 云端静音阈值放宽（4s 切片不能被 2s 判停顿）+ 十八轮音频能量即时停读
     const silenceRelax = /Math\.max\(7000, VOICE_CLOUD_SLICE_MS \+ 3000\)/.test(src) &&
       /const noResultMs = voiceIsCloud\(\) \? 18000 : 6000;/.test(src) &&
-      /const audioSilent = cloud && voiceMeterAlive && !speechNow &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
+      /const audioSilent = cloud && voiceMeterAlive && !speechNow(?: && !contentAlive)? &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
       /if \(playing && \(audioSilent \|\| asrSilent\)\)/.test(src) &&
       /function startVoiceAudioMeter\(stream\)/.test(src) &&
       /function stopVoiceAudioMeter\(\)/.test(src);
@@ -1004,7 +1004,7 @@ const round18 = (function () {
       /getByteTimeDomainData\(buf\)/.test(src) &&
       /const VOICE_AUDIO_QUIET_MS = 900;/.test(src) &&
       /const VOICE_PAUSE_QUIET_MS = 2600;/.test(src) &&
-      /const audioSilent = cloud && voiceMeterAlive && !speechNow &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\);/.test(src) &&
+      /const audioSilent = cloud && voiceMeterAlive && !speechNow(?: && !contentAlive)? &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\);/.test(src) &&
       /if \(playing && \(audioSilent \|\| asrSilent\)\)/.test(src) &&
       /stopVoiceAudioMeter\(\); \/\/ 十八轮：释放音量监测的 AudioContext/.test(src) &&
       /startVoiceAudioMeter\(stream\); \/\/ 十八轮/.test(src);
@@ -1134,7 +1134,8 @@ const round21 = (function () {
       /const dVoiced = \(atVoiced - voiceRateProbeVoicedMs\) \/ 1000;/.test(src) &&
       /let inst = dPx \/ dVoiced;/.test(src) &&
       // r200：可信定位门控 + 夹限 [loX, 1.35]（真慢读者跟均速下探到 0.2× 地板）
-      /if \(locTrusted && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0 && yNew > voiceRateProbeY \+ 0\.5\)\{/.test(src) &&
+      // r223：样本位移改文本预算坐标 dBudget（空行带 1/2.2 折价），并加读钟欠计门 !readDutyLow
+      /if \(locTrusted && !readDutyLow && dVoiced >= VOICE_RATE_SAMPLE_MIN_SEC && dPx > 0 && yNew > voiceRateProbeY \+ 0\.5\)\{/.test(src) &&
       /const loX = Math\.max\(0\.2, Math\.min\(0\.6, avgX\)\);/.test(src) &&
       /inst = Math\.max\(natural0 \* loX, Math\.min\(natural0 \* VOICE_RATE_ADJ_MAX, inst\)\);/.test(src) &&
       /const yAdvanced = yNew > voiceAnchorY \+ 0\.5;/.test(src) &&
@@ -1196,7 +1197,7 @@ const round22 = (function () {
     // ④ 停读 ≠ 暂停：900ms 冻结光标，2.6s 才退出播放
     const splitSilence = /const VOICE_AUDIO_QUIET_MS = 900;/.test(src) &&
       /const VOICE_PAUSE_QUIET_MS = 2600;/.test(src) &&
-      /const audioSilent = cloud && voiceMeterAlive && !speechNow &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
+      /const audioSilent = cloud && voiceMeterAlive && !speechNow(?: && !contentAlive)? &&\s*\n\s*\(\(now - voiceAudioLoudAt\) > VOICE_PAUSE_QUIET_MS \|\| asrStaleSilence\)/.test(src) &&
       /const moveQuiet = !speechNow && sinceLoud > VOICE_MOVE_QUIET_MS && sinceRmsLoud > VOICE_MOVE_QUIET_MS;/.test(src) &&
       /if \(asrBlind \|\| moveQuiet\)\{/.test(src);
     // ⑤ 目标接近时轻微补账；锚点确凿在前方时有界加速（二十五轮）

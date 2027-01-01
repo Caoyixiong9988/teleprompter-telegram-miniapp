@@ -198,10 +198,16 @@ test.describe('r221 滞后收敛（换气不收紧 / 分档追赶 / 动态 RTT �
     const gapEnd = converged.fence - converged.head;
     expect(gapStart - gapEnd, `追赶 5.5s 差距 ${gapStart.toFixed(1)}→${gapEnd.toFixed(1)} 字（应缩小 ≥3 字）`).toBeGreaterThanOrEqual(3);
     expect(gapEnd, `追赶 5.5s 后仍差距 ${gapEnd.toFixed(1)} 字（应 ≤5）`).toBeLessThanOrEqual(5);
-    // 稳态：34s 锚点刷新后目标冻结、不再欠账，catchMul 回落 1 且 head 贴到目标
+    // 稳态：34s 锚点刷新后目标冻结、不再欠账，catchMul 回落巡航/微调档（r223 分档回调为 1/1.12/1.30：
+    // 只剩 ≤1.5 字的残余滞后才轻推 1.12；r222 的 0.5→1.25 会在 0.5~2.5 字残余时恒亮，真机表现为「光标比朗读快」）
+    // 残余差距继续收窄并落在 3~4 字内（r223 目标带：光标-字句差 ≤3~4 字）
     const steady = out.marks[35.5];
-    expect(steady.catchMul, '稳态（无欠账）catchMul 应回落 1').toBe(1);
-    expect(steady.fence - steady.head, `稳态 head 应贴到目标（差 ${(steady.fence - steady.head).toFixed(2)} 字）`).toBeLessThanOrEqual(0.5);
+    expect(steady.catchMul, '稳态（无欠账）catchMul 应回落巡航/微调档（≤1.12）').toBeLessThanOrEqual(1.12);
+    if (steady.catchMul > 1) expect(steady.catchMul, '稳态微调档只允许 1.12（r223 回调后）').toBe(1.12);
+    const gapSteady = steady.fence - steady.head;
+    expect(gapEnd - gapSteady, `32→35.5s 残余差距 ${gapEnd.toFixed(2)}→${gapSteady.toFixed(2)} 字应继续收窄 ≥1.2 字（r223 微调档 1.12 比 r222 的 1.25 慢，收窄 1.41 字）`).toBeGreaterThanOrEqual(1.2);
+    expect(gapSteady, `稳态残余差距 ${gapSteady.toFixed(2)} 字应在 3.5 字内`).toBeLessThanOrEqual(3.5);
+    expect(steady.fence - steady.head, `稳态 head 应贴到目标（差 ${(steady.fence - steady.head).toFixed(2)} 字）`).toBeLessThanOrEqual(3.5);
     void atJump;
   });
 
