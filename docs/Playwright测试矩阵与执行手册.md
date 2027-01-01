@@ -3892,3 +3892,36 @@ EMA 新样本权重 0.55；菩萨名单相似短语让 Whisper 定位器单片�
 
 **互链**：r224 跨项目条目见 spike §9.64、总表 §9.58；前一轮 r223 见 §8.183。
 
+### 8.185 r225（2027-01-01）语音跟随「关机重启后题尾停留约 4 秒，随后始终落后约 10 字」：主 pace 窗饿死 → 墙钟锚点 pace 兜底（只压不抬）
+
+**真机**：`0bed2e9f…`（约 75 s，544×960 30fps，关机重启后、r224 线上版）。0~4 s 光标停题尾（读者 0.8~1.3 s 读题尾、4~5.3 s 静音、5.3 s 起正文）；6 s 起步 14→18→21.8→25.8→28.9→32.6→37.5 字；8~12 s −7~−8 字、12~20 s −3~−5 字；20 s 后恒定：20-24 −6.3 / 24-28 −6.6 / 28-32 −7.0 / 32-36 −6.8 / 36-40 −7.0 / 40-44 −8.0 / 44-48 −9.0 / 52-56 −9.8 / 56-60 −14.0 / 60-64 −12.0 / 64-68 −12.0 / 68-72 −11.0 / 72-76 −10.3。光标步进跳（每 ~1.5 s 一跳）。
+
+**取证**：`output/r224-d-{audio.wav,rms.json,whisper.json,track2.json,fix.json,slices2.json}`、`output/r224-frames-d/`、`r225-d-lag-n.json`、`r225-d-readtrack-n.json`；回放 `output/r225-probe.mjs`（新增 `R225_RAMP=g0,rs` 前 rs 秒低增益模拟重启失聪窗；帧增 `wallP`/`wcnt`）、对照 `output/r225-cmp.py <probe.json> d`、矩阵 `output/r225-runmatrix.sh`。
+
+**根因**：重启后读钟占空比低（回放低增益 5 s 时 `atRead` 0.4 s = 墙钟 20%），前几片转写 3~7 字 → `locTrusted = (loc.usedLen||0) >= 8` 假、或 `readDutyLow`（`wallSpanMs>=1500 && sliceReadMs < wallSpanMs*0.45`）→ `voiceReaderPaceWin` 样本被拒 → `voiceReaderAvgPxPerVs` 长期 0（d 回放 27.7 s 才有首个样本 43.4 = 0.78n；c 首个 38.6）→ 语速带/领先刹车/分档追赶全部门控失效，rate 停在 natural 先验（回放 1.07×）或随后按低 pace 限速 0.66~0.78×；读钟轴外推 `voicedSec` 只补读钟增量（墙钟 20%）→ 目标贴锚点 → 光标恒落后读者一个 ASR 往返（≈3 s × 3 字/秒 ≈ 9~10 字）。
+
+**修法（index.html 8 处）**：① 常量 `VOICE_CONTENT_READ_MS=5200`、`VOICE_WALL_PACE_WIN_MS=30000`、`VOICE_WALL_PACE_MIN_DT_SEC=1.5` + 状态 `voiceWallPaceWin/voiceWallPacePxPerVs/voiceAnchorArriveSec`（两处会话清零）；② 锚点推进处 400 ms 去抖采 `{t: atWallMs, y: voiceAnchorY}`、30 s 滑窗、区间速率夹 `[0.35n, 1.2n]`、中位；`voiceAnchorArriveSec=(now-atWallMs)/1000`；③ `wallPaceUsable = contentReading(锚点>0 && 新转写<5.2 s && !asrBlind && !quietLatched && !moveQuiet) && voiceWallPacePxPerVs>0 && voiceReaderAvgPxPerVs<=0 && voiceAnchorCount>=2`；`wCap = min(natural·1.15, wall·1.15)`，rate 高于 wCap 按 `voiceSmoothedRate` 回落（**只压不抬**）；④ 墙钟外推 `wallSec = min(extrapCapNow, rttBoundSec, (now-voiceAnchorWallMs)/1000, voiceAnchorArriveSec+0.8)` 取大；⑤ 追赶门限 `wallPaceUsable?2:3`、`paceRef0 = max(avg, recent, wall)`、`estRead/estWall` 取 max；⑥ 领先刹车门限同；⑦ 步长 `goalY` 在 `wallPaceUsable && catchMulNow>1` 时放到 `estReaderYForCatch`，`paceRefNow` 无读钟 pace 时取墙钟；⑧ 注释。
+
+**试改记录**：v1「墙钟 pace 直接接管 rate、取 max(0.25n, wall)」→ c 视频 10~30 s 被跨题尾区间的单区间噪声 45.8 抬快 +5 字、130~140 段 meanAbs 3.15→3.50；v2 改「只压不抬 + info 条件 anchor>=2 + goalY 仅 wallPaceUsable」后 c 回放 3.07。与 r224 回退过的旧壁钟方案（`output/r224-draft1-wallpace.patch`，无条件接管）的差异 = 三条约束。
+
+**回放**：
+| 场景 | r224 基线 | r225 v2 |
+|---|---|---|
+| d normal（post5 meanAbs / maxLead / maxLag） | 2.92 / — / −8.5 | **2.64** / 8.3 / −8.5 |
+| d normal 10-20 s 中位 | +6.6 | **+3.4** |
+| d low `R225_RAMP=0.004,4.5` meanAbs | 3.73 | **3.01** |
+| d low 10-20 s 中位 | +8.7 | **+2.3** |
+| d low 19.8~22.1 s 冻结（丢 7.4 字） | 有 | 无 |
+| c normal post20 meanAbs | 3.15 | **3.07** |
+
+**验证**：新 E2E `e2e/r225-wall-pace-fallback.spec.mjs` 2 条修复 **2/2**（chromium + webkit）；基线 `output/r224-baseline.html` **2/2 失败**（r225-1 meanLag −11.88 / minLag −14.8 / wallP 0；r225-2 lag20 −12.8 / wallP 0）。守卫 **611/0**；i18n **65/65**；Node **223/223**；旧语音 E2E 回归（r204~r224，chromium，63 条）：63/63 通过（r204~r224，chromium：62 通过 + r213-4 夹具按 r225 语义同步「关 P0-2 对照须同时关墙钟 pace」后复跑 r213 4/4）。
+
+**通用判据**：
+1. 依赖「占空比 / 样本采集」的估计器（读钟、pace 窗）在重启低增益、短转写片下会**整窗饿死**，而挂在它上面的门控（语速带/刹车/追赶）全部静默失效——必须有第二条独立时间轴（墙钟锚点 pace）兜底，判据是「主估计为 0 时才启用」。
+2. 兜底轴只做「上限夹 + 外推封顶 + 目标下限」，不做主控（v1 接管 rate 被噪声区间抬快证伪）；封顶 `rttBoundSec` 与 `voiceAnchorArriveSec+0.8` 防越冲。
+3. 兜底外推必须按「锚点到达时已过秒数」补齐一个 ASR 往返，否则目标恒差一个 RTT（≈ 固定字数欠账）→ 恒定落后固定字数。
+4. 「题尾停 4 s 后恒定落后 ~10 字」要对齐三个量：停等时长、RTT（≈3 s）、读钟占空比（≈20%）；回放用 `R225_RAMP` 低增益窗复现同一形态。
+5. E2E 造「pace 窗饿死」时 `sliceReadMs` 与 `voiceReadMs` 占空比必须同源（同一 dutyPct），否则读钟增量与切片不一致，外推补不回。
+
+**互链**：r225 跨项目条目见 spike §9.65、总表 §9.58；前一轮 r224 见 §8.184。
+
