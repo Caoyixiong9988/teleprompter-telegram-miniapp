@@ -7171,6 +7171,21 @@ let voiceRateProbeVoicedMs = 0;   // 上一个速率样本的原始音频发声�
 let voicePrevResultWallMs = 0;    // r223：上一片 voiceOnResult 的采集结束墙钟（读钟占空比守卫用）
 let voiceContentSilentStreak = 0; // r223：连续「声学判无人、转写却是新且可定位」的片数（≥2 才算内容证据）
 let voiceContentEvidenceAt = 0;   // r223：内容证据（声学死锁放行）时刻——只此一项驱动读钟 contentEv
+/* ★ r225（0bed2e9f 真机：重启后题尾/标题处停约 4s，随后全程恒定落后约 10 字）：
+   内容续读窗口。本片 ASR 持续带回可信新文本（voiceAsrNewAt 新鲜）→ 视为「仍在朗读」，
+   供墙钟 pace 兜底/读者位置估计判断「读者是否还在读」（停读后无新内容，窗口最多 5.2s 过期）。 */
+const VOICE_CONTENT_READ_MS = 5200;
+/* ★ r225：墙钟锚点 pace 滑窗。主 pace 窗（voiceReaderPaceWin）以朗读时钟为轴、只收
+   locTrusted≥8 且 !readDutyLow 的样本——重启后前几片是 3~7 字短转写 / 读钟占空比不足，
+   样本几乎全被拒 → voiceReaderAvgPxPerVs 恒 0 十几秒（回放实测 27s 才成形），期间
+   rate 退回 natural 先验、外推只看读钟，开场让出的欠账就固化。
+   这里直接用「锚点位置确实前进」的 (atWallMs, voiceAnchorY) 序列差分（不受读钟/占空比影响），
+   滑窗 30s、相邻区间 Δt≥1.5s，区间速率夹 [0.35×, 1.20×]×natural 取中位，只在主 pace 为 0 时兜底（只作上限夹，不抬 rate）。 */
+const VOICE_WALL_PACE_WIN_MS = 30000;
+const VOICE_WALL_PACE_MIN_DT_SEC = 1.5;
+let voiceWallPaceWin = [];     // [{t: 采集墙钟 atWallMs, y: 锚点位置}]
+let voiceWallPacePxPerVs = 0;  // 墙钟 pace（区间速率中位数，px/墙钟秒）
+let voiceAnchorArriveSec = 0;  // r225：最新锚点到达时已经过（已含）的 ASR 往返秒数
 /* ★ r199：最小样本跨度。跨停顿/积压的碎片片（只新增 1~2 字、发声不足 1.5s）
    不是有效的语速样本，直接拒收——估计保持上一个好值（没有新信息就不该改估计）。
    探针也只在跨满一个样本跨度时才推进，被拒的碎片会并入下一个样本，
@@ -9278,6 +9293,26 @@ function voiceVadStep(dt, vEnd){
   const sinceRmsLoud = voiceRmsLoudAt > 0 ? (now - voiceRmsLoudAt) : Infinity;
   const moveQuiet = !speechNow && sinceLoud > VOICE_MOVE_QUIET_MS && sinceRmsLoud > VOICE_MOVE_QUIET_MS;
   const quietLatched = voiceQuietSinceAt > 0 && !readingLiveNow;
+  /* ★ r225：内容续读（近 5.2s 内有新内容锚点到达、且没被判盲/停读/停闸）。 */
+  const contentReading = voiceAnchorCount > 0 && voiceAsrNewAt > 0 &&
+    (now - voiceAsrNewAt) < VOICE_CONTENT_READ_MS && !asrBlind && !quietLatched && !moveQuiet;
+  /* ★ r225：主 pace 窗未成形（voiceReaderAvgPxPerVs<=0）且已有 ≥2 个推进锚点 → 墙钟 pace 可用。 */
+  const wallPaceUsable = contentReading && voiceWallPacePxPerVs > 0 && voiceReaderAvgPxPerVs <= 0 &&
+    voiceAnchorCount >= 2;
+  if (wallPaceUsable){
+    /* 主 pace 为空时的【上限夹，只压不抬】：wallPace 是 1~3 个区间的中位数，单区间偏大时
+       不跟着抬高（c 视频早期 45.8 会把光标抬快 5 字）；偏小时封顶 natural×1.15 防跑飞；
+       平滑下行沿用 rate 的 FALL 限速。 */
+    const wCap = Math.min(natural * VOICE_RATE_ADJ_MAX, voiceWallPacePxPerVs * 1.15);
+    if (rate > wCap){
+      if (voiceSmoothedRate <= 0) voiceSmoothedRate = wCap;
+      else {
+        const wfStep = voiceSmoothedRate * Math.min(0.5, VOICE_RATE_FALL_PER_SEC * Math.max(0.001, dt));
+        voiceSmoothedRate = Math.max(wCap, voiceSmoothedRate - wfStep);
+      }
+      rate = voiceSmoothedRate;
+    }
+  }
   /* ★ r215：静音停闸一成立就开一个「迟到锚点补钉」预算：最多 VOICE_SILENT_PIN_MS(650ms)
      运动时间、≤ VOICE_SILENT_PIN_MAX_CHARS(2.5字) 距离。真机 ab39b514 反复出现
      停顿后 RMS 已 0.001~0.002 却仍匀速走 1.5~3 秒（4~6 字），根因是静音补钉
@@ -9432,6 +9467,14 @@ function voiceVadStep(dt, vEnd){
      (当前 − 锚点) 里天然约掉；旧夹具（不传 atReadMs）voiceReadMode=false，仍走旧轴。 */
   /* ★ r204：有界外推——只补回最新锚点之后的 2.5s / 12 字，杜绝 127s 后持续加速 */
   if (voiceAnchorCount > 0) voicedSec = Math.min(voicedSec, r204BoundPx / Math.max(1e-6, rate));
+  /* ★ r225：墙钟兜底外推（仅 wallPaceUsable）。锚点是「切片结束时刻」的位置，结果到达时读者
+     已向前走了 RTT；读钟失聪/占空比低时 voicedSec 只累计了一部分 → 用「距锚点采集墙钟」补足，
+     封顶 = min(外推总上限, rttBoundSec, 锚点到达耗时+0.8s)：只补在途段，不越过读者当前位置。 */
+  if (wallPaceUsable && voiceAnchorWallMs > 0){
+    const wallSec = Math.max(0, Math.min(extrapCapNow, rttBoundSec,
+      (now - voiceAnchorWallMs) / 1000, voiceAnchorArriveSec + 0.8));
+    if (wallSec > voicedSec) voicedSec = wallSec;
+  }
   /* ★ r201 启动段兜底：首锚点前 VAD 可能整段漏计（AGC 未稳），此时 voicedSec≈0 →
      光标停在开头直到首锚点落地（真机 2~10s 高亮一直是第 3 字，真值已读到 28 字）。
      若「距最近一次人声电平 < 静音阈值」说明用户确实在出声，用连续人声墙钟兜底，
@@ -9467,18 +9510,23 @@ function voiceVadStep(dt, vEnd){
      条件：确认朗读 + 非盲态/非停闸 + ≥3 可信锚点 + pace 有效。领先/停读时保持 1。 */
   let estReaderYForCatch = 0;
   let catchMulNow = 1;
-  if (voiceAnchorCount >= 3 && voiceReaderAvgPxPerVs > 0 && r204PerCharPx > 0 && voiceAnchorWallMs > 0 &&
+  if (voiceAnchorCount >= (wallPaceUsable ? 2 : 3) && (voiceReaderAvgPxPerVs > 0 || wallPaceUsable) && r204PerCharPx > 0 && voiceAnchorWallMs > 0 &&
       !asrBlind && !moveQuiet && !quietLatched){
     /* estReader 估计与 leadBrake 同条件（不要求 confirmingVoice，r216 语义）
        ★ r223：不再 + voiceAnchorLiftPx。lift 是「新锚点比旧外推线低多少」的补偿，只用于
        目标外推 continuity；读者真实位置 = 锚点位置 + 距锚点墙钟 × 读者 pace，加 lift 等于
        把滞后量重复计一次（最多 2s×rate ≈ 2 字），使 lagGuessChars 常年 >0.5 字 →
        分档追赶一路以 1.25~1.30×pace 跑（光标明显快于朗读的直接来源之一）。 */
-    const readerRate = Math.min(rate, voiceReaderRecentPxPerVs > 0 ? voiceReaderRecentPxPerVs : voiceReaderAvgPxPerVs);
-    estReaderYForCatch = Math.min(vEnd,
-      voiceGapAwareAdvance(baseY, Math.max(0, now - voiceAnchorWallMs) / 1000 * readerRate));
-    const paceRef0 = Math.max(voiceReaderAvgPxPerVs, voiceReaderRecentPxPerVs > 0 ? voiceReaderRecentPxPerVs : 0);
-    if (paceRef0 > 0 && (speaking || readingLiveNow)){
+    const wallPacePx = wallPaceUsable ? voiceWallPacePxPerVs : 0;
+    const paceRef0 = Math.max(voiceReaderAvgPxPerVs, voiceReaderRecentPxPerVs > 0 ? voiceReaderRecentPxPerVs : 0, wallPacePx);
+    const readerRate = paceRef0 > 0 ? Math.min(rate, paceRef0) : rate;
+    const elSec0 = Math.max(0, now - voiceAnchorWallMs) / 1000;
+    const estRead = Math.min(vEnd, voiceGapAwareAdvance(baseY, elSec0 * readerRate));
+    /* ★ r225：墙钟读者位置 = 锚点 + min(距锚点采集墙钟, rttBoundSec) × 墙钟 pace；只补在途段，不越读者 */
+    const estWall = wallPacePx > 0
+      ? Math.min(vEnd, voiceGapAwareAdvance(baseY, Math.min(elSec0, rttBoundSec) * wallPacePx)) : 0;
+    estReaderYForCatch = Math.max(estRead, estWall);
+    if (paceRef0 > 0 && (speaking || readingLiveNow || wallPaceUsable)){
       /* ★ r222：门控去除 confirmingVoice —— 重启后低增益时 VAD 确认断续，
          旧门控让追赶整段不生效（真机滞后长期收不回）。speaking/readingLiveNow 任一成立即算在读。 */
       const lagGuessChars = Math.max(0, Math.max(voiceVadTargetY, estReaderYForCatch) - readHeadContentY) / r204PerCharPx;
@@ -9546,7 +9594,7 @@ function voiceVadStep(dt, vEnd){
   /* ★ r221：读者位置估计 estReaderYForCatch 已在本函数前部算好（与 leadBrake 同条件同口径）。 */
   /* ★ r216：领先刹车只减速、从不加速，故不再要求 confirmingVoice——
      VAD 间歇丢确认时仍要压住只增栅栏顶上来的超速；静音/盲态/停闸仍完全不刹车。 */
-  if (voiceAnchorCount >= 3 && voiceReaderAvgPxPerVs > 0 && leadCapPx > 0 && voiceAnchorWallMs > 0 &&
+  if (voiceAnchorCount >= (wallPaceUsable ? 2 : 3) && (voiceReaderAvgPxPerVs > 0 || wallPaceUsable) && leadCapPx > 0 && voiceAnchorWallMs > 0 &&
       !asrBlind && !moveQuiet && !quietLatched){
     /* ★ r216：读者速度估计改用近 12s 中位数 recentPace：
        真加速段 recent≥base，与原 max(base,recent) 完全同口径（不复发 r199/r200 误刹）；
@@ -9643,14 +9691,19 @@ function voiceVadStep(dt, vEnd){
     }
     return 0;
   }
-  const gap = targetY - readHeadContentY;
+  /* ★ r225：追赶时目标至少推进到读者位置估计 estReaderYForCatch——旧版只以读钟外推的 targetY
+     为界，读钟失聪/pace 未成形时 targetY 贴着锚点，读者估计明明在前方 6~10 字也走不到，
+     欠账永久固化。estReader 只补在途段（≤rttBoundSec），不越过读者。 */
+  let goalY = targetY;
+  if (wallPaceUsable && catchMulNow > 1 && estReaderYForCatch > goalY) goalY = Math.min(vEnd, estReaderYForCatch);
+  const gap = goalY - readHeadContentY;
   if (gap <= 0.5) return 0;
   /*      ★ r221（r220 4.1-③）：追赶倍率 catchMulNow 已在前部算好（滞后 max(目标欠账, 落后读者量) 分档）；
      这里只管追赶步长上限：允许 pace×档位 且 ≤ natural×1.30，缺口 ≤1 字自动回落巡航。
      领先/停读/盲态时 catchMulNow=1（loop 出口硬闸不放宽）。 */
   const paceRefNow = voiceReaderAvgPxPerVs > 0
     ? Math.max(voiceReaderAvgPxPerVs, voiceReaderRecentPxPerVs > 0 ? voiceReaderRecentPxPerVs : 0)
-    : 0;
+    : (wallPaceUsable ? voiceWallPacePxPerVs : 0);
   /* ★ r221：领先刹车生效时（leadBrake<1，光标已在读者前面）不得再叠加追赶倍率——
      否则 r213 领先减速会被分档追赶抬回去（r213-2 实测 1.58px/帧 vs 上限 0.93）。 */
   const catchMul = leadBrake >= 1 ? catchMulNow : 1;
@@ -10575,6 +10628,32 @@ function voiceOnResult(res){
              「新锚点位置 + 旧墙钟到此刻的时间」估读者位置，系统性高估读者速度，
              领先刹车迟迟不触发（r216 2 分钟后 3~4 处过快的放大因素之一）。 */
           if (atWallMs > 0) voiceAnchorWallMs = atWallMs;
+          /* ★ r225：墙钟 pace 样本（只认位置确实前进 yAdvanced 的锚点；不要求 locTrusted≥8 /
+             !readDutyLow，重启后前几片的短转写同样有效）。区间 Δt≥1.5s 的 dy/dt 进滑窗，
+             中位数夹 [0.35×, 1.20×]×natural。 */
+          if (atWallMs > 0){
+            voiceAnchorArriveSec = Math.max(0, (now - atWallMs) / 1000);
+            const wl = voiceWallPaceWin.length;
+            if (!wl || atWallMs - voiceWallPaceWin[wl - 1].t >= 400){
+              voiceWallPaceWin.push({ t: atWallMs, y: voiceAnchorY });
+              while (voiceWallPaceWin.length > 2 && atWallMs - voiceWallPaceWin[1].t > VOICE_WALL_PACE_WIN_MS) voiceWallPaceWin.shift();
+              const wivs = [];
+              for (let wi = 1; wi < voiceWallPaceWin.length; wi++){
+                const dtS = (voiceWallPaceWin[wi].t - voiceWallPaceWin[wi - 1].t) / 1000;
+                const dy = voiceWallPaceWin[wi].y - voiceWallPaceWin[wi - 1].y;
+                if (dtS >= VOICE_WALL_PACE_MIN_DT_SEC && dy > 0){
+                  let r = dy / dtS;
+                  if (natural0 > 0) r = Math.max(natural0 * 0.35, Math.min(natural0 * 1.2, r));
+                  wivs.push(r);
+                }
+              }
+              if (wivs.length){
+                wivs.sort(function(a, b){ return a - b; });
+                const wm = wivs.length >> 1;
+                voiceWallPacePxPerVs = wivs.length % 2 ? wivs[wm] : (wivs[wm - 1] + wivs[wm]) / 2;
+              }
+            }
+          }
         }
         /* ★ r208：语速长基线（首锚点至今 位置差/发声差）更新 + 上夹。 */
         if (firstAnchorNow){
@@ -11427,6 +11506,7 @@ async function startCloudVoice(session){
   voiceSmoothedRate = 0;
   voiceRateWindow = []; // r207：语速滑窗随会话清零，避免上次会话污染
   voiceReaderPaceWin = []; voiceReaderAvgPxPerVs = 0; voiceReaderRecentPxPerVs = 0; // r213/r214：pace 滑窗随会话清零
+  voiceWallPaceWin = []; voiceWallPacePxPerVs = 0; voiceAnchorArriveSec = 0; // r225：墙钟 pace 滑窗随会话清零
   voiceCloudRenewAt = Date.now(); voiceCloudRenewCount = 0; // r213：续期计时从本会话重起
   voiceRateLongPx = 0; voiceFirstAnchorY = -1; voiceFirstAnchorVoicedMs = 0; // r208：长基线随会话清零
   voiceCloudPendingVoicedMs = 0;
@@ -11692,6 +11772,7 @@ function startVoiceFollow(){
   voiceSmoothedRate = 0;
   voiceRateWindow = []; // r207：语速滑窗随会话清零，避免上次会话污染
   voiceReaderPaceWin = []; voiceReaderAvgPxPerVs = 0; voiceReaderRecentPxPerVs = 0; // r213/r214：pace 滑窗随会话清零
+  voiceWallPaceWin = []; voiceWallPacePxPerVs = 0; voiceAnchorArriveSec = 0; // r225：墙钟 pace 滑窗随会话清零
   voiceCloudRenewAt = Date.now(); voiceCloudRenewCount = 0; // r213：续期计时从本会话重起
   voiceRateLongPx = 0; voiceFirstAnchorY = -1; voiceFirstAnchorVoicedMs = 0; // r208：长基线随会话清零
   voiceCloudPendingVoicedMs = 0;

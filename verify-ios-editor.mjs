@@ -2785,8 +2785,9 @@ check('r213 P0-2 / r224 领先减速等待：60s 可信锚点 pace 滑窗 + lead
   /if \(locTrusted && !topHit && yNew > 0 && !readDutyLow\)\{/.test(html) &&
   /if \(fullAdvance\) voiceAnchorWallMs = atWallMs;/.test(html) &&
   /const leadCapPx = r204PerCharPx > 0 \? r204PerCharPx \* VOICE_P0_LEAD_CHARS : 0;/.test(html) &&
-  /voiceAnchorCount >= 3 && voiceReaderAvgPxPerVs > 0 && leadCapPx > 0 && voiceAnchorWallMs > 0/.test(html) &&
-  /Math\.max\(0, now - voiceAnchorWallMs\) \/ 1000 \* readerRate/.test(html) &&
+  /voiceAnchorCount >= \(wallPaceUsable \? 2 : 3\) && \(voiceReaderAvgPxPerVs > 0 \|\| wallPaceUsable\) && leadCapPx > 0 && voiceAnchorWallMs > 0/.test(html) &&
+  /const elSec0 = Math\.max\(0, now - voiceAnchorWallMs\) \/ 1000;/.test(html) &&
+  /voiceGapAwareAdvance\(baseY, elSec0 \* readerRate\)/.test(html) &&
   /leadBrake = Math\.max\(0, 1 - \(leadOverReaderPx - leadCapPx\) \/\s*\n\s*Math\.max\(1, leadCapPx \* \(steady \? 0\.1 : 0\.5\)\)\);/.test(html) &&
   /if \(voiceAnchorCount > 0 && leadBrake >= 1\) voiceVadTargetY = targetY;/.test(html) &&
   /return Math\.min\(gap, stepPx, stepCapNow, nearCap\) \* leadBrake;/.test(html));
@@ -2838,7 +2839,7 @@ check('r215 P1-1 静音补钉时间窗 650ms + 2.5 字预算（停读后不得�
 check('r215 P1-2 停读门控不复活补钉：静音窗口外向 0 返回 + 稳态/真加速双语义领先刹车',
   /if \(!moveQuiet\)\s*\n\s*return Math\.min\(settled - readHeadContentY, rate \* VOICE_VAD_CATCHUP \* dtClamped, stepCap\);/.test(html) &&
   /rate \* 0\.6 \* dtClamped, stepCap\);/.test(html) &&
-  /return 0;\s*\n\s*\}\s*\n\s*const gap = targetY - readHeadContentY;/.test(html) &&
+  /return 0;\s*\n\s*\}\s*\n\s*\/\* ★ r225：追赶时目标至少推进到读者位置估计[\s\S]*?\n\s*const gap = goalY - readHeadContentY;/.test(html) &&
   /const steady = voiceReaderRecentPxPerVs <= 0 \|\|/.test(html) &&
   /voiceReaderRecentPxPerVs >= voiceReaderAvgPxPerVs \* 0\.92\);/.test(html) &&
   /Math\.max\(1, leadCapPx \* \(steady \? 0\.1 : 0\.5\)\)\);/.test(html));
@@ -2854,7 +2855,8 @@ check('r216 P2 2分钟后3~4处过快：上限与下限门控分离 + 减速 cei
   /未确认朗读：只压上限，绝不抬下限/.test(html) &&
   /if \(atWallMs > 0\) voiceAnchorWallMs = atWallMs;/.test(html) &&
   !/confirmingVoice && !asrBlind && !moveQuiet && !quietLatched\)\{\s*\n\s*\/\* ★ r215/.test(html) &&
-  /const readerRate = Math\.min\(rate, voiceReaderRecentPxPerVs > 0 \? voiceReaderRecentPxPerVs : voiceReaderAvgPxPerVs\);/.test(html));
+  /const paceRef0 = Math\.max\(voiceReaderAvgPxPerVs, voiceReaderRecentPxPerVs > 0 \? voiceReaderRecentPxPerVs : 0, wallPacePx\);/.test(html) &&
+  /const readerRate = paceRef0 > 0 \? Math\.min\(rate, paceRef0\) : rate;/.test(html));
 
 // --- r217：长段连续文字加速（像素线性映射与实际排版不符）+ pace 区间下标错位 + pace 时间轴含停顿 ---
 check('r217 P1 锚点/目标/收尾全部改走真实排版映射 voiceProgressToY，禁止残留 progress×endY 线性式',
@@ -2890,7 +2892,8 @@ check('r219 P1 外推目标与阅读头同口径跨空行带（voiceGapAwareAdva
   /const gapCost = \(nx\.top - y\) \/ VOICE_BLANK_GAP_RATE;/.test(html) &&
   /if \(rem <= gapCost\) return y \+ rem \* VOICE_BLANK_GAP_RATE;/.test(html) &&
   /let targetY = voiceGapAwareAdvance\(baseY, voicedSec \* rate\);/.test(html) &&
-  /estReaderYForCatch = Math\.min\(vEnd,\s*\n\s*voiceGapAwareAdvance\(baseY, Math\.max\(0, now - voiceAnchorWallMs\) \/ 1000 \* readerRate\)\);/.test(html) &&
+  /const estRead = Math\.min\(vEnd, voiceGapAwareAdvance\(baseY, elSec0 \* readerRate\)\);/.test(html) &&
+  /estReaderYForCatch = Math\.max\(estRead, estWall\);/.test(html) &&
   !/voiceGapAwareAdvance\(baseY, Math\.max\(0, now - voiceAnchorWallMs\) \/ 1000 \* readerRate\) \+ voiceAnchorLiftPx\);/.test(html) &&
   !/let targetY = baseY \+ voicedSec \* rate;/.test(html));
 check('r219 P2 空行带跨段不得越过当帧外推目标（voiceVadLoopTargetY 由 voiceVadStep 三处分支写出，loop 用 toTarget 封顶）',
@@ -2909,6 +2912,32 @@ check('r224 领先刹车上限收到 3 字（稳态归零 3.3 字）：不再先
   /leadBrake = Math\.max\(0, 1 - \(leadOverReaderPx - leadCapPx\) \/\s*\n\s*Math\.max\(1, leadCapPx \* \(steady \? 0\.1 : 0\.5\)\)\);/.test(html) &&
   /return Math\.min\(gap, stepPx, stepCapNow, nearCap\) \* leadBrake;/.test(html) &&
   !/const VOICE_P0_LEAD_CHARS = 8;/.test(html));
+
+/* ================= r225（0bed2e9f 真机：题尾停约 4s → 随后全程恒定落后约 10 字） ================= */
+check('r225 墙钟锚点 pace 兜底：主 pace 窗饿死（avgP=0）时用 (atWall,y) 差分封顶 rate + 墙钟补足 RTT 外推 + 墙钟读者位置追赶',
+  /const VOICE_CONTENT_READ_MS = 5200;/.test(html) &&
+  /const VOICE_WALL_PACE_WIN_MS = 30000;/.test(html) &&
+  /let voiceWallPaceWin = \[\];/.test(html) &&
+  /let voiceWallPacePxPerVs = 0;/.test(html) &&
+  /voiceWallPaceWin = \[\]; voiceWallPacePxPerVs = 0; voiceAnchorArriveSec = 0; \/\/ r225/.test(html) &&
+  /voiceWallPaceWin\.push\(\{ t: atWallMs, y: voiceAnchorY \}\);/.test(html) &&
+  /voiceAnchorArriveSec = Math\.max\(0, \(now - atWallMs\) \/ 1000\);/.test(html) &&
+  /const contentReading = voiceAnchorCount > 0 && voiceAsrNewAt > 0 &&/.test(html) &&
+  /const wallPaceUsable = contentReading && voiceWallPacePxPerVs > 0 && voiceReaderAvgPxPerVs <= 0 &&/.test(html) &&
+  /const wCap = Math\.min\(natural \* VOICE_RATE_ADJ_MAX, voiceWallPacePxPerVs \* 1\.15\);/.test(html) &&
+  /if \(rate > wCap\)\{/.test(html) &&
+  /const wallSec = Math\.max\(0, Math\.min\(extrapCapNow, rttBoundSec,\s*\n\s*\(now - voiceAnchorWallMs\) \/ 1000, voiceAnchorArriveSec \+ 0\.8\)\);/.test(html) &&
+  /if \(wallSec > voicedSec\) voicedSec = wallSec;/.test(html) &&
+  /const estWall = wallPacePx > 0\s*\n\s*\? Math\.min\(vEnd, voiceGapAwareAdvance\(baseY, Math\.min\(elSec0, rttBoundSec\) \* wallPacePx\)\) : 0;/.test(html) &&
+  /if \(voiceAnchorCount >= \(wallPaceUsable \? 2 : 3\) && \(voiceReaderAvgPxPerVs > 0 \|\| wallPaceUsable\) && r204PerCharPx > 0 && voiceAnchorWallMs > 0 &&/.test(html) &&
+  /if \(wallPaceUsable && catchMulNow > 1 && estReaderYForCatch > goalY\) goalY = Math\.min\(vEnd, estReaderYForCatch\);/.test(html) &&
+  /: \(wallPaceUsable \? voiceWallPacePxPerVs : 0\);/.test(html) &&
+  /\/\/ r225：墙钟 pace 滑窗随会话清零/.test(html));
+check('r225 回放/单测夹具就位（r225-wall-pace-fallback 两条：pace 窗口饿死贴读者 + 开场欠账追赶）',
+  (() => { try {
+    const s = readFileSync(new URL('./e2e/r225-wall-pace-fallback.spec.mjs', import.meta.url), 'utf8');
+    return /r225-1 pace 窗饿死/.test(s) && /r225-2 开场欠账 8 字/.test(s) && /dutyPct/.test(s);
+  } catch (e) { return false; } })());
 
 console.log(`
 === ${pass} 通过 / ${fail} 失败 ===`);
