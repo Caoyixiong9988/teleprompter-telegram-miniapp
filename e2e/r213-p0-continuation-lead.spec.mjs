@@ -147,7 +147,7 @@ test('r213-1 180s 无感续期：不 stopCloudRecorder / 不关播 / 不丢锚�
   expect(r.after2.rec && r.after2.playing && r.after2.following, '第二次续期后仍须持续跟随').toBe(true);
 });
 
-test('r213-2 领先 >8 字主动减速等待：超阈压到 0、不写高只增栅栏；未超阈正常推进', async ({ page }) => {
+test('r213-2 / r224 领先 >3 字主动减速等待：超阈压到 0、不写高只增栅栏；未超阈正常推进', async ({ page }) => {
   await boot(page);
   const r = await page.evaluate(() => {
     const pc = window.__perChar, endY = window.__endY;
@@ -181,20 +181,22 @@ test('r213-2 领先 >8 字主动减速等待：超阈压到 0、不写高只增�
     voiceReaderRecentPxPerVs = 3.5 * pc;
     const stepLead10Fast = voiceVadStep(0.05, endY);
     voiceReaderRecentPxPerVs = 0;
-    // 领先 4 字（< 8）：正常推进
+    // r224：稳态领先 4 字（≥ 归零点 3.3 字）必须完全停步
     readHeadContentY = estReaderY + 4 * pc;
     const stepLead4 = voiceVadStep(0.05, endY);
+    // r224：领先 2.5 字（< 3 字上限）：正常推进
+    readHeadContentY = estReaderY + 2.5 * pc;
+    const stepLead2p5 = voiceVadStep(0.05, endY);
     const stepCap = Math.min(natural * VOICE_RATE_ADJ_MAX,
       Math.max(voiceSmoothedRate, natural * 0.6) * VOICE_RATE_FOLLOW_CAP) * 0.05;
-    return { pc, estReaderY, stepLead14, fenceBefore, fenceAfter, stepLead10, stepLead10Fast, stepLead4, stepCap };
+    return { pc, estReaderY, stepLead14, fenceBefore, fenceAfter, stepLead10, stepLead4, stepLead2p5, stepCap };
   });
   expect(r.stepLead14, '领先 14 字时必须停步等待').toBe(0);
   expect(r.fenceAfter, '减速期间不得把虚高外推目标写进只增栅栏').toBe(r.fenceBefore);
-  expect(r.stepLead10, '稳态领先 10 字必须停步等待（r215 归零点 8.8 字）').toBe(0);
-  expect(r.stepLead10Fast, '真加速段领先 10 字仍减速但不为 0').toBeGreaterThan(0);
-  expect(r.stepLead10Fast, '真加速段领先 10 字步长必须低于正常上限的 0.6 倍').toBeLessThan(r.stepCap * 0.6);
-  expect(r.stepLead4, '领先 4 字时应正常推进').toBeGreaterThan(0);
-  expect(r.stepLead4, '正常推进也不得超过速度硬上限').toBeLessThanOrEqual(r.stepCap + 0.01);
+  expect(r.stepLead10, '稳态领先 10 字必须停步等待（r215 归零点 8.8 字 → r224 3.3 字）').toBe(0);
+  expect(r.stepLead4, 'r224 稳态领先 4 字必须停步（归零点 3.3 字）').toBe(0);
+  expect(r.stepLead2p5, '领先 2.5 字（≤3 字）时应正常推进').toBeGreaterThan(0);
+  expect(r.stepLead2p5, '正常推进也不得超过速度硬上限').toBeLessThanOrEqual(r.stepCap + 0.01);
 });
 
 test('r213-3 60s 可信锚点 pace 滑窗：只采可信非跳段锚点，并收敛到读者真实语速', async ({ page }) => {
