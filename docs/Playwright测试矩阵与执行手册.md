@@ -3833,3 +3833,32 @@ EMA 新样本权重 0.55；菩萨名单相似短语让 Whisper 定位器单片�
 **通用判据**：① 「仍在出声」的电平判据要取多路证据的最新时间戳，别只认一条可能稀疏刷新的时间戳；② 抖动型延迟的外推上限取窗口内**最大值**（夹到合理上界）而非中位数，否则当前排队片必被过去夹短；③ 追赶门槛按真机实际滞后量级设（1~4 字区要有中档），门控别绑在低增益下常丢的 VAD 确认上；④ 改读钟桥接时长前先看 r209-1 占空比独立性；⑤ 回放不敏感时如实写「需真机复测」，不要把回放当收益证明；⑥ 满口「3~4 字」要同时说清六维优秀标准与理论下限（（尾音缺口+RTT）×语速）。
 
 **互链**：r222 跨项目条目见 spike §9.62、总表 §9.58。
+
+### 8.183 r223（2027-01-01）重启后「题尾停顿 >10s 不启动、重读才动」+「光标明显快于朗读」：内容证据破声学死锁 + 追赶分档回调 1.5/5.0 ×1.12 + 读钟占空比守卫
+
+**真机**：`b1d0dd52…`（24.9 s）与 `47007aa7…`（38.5 s），关机重启后、r222 线上版。① 高亮行在题尾「…译」冻 14 s 以上（a 4.0~18.0 s、b 2.0~16.0 s 高亮框恒不动；Whisper 逐字证实读者 ~13 s 读完第一段 40 字、gap 2~3 s 后 18 s 起重读「如是我闻…」），重读后才恢复；② 光标明显快于朗读（b 17.5 s 后 56~116 px/s、界面 0.76×/30 px/s；b 38 s 到 86 字而读者 36.6 s 才到 86 字；a 22→24.5 s 2.5 s 跨 19 字）。
+
+**根因 A（不启动 = 重启后低增益声学死锁）**：AGC 未稳 + 噪声 → `voiceVadGateOn = adaptiveOn×voiceVadScale` 抬到 ~0.02 > 真人声 0.005~0.014 → `sustained`/朗读式调制恒假 → `voiced/read` 不增 → `sliceHasVoice` 灭（真转写不累计）→ `changed` 假 → `sliceVoiceOk` 只认声学、`atVoiced≡0` → 锚点全拒；`voiceSilenceCheck` 2.6 s 后 `setPlaying(false)`，新片唤醒后 250ms 又被静音检查关掉 → 钉在题尾。
+
+**根因 B（光标快于朗读）**：① `estReaderYForCatch` 多加 `+voiceAnchorLiftPx`（≤2 字）→ 正常朗读 `lagGuessChars` 常年 >0.5 字 → r222 的 0.5/2.5 ×1.25/1.30 恒亮；② 冻结 14 s 后重读，新锚点一次跳前形成 10~20 字欠账 → ×1.30 连追数秒；③ 试改的「语速样本跨空行带原始像素差虚高」被回放 rateX 0.69~0.95×natural 证伪，`voiceTextBudgetPx` 整块回退（其初版把首行顶偏移扣了两次 → r206 单段夹具样本被压低、光标落后 19 字）。
+
+**修法（index.html，11 处）**：
+- A：`loc/locTrusted` 提前；`acousticOk` 拆分 + `gateDead`（与读钟正交）+ `sliceQuietStrict`（不能用 `!acousticOk`：它对 `!voiceVadEverOn` 放行）+ `contentSilent = cloud && changed && locTrusted && sliceQuietStrict && gateDead` + **连续 ≥2 片**（`voiceContentSilentStreak`）→ `contentPre` + `sliceVoiceOk = acousticOk || contentPre`；contentPre 且 gateDead → `voiceVadScale = max(0.2, ×0.6)`、`voiceContentEvidenceAt = now`；跳段守卫降级回退 `acousticOk`、`contentOk`；`anchorTimeOk` 放行 contentOk 且 `yNew>voiceAnchorY+0.5`；`voiceMeterTick` `contentEv`（`voiceContentEvidenceAt` 900ms）进 `readLive`；`voiceSilenceCheck` `audioSilent && !contentAlive`（`contentAlive` 窗口 6.5 s）；`rec.onstop` `sliceHasVoice` 改 `let` + 新转写前向定位 ≥8 字且 gateDead-ish → 累计。
+- B：`VOICE_CATCHUP_LAG_MID 0.5→1.5`、`LAG_HI 2.5→5.0`、`MUL_MID 1.25→1.12`（`MUL_HI 1.30`）；`estReaderYForCatch` 去 lift、`readerRate=min(rate, recent||avg)`；`readDutyLow = wallSpanMs>=1500 && sliceReadMs>=0 && sliceReadMs<wallSpanMs*0.45`（`voicePrevResultWallMs` 全局+两处会话清零）不进语速样本与 pace 滑窗。
+
+**回放**（`output/r223-eval.py`，lagVsFar = 光标头 − 读者最远字位）：
+| 场景 | r222 min/med/max | r223 min/med/max | 其它 |
+|---|---|---|---|
+| b default | −19.3/+11.6/+24.6 | −8.8/+15.2/+24.7 | catchOn 9%→0%；frozen 37%→29%；behind 10%→4% |
+| a default | −4.0/+16.9/+26.4 | −4.0/+16.9/+26.4 | catchOn 2%→0%（逐项相同） |
+| b noisy | −20.8/+9.6/+22.8 | −9.1/+10.3/+22.9 | catchOn 28%→19%；frozen 40%→33% |
+| b GAIN 0.08 | −16.7/+11.6/+23.9 | −9.1/+13.6/+23.0 | catchOn 25%→19% |
+| b GAIN 0.01 | −24.0/−6.7/+0.9 | −27.4/−6.7/+0.9 | 不变（仍偏落后） |
+
+（lagVsFar 基准是「读者最远字位」而读者 15~18 s 重读第一段、光标只增不回退 → 中位天然偏正；合成恒定低电平回放 0.003/0.012 不能复现真机死锁（0.003 低于任何门限、0.012 高于门限，两版都自恢复）→ 死锁由真机 14 s 冻结帧 + E2E r223-2 证实。）
+
+**验证**：新 E2E `e2e/r223-restart-pause-rate.spec.mjs` 2 条修复 **2/2**（chromium 2 passed / webkit 2 passed），基线 `output/r222-index.html` **2 failed**（1.25 / head=0）；r213 6/6（正则补 `(?: && !readDutyLow)?`）；r221 3/3（稳态断言改 catchMul≤1.12∈{1,1.12}、残余 ≤3.5 字、收窄 ≥1.2 字）；守卫 **608/0**；i18n **65/65**；Node **223/223**；旧语音 E2E 回归（r184–r222 共 27 文件 / 81 条）：首轮 74 通过 / 7 失败（r205、r206、r208-1、r209-3、r210-2、r210-5、r221-2 —— 均系本轮中间版本缺陷：`readLive` 误接 `evidence`、预算坐标双重扣减、单片内容证据放行静音幻觉片、断言过严）→ 修正后 r205/r206/r208/r209/r210/r221 26 条复跑 **25 通过 / 1 失败（r221-2 阈值）** → r221 3/3；其余 11 文件：33/33 通过（33 passed / 0 failed，12.4m）。
+
+**通用判据**：① 电平门限被噪声底/AGC 顶死时唯一可靠「还在读」证据是 ASR 内容（本片新文字+可信定位≥8 字），须同时贯穿**采集累计 / 结果放行 / 锚点时间门 / 读钟 / 静音检查**五处，只改一处仍死锁；② 内容证据须**连续 ≥2 片**（单片静音幻觉片在单段稿里同样可定位），单片静音拒收语义不变；③ 门限下调判据与读钟正交（`gateDead`），不能依赖读钟增量（内容证据会先推过 150ms）；④ 新证据时间戳必须与既有 `evidence` 分开（正常路径也刷新，接进 `readLive` 会把停读后读钟多推 900ms）；⑤ 滞后估计不得夹带补偿（lift），分档门槛按可感知速度差设（1.5 字×1.12 轻补、5 字×1.30 才明显追）；⑥ 改坐标/计价前先用回放数据验证假设，被证伪的试改整块回退；⑦ 回归失败逐条定位到具体新语义，不用改断言掩盖语义回归。
+
+**互链**：r223 跨项目条目见 spike §9.63、总表 §9.58；前一轮 r222 见 §8.182。

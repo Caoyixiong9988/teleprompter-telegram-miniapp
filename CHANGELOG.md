@@ -1,3 +1,26 @@
+## 2027-01-01（r223）fix/voice — 重启后「题尾停顿 >10s 不启动、重读才动」+「光标明显快于朗读」：内容证据破声学死锁 + 追赶分档回调 1.5/5.0 ×1.12 + 读钟占空比守卫
+
+真机视频 `b1d0dd52…`（24.9 s）与 `47007aa7…`（38.5 s，均为关机重启后、r222 线上版）。报告 `output/r223-语音跟随长时间停顿启动与语速同步-取证报告.md`；手册 §8.183 / spike §9.63、§9.58。
+
+**现象**：① 高亮行在题尾「…译」冻 14 s 以上（a 4.0~18.0 s、b 2.0~16.0 s 高亮框恒不动；Whisper 证实读者 ~13 s 读完第一段 40 字、gap 2~3 s 后 18 s 起重读「如是我闻…」），重读后才恢复、17.5 s 后滚动 56~116 px/s（界面 0.76×/30 px/s）；② 光标明显快于朗读：b 24 s 到「明」、28 s「清」、32 s「于」、36 s「慧」、38 s 到「文殊师利菩萨（86 字）」，读者 36.6 s 才到 86 字；a 22→24.5 s 2.5 s 跨 19 字（≈7.6 字/秒 vs 读者 ≈3 字/秒）。
+
+**根因（两条）**：
+- **A 重启后低增益声学死锁**：AGC 未稳 + 噪声 → `voiceVadGateOn = adaptiveOn×voiceVadScale` 抬到 ~0.02 > 真人声 0.005~0.014 → `sustained`/朗读式调制恒假 → `voiced/read` 不增 → `sliceHasVoice` 灭（真转写不累计）→ `changed` 假；`sliceVoiceOk` 只认声学、`atVoiced≡0` → `atVoiced > voiceAnchorVoicedMs+150` 永不成立 → 首锚（题尾）之后锚点全拒；`voiceSilenceCheck` 2.6 s 后 `setPlaying(false)` 且新片唤醒后 250ms 又被静音检查关掉 → 钉在题尾直到重读电平偶然越门。
+- **B 光标快于朗读**：① `estReaderYForCatch` 多加 `+voiceAnchorLiftPx`（≤2 字）→ 正常朗读 `lagGuessChars` 常年 >0.5 字 → r222 门槛 0.5/2.5 ×1.25/1.30 恒亮；② 冻结 14 s 后重读，新锚点一次跳前形成 10~20 字欠账 → ×1.30 连追数秒。③ 试改的「语速样本跨空行带原始像素差虚高」被回放 rateX 0.69~0.95×natural 证伪，`voiceTextBudgetPx` 文本预算坐标整块**回退不保留**（且其初版坐标换算双重扣减首行顶偏移，r206 单段夹具语速样本被压低 20%、光标落后 19 字）。
+
+**修法（index.html，11 处 + 1 块试改回退）**：
+- A 死锁：① `loc/locTrusted` 提前到 `voiceOnResult` 开头；② `acousticOk` 拆分；`gateDead = !voiceVadOn && !voiceSpeechLike && !(voiceRmsLoudAt>0 && now-voiceRmsLoudAt<=1200)`；`sliceQuietStrict = sliceVoicedMs>=0 && sliceVoicedMs<150 && sliceReadMs<150 && (now-voiceAudioLoudAt)>=900`（不能用 `!acousticOk`：它对 `!voiceVadEverOn` 直接放行）；`contentSilent = cloud && changed && locTrusted && sliceQuietStrict && gateDead`；**连续 ≥2 片**（`voiceContentSilentStreak`）才 `contentPre`（单片静音幻觉片照旧拒收，r208-1/r210-5）；`sliceVoiceOk = acousticOk || contentPre`；③ `contentPre && cloud && meterAlive && gateDead` → `voiceVadScale = max(0.2, ×0.6)`、`voiceVadAsrMiss=0`、`voiceContentEvidenceAt=now`；④ 跳段守卫降级回退 `acousticOk`、`contentOk = contentPre && locTrusted`；⑤ `anchorTimeOk` 放行 `contentOk && yNew>voiceAnchorY+0.5 && atVoiced>=voiceAnchorVoicedMs`；⑥ `voiceMeterTick` `contentEv = voiceContentEvidenceAt>0 && t-voiceContentEvidenceAt<900`，`readLive` 加 `|| contentEv`（**只认内容证据时间戳**，勿接正常路径也刷新的 `evidence`）；⑦ `voiceSilenceCheck` `contentAlive = now-voiceContentEvidenceAt < max(VOICE_PAUSE_QUIET_MS, VOICE_CLOUD_SLICE_MS+2500)`，`audioSilent && !contentAlive`；⑧ `rec.onstop` `sliceHasVoice` 改 `let` + 声学全灭但新转写前向窗口可信定位 ≥8 字且 `!voiceVadOn && !voiceSpeechLike && 1.2s 内无大声 RMS` → 累计 `voiceCloudText`。
+- B 快去：⑨ `VOICE_CATCHUP_LAG_MID` 0.5→**1.5**、`LAG_HI` 2.5→**5.0**、`MUL_MID` 1.25→**1.12**（`MUL_HI` 1.30 保持）；⑩ `estReaderYForCatch` 去 `+voiceAnchorLiftPx`，`readerRate=min(rate, recent||avg)`；⑪ `readDutyLow = wallSpanMs>=1500 && sliceReadMs>=0 && sliceReadMs<wallSpanMs*0.45`（`voicePrevResultWallMs` 全局+两处会话清零）：读钟欠计片不进语速样本与 pace 滑窗。
+- 会话重置两处清 `voicePrevResultWallMs / voiceContentSilentStreak / voiceContentEvidenceAt`。
+
+**验证**：
+- 新 E2E `e2e/r223-restart-pause-rate.spec.mjs` 2 条：r223-1 追赶分档（1 字→1、3 字→1.12、6 字→1.30、1 字+lift 0.6→1.12）；r223-2 内容证据破死锁（恒定 0.003、每 4 s 一片、voiced/read=0：`cn≥3, scale≤0.4, anc≥20, head≥15`）。修复 **2/2 通过**（chromium `output/pw-r223d`、webkit `output/pw-r223w2`）；基线 `output/r222-index.html` **2 failed**（1.25 / head=0）。
+- 旧用例同步：r213-3 正则补 `(?: && !readDutyLow)?`（6/6）；r221-2 稳态断言改 catchMul≤1.12∈{1,1.12}、残余 ≤3.5 字、收窄 ≥1.2 字（实测 4.54→3.13）（r221 3/3）。
+- 守卫 **608/0**；i18n **65/65**；Node **223/223**；旧语音 E2E 回归（r184–r222 共 27 文件 / 81 条）：首轮 74 通过 / 7 失败（r205、r206、r208-1、r209-3、r210-2、r210-5、r221-2，均系本轮中间版本缺陷，已逐条修正语义）→ 修正后复跑 r205/r206/r208/r209/r210/r221 26 条 **25 通过 / 1 失败（r221-2 阈值）** → 改阈值 r221 3/3；其余 11 文件：33/33 通过（33 passed / 0 failed，12.4m）。
+- 回放（`r223-eval.py`，lagVsFar max/中位）：b default +24.6/+11.6→+24.7/+15.2（catchOn 9%→0%、frozen 37%→29%、behind 10%→4%）；a 逐项相同（catchOn 2%→0%）；b noisy +22.8→+22.9（catchOn 28%→19%）；b GAIN0.08 +23.9→+23.0（catchOn 25%→19%）；GAIN0.01 不变（仍偏落后）。**说明**：lagVsFar 以读者最远字位为基准，重读场景中位天然偏正；死锁根因由真机 14 s 冻结帧 + E2E r223-2 证实，合成恒定电平回放（0.003/0.012）不能复现真机死锁。
+
+**通用判据**：① 电平门限被噪声底/AGC 顶死时唯一可靠「还在读」证据是 ASR 内容（本片新文字+可信定位≥8 字），且须同时贯穿采集累计/结果放行/锚点时间门/读钟/静音检查五处，只改一处仍死锁；② 内容证据须连续 ≥2 片（单片静音幻觉片同段落稿也可定位），单片静音拒收语义不变；③ 门限下调判据与读钟正交（`gateDead`），不能依赖读钟增量；④ 新证据时间戳与既有 `evidence` 分开（`evidence` 正常路径也刷新）；⑤ 滞后估计不得夹带补偿（lift）——偏置让分档追赶恒亮，门槛按可感知速度差设（1.5 字×1.12 轻补、5 字×1.30 才明显追）；⑥ 改坐标/计价前先用回放数据验证假设，被证伪的试改整块回退；⑦ 回归失败逐条定位到新语义，不用改断言掩盖。
+
 ## 2026-12-31（r222）fix/voice — 重启后恒定滞后 7~12 字微调：r204 三路声学证据 + RTT 上限取最大(≤12s) + 追赶门槛 0.5/2.5 与门控放宽
 
 真机视频 `fe8e62306dc8a2139cacdea0f742c9.mp4`（4 分 58 秒，关机重启后，r221 线上版）。取证报告 `output/r222-语音跟随滞后微调-取证报告.md`；手册 §8.182 / spike §9.62、§9.58。
