@@ -2566,7 +2566,11 @@ check('r204 自适应有界外推：盲态/停读/证据陈旧收紧为 ≤2.5s 
   /const r204Tight = asrBlindRaw \|\| voiceQuietSinceAt > 0/.test(html) &&
   /const r204BoundPx = voiceAnchorCount > 0 && r204Tight/.test(html) &&
   /if \(voiceAnchorCount > 0\) voicedSec = Math\.min\(voicedSec, r204BoundPx \/ Math\.max\(1e-6, rate\)\);/.test(html) &&
-  /if \(voiceAnchorCount > 0\) targetY = Math\.min\(targetY, baseY \+ voiceAnchorLiftPx \+ r204BoundPx\);/.test(html));
+  /if \(voiceAnchorCount > 0\)\{/.test(html) &&
+  /const asrGapOpen = wallExtrapUsable && wallReadingActive && voiceAsrNewAt > 0 &&/.test(html) &&
+  /const debtPx = asrGapOpen \? wallTargetY - readHeadContentY : 0;/.test(html) &&
+  /const tightCap = \(asrGapOpen && debtPx > r204PerCharPx \* 3\)/.test(html) &&
+  /targetY = Math\.min\(targetY, baseY \+ voiceAnchorLiftPx \+ tightCap\);/.test(html));
 check('r204 采集时刻盲态：停读前录进去的在途旧片不得刷新非盲态/推进锚点',
   /const VOICE_QUIET_LATCH_MS = 2600;/.test(html) &&
   /const captureBlindRaw = !speechNow && voiceQuietSinceAt > 0 && voiceAsrNewAt < voiceQuietSinceAt;/.test(html) &&
@@ -2928,21 +2932,38 @@ check('r225 墙钟锚点 pace 兜底：主 pace 窗饿死（avgP=0）时用 (atW
   /if \(rate > wCap\)\{/.test(html) &&
   /const wallSec = Math\.max\(0, Math\.min\(extrapCapNow, rttBoundSec,\s*\n\s*\(now - voiceAnchorWallMs\) \/ 1000, voiceAnchorArriveSec \+ 0\.8\)\);/.test(html) &&
   /if \(wallSec > voicedSec\) voicedSec = wallSec;/.test(html) &&
-  /const estWall = wallPacePx > 0\s*\n\s*\? Math\.min\(vEnd, voiceGapAwareAdvance\(baseY, Math\.min\(elSec0, rttBoundSec\) \* wallPacePx\)\) : 0;/.test(html) &&
+  /const estWallSec = wallExtrapUsable && \(voiceAnchorArriveSec \|\| 0\) > rttBoundSec\s*\n\s*\? Math\.min\(elSec0, Math\.max\(rttBoundSec, \(voiceAnchorArriveSec \|\| 0\) \+ 1\.0\)\)/.test(html) &&
+  /const estWall = wallPacePx > 0\s*\n\s*\? Math\.min\(vEnd, voiceGapAwareAdvance\(baseY, estWallSec \* wallPacePx\)\) : 0;/.test(html) &&
   /if \(voiceAnchorCount >= \(wallExtrapUsable \? 2 : 3\) && \(voiceReaderAvgPxPerVs > 0 \|\| wallExtrapUsable\) && r204PerCharPx > 0 && voiceAnchorWallMs > 0 &&/.test(html) &&
   /if \(wallExtrapUsable && catchMulNow > 1 && estReaderYForCatch > goalY\) goalY = Math\.min\(vEnd, estReaderYForCatch\);/.test(html) &&
-  /wallExtrapUsable \? voiceWallPacePxPerVs : 0\);/.test(html) &&
+  /wallExtrapUsable \? wallPaceEff : 0\);/.test(html) &&
   /\/\/ r225：墙钟 pace 滑窗随会话清零/.test(html));
 check('r226 主 pace 偏低时欠账收敛：墙钟目标/extrap 全程参与 + 追赶上限纳入墙钟 pace + convSpeed 0.12×rate',
-  /const wallExtrapUsable = contentReading && voiceWallPacePxPerVs > 0 && voiceAnchorCount >= 2;/.test(html) &&
+  /const wallExtrapUsable = \(contentReading \|\| wallReadingActive\) && wallPaceEff > 0 && voiceAnchorCount >= 2;/.test(html) &&
   /let wallTargetY = 0;/.test(html) &&
-  /wallTargetY = voiceGapAwareAdvance\(voiceAnchorY, wallSec \* voiceWallPacePxPerVs\);/.test(html) &&
+  /wallTargetY = voiceGapAwareAdvance\(voiceAnchorY, wallSec \* wallPaceEff\);/.test(html) &&
   /if \(wallTargetY > targetY\) targetY = Math\.min\(vEnd, wallTargetY\);/.test(html) &&
-  /const wallPacePx = wallExtrapUsable \? voiceWallPacePxPerVs : 0;/.test(html) &&
+  /const wallPacePx = wallExtrapUsable \? wallPaceEff : 0;/.test(html) &&
   /if \(paceRef0 > 0 && \(speaking \|\| readingLiveNow \|\| wallExtrapUsable\)\)\{/.test(html) &&
   /const paceRefNow = Math\.max\(voiceReaderAvgPxPerVs,/.test(html) &&
-  /wallExtrapUsable \? voiceWallPacePxPerVs : 0\);/.test(html) &&
+  /wallExtrapUsable \? wallPaceEff : 0\);/.test(html) &&
   /rate \* \(speaking && voiceAnchorCount >= 3 \? 0\.12 : 0\.05\)\) : 0;/.test(html));
+check('r227 ASR 分批到达不撤墙钟外推 + 墙钟 pace 兜底 + 条件化 r204 放开 + 段首读者位置不压死 + 密集标点 rate 下限',
+  /const wallReadingActive = voiceAnchorCount >= 2 && !asrBlind && !quietLatched && !moveQuiet &&/.test(html) &&
+  /voiceAsrNewAt > 0 && \(now - voiceAsrNewAt\) < 8000;/.test(html) &&
+  /const wallPaceEff = voiceWallPacePxPerVs;/.test(html) &&
+  /if \(wallExtrapUsable && voiceReaderAvgPxPerVs > 0 && voiceAnchorCount >= 3 && !wallPaceUsable && dt > 0\)\{/.test(html) &&
+  /const wFloorNow = Math\.min\(natural \* VOICE_RATE_ADJ_MAX, \(typeof wallPaceEff === 'number' \? wallPaceEff : voiceWallPacePxPerVs\) \* 1\.02\);/.test(html) &&
+  /const asrGapOpen = wallExtrapUsable && wallReadingActive && voiceAsrNewAt > 0 &&/.test(html) &&
+  /const debtPx = asrGapOpen \? wallTargetY - readHeadContentY : 0;/.test(html) &&
+  /const tightCap = \(asrGapOpen && debtPx > r204PerCharPx \* 3\)/.test(html) &&
+  /const estWallSec = wallExtrapUsable/.test(html) &&
+  /Math\.max\(rttBoundSec, \(voiceAnchorArriveSec \|\| 0\) \+ 1\.0\)/.test(html));
+check('r227 回放/单测夹具就位（r227-batch-arrival 两条：分批到达欠账收敛 + 分批间隙不冻/停读不跑飞）',
+  (() => { try {
+    const s = readFileSync(new URL('./e2e/r227-batch-arrival.spec.mjs', import.meta.url), 'utf8');
+    return /r227-1 分批到达 6\.5s/.test(s) && /r227-2 朗读中 ASR 分批间隙/.test(s) && /batchSec/.test(s);
+  } catch (e) { return false; } })());
 check('r226 回放/单测夹具就位（r226-undershoot-converge 两条：开场欠账 10 字收敛 + 主 pace 成形后墙钟目标不撤）',
   (() => { try {
     const s = readFileSync(new URL('./e2e/r226-undershoot-converge.spec.mjs', import.meta.url), 'utf8');
