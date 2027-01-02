@@ -9507,7 +9507,14 @@ function voiceVadStep(dt, vEnd){
     const wallSec = Math.max(0, Math.min(extrapCapNow, rttBoundSec,
       (now - voiceAnchorWallMs) / 1000, voiceAnchorArriveSec + 0.8));
     if (wallSec > voicedSec) voicedSec = wallSec;
-    wallTargetY = voiceGapAwareAdvance(voiceAnchorY, wallSec * wallPaceEff);
+    /* ★ r228：重复经文（菩萨名号）定位偏差可把 (atWallMs, anchorY) 差分的 wallPace
+       压低 → 墙钟目标少补一个 ASR 往返，光标紧贴落后目标、gap≈0.5字、convSpeed 不触发
+       → 恒落后 ~10 字。仅在独立发声轴探针可信且明显高于 wallPace 时抬高目标外推速率；
+       只补目标，不接管 rate、不进 wCap（避开 r206/r225-v1 越冲）。 */
+    const wallExtrapPace = (voiceMeasuredPxPerVs > 0 && voiceAnchorCount >= 3)
+      ? Math.max(wallPaceEff, Math.min(voiceMeasuredPxPerVs * 1.03, natural * 1.10))
+      : wallPaceEff;
+    wallTargetY = voiceGapAwareAdvance(voiceAnchorY, wallSec * wallExtrapPace);
   }
   /* ★ r201 启动段兜底：首锚点前 VAD 可能整段漏计（AGC 未稳），此时 voicedSec≈0 →
      光标停在开头直到首锚点落地（真机 2~10s 高亮一直是第 3 字，真值已读到 28 字）。
@@ -9805,9 +9812,13 @@ function voiceVadStep(dt, vEnd){
      ~10 字，100s 全程根本来不及收敛 → 恒定落后 8~12 字。0.12×rate ≈0.4 字/秒，
      补回 10 字约 20s，叠加 mul≤1.15 后 ≤1.27×rate，仍被 stepCapNow(natural×1.30)
      硬闸夹住，不会重现 r209 的猛冲。 */
-  const convSpeed = gap > rate * 0.5
-    ? Math.min((gap - rate * 0.5) / VOICE_GAP_CONVERGE_SEC,
-        rate * (speaking && voiceAnchorCount >= 3 ? 0.12 : 0.05)) : 0;
+  /* ★ r228：真机 85s 实测欠账 ~10 字 30s 内不收敛；r226 的 0.12×rate≈0.36 字/s
+     补 10 字需 ~28s，且 gap 死区 0.5 秒行程(≈1.5字)让「贴着落后目标」时完全不启动。
+     收窄死区到 0.25 秒行程、稳态上限提到 0.16×rate(≈0.48 字/s，补 10 字 ~20s)，
+     仍受 stepCapNow(natural×1.30) 硬闸与 r204 限幅约束。 */
+  const convSpeed = gap > rate * 0.25
+    ? Math.min((gap - rate * 0.25) / VOICE_GAP_CONVERGE_SEC,
+        rate * (speaking && voiceAnchorCount >= 3 ? 0.16 : 0.05)) : 0;
   /* r200 门控：仅「已稳定起锚（≥3 个可信锚点）」后才叠加收敛项——首锚点早期口径未定，
      此时叠加会把目标/栅栏写高、随后回退造成启动段停顿；稳定后叠加才只是收敛欠账。 */
   let stepRatePx = rate * mul + (speaking && voiceAnchorCount >= 3 ? convSpeed : 0);
