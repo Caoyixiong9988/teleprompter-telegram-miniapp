@@ -1,3 +1,27 @@
+## 2027-01-02（r227）fix/voice — 「4 分 56 秒实测：题尾起步后 10 字欠账 30s 内不收敛、后续不扩大；部分段首停约 2s；菩萨名号段似乎变慢」：ASR 分批到达不撤墙钟外推 + 墙钟 pace 兜底 + 条件化 r204 放开
+
+真机视频 `8b2dad7377db3c6372314c60f0caf54d.mp4`（296.6 s，544×960 机位漂移，关机重启后、r226 线上版）。报告 `output/r227-重启4分56秒欠账不收敛与段首停顿-取证报告.md`；手册 §8.187 / spike §9.67、§9.58。
+
+**现象**：① 题尾起步后约 −10 字欠账，30 s 内未收敛、之后不再扩大直至结束；人工抽帧绝对校准 0~20 −9.8 / 20~40 −10.4 / 40~60 −13.4 / 60~80 −12.6 / 80~100 −16.4 / 100~120 −8.8 / 120~140 −9.1 字，150 s 高亮「无」= Dn[405]、读者 416（−11）；200 s「中」= Dn[566]、读者 573（−7）；250 s「世」= Dn[706]、读者 716（−10）——证实「欠账恒定、未持续扩大」，140 s 后自动追踪的 −24~−45 系机位漂移误差，已人工读帧证伪。② 部分自然段首字停约 2 s：一类对应真实 RMS 静音（50.2~51.9 s、145~149 s、287.4~290.8 s），另一类是有声仍冻结（267.6~269.38 s，RMS 有声但 `voiceStepReadingLive=0`、栅栏落后于阅读头）。③ 菩萨名号密集段 `Dn[85..150]` 含 12 个「菩萨」；回放 24~52 s `rateX 0.68~0.73`、`wallP 0.72×natural`、`catch 1.0~1.12`，**代码不按标点单独限速**，慢感来自主 pace 偏低 + 墙钟 pace 失配 + ASR 分批到达导致外推门控关闭。
+
+**取证**：`output/r224-f-{audio.wav,rms.json,whisper.json,track2.json,fix.json,slices2.json}`（1186 帧 0.25 s、2966 RMS 点、Whisper medium 整段 207.5 s + 76 片真实切片）、`output/r227-{track.py,reader2.py,lag2.py,analyze2.py,stall.py,mkdiag2.py,diag-analyze.py,probe.mjs,eval.py}`。诊断回放发现 r226 残余四层：`contentReading` 的 5.2 s ASR 到达窗在 Whisper medium 分批到达/排队时频繁关闭 `wallExtrapUsable` → 墙钟目标撤出、欠账固化；墙钟 pace 窗饿死时无第二条速率来源；`estWallSec` 被 `rttBoundSec(3s)` 压死，本片到达耗时超过它时低估读者 4~5 字 → 领先刹车误触发、段首有声冻结；`r204BoundPx` 在未满足 `debtPx>3 字` 时也可能把墙钟目标夹回 `anchor+RTT`。
+
+**修法（index.html，5 处）**：
+1. **F1 `wallReadingActive`**：墙钟外推不再绑死 5.2 s 内容窗，改由「音频活跃 + ASR 陈旧 ≤8 s + 非盲/非停闸」独立放行（`readingLiveNow` 或 1.8 s 内确认人声）；停读立即撤，外推仍受 `rttBoundSec`/`arriveSec+0.8` 有界。
+2. **F2 `wallPaceEff` 统一别名**：只认真实 `(atWallMs, anchorY)` 差分样本，统一进 `wCap`/`wallTargetY`/`wallPacePx`/`paceRefNow`；**试改 `natural×0.72` 伪回填已回退**（空转写期把 `wCap`/目标压低，r206-2 8~13s 光标 12+→9.9 字，并扰动 r213~r216 领先刹车/硬闸）。
+3. **F3 条件化 r204 放开**：仅当 `asrGapOpen = wallExtrapUsable && wallReadingActive && voiceAsrNewAt 陈旧≥5.2s` 且 `debtPx = wallTargetY - readHeadContentY > r204PerCharPx×3` 时把 `tightCap` 放到 `wallTargetY`，稳态不动原 r204 限幅（回放不越冲）。
+4. **F4 条件化读者位置估计**：仅当本片 `voiceAnchorArriveSec > rttBoundSec` 时 `estWallSec = min(elSec0, max(rttBoundSec, arriveSec+1.0))`，避免低估读者误刹段首；正常 RTT 样本内不扰动 r226 的 `maxLead ≤4` 边界（无条件放开曾让 r226 E2E `maxLead 3.7→4.4`）。
+5. **F5 温和抬 rate 下限**：主 pace 偏低且 `!wallPaceUsable` 时，`wFloorNow = min(natural×1.15, wallPaceEff×1.02)`，按 `VOICE_RATE_RISE_PER_SEC` 渐进抬升，治密集标点/菩萨名号段慢约 0.15~0.2 字/秒。
+
+**试改回退**：拉长 `VOICE_CONTENT_READ_MS 5200→9500`（A）或纯音频活跃 12 s（E）在 S9000 积压仿真越冲 `meanAbs 27.11 / +40.4`；领先刹车 2 帧去抖致回放退化；F3 无条件放开稳态略越冲；F4 无条件放开使 r226 E2E `maxLead 3.7→4.4`；F2 的 `natural×0.72` 伪回填压低空转写期目标（r206-2 12+→9.9 字）并扰动 r213~r216 旧夹具——均已条件化或撤回。
+
+**验证**：
+- 新 E2E `e2e/r227-batch-arrival.spec.mjs` 2 条（恒定 2.5 s RTT、结果每 6.5 s 分批交付 >5.2 s 内容窗、读钟 35% 占空比、主 pace 0.62×natural、开场欠 10 字）：r226 基线 `lag8 −11 → lag28 −8.7 → lag38 −3.8`（30 s 不收敛）；r227 `lag8 −11 → lag28 −2.4 → lag38 +0.7 / maxLead 1.1`；r227-2 分批间隙光标续进 28.1 字、停读后 `tailMaxLead 0.8`。修复 **chromium + webkit 4/4 通过**，基线 **1/2 失败**。
+- 六场景真实切片回放（均值 |偏差|，r226 → r227）：f normal 3.05→3.11、f g002 3.48→3.51、f lowlag 3.53→3.57、d normal 2.65→2.64、d low 3.06→3.06、c normal 3.08→3.15（无越冲、无回归）。
+- 守卫 **615/0**（r204/r225/r226 正则同步 + r227 两条新守卫）；i18n **65/65**；Node **223/223**；r225/r226/r227 E2E **12/12**（chromium + webkit）；旧语音 E2E 回归（r204~r227，chromium，69 条）：69/69 通过。
+
+**通用判据**：① 「欠账恒定不扩大」先做人工读帧绝对校准，别信长时漂移机位的自动追踪（本轮 −45 字是假象）；② 上游异步推理（Whisper medium）分批到达时，以「结果新鲜度」为唯一放行条件的兜底会整段撤出，必须与「音频仍活跃」解耦，并保留 ASR 陈旧 ≤8 s 安全闸；③ 兜底应解耦「放行条件」而非伪造速率：用 `natural×0.72` 回填墙钟 pace 会经 `wCap` 把空转写期的 rate/目标压低（r206-2 12+→9.9 字），只认真实样本才安全；④ 放开限幅/读者位置估计必须条件化到「确有欠账 / 本片 RTT 超上界」，否则稳态越冲；⑤ 区分「段首停 2 s」是真实换气还是代码冻结，先对齐 RMS 静音与 `voiceStepReadingLive`/栅栏，别一律当制动 bug 调参。
+
 ## 2027-01-01（r226）fix/voice — 「重启后题尾停 4~5 秒，随后整体落后 8~12 字」：欠账收敛上限 0.05×→0.12×rate + 追赶口径统一 + 墙钟目标全程参与
 
 真机视频 `620863185025825b04a6d761b51f7185.mp4`（100.43 s，720×1280 30fps，关机重启后、r225 线上版）。报告 `output/r226-重启题尾停留4到5秒后恒落后8到12字-取证报告.md`；手册 §8.186 / spike §9.66、§9.58。
