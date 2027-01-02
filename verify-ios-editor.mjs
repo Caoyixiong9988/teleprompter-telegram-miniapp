@@ -2509,7 +2509,7 @@ check('r200 误锚护栏=超出可信前向窗口才回拉（plausibleChars 基�
 check('r200 欠账收敛项与 rate×mul 相加（TAU=3s；禁回退 max 语义——取 max 时 gap≤rate×TAU 永不收敛；r221 起为 stepRatePx）',
   /const VOICE_GAP_CONVERGE_SEC = 3\.0;/.test(html) &&
   // r208：收敛项封顶 ≤0.2×rate（避免大 gap 时收敛项单独把步长顶到天花板）
-  /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC,\s*\n\s*rate \* \(speaking && voiceAnchorCount >= 3 \? 0\.12 : 0\.05\)\) : 0;/.test(html) &&
+  /const convSpeed = gap > rate \* 0\.25\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.25\) \/ VOICE_GAP_CONVERGE_SEC,\s*\n\s*rate \* \(speaking && voiceAnchorCount >= 3 \? 0\.16 : 0\.05\)\) : 0;/.test(html) &&
   /let stepRatePx = rate \* mul \+ \(speaking && voiceAnchorCount >= 3 \? convSpeed : 0\);/.test(html) &&
   /const stepPx = stepRatePx \* dtClamped;/.test(html) &&
   !/const stepPx = Math\.max\(rate \* mul, speaking \? convSpeed : 0\) \* dtClamped;/.test(html));
@@ -2585,7 +2585,7 @@ check('r204 空转写必须送进 voiceOnResult 置盲态，盲态下呼吸/键�
   /if \(voiceAsrBlindNow && !speechLikeStable\) voiceVadConfirmed = false;/.test(html) &&
   /if \(\(sustained \|\| speechLikeStable\) && \(!voiceAsrBlindNow \|\| speechLikeStable\)\) voiceAudioLoudAt = t;/.test(html));
 check('r204 补账收敛死区 + 近锚点收窄 + 语速 EMA 顶上限主动回落',
-  /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC,\s*\n\s*rate \* \(speaking && voiceAnchorCount >= 3 \? 0\.12 : 0\.05\)\) : 0;/.test(html) &&
+  /const convSpeed = gap > rate \* 0\.25\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.25\) \/ VOICE_GAP_CONVERGE_SEC,\s*\n\s*rate \* \(speaking && voiceAnchorCount >= 3 \? 0\.16 : 0\.05\)\) : 0;/.test(html) &&
   /const nearCap = stepCapNow \* \(gap < rate \* 0\.25/.test(html) &&
   /const VOICE_RATE_TOP_STREAK = 2;/.test(html) &&
   /voiceRateTopStreak = topHit \? voiceRateTopStreak \+ 1 : 0;/.test(html) &&
@@ -2748,7 +2748,7 @@ check('r208 步长天花板跟实测语速 + 收敛项封顶（慢读者不再�
   /const VOICE_RATE_FOLLOW_CAP = 1\.15;/.test(html) &&
   /const speedCeilPx = natural > 0\s*\n\s*\? Math\.min\(natural \* VOICE_RATE_ADJ_MAX,\s*\n\s*Math\.max\(rate, natural \* 0\.6\) \* VOICE_RATE_FOLLOW_CAP\)\s*\n\s*: Infinity;/.test(html) &&
   /const stepCap = Math\.min\(speedCeilPx, paceBandHiPx\) \* dtClamped;/.test(html) &&
-  /const convSpeed = gap > rate \* 0\.5\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.5\) \/ VOICE_GAP_CONVERGE_SEC,\s*\n\s*rate \* \(speaking && voiceAnchorCount >= 3 \? 0\.12 : 0\.05\)\) : 0;/.test(html));
+  /const convSpeed = gap > rate \* 0\.25\s*\n\s*\? Math\.min\(\(gap - rate \* 0\.25\) \/ VOICE_GAP_CONVERGE_SEC,\s*\n\s*rate \* \(speaking && voiceAnchorCount >= 3 \? 0\.16 : 0\.05\)\) : 0;/.test(html));
 check('r208 语速长基线（首锚点至今 位置差/发声差）硬上夹 1.15×：voiceRateApplyLongCap + voiceVadStep 内 rate 夹',
   /const VOICE_RATE_LONG_CAP = 1\.08;/.test(html) &&
   /const VOICE_RATE_LONG_MIN_SEC = 8;/.test(html) &&
@@ -2938,16 +2938,16 @@ check('r225 墙钟锚点 pace 兜底：主 pace 窗饿死（avgP=0）时用 (atW
   /if \(wallExtrapUsable && catchMulNow > 1 && estReaderYForCatch > goalY\) goalY = Math\.min\(vEnd, estReaderYForCatch\);/.test(html) &&
   /wallExtrapUsable \? wallPaceEff : 0\);/.test(html) &&
   /\/\/ r225：墙钟 pace 滑窗随会话清零/.test(html));
-check('r226 主 pace 偏低时欠账收敛：墙钟目标/extrap 全程参与 + 追赶上限纳入墙钟 pace + convSpeed 0.12×rate',
+check('r226 主 pace 偏低时欠账收敛：墙钟目标/extrap 全程参与 + 追赶上限纳入墙钟 pace + convSpeed 0.16×rate',
   /const wallExtrapUsable = \(contentReading \|\| wallReadingActive\) && wallPaceEff > 0 && voiceAnchorCount >= 2;/.test(html) &&
   /let wallTargetY = 0;/.test(html) &&
-  /wallTargetY = voiceGapAwareAdvance\(voiceAnchorY, wallSec \* wallPaceEff\);/.test(html) &&
+  /wallTargetY = voiceGapAwareAdvance\(voiceAnchorY, wallSec \* wallExtrapPace\);/.test(html) &&
   /if \(wallTargetY > targetY\) targetY = Math\.min\(vEnd, wallTargetY\);/.test(html) &&
   /const wallPacePx = wallExtrapUsable \? wallPaceEff : 0;/.test(html) &&
   /if \(paceRef0 > 0 && \(speaking \|\| readingLiveNow \|\| wallExtrapUsable\)\)\{/.test(html) &&
   /const paceRefNow = Math\.max\(voiceReaderAvgPxPerVs,/.test(html) &&
   /wallExtrapUsable \? wallPaceEff : 0\);/.test(html) &&
-  /rate \* \(speaking && voiceAnchorCount >= 3 \? 0\.12 : 0\.05\)\) : 0;/.test(html));
+  /rate \* \(speaking && voiceAnchorCount >= 3 \? 0\.16 : 0\.05\)\) : 0;/.test(html));
 check('r227 ASR 分批到达不撤墙钟外推 + 墙钟 pace 兜底 + 条件化 r204 放开 + 段首读者位置不压死 + 密集标点 rate 下限',
   /const wallReadingActive = voiceAnchorCount >= 2 && !asrBlind && !quietLatched && !moveQuiet &&/.test(html) &&
   /voiceAsrNewAt > 0 && \(now - voiceAsrNewAt\) < 8000;/.test(html) &&
@@ -2959,6 +2959,12 @@ check('r227 ASR 分批到达不撤墙钟外推 + 墙钟 pace 兜底 + 条件化 
   /const tightCap = \(asrGapOpen && debtPx > r204PerCharPx \* 3\)/.test(html) &&
   /const estWallSec = wallExtrapUsable/.test(html) &&
   /Math\.max\(rttBoundSec, \(voiceAnchorArriveSec \|\| 0\) \+ 1\.0\)/.test(html));
+check('r228 墙钟目标独立探针下限校验 + 稳态欠账收敛死区 0.25 / 上限 0.16×rate',
+  /const wallExtrapPace = \(voiceMeasuredPxPerVs > 0 && voiceAnchorCount >= 3\)/.test(html) &&
+  /\? Math\.max\(wallPaceEff, Math\.min\(voiceMeasuredPxPerVs \* 1\.03, natural \* 1\.10\)\)/.test(html) &&
+  /wallTargetY = voiceGapAwareAdvance\(voiceAnchorY, wallSec \* wallExtrapPace\);/.test(html) &&
+  /const convSpeed = gap > rate \* 0\.25/.test(html) &&
+  /rate \* \(speaking && voiceAnchorCount >= 3 \? 0\.16 : 0\.05\)/.test(html));
 check('r227 回放/单测夹具就位（r227-batch-arrival 两条：分批到达欠账收敛 + 分批间隙不冻/停读不跑飞）',
   (() => { try {
     const s = readFileSync(new URL('./e2e/r227-batch-arrival.spec.mjs', import.meta.url), 'utf8');
